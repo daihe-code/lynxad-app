@@ -155,14 +155,14 @@
 
             <div v-else class="remake-step-body">
               <h3>替换人物<template v-if="productPeopleSupported">（可选）</template></h3>
-      <div v-if="productPeopleSupported" class="remake-person-options">
-        <label class="remake-person-option">
-          <input v-model="useCustomPortrait" type="checkbox" :disabled="busy">
-          <span>使用自选人像</span>
-        </label>
-        <p class="remake-person-hint">不上传时，默认使用商品图中的模特，没有模特时使用参考视频中的表演者。</p>
-      </div>
-      <template v-if="!productPeopleMode">
+              <div v-if="productPeopleSupported" class="remake-person-options">
+                <label class="remake-person-option">
+                  <input v-model="useCustomPortrait" type="checkbox" :disabled="busy">
+                  <span>使用自选人像</span>
+                </label>
+                <p class="remake-person-hint">不上传时优先使用商品图中的模特。没有模特时，按参考视频中的角色生成表演者。</p>
+              </div>
+              <template v-if="!productPeopleMode">
                 <RemakeFilePicker v-if="useKling" kind="image" label="上传已授权的成年人像" :file="portraitImage?.file"
                   :disabled="busy" @change="selectPortrait" />
                 <template v-else>
@@ -423,11 +423,11 @@ const linkFormatError = computed(() => referenceLinkUrl.value.trim() && !extract
   ? invalidShareLink : '');
 const referenceRights = ref<HTMLInputElement>();
 const portraitId = ref(''), portraitName = ref('');
-  const portraitMode = ref<'auto' | 'replace'>('auto');
-  const useCustomPortrait = computed({
-    get: () => portraitMode.value === 'replace',
-    set: (value: boolean) => { portraitMode.value = value ? 'replace' : 'auto'; },
-  });
+const portraitMode = ref<'auto' | 'replace'>('auto');
+const useCustomPortrait = computed({
+  get: () => portraitMode.value === 'replace',
+  set: (value: boolean) => { portraitMode.value = value ? 'replace' : 'auto'; },
+});
 const rights = ref(false), portraitTerms = ref(false);
 const rightsAgreementOpen = ref(false);
 const setupSteps = ['参考视频', '目标商品', '替换人物'];
@@ -443,7 +443,7 @@ const productPeopleSupported = computed(() => capability.value?.productPeopleSup
 const productPeopleMode = computed(() => productPeopleSupported.value && portraitMode.value !== 'replace' ? portraitMode.value : undefined);
 const portraitTermsRequired = computed(() => true); // 仅展示商品已移除，自动与自选均需确认肖像授权。
 const portraitTermsLabel = computed(() => {
-  if (productPeopleMode.value === 'auto') return '确认商品图中的模特为成年人，且已取得用于 AI 生成视频和广告投放的肖像授权';
+  if (productPeopleMode.value === 'auto') return '如使用商品图中的模特，我确认其为成年人，且已取得用于 AI 生成视频和广告投放的肖像授权';
   if (useKling.value) return '确认图中人物为成年人，且有权将图片交由可灵生成视频，并将成片用于广告投放';
   return '确认所选人像为成年人，且有权用于生成和广告投放';
 });
