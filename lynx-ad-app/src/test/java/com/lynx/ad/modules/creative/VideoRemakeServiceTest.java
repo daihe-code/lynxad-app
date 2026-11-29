@@ -92,6 +92,22 @@ class VideoRemakeServiceTest {
     }
 
     @Test
+    void museCapabilityDoesNotPretendKlingOrArkPortraitSupport() {
+        when(charges.access("tenant")).thenReturn(new GenerationCharges.Access(true,
+                GenerationCharges.BalanceStatus.SUFFICIENT, BigDecimal.valueOf(1000)));
+        when(engine.remake("GET", "/capabilities", null)).thenReturn(json.createObjectNode()
+                .put("ready", true).put("review_worker_ready", true).put("kling_4_available", false)
+                .put("muse_available", true).put("model_profile", "muse_all_v1")
+                .put("source_matching_available", true).put("product_people_supported", true));
+        var capability = service.capability("tenant");
+        assertTrue(capability.ready());
+        assertTrue(capability.museAvailable());
+        assertFalse(capability.kling4Available());
+        assertFalse(capability.sourcePeopleSupported());
+        assertEquals("muse_all_v1", capability.modelProfile());
+    }
+
+    @Test
     void reviewingIsFreeAndApprovalReservesExactlyOnce() throws Exception {
         var review = row("REVIEW");
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(review), Optional.of(review),

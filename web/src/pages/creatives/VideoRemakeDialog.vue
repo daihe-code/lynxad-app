@@ -52,6 +52,7 @@
               </div>
               <template v-if="referenceSource === 'upload'">
                 <RemakeFilePicker kind="video" label="上传或拖入参考视频" :file="reference?.file" :disabled="busy"
+                  :max-video-mb="useMuse ? 50 : 200"
                   :approval-required="!rights" @blocked="promptReferenceRights" @change="selectReference"
                   @metadata="referenceMetadata = $event" />
                 <p v-if="referenceError || fieldError('reference')" class="remake-error" role="alert">{{ referenceError || fieldError('reference') }}</p>
@@ -163,7 +164,7 @@
                 <p class="remake-person-hint">不上传时优先使用商品图中的模特。没有模特时，按参考视频中的角色生成表演者。</p>
               </div>
               <template v-if="!productPeopleMode">
-                <RemakeFilePicker v-if="useKling" kind="image" label="上传已授权的成年人像" :file="portraitImage?.file"
+                <RemakeFilePicker v-if="usePhotoPortrait" kind="image" label="上传已授权的成年人像" :file="portraitImage?.file"
                   :disabled="busy" @change="selectPortrait" />
                 <template v-else>
                   <div class="remake-row">
@@ -439,12 +440,14 @@ let requestId = crypto.randomUUID();
 
 const capability = ref<RemakeCapability>(), capabilityLoading = ref(true), capabilityError = ref('');
 const useKling = computed(() => capability.value?.kling4Available === true);
+const useMuse = computed(() => capability.value?.museAvailable === true);
+const usePhotoPortrait = computed(() => useKling.value || useMuse.value);
 const productPeopleSupported = computed(() => capability.value?.productPeopleSupported === true);
 const productPeopleMode = computed(() => productPeopleSupported.value && portraitMode.value !== 'replace' ? portraitMode.value : undefined);
 const portraitTermsRequired = computed(() => true); // 仅展示商品已移除，自动与自选均需确认肖像授权。
 const portraitTermsLabel = computed(() => {
   if (productPeopleMode.value === 'auto') return '如使用商品图中的模特，我确认其为成年人，且已取得用于 AI 生成视频和广告投放的肖像授权';
-  if (useKling.value) return '确认图中人物为成年人，且有权将图片交由可灵生成视频，并将成片用于广告投放';
+  if (usePhotoPortrait.value) return `确认图中人物为成年人，且有权将图片交由${useMuse.value ? 'Muse' : '可灵'}生成视频，并将成片用于广告投放`;
   return '确认所选人像为成年人，且有权用于生成和广告投放';
 });
 const sourceMatchingReady = computed(() => capability.value?.ready === true && capability.value.sourceMatchingAvailable === true);
@@ -629,7 +632,7 @@ watch([bindingId, awemeId], () => {
   furthestStep.value = Math.min(furthestStep.value, 1);
   void loadProducts(1);
 });
-watch([productPeopleMode, useKling, portraitId, () => selectedProduct.value?.qcProductId], () => {
+watch([productPeopleMode, usePhotoPortrait, portraitId, () => selectedProduct.value?.qcProductId], () => {
   portraitTerms.value = false;
 });
 watch(referenceMetadata, () => {
@@ -678,12 +681,14 @@ function selectPortrait(file?: File) {
 }
 const fieldError = (field: string) => setupIssue.value?.field === field ? setupIssue.value.message : '';
 function validateStep(step: number) {
-  const portraitMissing = useKling.value ? !portraitImage.value
+  const portraitMissing = usePhotoPortrait.value ? !portraitImage.value
     : !/^asset-[A-Za-z0-9_-]{4,120}$/.test(portraitId.value.replace(/^asset:\/\//, '')) || !portraitName.value;
   const issues: { when: boolean; field: string; message: string }[][] = [
     [
       { when: !rights.value, field: 'rights', message: '请阅读并同意协议，确认参考视频的使用授权。' },
       { when: referenceSource.value === 'upload' && !reference.value, field: 'reference', message: '请上传参考视频。' },
+      { when: referenceSource.value === 'upload' && useMuse.value && (reference.value?.file.size ?? 0) > 50 * 1024 * 1024,
+        field: 'reference', message: 'Muse 参考视频最多50MB，请压缩完整视频后上传。' },
       { when: referenceSource.value === 'link' && !referenceLinkUrl.value.trim(), field: 'reference', message: '请粘贴抖音视频链接。' },
       { when: referenceSource.value === 'link' && !!linkFormatError.value, field: 'reference', message: linkFormatError.value },
       { when: !!referenceError.value, field: 'reference', message: referenceError.value },
@@ -697,7 +702,7 @@ function validateStep(step: number) {
     ],
     [
       { when: !productPeopleMode.value && portraitMissing,
-        field: 'portrait', message: useKling.value ? '请上传已授权的成年人像图。' : '请填写有效的方舟人像 ID 和名称。' },
+        field: 'portrait', message: usePhotoPortrait.value ? '请上传已授权的成年人像图。' : '请填写有效的方舟人像 ID 和名称。' },
       { when: portraitTermsRequired.value && !portraitTerms.value, field: 'portraitTerms', message: '请确认人物素材的使用授权。' },
     ],
   ];
@@ -734,7 +739,7 @@ async function continueSetup() {
   for (let step = 0; step < setupSteps.length; step++) {
     if (!validateStep(step)) { setupStep.value = step; return; }
   }
-  const product = selectedProduct.value, video = reference.value, kling = useKling.value, peopleMode = productPeopleMode.value;
+  const product = selectedProduct.value, video = reference.value, kling = usePhotoPortrait.value, peopleMode = productPeopleMode.value;
   if (!product) return;
   const portraitTermsConfirmed = portraitTermsRequired.value && portraitTerms.value;
   busy.value = true;

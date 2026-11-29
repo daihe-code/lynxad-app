@@ -84,7 +84,7 @@ public class VideoRemakeService {
     public record Capability(boolean ready, boolean subscribed, String balanceStatus, BigDecimal points,
                              boolean kling4Available, BigDecimal availablePoints, boolean sourceMatchingHd,
                              boolean sourceMatchingAvailable, boolean sourcePeopleSupported, boolean productPeopleSupported,
-                             Map<String, BigDecimal> pointsPerSecond) {}
+                             Map<String, BigDecimal> pointsPerSecond, boolean museAvailable, String modelProfile) {}
     public record Upload(String requestId, String mediaType, String filename, long size, String sha256) {}
     public record LinkImport(String requestId, String url) {}
     @JsonIgnoreProperties({"facts", "productImageId", "productImageIds", "productImages", "adNotices"})
@@ -115,7 +115,7 @@ public class VideoRemakeService {
     public Capability capability(String tenant) {
         var membership = charges.access(tenant);
         var rate = pricing.rate("video");
-        if (!membership.enabled()) return new Capability(false, false, null, rate, false, null, false, false, false, false, Map.of());
+        if (!membership.enabled()) return new Capability(false, false, null, rate, false, null, false, false, false, false, Map.of(), false, null);
         var pointsPerSecond = Map.of("720p", pricing.rate(WorkspacePricing.REMAKE_720P_SECOND),
                 "1080p", pricing.rate(WorkspacePricing.REMAKE_1080P_SECOND));
         try {
@@ -124,10 +124,11 @@ public class VideoRemakeService {
                     true, membership.balanceStatus().name(), rate, status.path("kling_4_available").asBoolean(),
                     membership.availablePoints(), status.path("source_matching_hd").asBoolean(),
                     status.path("source_matching_available").asBoolean(), status.path("source_people_supported").asBoolean(),
-                    status.path("product_people_supported").asBoolean(), pointsPerSecond);
+                    status.path("product_people_supported").asBoolean(), pointsPerSecond,
+                    status.path("muse_available").asBoolean(), status.path("model_profile").asText(null));
         } catch (RemakeEngineError ex) {
             return new Capability(false, true, membership.balanceStatus().name(), rate, false,
-                    membership.availablePoints(), false, false, false, false, pointsPerSecond);
+                    membership.availablePoints(), false, false, false, false, pointsPerSecond, false, null);
         }
     }
 

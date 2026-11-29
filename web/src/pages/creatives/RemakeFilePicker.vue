@@ -30,7 +30,7 @@ import { computed, ref, watch } from 'vue';
 import AssetIcon from './AssetIcon.vue';
 import { duration, fileSize } from './assetFormat';
 
-const props = defineProps<{ kind: 'video' | 'image'; label: string; file?: File; disabled?: boolean; approvalRequired?: boolean }>();
+const props = defineProps<{ kind: 'video' | 'image'; label: string; file?: File; disabled?: boolean; approvalRequired?: boolean; maxVideoMb?: number }>();
 const emit = defineEmits<{
   change: [file?: File];
   blocked: [];
@@ -39,7 +39,8 @@ const emit = defineEmits<{
 const input = ref<HTMLInputElement>();
 const error = ref(''), url = ref(''), previewError = ref(false), videoDuration = ref<number>();
 const accept = computed(() => props.kind === 'video' ? '.mp4,.mov,.webm' : '.jpg,.jpeg,.png,.webp');
-const formats = computed(() => props.kind === 'video' ? 'MP4 / MOV / WebM · 4–120 秒 · 最大 200 MB' : 'JPG / PNG / WebP · 最大 10 MB');
+const sizeLimit = computed(() => props.kind === 'video' ? props.maxVideoMb ?? 200 : 10);
+const formats = computed(() => props.kind === 'video' ? `MP4 / MOV / WebM · 4–120 秒 · 最大 ${sizeLimit.value} MB` : 'JPG / PNG / WebP · 最大 10 MB');
 
 watch(() => props.file, (file, _, onCleanup) => {
   previewError.value = false;
@@ -62,7 +63,7 @@ function openPicker() {
 function setFile(file?: File) {
   if (!file) return;
   const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
-  const limit = props.kind === 'video' ? 200 : 10;
+  const limit = sizeLimit.value;
   if (!accept.value.split(',').includes(extension)) {
     error.value = '请选择支持的文件格式。';
   } else if (!file.size || file.size > limit * 1024 * 1024) {

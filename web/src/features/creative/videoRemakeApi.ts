@@ -10,6 +10,8 @@ export interface RemakeCapability {
   availablePoints?: number;
   pointsPerSecond?: Record<'720p' | '1080p', number>;
   kling4Available?: boolean;
+  museAvailable?: boolean;
+  modelProfile?: string;
   sourceMatchingAvailable?: boolean;
   sourceMatchingHd?: boolean;
   productPeopleSupported?: boolean;
