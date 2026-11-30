@@ -104,6 +104,59 @@ public class GenerationCharges {
         bindings.validatePaid(q.scope());
     }
 
+    /** Discount only the checkpointed part, using the previously confirmed rates. */
+    public Quote remakeContinuationQuote(String tenant, String original, int totalSeconds, int remainingSeconds, int remainingImages) {
+        var prior = quote(tenant, original);
+        if (prior == null || wallet.reservation(tenant, original).filter(r -> "RELEASED".equals(r.status())).isEmpty())
+            throw new BizException(1903, "原复刻任务的积分预占未释放或已结算，不能重复预占");
+        return remainingRemake(prior, totalSeconds, remainingSeconds, remainingImages);
+    }
+
+    static Quote remainingRemake(Quote prior, int totalSeconds, int remainingSeconds, int remainingImages) {
+        var requested = new TreeMap<String,Integer>();
+        var kind = List.of(WorkspacePricing.REMAKE_720P_SECOND, WorkspacePricing.REMAKE_1080P_SECOND).stream()
+                .filter(key -> prior.requested().containsKey(key)).toList();
+        if (kind.size() != 1 || prior.requested().get(kind.getFirst()) != totalSeconds
+                || remainingSeconds <= 0 || remainingSeconds >= totalSeconds || remainingImages < 0
+                || prior.requested().keySet().stream().anyMatch(key -> !key.equals(kind.getFirst()) && !key.equals(WorkspacePricing.IMAGE_UNIT)))
+            throw new BizException(1902, "原积分报价与已审核时长不一致");
+        requested.put(kind.getFirst(), remainingSeconds);
+        int originalImages = prior.requested().getOrDefault(WorkspacePricing.IMAGE_UNIT, 0);
+        if (originalImages > 0 && (remainingImages >= originalImages || remainingImages == 0))
+            throw new BizException(1902, "续跑分镜数量与原报价不一致");
+        if (originalImages > 0) requested.put(WorkspacePricing.IMAGE_UNIT, remainingImages);
+        var rates = new TreeMap<String,BigDecimal>();
+        requested.keySet().forEach(key -> rates.put(key, prior.rates().get(key)));
+        if (rates.values().stream().anyMatch(rate -> rate == null || rate.signum() < 0))
+            throw new BizException(1902, "原积分报价缺少有效单价");
+        return new Quote(prior.scope(), requested, rates);
+    }
+
+    @Transactional
+    public void holdRemakeContinuation(String tenant, String original, String continuation, String binding, String actor,
+            int totalSeconds, int remainingSeconds, int remainingImages, BigDecimal acceptedPoints) {
+        foundation.ensure(tenant);
+        requireAccess(tenant);
+        var scope = bindings.executionScope(tenant, binding, actor);
+        bindings.validatePaid(scope);
+        var remaining = remakeContinuationQuote(tenant, original, totalSeconds, remainingSeconds, remainingImages);
+        if (!scope.equals(remaining.scope()) || remaining.total().compareTo(acceptedPoints) != 0)
+            throw new BizException(1902, "续跑授权或积分已变化，请重新确认");
+        var previous = quote(tenant, continuation);
+        if (previous != null) {
+            if (!previous.equals(remaining)) throw new BizException(1902, "续跑积分预占不一致");
+            validate(tenant, continuation);
+            return;
+        }
+        credits.ensureCurrentGrant(tenant);
+        var reserved = wallet.reserve(tenant, continuation, binding, actor, remaining.total());
+        if (!"HELD".equals(reserved.status())) throw new BizException(1903, "续跑积分预占未生效");
+        try {
+            jdbc.update("INSERT INTO workspace_generation_charge(tenant_id,task_key,rates_json) VALUES(?,?,?)",
+                    tenant, continuation, json.writeValueAsString(remaining));
+        } catch (java.io.IOException ex) { throw new IllegalStateException(ex); }
+    }
+
     @Transactional
     public void finish(String tenant,String task,Map<String,Integer> delivered) {
         if (task == null) return;

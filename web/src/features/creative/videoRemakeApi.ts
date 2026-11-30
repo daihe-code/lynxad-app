@@ -91,6 +91,19 @@ export interface RemakeLinkImport {
 export const getRemakeCapability = () => apiGet<RemakeCapability>(root + '/capability', quiet);
 export const listRemakes = () => apiGet<RemakeTask[]>(root, quiet);
 export const getRemake = (id: string) => apiGet<RemakeTask>(root + '/' + encodeURIComponent(id), quiet);
+export interface RemakeResumeQuote {
+  checkpoint: string;
+  retainedSeconds: number;
+  remainingSeconds: number;
+  totalSeconds: number;
+  remainingImages: number;
+  points: number;
+}
+export const getRemakeResumeQuote = (id: string) =>
+  apiGet<RemakeResumeQuote>(root + '/' + encodeURIComponent(id) + '/resume-preview', quiet);
+export const resumeRemake = (id: string, quote: RemakeResumeQuote) =>
+  apiPost<RemakeTask>(root + '/' + encodeURIComponent(id) + '/resume',
+    { checkpoint: quote.checkpoint, points: quote.points }, { ...quiet, timeout: 30000 });
 export const createRemake = (body: RemakeInput) => apiPost<RemakeTask>(root, body, { ...quiet, timeout: 60000 });
 export const saveRemake = (id: string) =>
   apiPost<{ assetId: string }>(root + '/' + encodeURIComponent(id) + '/save', null, { ...quiet, timeout: 90000 });

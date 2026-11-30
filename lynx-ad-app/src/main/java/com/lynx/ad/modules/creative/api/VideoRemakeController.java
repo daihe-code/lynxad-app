@@ -37,6 +37,17 @@ public class VideoRemakeController {
         return ApiResponse.ok(service.confirm(tenant(), actor(), id, request));
     }
 
+    @GetMapping("/{id}/resume-preview")
+    public ApiResponse<VideoRemakeService.CheckpointQuote> continuationPreview(@PathVariable String id) {
+        return ApiResponse.ok(service.continuationPreview(tenant(), actor(), id));
+    }
+
+    @PostMapping("/{id}/resume")
+    public ApiResponse<VideoRemakeService.View> continueCheckpoint(@PathVariable String id,
+            @RequestBody VideoRemakeService.ContinueCheckpoint request) {
+        return ApiResponse.ok(service.continueCheckpoint(tenant(), actor(), id, request));
+    }
+
     @PostMapping("/{id}/save")
     public ApiResponse<Map<String, String>> save(@PathVariable String id) {
         return ApiResponse.ok(Map.of("assetId", service.save(tenant(), actor(), id)));

@@ -60,6 +60,32 @@ class VideoRemakeServiceTest {
             }, json);
 
     @Test
+    void resumeUsesReviewedCheckpointAndOnlyReservesTheUnfinishedWork() {
+        String hash = "a".repeat(64);
+        var original = new Task("tenant", ID, "actor", "binding", "商品", ENGINE, "FAILED", "{}", "{}", null,
+                "failed", null, Instant.now());
+        when(store.find("tenant", ID, false)).thenReturn(Optional.of(original));
+        when(store.find("tenant", ID, true)).thenReturn(Optional.of(original));
+        when(engine.remake("GET", TASK_PATH + "/resume-preview?store_id=tenant", null)).thenReturn(json.createObjectNode()
+                .put("checkpoint", hash).put("retained_seconds", 10).put("remaining_seconds", 50)
+                .put("total_seconds", 60).put("remaining_images", 5));
+        var points = BigDecimal.valueOf(2075);
+        when(charges.remakeContinuationQuote("tenant", "remake:" + ID, 60, 50, 5)).thenReturn(
+                new GenerationCharges.Quote(null, Map.of("video", 1), Map.of("video", points)));
+        assertEquals(10, service.continuationPreview("tenant", "actor", ID).retainedSeconds());
+        assertThrows(BizException.class, () -> service.continueCheckpoint("tenant", "actor", ID,
+                new VideoRemakeService.ContinueCheckpoint(hash, BigDecimal.valueOf(2775))));
+        verify(charges, never()).holdRemakeContinuation(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyInt(), any());
+        service.continueCheckpoint("tenant", "actor", ID, new VideoRemakeService.ContinueCheckpoint(hash, points));
+        verify(charges).holdRemakeContinuation("tenant", "remake:" + ID, "remake-continuation:" + ID, "binding", "actor", 60, 50, 5, points);
+        var saved = ArgumentCaptor.forClass(String.class);
+        verify(store).queueConfirmation(eq(original), saved.capture());
+        assertTrue(saved.getValue().contains("_resume_checkpoint"));
+        assertTrue(saved.getValue().contains(hash));
+        verify(engine, never()).remake(eq("POST"), any(), any());
+    }
+
+    @Test
     void schedulerIsRegisteredWhenItsConfigurationIsComponentScanned() {
         try (var context = new AnnotationConfigApplicationContext()) {
             var scanner = new ClassPathBeanDefinitionScanner(context, false);

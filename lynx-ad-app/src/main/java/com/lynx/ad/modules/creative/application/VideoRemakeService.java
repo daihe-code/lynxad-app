@@ -94,6 +94,9 @@ public class VideoRemakeService {
                         String portraitImageId, boolean followSource, boolean preserveSourcePeople, String productPeopleMode) {}
     public record ShotEdit(String visualPrompt, String narration, String caption) {}
     public record Confirm(String title, List<ShotEdit> shots, boolean accepted, BigDecimal points) {}
+    public record ContinueCheckpoint(String checkpoint, BigDecimal points) {}
+    public record CheckpointQuote(String checkpoint, int retainedSeconds, int remainingSeconds, int totalSeconds,
+                                  int remainingImages, BigDecimal points) {}
     public record RemakeQuote(BigDecimal points, BigDecimal pointsPerSecond) {}
     public record View(String id, String product, String phase, String stage, String error, Instant createdAt,
                        String assetId, JsonNode plan, String videoUrl, String coverUrl, List<String> adNotices,
@@ -411,6 +414,62 @@ public class VideoRemakeService {
         return charge;
     }
 
+    public CheckpointQuote continuationPreview(String tenant, String actor, String id) {
+        return continuationPreview(owned(tenant, actor, id));
+    }
+
+    private CheckpointQuote continuationPreview(Task task) {
+        if (!"FAILED".equals(task.phase()) || task.confirmation() == null || task.engine() == null || task.asset() != null
+                || continuationPayload(task) != null)
+            throw input("当前任务不能按已审核断点续跑");
+        var quote = engine.remake("GET", path(task) + "/resume-preview" + scope(task.tenant()), null);
+        String checkpoint = quote.path("checkpoint").asText("");
+        int kept = quote.path("retained_seconds").asInt(-1), remaining = quote.path("remaining_seconds").asInt(-1);
+        int total = quote.path("total_seconds").asInt(-1), images = quote.path("remaining_images").asInt(-1);
+        if (!checkpoint.matches("[a-f0-9]{64}") || kept <= 0 || remaining <= 0 || total != kept + remaining || images < 1)
+            throw input("引擎未能核对剩余生成时长和分镜");
+        var cost = charges.remakeContinuationQuote(task.tenant(), originalChargeKey(task), total, remaining, images);
+        return new CheckpointQuote(checkpoint, kept, remaining, total, images, cost.total());
+    }
+
+    public View continueCheckpoint(String tenant, String actor, String id, ContinueCheckpoint request) {
+        var task = owned(tenant, actor, id);
+        if (request == null || request.checkpoint() == null || request.points() == null)
+            throw input("请先核对断点和续跑积分");
+        var existing = continuationPayload(task);
+        if (existing != null) {
+            if (!request.checkpoint().equals(existing.path("checkpoint").asText())
+                    || request.points().compareTo(parse(task.confirmation()).path("_resume_points").decimalValue()) != 0)
+                throw input("该复刻任务已提交断点续跑，不能重复预占积分");
+            return summary(task);
+        }
+        var quote = continuationPreview(task);
+        if (!quote.checkpoint().equals(request.checkpoint()) || quote.points().compareTo(request.points()) != 0)
+            throw input("续跑断点或积分已变化，请重新核对");
+        return tx.execute(status -> {
+            store.lockWorkspace(tenant);
+            var locked = store.find(tenant, id, true).orElseThrow();
+            var raced = continuationPayload(locked);
+            if (raced != null) {
+                if (!quote.checkpoint().equals(raced.path("checkpoint").asText())
+                        || quote.points().compareTo(parse(locked.confirmation()).path("_resume_points").decimalValue()) != 0)
+                    throw input("续跑确认已变化，请刷新任务");
+                return summary(locked);
+            }
+            if (!"FAILED".equals(locked.phase()) || locked.asset() != null || !task.engine().equals(locked.engine())
+                    || !actor.equals(locked.actor()) || store.pending(tenant, actor) >= 3)
+                throw input("任务状态已变化或正在生成的任务已达上限");
+            charges.holdRemakeContinuation(tenant, originalChargeKey(locked), continuationChargeKey(locked), locked.binding(), actor,
+                    quote.totalSeconds(), quote.remainingSeconds(), quote.remainingImages(), quote.points());
+            var confirmation = (ObjectNode) parse(locked.confirmation());
+            confirmation.putObject("_resume_checkpoint").put("store_id", tenant)
+                    .put("request_id", "resume-" + id).put("checkpoint", quote.checkpoint());
+            confirmation.put("_resume_points", quote.points());
+            store.queueConfirmation(locked, confirmation.toString());
+            return summary(store.find(tenant, id, false).orElseThrow());
+        });
+    }
+
     public String save(String tenant, String actor, String id) {
         var task = owned(tenant, actor, id);
         if (task.asset() != null) return task.asset();
@@ -466,6 +525,10 @@ public class VideoRemakeService {
                 return;
             }
             store.update(task, token, "SENDING", task.engine(), null, 0);
+            return;
+        }
+        if ("SENDING".equals(task.phase()) && continuationPayload(task) != null) {
+            dispatch(task, token);
             return;
         }
         var current = detail(task);
@@ -537,12 +600,15 @@ public class VideoRemakeService {
             return;
         }
         try {
-            var reply = engine.remake("POST", path(task) + "/confirm-plan", parse(task.confirmation()));
+            var resume = continuationPayload(task);
+            var reply = resume == null
+                    ? engine.remake("POST", path(task) + "/confirm-plan", parse(task.confirmation()))
+                    : engine.remake("POST", path(task) + "/resume-checkpoint", resume);
             if (!task.engine().equals(reply.path("id").asText()) || !task.tenant().equals(reply.path("store_id").asText()))
                 throw input("复刻确认回执待核对");
             store.update(task, token, "GENERATING", task.engine(), null, 8);
         } catch (RemakeEngineError ex) {
-            if (ex.status() == 422 || ex.status() == 400)
+            if (ex.status() == 422 || ex.status() == 400 || continuationPayload(task) != null && ex.status() == 409)
                 complete(task, token, "FAILED", ex.getMessage(), true, false);
             else throw ex;
         }
@@ -607,8 +673,9 @@ public class VideoRemakeService {
             var consistency = consistencyIssues(data);
             var generationWarnings = VideoRemakeGeneration.generationWarnings(data);
             var shotRetries = VideoRemakeGeneration.shotRetries(data);
-            if (issues.isEmpty() && warnings.isEmpty() && consistency.isEmpty() && generationWarnings.isEmpty() && shotRetries.isEmpty()) return summary(task);
-            return new View(task.id(), task.product(), task.phase(), data.path("stage").asText(null),
+            var stage = data.path("stage").asText(null);
+            if (!"muse_review_refreshed".equals(stage) && issues.isEmpty() && warnings.isEmpty() && consistency.isEmpty() && generationWarnings.isEmpty() && shotRetries.isEmpty()) return summary(task);
+            return new View(task.id(), task.product(), task.phase(), stage,
                     error(data, task.error()), task.createdAt(), task.asset(), null, null, null, List.of(),
                     null, null, issues, warnings, productImageUrls(task), consistency, generationWarnings, shotRetries,
                     VideoRemakeGeneration.progressSteps(data));
@@ -710,7 +777,16 @@ public class VideoRemakeService {
 
     private String path(Task task) { return "/tasks/" + identifier(task.engine(), "rpt_"); }
     private String scope(String tenant) { return "?store_id=" + CreationEngineClient.query(tenant); }
-    private String chargeKey(Task task) { return "remake:" + task.id(); }
+    private static String originalChargeKey(Task task) { return "remake:" + task.id(); }
+    private static String continuationChargeKey(Task task) { return "remake-continuation:" + task.id(); }
+    private JsonNode continuationPayload(Task task) {
+        if (task.confirmation() == null) return null;
+        var node = parse(task.confirmation()).get("_resume_checkpoint");
+        return node != null && node.isObject() ? node : null;
+    }
+    private String chargeKey(Task task) {
+        return continuationPayload(task) == null ? originalChargeKey(task) : continuationChargeKey(task);
+    }
 
     private JsonNode parse(String value) {
         try { return json.readTree(value); }
