@@ -20,6 +20,7 @@ import com.lynx.ad.modules.identity.application.AccountBindingRegistry;
 import com.lynx.ad.modules.tenant.application.WorkspaceAccess;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -269,6 +270,11 @@ public class VideoRemakeService {
             if (productPeopleMode != null && !capability.path("product_people_supported").asBoolean()) {
                 throw input("当前复刻服务暂时需要替换人物");
             }
+            if (request.followSource() && productPeopleMode != null
+                    && capability.path("template_driven_available").asBoolean(false)) {
+                payload.remove("max_shots");
+                payload.put("template_driven", true).put("model_profile", "muse_all_v1");
+            }
         }
         if (request.followSource()) {
             payload.put("orientation", "source").put("follow_source", true);
@@ -342,13 +348,21 @@ public class VideoRemakeService {
     public View confirm(String tenant, String actor, String id, Confirm request) {
         var task = owned(tenant, actor, id);
         if (!"REVIEW".equals(task.phase())) return summary(task);
+        boolean template = templateDriven(task);
         if (!request.accepted() || request.points() == null)
-            throw input("请重新核对分镜及本次生成所需积分");
+            throw input(template ? "请确认本次复刻的积分预算" : "请重新核对分镜及本次生成所需积分");
         var data = detail(task);
         var charge = remakeCharge(task, data);
         if (charge == null) throw input("成片规格尚未确认，请刷新后再试");
         if (charge.quote().points().compareTo(request.points()) != 0)
             throw input("生成积分已变化，请刷新后再确认");
+        var payload = json.createObjectNode().put("store_id", tenant).put("request_id", id);
+        if (template) {
+            String quote = data.path("template_quote").path("quote_token").asText("");
+            if (!quote.matches("[a-f0-9]{64}")) throw input("模板复刻报价已变化，请刷新");
+            payload.put("quote_token", quote);
+            return queueConfirmation(task, payload, charge, request.points());
+        }
         var plan = data.path("plan");
         if (!plan.isObject() || !plan.path("shots").isArray() || request.shots() == null
                 || plan.path("shots").size() != request.shots().size()) throw input("分镜已变化，请刷新后再确认");
@@ -362,24 +376,36 @@ public class VideoRemakeService {
             old.put("narration", text(shot.narration(), Math.min(120, old.path("duration").asInt() * 5)));
             old.put("caption", text(shot.caption(), 24));
         }
-        var payload = json.createObjectNode().put("store_id", tenant).put("request_id", id);
         payload.set("plan", edited);
+        return queueConfirmation(task, payload, charge, request.points());
+    }
+
+    private View queueConfirmation(Task task, ObjectNode payload, RemakeCharge charge, BigDecimal accepted) {
         return tx.execute(status -> {
-            store.lockWorkspace(tenant);
-            var locked = store.find(tenant, id, true).orElseThrow();
+            store.lockWorkspace(task.tenant());
+            var locked = store.find(task.tenant(), task.id(), true).orElseThrow();
             if (!"REVIEW".equals(locked.phase())) return summary(locked);
-            if (store.pending(tenant, actor) >= 3) throw input("当前有 3 个复刻任务正在处理");
-            charges.hold(tenant, chargeKey(locked), locked.binding(), actor, charge.units());
-            var quote = charges.quote(tenant, chargeKey(locked));
-            if (quote == null || !quote.requested().equals(charge.units()) || quote.total().compareTo(request.points()) != 0)
+            if (store.pending(task.tenant(), task.actor()) >= 3) throw input("当前有 3 个复刻任务正在处理");
+            charges.hold(task.tenant(), chargeKey(locked), locked.binding(), task.actor(), charge.units());
+            var quote = charges.quote(task.tenant(), chargeKey(locked));
+            if (quote == null || !quote.requested().equals(charge.units()) || quote.total().compareTo(accepted) != 0)
                 throw input("生成积分已变化，请刷新后再确认");
             store.queueConfirmation(locked, payload.toString());
-            return summary(store.find(tenant, id, false).orElseThrow());
+            return summary(store.find(task.tenant(), task.id(), false).orElseThrow());
         });
     }
 
     private RemakeCharge remakeCharge(Task task, JsonNode data) {
         var request = parse(task.request());
+        if (templateDriven(task)) {
+            var quote = data.path("template_quote");
+            var cap = quote.path("ceiling_seconds");
+            if (!media720p(quote) || !cap.isIntegralNumber() || !cap.canConvertToInt()
+                    || cap.intValue() < 4 || cap.intValue() > 120
+                    || !quote.path("quote_token").asText("").matches("[a-f0-9]{64}")) return null;
+            String kind = WorkspacePricing.REMAKE_720P_SECOND;
+            return new RemakeCharge(kind, cap.intValue(), pricing.rate(kind), 0, BigDecimal.ZERO);
+        }
         if (!request.path("follow_source").asBoolean()) {
             if (request.path("_charge_by_second").asBoolean()) {
                 var kind = WorkspacePricing.REMAKE_720P_SECOND;
@@ -412,6 +438,36 @@ public class VideoRemakeService {
                 task.id(), breakdown.path("scenes").asInt(0), keyframes, shotImages, breakdown.path("shots").asInt(0),
                 duration.intValue(), charge.units(), charge.quote().points());
         return charge;
+    }
+
+    private boolean templateDriven(Task task) {
+        return parse(task.request()).path("template_driven").asBoolean(false);
+    }
+
+    private static boolean media720p(JsonNode media) {
+        var w = media.path("width");
+        var h = media.path("height");
+        return w.isIntegralNumber() && h.isIntegralNumber() && w.canConvertToInt() && h.canConvertToInt()
+                && Math.min(w.intValue(), h.intValue()) == 720 && Math.max(w.intValue(), h.intValue()) == 1280;
+    }
+
+    static int templateDeliveredSeconds(JsonNode remote, int reservedSeconds) {
+        var video = remote.path("delivery");
+        var quote = remote.path("template_quote");
+        var duration = video.path("duration_seconds");
+        var units = video.path("billable_seconds");
+        if (!video.path("acceptance_passed").isBoolean() || !video.path("acceptance_passed").booleanValue()
+                || !"muse_template_v1".equals(video.path("renderer_version").asText())
+                || !media720p(video) || !media720p(quote) || !quote.path("width").equals(video.path("width"))
+                || !quote.path("height").equals(video.path("height")) || !quote.path("ceiling_seconds").isIntegralNumber()
+                || quote.path("ceiling_seconds").asInt(-1) != reservedSeconds
+                || video.path("video_url").asText("").isBlank() || video.path("cover_url").asText("").isBlank()
+                || !duration.isNumber() || !units.isIntegralNumber() || !units.canConvertToInt()
+                || !Double.isFinite(duration.asDouble()) || duration.asDouble() < 3.98
+                || BigDecimal.valueOf(units.intValue()).compareTo(
+                    duration.decimalValue().subtract(new BigDecimal("0.02")).setScale(0, RoundingMode.CEILING)) != 0
+                || units.intValue() > reservedSeconds || reservedSeconds > 120) return 0;
+        return units.intValue();
     }
 
     public CheckpointQuote continuationPreview(String tenant, String actor, String id) {
@@ -551,9 +607,25 @@ public class VideoRemakeService {
         switch (remote) {
             case "awaiting_confirmation" -> {
                 if (!"PLANNING".equals(task.phase()) && !"REVIEW".equals(task.phase())) throw input("引擎确认记录待核对");
-                autoConfirm(task, token, current);
+                if (templateDriven(task)) {
+                    if (remakeCharge(task, current) == null) throw input("模板复刻的预算尚未核对");
+                    store.update(task, token, "REVIEW", task.engine(), null, 30);
+                } else autoConfirm(task, token, current);
             }
             case "succeeded" -> {
+                if (templateDriven(task)) {
+                    var held = paid ? charges.quote(task.tenant(), chargeKey(task)) : null;
+                    var unit = WorkspacePricing.REMAKE_720P_SECOND;
+                    int seconds = held == null || !held.requested().keySet().equals(Set.of(unit)) ? 0
+                            : templateDeliveredSeconds(current, held.requested().get(unit));
+                    if (seconds <= 0) throw input("模板复刻成片或实际结算时长待核对");
+                    tx.executeWithoutResult(status -> {
+                        if (store.update(task, token, "SUCCEEDED", task.engine(), null, 0)) {
+                            charges.finish(task.tenant(), chargeKey(task), Map.of(unit, seconds));
+                        }
+                    });
+                    return;
+                }
                 if (!paid || !current.path("delivery").path("typography_passed").asBoolean()
                         || current.path("delivery").path("video_url").asText().isBlank()
                         || current.path("delivery").path("cover_url").asText().isBlank())
@@ -612,7 +684,7 @@ public class VideoRemakeService {
         try {
             var resume = continuationPayload(task);
             var reply = resume == null
-                    ? engine.remake("POST", path(task) + "/confirm-plan", parse(task.confirmation()))
+                    ? engine.remake("POST", path(task) + (templateDriven(task) ? "/confirm-template" : "/confirm-plan"), parse(task.confirmation()))
                     : engine.remake("POST", path(task) + "/resume-checkpoint", resume);
             if (!task.engine().equals(reply.path("id").asText()) || !task.tenant().equals(reply.path("store_id").asText()))
                 throw input("复刻确认回执待核对");

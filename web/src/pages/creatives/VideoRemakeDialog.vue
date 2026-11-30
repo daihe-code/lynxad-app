@@ -310,10 +310,12 @@
             <span v-else class="remake-task-icon"><AssetIcon name="info-line" /></span>
             <div class="remake-progress-content">
               <h3 aria-live="polite">{{ taskProgress }}</h3>
-              <p v-if="task.quote" class="remake-muted">本次生成 {{ formatPoints(task.quote.points) }} 积分</p>
+              <p v-if="templateQuote" class="remake-muted">最多 {{ task.outputSpec?.duration_seconds }} 秒，预占 {{ formatPoints(templateQuote.points) }} 积分，验收后按实际时长结算。</p>
+              <p v-else-if="task.quote" class="remake-muted">本次生成 {{ formatPoints(task.quote.points) }} 积分</p>
               <p v-if="progressStage" class="remake-muted">可关闭弹窗，稍后从任务记录查看进度。</p>
               <p v-if="taskError" class="remake-error" role="alert">{{ taskError }}</p>
               <div class="remake-progress-actions">
+                <el-button v-if="templateQuote" type="primary" :loading="busy" :disabled="taskLoading" @click="confirmTemplateBudget">确认预算并生成</el-button>
                 <el-button v-if="task.phase !== 'FAILED'" :loading="taskLoading" :disabled="busy" @click="refreshTask">刷新状态</el-button>
                 <el-button v-else-if="resumableStage(task.stage)" type="primary" :loading="busy" @click="resumeCheckpoint">
                   {{ task.stage === 'muse_reference_repair_available' ? '修复参考图并继续' : '从审核断点继续' }}
@@ -369,7 +371,7 @@ import { storeToRefs } from 'pinia';
 import { useAdvertisingAccountsStore } from '@/stores/advertisingAccounts';
 import { creationProducts, type CreationProduct } from '@/features/delivery/creationApi';
 import {
-  createRemake, getRemake, getRemakeCapability, getRemakeResumeQuote, resumeRemake, importRemakeLink, listRemakes, saveRemake, uploadRemakeMedia,
+  createRemake, confirmTemplateRemake, getRemake, getRemakeCapability, getRemakeResumeQuote, resumeRemake, importRemakeLink, listRemakes, saveRemake, uploadRemakeMedia,
   type RemakeCapability, type RemakeTask, type RemakeUpload, type RemakeVideoSpec,
 } from '@/features/creative/videoRemakeApi';
 import AssetIcon from './AssetIcon.vue';
@@ -538,8 +540,10 @@ const retryStatuses: Record<string, string> = {
 };
 const retryReasonLabel = (reason: string) => retryReasons[reason] || '视频一致性检查未通过';
 const retryStatusLabel = (status: string) => retryStatuses[status] || '重试中';
+const templateQuote = computed(() => task.value?.phase === 'REVIEW' && task.value.outputSpec?.template_driven
+  ? task.value.quote : undefined);
 const taskProgress = computed(() => task.value
-  ? progressStages[progressStage.value - 1] ?? phaseLabel(task.value.phase)
+  ? templateQuote.value ? '等待确认复刻预算' : progressStages[progressStage.value - 1] ?? phaseLabel(task.value.phase)
   : '');
 
 async function loadCapability() {
@@ -846,6 +850,20 @@ async function refreshTask() {
   if (alive && revision === taskRequest && !taskError.value) previewVersion.value++;
 }
 const resumableStage = (stage?: string) => stage === 'muse_review_refreshed' || stage === 'muse_reference_repair_available';
+async function confirmTemplateBudget() {
+  const id = task.value?.id, quote = templateQuote.value;
+  if (!id || !quote || busy.value) return;
+  busy.value = true;
+  clearTimeout(poll);
+  const revision = ++taskRequest;
+  taskError.value = '';
+  try {
+    const result = await confirmTemplateRemake(id, quote.points);
+    if (alive && revision === taskRequest) await openTask(id, result);
+  } catch (cause) {
+    if (alive && revision === taskRequest) taskError.value = message(cause);
+  } finally { busy.value = false; }
+}
 async function resumeCheckpoint() {
   if (!task.value || busy.value || !resumableStage(task.value.stage)) return;
   const id = task.value.id;

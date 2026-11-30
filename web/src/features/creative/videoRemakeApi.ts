@@ -21,6 +21,7 @@ export interface RemakeVideoSpec {
   width: number;
   height: number;
   duration_seconds: number;
+  template_driven?: boolean;
 }
 
 export interface RemakeShot {
@@ -106,6 +107,9 @@ export const resumeRemake = (id: string, quote: RemakeResumeQuote) =>
   apiPost<RemakeTask>(root + '/' + encodeURIComponent(id) + '/resume',
     { checkpoint: quote.checkpoint, points: quote.points }, { ...quiet, timeout: 30000 });
 export const createRemake = (body: RemakeInput) => apiPost<RemakeTask>(root, body, { ...quiet, timeout: 60000 });
+export const confirmTemplateRemake = (id: string, points: number) =>
+  apiPost<RemakeTask>(root + '/' + encodeURIComponent(id) + '/confirm',
+    { accepted: true, points }, { ...quiet, timeout: 30000 });
 export const saveRemake = (id: string) =>
   apiPost<{ assetId: string }>(root + '/' + encodeURIComponent(id) + '/save', null, { ...quiet, timeout: 90000 });
 

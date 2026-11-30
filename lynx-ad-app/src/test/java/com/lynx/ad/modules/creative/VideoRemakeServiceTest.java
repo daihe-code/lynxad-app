@@ -360,6 +360,56 @@ class VideoRemakeServiceTest {
     }
 
     @Test
+    void templateModeWaitsForBudgetConsentAndNeverConfirmsAPlan() throws Exception {
+        String request = "{\"follow_source\":true,\"template_driven\":true}";
+        var planning = row("PLANNING", request);
+        var review = row("REVIEW", request);
+        var units = Map.of(WorkspacePricing.REMAKE_720P_SECOND, 45);
+        var points = BigDecimal.valueOf(1800);
+        when(store.due()).thenReturn(List.of(planning));
+        when(store.claim(eq(planning), anyString())).thenReturn(true);
+        when(store.find("tenant", ID, false)).thenReturn(Optional.of(review));
+        when(store.find("tenant", ID, true)).thenReturn(Optional.of(review));
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.readTree("""
+                {"id":"%s","store_id":"tenant","status":"awaiting_confirmation",
+                 "template_quote":{"width":720,"height":1280,"ceiling_seconds":45,"quote_token":"%s"}}
+                """.formatted(ENGINE, "a".repeat(64))));
+        service.advance();
+        verify(store).update(eq(planning), anyString(), eq("REVIEW"), eq(ENGINE), isNull(), eq(30L));
+        verifyNoInteractions(charges);
+        when(charges.quote("tenant", "remake:" + ID)).thenReturn(new GenerationCharges.Quote(null,
+                units, Map.of(WorkspacePricing.REMAKE_720P_SECOND, BigDecimal.valueOf(40))));
+        service.confirm("tenant", "actor", ID, new VideoRemakeService.Confirm(null, null, true, points));
+        verify(charges).hold("tenant", "remake:" + ID, "binding", "actor", units);
+        var confirmation = ArgumentCaptor.forClass(String.class);
+        verify(store).queueConfirmation(eq(review), confirmation.capture());
+        assertEquals("a".repeat(64), json.readTree(confirmation.getValue()).path("quote_token").asText());
+        assertFalse(json.readTree(confirmation.getValue()).has("plan"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"30,true,true", "46,true,false", "30,false,false"})
+    void templateModeSettlesOnlyValidatedActualSeconds(int seconds, boolean approved, boolean settles) throws Exception {
+        var generating = row("GENERATING", "{\"follow_source\":true,\"template_driven\":true}");
+        var unit = WorkspacePricing.REMAKE_720P_SECOND;
+        when(store.due()).thenReturn(List.of(generating));
+        when(store.claim(eq(generating), anyString())).thenReturn(true);
+        when(store.update(eq(generating), anyString(), eq("SUCCEEDED"), eq(ENGINE), isNull(), eq(0L))).thenReturn(true);
+        when(charges.quote("tenant", "remake:" + ID)).thenReturn(new GenerationCharges.Quote(null,
+                Map.of(unit, 45), Map.of(unit, BigDecimal.valueOf(40))));
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.readTree("""
+                {"id":"%s","store_id":"tenant","status":"succeeded","template_quote":{"width":720,"height":1280,"ceiling_seconds":45},
+                 "delivery":{"acceptance_passed":%b,"renderer_version":"muse_template_v1","width":720,"height":1280,
+                 "duration_seconds":%d,"billable_seconds":%d,"video_url":"https://example.com/clip.mp4",
+                 "cover_url":"https://example.com/poster.png"}}
+                """.formatted(ENGINE, approved, seconds, seconds)));
+        service.advance();
+        verify(charges, times(settles ? 1 : 0)).finish("tenant", "remake:" + ID, Map.of(unit, seconds));
+        verify(charges, never()).finishAll(any(), any());
+        if (!settles) verify(charges, never()).finish(any(), any(), any());
+    }
+
+    @Test
     void remakeUsesCatalogImagesAndTheCurrentActorsUploadedPortrait() throws Exception {
         String reference = "rpa_" + "1".repeat(32);
         String portrait = "rpa_" + "2".repeat(32);
