@@ -775,6 +775,22 @@ public class VideoRemakeService {
     }
 
     private List<String> consistencyIssues(JsonNode data) {
+        var template = data.path("template_review");
+        if (template.isObject() && template.path("approved").isBoolean() && !template.path("approved").booleanValue()) {
+            var items = new ArrayList<String>();
+            template.path("alignment").forEach(row -> {
+                var time = row.path("template_seconds");
+                String beat = row.path("beat").asText("").strip();
+                if (items.size() < 8 && time.isNumber() && Double.isFinite(time.asDouble())
+                        && time.asDouble() >= 0 && time.asDouble() <= 120.02
+                        && row.path("output_seconds").isNull() && !beat.isBlank()) {
+                    items.add("模板 " + time.asText() + " 秒缺少对应场次：" + beat.substring(0, Math.min(100, beat.length())));
+                }
+            });
+            template.path("issues").valueStream().filter(JsonNode::isTextual).map(JsonNode::asText)
+                    .filter(text -> !text.isBlank()).limit(8).forEach(items::add);
+            return items.isEmpty() ? List.of("模板的关键场次、节奏或口播需要核对") : items.stream().distinct().limit(8).toList();
+        }
         var failure = data.path("video_consistency_failure");
         if (!failure.isObject()) failure = data.path("result").path("video_consistency_failure");
         if (!failure.isObject()) return List.of();

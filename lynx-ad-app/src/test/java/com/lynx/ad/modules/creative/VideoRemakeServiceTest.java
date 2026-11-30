@@ -410,6 +410,21 @@ class VideoRemakeServiceTest {
     }
 
     @Test
+    void templateFailureShowsTheMissingBeatFromTheActualTemplateTimeline() throws Exception {
+        var failed = row("FAILED", "{\"follow_source\":true,\"template_driven\":true}");
+        when(store.find("tenant", ID, false)).thenReturn(Optional.of(failed));
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.readTree("""
+                {"id":"%s","store_id":"tenant","status":"failed","template_review":{"approved":false,
+                 "alignment":[{"beat":"商品特写","template_seconds":12.5,"output_seconds":null},
+                 {"beat":"收尾","template_seconds":22,"output_seconds":15}],"issues":["开场到主体节奏突变"]}}
+                """.formatted(ENGINE)));
+        var view = service.get("tenant", "actor", ID);
+        assertEquals(List.of("模板 12.5 秒缺少对应场次：商品特写", "开场到主体节奏突变"), view.consistencyIssues());
+        assertNull(view.videoUrl());
+        verifyNoInteractions(charges);
+    }
+
+    @Test
     void remakeUsesCatalogImagesAndTheCurrentActorsUploadedPortrait() throws Exception {
         String reference = "rpa_" + "1".repeat(32);
         String portrait = "rpa_" + "2".repeat(32);
