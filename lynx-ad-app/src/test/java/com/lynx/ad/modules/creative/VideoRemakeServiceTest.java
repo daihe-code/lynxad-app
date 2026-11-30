@@ -45,6 +45,9 @@ class VideoRemakeServiceTest {
     private static final String ID = "10000000-0000-0000-0000-000000000001";
     private static final String ENGINE = "rpt_11111111111111111111111111111111";
     private static final String TASK_PATH = "/tasks/" + ENGINE;
+    private static final String AUTO_TEMPLATE_REQUEST = """
+            {"follow_source":true,"template_driven":true,"_template_auto_confirm":true}
+            """;
     private static final BigDecimal RATE = BigDecimal.valueOf(240);
     private final ObjectMapper json = new ObjectMapper();
     private final CreationEngineClient engine = mock(CreationEngineClient.class);
@@ -370,10 +373,8 @@ class VideoRemakeServiceTest {
         when(store.claim(eq(planning), anyString())).thenReturn(true);
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(review));
         when(store.find("tenant", ID, true)).thenReturn(Optional.of(review));
-        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.readTree("""
-                {"id":"%s","store_id":"tenant","status":"awaiting_confirmation",
-                 "template_quote":{"width":720,"height":1280,"ceiling_seconds":45,"quote_token":"%s"}}
-                """.formatted(ENGINE, "a".repeat(64))));
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null))
+                .thenReturn(awaitingTemplateQuote("a".repeat(64), 45, 720));
         service.advance();
         verify(store).update(eq(planning), anyString(), eq("REVIEW"), eq(ENGINE), isNull(), eq(30L));
         verifyNoInteractions(charges);
@@ -385,6 +386,106 @@ class VideoRemakeServiceTest {
         verify(store).queueConfirmation(eq(review), confirmation.capture());
         assertEquals("a".repeat(64), json.readTree(confirmation.getValue()).path("quote_token").asText());
         assertFalse(json.readTree(confirmation.getValue()).has("plan"));
+    }
+
+    @Test
+    void newTemplateAutomaticallyHoldsAndQueuesOnceWithoutWaitingForUser() throws Exception {
+        var waiting = row("PLANNING", AUTO_TEMPLATE_REQUEST);
+        var lease = new java.util.concurrent.atomic.AtomicReference<String>();
+        when(store.due()).thenReturn(List.of(waiting));
+        when(store.claim(eq(waiting), anyString())).thenAnswer(call -> {
+            lease.set(call.getArgument(1));
+            return true;
+        });
+        when(store.find("tenant", ID, true)).thenAnswer(call -> Optional.of(leased(waiting, lease.get())))
+                .thenReturn(Optional.of(row("CONFIRMING", AUTO_TEMPLATE_REQUEST)));
+        var quoteToken = "a".repeat(64);
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null))
+                .thenReturn(awaitingTemplateQuote(quoteToken, 45, 720));
+        var unit = WorkspacePricing.REMAKE_720P_SECOND;
+        var units = Map.of(unit, 45);
+        when(charges.quote("tenant", "remake:" + ID)).thenReturn(
+                new GenerationCharges.Quote(null, units, Map.of(unit, BigDecimal.valueOf(40))));
+
+        service.advance();
+        service.advance();
+
+        var confirmation = ArgumentCaptor.forClass(String.class);
+        var order = inOrder(charges, store, engine);
+        order.verify(charges).hold("tenant", "remake:" + ID, "binding", "actor", units);
+        order.verify(charges).quote("tenant", "remake:" + ID);
+        order.verify(store).queueConfirmation(argThat(task -> "PLANNING".equals(task.phase())), confirmation.capture());
+        verify(store, times(1)).queueConfirmation(any(), anyString());
+        verify(store, never()).update(any(), anyString(), eq("REVIEW"), any(), any(), anyLong());
+        var payload = json.readTree(confirmation.getValue());
+        assertEquals(quoteToken, payload.path("quote_token").asText());
+        assertEquals("tenant", payload.path("store_id").asText());
+        assertEquals(ID, payload.path("request_id").asText());
+        assertFalse(payload.has("plan"));
+        verify(engine, never()).remake(eq("POST"), anyString(), any());
+
+        var confirming = row("CONFIRMING", AUTO_TEMPLATE_REQUEST, confirmation.getValue());
+        var sending = row("SENDING", AUTO_TEMPLATE_REQUEST, confirmation.getValue());
+        when(store.due()).thenReturn(List.of(confirming), List.of(sending));
+        when(store.claim(eq(confirming), anyString())).thenReturn(true);
+        when(store.claim(eq(sending), anyString())).thenReturn(true);
+        when(engine.remake("POST", TASK_PATH + "/confirm-template", payload)).thenReturn(
+                json.createObjectNode().put("id", ENGINE).put("store_id", "tenant"));
+
+        service.advance();
+        service.advance();
+
+        order.verify(charges).validate("tenant", "remake:" + ID);
+        order.verify(store).update(eq(confirming), anyString(), eq("SENDING"), eq(ENGINE), isNull(), eq(0L));
+        order.verify(charges).validate("tenant", "remake:" + ID);
+        order.verify(engine).remake("POST", TASK_PATH + "/confirm-template", payload);
+        order.verify(store).update(eq(sending), anyString(), eq("GENERATING"), eq(ENGINE), isNull(), eq(8L));
+    }
+
+    @Test
+    void newTemplateWithInsufficientPointsDoesNotQueueGeneration() throws Exception {
+        var waiting = row("PLANNING", AUTO_TEMPLATE_REQUEST);
+        when(store.due()).thenReturn(List.of(waiting));
+        var lease = new java.util.concurrent.atomic.AtomicReference<String>();
+        when(store.claim(eq(waiting), anyString())).thenAnswer(call -> {
+            lease.set(call.getArgument(1));
+            return true;
+        });
+        when(store.find("tenant", ID, true)).thenAnswer(call -> Optional.of(leased(waiting, lease.get())));
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null))
+                .thenReturn(awaitingTemplateQuote("a".repeat(64), 45, 720));
+        when(charges.hold("tenant", "remake:" + ID, "binding", "actor", Map.of(WorkspacePricing.REMAKE_720P_SECOND, 45)))
+                .thenThrow(new BizException(1901, "积分不足"));
+
+        service.advance();
+
+        verify(store).update(waiting, lease.get(), "FAILED", ENGINE, "积分不足", 0);
+        verify(store, never()).queueConfirmation(any(), anyString());
+        verify(engine, never()).remake(eq("POST"), anyString(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,45,720", "true,121,720", "true,45,1080"})
+    void newTemplateDoesNotHoldUntilEngineQuoteIsValid(boolean validToken, int seconds, int width) throws Exception {
+        var waiting = row("PLANNING", AUTO_TEMPLATE_REQUEST);
+        when(store.due()).thenReturn(List.of(waiting));
+        when(store.claim(eq(waiting), anyString())).thenReturn(true);
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null))
+                .thenReturn(awaitingTemplateQuote(validToken ? "a".repeat(64) : "invalid", seconds, width));
+
+        service.advance();
+
+        verifyNoInteractions(charges);
+        verify(store).update(eq(waiting), anyString(), eq("PLANNING"), eq(ENGINE), isNull(), eq(8L));
+        verify(store, never()).queueConfirmation(any(), anyString());
+        verify(engine, never()).remake(eq("POST"), anyString(), any());
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode awaitingTemplateQuote(String quoteToken, int seconds, int width) {
+        var response = json.createObjectNode().put("id", ENGINE).put("store_id", "tenant").put("status", "awaiting_confirmation");
+        response.putObject("template_quote").put("width", width).put("height", 1280)
+                .put("ceiling_seconds", seconds).put("quote_token", quoteToken);
+        return response;
     }
 
     @ParameterizedTest
@@ -529,16 +630,17 @@ class VideoRemakeServiceTest {
         verifyNoInteractions(engine, catalog);
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"auto", "none"})
-    void productPeopleModesUseTheCatalogGalleryAndNeedNoPortrait(String mode) throws Exception {
+    @ParameterizedTest
+    @CsvSource({"auto,false", "none,false", "auto,true", "none,true"})
+    void productPeopleModesUseTheCatalogGalleryAndNeedNoPortrait(String mode, boolean templateAvailable) throws Exception {
         var reference = "rpa_" + "1".repeat(32);
         var gallery = List.of("https://example.com/model.jpg", "https://example.com/product.jpg");
         var product = new Product("p", "123", "商品", null, null, gallery.getFirst(),
                 "类目", null, List.of(), List.of(), null, null, null, null, gallery);
         when(catalog.restorable(new TenantId("tenant"), "binding", "douyin", List.of("123"))).thenReturn(List.of(product));
         when(store.ownsAsset("tenant", "actor", "binding", reference, "video")).thenReturn(true);
-        var capability = json.createObjectNode().put("source_matching_available", true);
+        var capability = json.createObjectNode().put("source_matching_available", true)
+                .put("template_driven_available", templateAvailable);
         when(engine.remake("GET", "/capabilities", null)).thenReturn(capability);
         var request = new VideoRemakeService.Start(ID, "binding", "douyin", "123", reference,
                 null, null, true, "auto".equals(mode), 0, null, true, false, mode);
@@ -554,8 +656,27 @@ class VideoRemakeServiceTest {
         assertEquals(mode, payload.path("product_people_mode").asText());
         assertEquals(json.valueToTree(gallery), payload.at("/product/image_urls"));
         assertTrue(payload.path("require_plan_confirmation").asBoolean());
+        assertEquals(templateAvailable, payload.path("template_driven").asBoolean());
+        assertEquals(templateAvailable, payload.path("_template_auto_confirm").booleanValue());
         assertFalse(payload.has("portrait") || payload.has("kling_portrait") || payload.has("preserve_source_people"));
         verify(store, never()).ownsAsset(anyString(), anyString(), anyString(), anyString(), eq("image"));
+    }
+
+    @Test
+    void engineCreateReceivesTemplateModeButNotAppOnlyAutoConfirmMarker() throws Exception {
+        var task = row("CREATING", AUTO_TEMPLATE_REQUEST);
+        when(store.due()).thenReturn(List.of(task));
+        when(store.claim(eq(task), anyString())).thenReturn(true);
+        when(engine.remake(eq("POST"), eq("/tasks"), any())).thenReturn(
+                json.createObjectNode().put("id", ENGINE).put("store_id", "tenant"));
+
+        service.advance();
+
+        var payload = ArgumentCaptor.forClass(com.fasterxml.jackson.databind.JsonNode.class);
+        verify(engine).remake(eq("POST"), eq("/tasks"), payload.capture());
+        assertTrue(payload.getValue().path("template_driven").booleanValue());
+        assertFalse(payload.getValue().has("_template_auto_confirm"));
+        verify(store).update(eq(task), anyString(), eq("PLANNING"), eq(ENGINE), isNull(), eq(3L));
     }
 
     @Test
@@ -599,7 +720,11 @@ class VideoRemakeServiceTest {
     }
 
     private Task row(String phase, String request) {
-        return new Task("tenant", ID, "actor", "binding", "水杯", ENGINE, phase, request, "{}",
+        return row(phase, request, "{}");
+    }
+
+    private Task row(String phase, String request, String confirmation) {
+        return new Task("tenant", ID, "actor", "binding", "水杯", ENGINE, phase, request, confirmation,
                 null, null, null, Instant.EPOCH);
     }
 }

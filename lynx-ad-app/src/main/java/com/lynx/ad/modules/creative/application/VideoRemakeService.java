@@ -42,6 +42,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class VideoRemakeService {
     private static final Logger LOG = LoggerFactory.getLogger(VideoRemakeService.class);
+    private static final String TEMPLATE_AUTO_CONFIRM = "_template_auto_confirm";
     public static final int CHUNK_BYTES = 1024 * 1024;
 
     private final CreationEngineClient engine;
@@ -273,7 +274,8 @@ public class VideoRemakeService {
             if (request.followSource() && productPeopleMode != null
                     && capability.path("template_driven_available").asBoolean(false)) {
                 payload.remove("max_shots");
-                payload.put("template_driven", true).put("model_profile", "muse_all_v1");
+                payload.put("template_driven", true).put("model_profile", "muse_all_v1")
+                        .put(TEMPLATE_AUTO_CONFIRM, true);
             }
         }
         if (request.followSource()) {
@@ -347,7 +349,7 @@ public class VideoRemakeService {
 
     public View confirm(String tenant, String actor, String id, Confirm request) {
         var task = owned(tenant, actor, id);
-        if (!"REVIEW".equals(task.phase())) return summary(task);
+        if (!"REVIEW".equals(task.phase()) || templateAutoConfirm(task)) return summary(task);
         boolean template = templateDriven(task);
         if (!request.accepted() || request.points() == null)
             throw input(template ? "请确认本次复刻的积分预算" : "请重新核对分镜及本次生成所需积分");
@@ -442,6 +444,11 @@ public class VideoRemakeService {
 
     private boolean templateDriven(Task task) {
         return parse(task.request()).path("template_driven").asBoolean(false);
+    }
+
+    private boolean templateAutoConfirm(Task task) {
+        var request = parse(task.request());
+        return request.path("template_driven").asBoolean(false) && request.path(TEMPLATE_AUTO_CONFIRM).booleanValue();
     }
 
     private static boolean media720p(JsonNode media) {
@@ -578,6 +585,7 @@ public class VideoRemakeService {
         if ("CREATING".equals(task.phase())) {
             var payload = (ObjectNode) parse(task.request());
             payload.remove("_charge_by_second");
+            payload.remove(TEMPLATE_AUTO_CONFIRM);
             var reply = engine.remake("POST", "/tasks", payload);
             if (!task.tenant().equals(reply.path("store_id").asText())) throw input("复刻任务归属不匹配");
             store.update(task, token, "PLANNING", identifier(reply.path("id").asText(), "rpt_"), null, 3);
@@ -607,7 +615,8 @@ public class VideoRemakeService {
         switch (remote) {
             case "awaiting_confirmation" -> {
                 if (!"PLANNING".equals(task.phase()) && !"REVIEW".equals(task.phase())) throw input("引擎确认记录待核对");
-                if (templateDriven(task)) {
+                // Only template tasks started with the one-step flow authorize a background hold.
+                if (templateDriven(task) && !templateAutoConfirm(task)) {
                     if (remakeCharge(task, current) == null) throw input("模板复刻的预算尚未核对");
                     store.update(task, token, "REVIEW", task.engine(), null, 30);
                 } else autoConfirm(task, token, current);
@@ -643,13 +652,15 @@ public class VideoRemakeService {
 
     private void autoConfirm(Task task, String token, JsonNode data) {
         var charge = remakeCharge(task, data);
+        boolean template = templateAutoConfirm(task);
         var plan = data.path("plan");
-        if (charge == null || !plan.isObject() || !plan.path("shots").isArray() || plan.path("shots").isEmpty()) {
+        if (charge == null || (!template && (!plan.isObject() || !plan.path("shots").isArray() || plan.path("shots").isEmpty()))) {
             store.update(task, token, task.phase(), task.engine(), null, 8);
             return;
         }
         var payload = json.createObjectNode().put("store_id", task.tenant()).put("request_id", task.id());
-        payload.set("plan", plan);
+        if (template) payload.put("quote_token", data.path("template_quote").path("quote_token").asText());
+        else payload.set("plan", plan);
         try {
             var queued = tx.execute(status -> {
                 store.lockWorkspace(task.tenant());
@@ -668,7 +679,8 @@ public class VideoRemakeService {
                 store.queueConfirmation(locked, payload.toString());
                 return quote.total();
             });
-            if (queued != null) LOG.info("Video remake auto-confirmed task {} points {} shots {}", task.id(), queued, plan.path("shots").size());
+            if (queued != null) LOG.info("Video remake auto-confirmed task {} points {} template {} shots {}",
+                    task.id(), queued, template, plan.path("shots").size());
         } catch (BizException ex) {
             complete(task, token, "FAILED", ex.getMessage(), false, false);
         }
