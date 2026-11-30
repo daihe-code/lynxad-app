@@ -315,8 +315,8 @@
               <p v-if="taskError" class="remake-error" role="alert">{{ taskError }}</p>
               <div class="remake-progress-actions">
                 <el-button v-if="task.phase !== 'FAILED'" :loading="taskLoading" :disabled="busy" @click="refreshTask">刷新状态</el-button>
-                <el-button v-else-if="task.stage === 'muse_review_refreshed'" type="primary" :loading="busy" @click="resumeCheckpoint">
-                  从审核断点继续
+                <el-button v-else-if="resumableStage(task.stage)" type="primary" :loading="busy" @click="resumeCheckpoint">
+                  {{ task.stage === 'muse_reference_repair_available' ? '修复参考图并继续' : '从审核断点继续' }}
                 </el-button>
                 <el-button v-else :disabled="busy" @click="newTask">新建复刻</el-button>
               </div>
@@ -845,8 +845,9 @@ async function refreshTask() {
   await fetchTask(taskId.value, revision, !!task.value && inProgress.has(task.value.phase));
   if (alive && revision === taskRequest && !taskError.value) previewVersion.value++;
 }
+const resumableStage = (stage?: string) => stage === 'muse_review_refreshed' || stage === 'muse_reference_repair_available';
 async function resumeCheckpoint() {
-  if (!task.value || busy.value || task.value.stage !== 'muse_review_refreshed') return;
+  if (!task.value || busy.value || !resumableStage(task.value.stage)) return;
   const id = task.value.id;
   const revision = taskRequest;
   busy.value = true;
@@ -854,7 +855,8 @@ async function resumeCheckpoint() {
   try {
     const quote = await getRemakeResumeQuote(id);
     if (!alive || revision !== taskRequest) return;
-    await ElMessageBox.confirm(`保留已审核的 ${quote.retainedSeconds} 秒，只生成剩余 ${quote.remainingSeconds} 秒。预占 ${formatPoints(quote.points)} 积分，成片交付后结算。`,
+    const repair = quote.referenceRepair ? '先重新导入报错的参考图，只补交失败的分镜。' : '';
+    await ElMessageBox.confirm(`${repair}保留已审核的 ${quote.retainedSeconds} 秒，只生成剩余 ${quote.remainingSeconds} 秒。预占 ${formatPoints(quote.points)} 积分，成片交付后结算。`,
       '从审核断点继续', { confirmButtonText: '确认续跑', cancelButtonText: '取消', type: 'info' });
     if (!alive || revision !== taskRequest) return;
     const result = await resumeRemake(id, quote);

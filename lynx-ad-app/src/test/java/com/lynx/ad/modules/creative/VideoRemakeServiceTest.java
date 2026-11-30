@@ -86,6 +86,34 @@ class VideoRemakeServiceTest {
     }
 
     @Test
+    void repairRequiresPreviousReleaseAndUsesSeparateIdempotentReservation() {
+        String hash = "b".repeat(64), oldHash = "a".repeat(64);
+        var prior = new Task("tenant", ID, "actor", "binding", "商品", ENGINE, "FAILED", "{}",
+                "{\"_resume_checkpoint\":{\"checkpoint\":\"" + oldHash + "\"},\"_resume_points\":2075}",
+                null, "failed image", null, Instant.now());
+        when(store.find("tenant", ID, false)).thenReturn(Optional.of(prior));
+        when(store.find("tenant", ID, true)).thenReturn(Optional.of(prior));
+        when(engine.remake("GET", TASK_PATH + "/resume-preview?store_id=tenant", null)).thenReturn(json.createObjectNode()
+                .put("checkpoint", hash).put("reference_repair", true).put("retained_seconds", 10)
+                .put("remaining_seconds", 50).put("total_seconds", 60).put("remaining_images", 5));
+        var points = BigDecimal.valueOf(2075);
+        when(charges.remakeContinuationQuote("tenant", "remake:" + ID, 60, 50, 5)).thenReturn(
+                new GenerationCharges.Quote(null, Map.of("video", 1), Map.of("video", points)));
+        doThrow(new BizException(1903, "not released")).doNothing().when(charges).requireRemakeReleased("tenant", "remake-continuation:" + ID);
+        assertThrows(BizException.class, () -> service.continueCheckpoint("tenant", "actor", ID,
+                new VideoRemakeService.ContinueCheckpoint(hash, points)));
+        verify(store, never()).queueConfirmation(any(), any());
+        service.continueCheckpoint("tenant", "actor", ID, new VideoRemakeService.ContinueCheckpoint(hash, points));
+        verify(charges).holdRemakeContinuation("tenant", "remake:" + ID, "remake-reference-repair:" + ID, "binding", "actor", 60, 50, 5, points);
+        var saved = ArgumentCaptor.forClass(String.class);
+        verify(store).queueConfirmation(eq(prior), saved.capture());
+        assertTrue(saved.getValue().contains("_previous_resume"));
+        assertTrue(saved.getValue().contains(oldHash));
+        assertTrue(saved.getValue().contains("repair-" + ID));
+        verify(engine, never()).remake(eq("POST"), any(), any());
+    }
+
+    @Test
     void schedulerIsRegisteredWhenItsConfigurationIsComponentScanned() {
         try (var context = new AnnotationConfigApplicationContext()) {
             var scanner = new ClassPathBeanDefinitionScanner(context, false);

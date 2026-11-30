@@ -107,9 +107,14 @@ public class GenerationCharges {
     /** Discount only the checkpointed part, using the previously confirmed rates. */
     public Quote remakeContinuationQuote(String tenant, String original, int totalSeconds, int remainingSeconds, int remainingImages) {
         var prior = quote(tenant, original);
-        if (prior == null || wallet.reservation(tenant, original).filter(r -> "RELEASED".equals(r.status())).isEmpty())
-            throw new BizException(1903, "原复刻任务的积分预占未释放或已结算，不能重复预占");
+        if (prior == null) throw new BizException(1903, "找不到原复刻任务的积分报价");
+        requireRemakeReleased(tenant, original);
         return remainingRemake(prior, totalSeconds, remainingSeconds, remainingImages);
+    }
+
+    public void requireRemakeReleased(String tenant, String chargeKey) {
+        if (wallet.reservation(tenant, chargeKey).filter(r -> "RELEASED".equals(r.status())).isEmpty())
+            throw new BizException(1903, "上一笔复刻预占未释放或已结算，不能重复预占");
     }
 
     static Quote remainingRemake(Quote prior, int totalSeconds, int remainingSeconds, int remainingImages) {

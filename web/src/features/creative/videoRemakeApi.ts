@@ -98,6 +98,7 @@ export interface RemakeResumeQuote {
   totalSeconds: number;
   remainingImages: number;
   points: number;
+  referenceRepair?: boolean;
 }
 export const getRemakeResumeQuote = (id: string) =>
   apiGet<RemakeResumeQuote>(root + '/' + encodeURIComponent(id) + '/resume-preview', quiet);
