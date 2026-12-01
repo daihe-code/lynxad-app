@@ -23,6 +23,7 @@ import com.lynx.ad.modules.delivery.domain.port.AdPlanRepository;
 import com.lynx.ad.modules.delivery.infrastructure.adapter.CreationQianchuanGateway;
 import com.lynx.ad.modules.delivery.infrastructure.persistence.*;
 import java.math.BigDecimal;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.*;
@@ -523,7 +524,10 @@ public class CreationWorkflowService {
             var retry=new CreationState.GenerationRetry();retry.requestId=UUID.randomUUID().toString();retry.type=request.type;retry.status="SENDING";
             var issues=request.productId!=null||request.slotId!=null?List.of(failure(s,request.productId,request.type,request.slotId)):
                     s.generationIssues.stream().filter(i->request.type.equals(i.type())&&!s.generationIssueDismissed(i)&&i.slotId()!=null).toList();
-            retry.targets=issues.stream().map(i->new CreationState.GenerationRetryTarget(i.productId(),i.slotId())).distinct().toList();
+            var failed=issues.stream().filter(i->!i.previewOnly()).toList();
+            if(failed.isEmpty()&&issues.stream().anyMatch(CreationState.GenerationIssue::previewOnly))
+                throw new BizException(1503,"素材已生成，音轨待复核，不应重新生成画面");
+            retry.targets=failed.stream().map(i->new CreationState.GenerationRetryTarget(i.productId(),i.slotId())).distinct().toList();
             if(retry.targets.isEmpty()&&s.dismissedGenerationIssues.stream().anyMatch(d->Objects.equals(s.engineJobId,d.jobId())))throw new BizException(1503,"当前没有可重试的失败项，请刷新后重试");
             int count=retry.targets.isEmpty()?s.generationCounts.stream().filter(c->c.type().equals(request.type)).mapToInt(CreationState.GenerationCount::failed).sum():retry.targets.size();
             holdGeneration(s,"retry:"+id+":"+retry.requestId,MaterialPointUsage.reserve(request.type,count));
@@ -978,7 +982,8 @@ public class CreationWorkflowService {
                 String productId=current.generationGroupProducts.isEmpty()?(index>=0&&index<current.products.size()?current.products.get(index).qcProductId():null):current.generationGroupProducts.get(groupId);
                 if(productId==null||!ids(current).contains(productId))continue;
                 for(var item:group.path("materials")) {
-                    if(!"v1".equals(item.path("version").asText())||!"succeeded".equals(item.path("status").asText()))continue;
+                    if(!"v1".equals(item.path("version").asText())||!"succeeded".equals(item.path("status").asText())
+                            ||item.path("detail").path("preview_only").asBoolean(false))continue;
                     String mid=item.path("material_id").asText();if(mid.isBlank()||current.removedMaterialIds.contains(mid)||current.materials.stream().anyMatch(m->m.id.equals(mid)))continue;
                     var m=new CreationState.Material();m.id=mid;m.engineMaterialId=mid;m.engineJobId=current.engineJobId;m.enginePlanId=current.enginePlanId;m.groupId=groupId;m.productId=productId;
                     m.type=switch(item.path("material_type").asText()){case "video"->"VIDEO";case "image_text"->"CAROUSEL";case "product_card"->"IMAGE";default->"";};if(m.type.isEmpty())continue;
@@ -1027,12 +1032,62 @@ public class CreationWorkflowService {
             boolean completeCounts=s.generationCounts.stream().allMatch(c->c.total()==null||c.completed()>=c.total());
             boolean succeeded=all&&replacement&&completeCounts&&(titlesOnly||!s.materials.isEmpty()&&s.materials.stream().allMatch(m->"READY".equals(m.status)))&&"succeeded".equals(s.engineTerminalStatus);
             s.generationStatus=succeeded?"SUCCEEDED":"FAILED";s.progress=succeeded?100:Math.max(s.progress,80);
-            s.generationMessage=succeeded?(titlesOnly?"标题已生成":"素材已就绪并同步千川"):!titlesOnly&&s.materials.stream().anyMatch(m->"FAILED".equals(m.status))?
+            boolean audioPending=!s.generationIssues.isEmpty()&&s.generationIssues.stream().allMatch(CreationState.GenerationIssue::previewOnly)
+                    &&s.materials.stream().noneMatch(m->"FAILED".equals(m.status));
+            s.generationMessage=succeeded?(titlesOnly?"标题已生成":"素材已就绪并同步千川"):audioPending?
+                "素材已生成，部分音轨待复核，可先预览，不会同步千川":!titlesOnly&&s.materials.stream().anyMatch(m->"FAILED".equals(m.status))?
                 "部分素材同步未完成，可继续使用已就绪素材":"部分 AI 创意未完成，已有可用素材已保留，可从下方选用";
             s.generationStage="finished";
         });
     }
     private record BatchTitles(String productId,List<String> titles,List<String> added,String textAssetId) {}
+
+    public record GenerationPreview(String title,String videoUrl,String coverUrl,String audioUrl,List<String> imageUrls,List<List<String>> frameTexts) {}
+
+    /** Fetch short-lived signed URLs on demand; a preview never enters the import/sync pipeline. */
+    public GenerationPreview generationPreview(TenantId tenant,String id,String materialId){
+        var state=store.get(tenant.value(),sharedId(tenant,id,false));
+        if(state.engineJobId==null||state.enginePlanId==null||state.generationIssues.stream().noneMatch(i->i.previewOnly()
+                && materialId.equals(i.materialId())&&!state.generationIssueDismissed(i)))
+            throw new BizException(1503,"此素材不在当前计划的待复核预览中");
+        var job=engine.get("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(state.engineJobId)
+                +"?store_id="+CreationEngineClient.query(tenant.value()));
+        if(!state.engineJobId.equals(job.path("job_id").asText())||!state.enginePlanId.equals(job.path("ai_plan_task_id").asText())
+                ||!tenant.value().equals(job.path("store_id").asText()))throw new BizException(1503,"预览任务归属不符");
+        for(var group:job.path("groups")){
+            if(!selectedGenerationGroup(state,group))continue;
+            for(var item:group.path("materials")){
+                if(!materialId.equals(item.path("material_id").asText())||!"v1".equals(item.path("version").asText())
+                        ||!tenant.value().equals(item.path("store_id").asText())||!GenerationIssueMapper.previewOnly(item))continue;
+                var urls=item.path("urls"); var images=new ArrayList<String>();var texts=new ArrayList<List<String>>();
+                var frames=item.path("detail").path("image_text_frames");
+                int index=0;
+                for(var url:urls.path("image_urls")){
+                    if(index>=6)break;
+                    var frame=frames.path(index++);String image=previewHttps(url);
+                    if(image==null)continue;
+                    images.add(image);var lines=new ArrayList<String>();
+                    if(!frame.path("text_in_image").asBoolean(true))for(var line:frame.path("texts"))
+                        if(line.isTextual()&&lines.size()<3&&line.asText().length()<=80)lines.add(line.asText());
+                    texts.add(lines);
+                }
+                var video=previewHttps(urls.path("video_url"));
+                if(video==null&&images.isEmpty())break;
+                return new GenerationPreview(item.path("content").path("title").asText(),video,previewHttps(urls.path("cover_url")),
+                        previewHttps(urls.path("voice_url")),images,texts);
+            }
+        }
+        throw new BizException(1503,"待复核预览已更新，请刷新素材状态");
+    }
+
+    private static String previewHttps(JsonNode node){
+        if(!node.isTextual()||node.asText().length()>8192)return null;
+        try{
+            var uri=URI.create(node.asText());
+            return "https".equals(uri.getScheme())&&uri.getHost()!=null&&uri.getUserInfo()==null&&uri.getFragment()==null
+                    &&(uri.getPort()==-1||uri.getPort()==443)?node.asText():null;
+        }catch(IllegalArgumentException exception){return null;}
+    }
     private List<BatchTitles> prepareBatchTitles(CreationState state,JsonNode job) {
         var counts=state.generationRequestedCounts;
         if(counts==null||counts.titles()==0||state.regeneration!=null||state.generationRetry!=null)return List.of();
@@ -1187,7 +1242,8 @@ public class CreationWorkflowService {
             }
             boolean terminal=Set.of("failed","partial_failed").contains(job.path("status").asText());
             total=Math.max(completed,total-(int)issues.stream().filter(i->type.equals(i.type())&&s.generationIssueDismissed(i)).count());
-            int failed=known&&terminal?Math.max(0,total-completed):terminal?(int)s.generationIssues.stream().filter(i->type.equals(i.type())).count():0;
+            int previews=(int)s.generationIssues.stream().filter(i->type.equals(i.type())&&i.previewOnly()).count();
+            int failed=known&&terminal?Math.max(0,total-completed-previews):terminal?(int)s.generationIssues.stream().filter(i->type.equals(i.type())&&!i.previewOnly()).count():0;
             s.generationCounts.add(new CreationState.GenerationCount(type,completed,known?Math.max(total,completed):null,failed));
         }
         if(s.generationRequestedCounts!=null&&s.generationRequestedCounts.titles()>0&&s.regeneration==null&&s.generationRetry==null) {

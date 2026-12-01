@@ -17,6 +17,11 @@ public final class GenerationIssueMapper {
         String value=error.isTextual()?error.asText():error.path("message").asText(error.path("detail").asText(""));
         return value.isBlank()?fallback:value;
     }
+    public static boolean previewOnly(JsonNode item) {
+        return item.path("detail").path("preview_only").asBoolean(false)
+                && Set.of("preview","partial_failed").contains(item.path("status").asText())
+                && Set.of("video","image_text").contains(item.path("material_type").asText());
+    }
     public static List<CreationState.GenerationIssue> requested(CreationState state,String reason) {
         var r=state.regeneration;
         if(r!=null)for(var material:state.materials)if(Objects.equals(material.id,r.sourceId)) {
@@ -45,6 +50,13 @@ public final class GenerationIssueMapper {
                 String mid=item.path("material_id").asText(null);
                 if(mid!=null&&state.removedMaterialIds.contains(mid)&&FAILED.contains(item.path("status").asText()))continue;
                 String slot=item.path("detail").path("set_id").asText(item.path("material_slot_id").asText(mid==null?type:mid));
+                if(previewOnly(item)&&mid!=null&&!mid.isBlank()) {
+                    var detail=item.path("detail");
+                    var reason=detail.path("audio_review_reason").asText("音轨待复核，素材可先预览");
+                    slots.put(type+":"+slot,new CreationState.GenerationIssue(product.qcProductId(),product.name(),reason,type,mid,
+                            item.path("content").path("title").asText(LABELS.get(type)+"素材"),slot,true));
+                    continue;
+                }
                 if("succeeded".equals(item.path("status").asText())) {
                     String family=item.path("detail").path("delivery_family_id").asText(slot);
                     completed.computeIfAbsent(type,k->new HashSet<>()).add(family);continue;
@@ -58,6 +70,7 @@ public final class GenerationIssueMapper {
                 String type=type(failure.path("material_type").asText());if(type==null)continue;
                 String slot=failure.path("slot_id").asText();if(slot.isBlank())continue;
                 var old=slots.get(type+":"+slot);
+                if(old!=null && old.previewOnly())continue;
                 String reason=message(failure.path("message"),"本条素材生成未完成，引擎未返回具体原因");
                 if(old!=null) {
                     var messages=new LinkedHashSet<>(Arrays.asList(old.message().split("；")));

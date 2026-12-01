@@ -3,6 +3,12 @@ import test from 'node:test';
 import { activeGenerationIssues, generationFailureRows, materialFailed, materialFailureReason, productHasFailure } from '../src/features/delivery/materialFailures.ts';
 
 const state=()=>({materials:[],generationIssues:[{productId:'p2',type:'VIDEO',slotId:'video-2',message:'视频服务超时',title:'户外通勤视频'}]});
+test('音轨待复核可预览但不是生成失败，也不增加投放素材',()=>{
+  const s=state();s.generationIssues[0]={...s.generationIssues[0],materialId:'preview',previewOnly:true,message:'音轨待复核'};
+  assert.equal(productHasFailure(s,'p2','VIDEO'),false);
+  assert.equal(generationFailureRows(s,'p2','VIDEO')[0].previewOnly,true);
+  assert.equal(s.materials.length,0);
+});
 test('失败只标记对应商品和素材类型，未产出文件也有失败条目',()=>{
   const s=state();assert.equal(productHasFailure(s,'p1'),false);assert.equal(productHasFailure(s,'p2'),true);
   assert.equal(productHasFailure(s,'p2','VIDEO'),true);

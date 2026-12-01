@@ -6,6 +6,9 @@
       <GenerationNoticeResult :state="state" @focus="focusNotice" />
       <template v-if="batchRunning">
       <MaterialGenerationProgress ref="generationProgress" :state="state" :reconnecting="reconnecting" :busy="busy || running" :can-retry="canGenerate" @retry="type => emit('retryGeneration', type)" />
+      <div v-if="reviewPreviews.length" class="audio-review-previews" aria-label="可预览的待复核素材">
+        <button v-for="issue in reviewPreviews" :key="issue.materialId!" class="sync-retry" type="button" @click="openAudioPreview(issue)">预览{{ issue.title || (issue.type === 'VIDEO' ? '视频' : '图文') }} · 音轨待复核</button>
+      </div>
       </template>
       <template v-else>
       <div v-if="showStatusNotice" class="tip" role="status"><ReferenceIcon class="tip__icon" name="tipmark" /><p class="tip__text">{{ statusMessage }}<span v-if="typographyPendingCount"> 有 {{ typographyPendingCount }} 条素材的文字待完善，现有画面已保留。</span></p></div>
@@ -55,10 +58,11 @@
             <p v-if="!visible.length && !failureRows.length" class="empty">当前商品暂无{{ tabs[tab] }}素材{{ readOnly && !additionActions ? '。' : canGenerate ? '，可智能生成或从素材库选择。' : '，可本地上传或从素材库选择。' }}</p>
           </template>
           <div v-if="failureRows.length" class="material-failure-list">
-            <article v-for="(issue, index) in failureRows" :key="issue.slotId || issue.materialId || index" class="material-generation-failure" :aria-label="`${tabs[tab]}生成失败`">
-              <div class="material-failure-heading"><span class="material-failure-badge" aria-hidden="true">!</span><div class="material-failure-body"><strong>{{ issue.title || `${tabs[tab]}生成失败` }}</strong><span class="material-failure-status">生成失败</span></div></div>
+            <article v-for="(issue, index) in failureRows" :key="issue.slotId || issue.materialId || index" class="material-generation-failure" :class="{'material-preview-hold': issue.previewOnly}" :aria-label="issue.previewOnly ? `${tabs[tab]}音轨待复核` : `${tabs[tab]}生成失败`">
+              <div class="material-failure-heading"><span v-if="!issue.previewOnly" class="material-failure-badge" aria-hidden="true">!</span><div class="material-failure-body"><strong>{{ issue.title || tabs[tab] }}</strong><span class="material-failure-status">{{ issue.previewOnly ? '音轨待复核 · 暂不可投放' : '生成失败' }}</span></div></div>
+              <button v-if="issue.previewOnly" class="sync-retry" type="button" @click="openAudioPreview(issue)">预览素材</button>
               <span v-if="!readOnly && issue.slotId" class="matrow__ops">
-                <el-tooltip v-if="canGenerate" content="重试" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action" type="button" :disabled="busy || running || materialEditPending" aria-label="重试生成素材" @click="emit('retryFailure', issue)"><ReferenceIcon name="refresh" /></button></span></el-tooltip>
+                <el-tooltip v-if="canGenerate && !issue.previewOnly" content="重试" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action" type="button" :disabled="busy || running || materialEditPending" aria-label="重试生成素材" @click="emit('retryFailure', issue)"><ReferenceIcon name="refresh" /></button></span></el-tooltip>
                 <el-tooltip content="删除" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action material-action--delete" type="button" :disabled="busy || running || materialEditPending" aria-label="删除失败素材" @click="emit('deleteFailure', issue)"><ReferenceIcon name="trash" /></button></span></el-tooltip>
               </span>
             </article>
@@ -104,6 +108,18 @@
       <p class="generation-help">未勾选的商品仍保留在投放计划中，需从素材库补充素材。<br />所有商品配齐素材后，才能{{ contentEditing ? '保存修改' : '发布投放' }}。</p>
       <template #footer><span class="generation-count" aria-live="polite">已选 <b>{{ generationIds.length }}</b> 款商品</span><button class="btn-brand" type="button" :disabled="busy || generationSubmitting || running || !!generationCountError" @click="submitGeneration">{{ busy || generationSubmitting ? '正在提交…' : generationIds.length ? '为所选商品生成素材' : '不智能生成，继续编辑' }}</button></template>
     </ReferenceModal>
+    <ReferenceModal v-if="audioPreviewIssue" title="素材预览 · 音轨待复核" :width="630" @close="closeAudioPreview">
+      <p>{{ audioPreviewIssue.message }}</p>
+      <p v-if="audioPreviewError" role="alert">{{ audioPreviewError }}</p>
+      <p v-else-if="!audioPreview" role="status">正在读取原素材…</p>
+      <div v-else class="audio-review-media">
+        <video v-if="audioPreview.videoUrl" controls playsinline preload="metadata" :src="audioPreview.videoUrl" :poster="audioPreview.coverUrl" />
+        <template v-else>
+          <div class="audio-review-frames"><figure v-for="(url,index) in audioPreview.imageUrls" :key="index"><img :src="url" :alt="`图文第 ${index+1} 张`" loading="lazy" /><figcaption v-if="audioPreview.frameTexts[index]?.length">{{ audioPreview.frameTexts[index]?.join(' · ') }}</figcaption></figure></div>
+          <audio v-if="audioPreview.audioUrl" controls preload="none" :src="audioPreview.audioUrl" aria-label="原始图文音轨" />
+        </template>
+      </div>
+    </ReferenceModal>
     <MaterialVersionDialog v-if="reviewSource && (!readOnly || materialActions)" :key="reviewSource.id" :source="reviewSource" :version="pendingVersion(reviewSource.id)" :busy="busy" :material-count="state.materials.length" :failed="pendingVersion(reviewSource.id)?.material.status === 'FAILED' || state.materialRevision?.sourceId === reviewSource.id && state.materialRevision.status === 'FAILED'" :message="state.generationMessage" @close="reviewSourceId = ''" @confirm="(id, decision) => emit('resolveVersion', id, decision)" @retry="id => emit('retrySync', id)"><p v-if="versionError" class="version-error" role="alert">{{ versionError }}</p></MaterialVersionDialog>
     <AddMaterialDialog v-if="addOpen" :state="state" :product-id="productId" :initial-type="additionPreset.type" :busy="busy" :generation-busy="running" :generation-allowed="canGenerate" :submission-error="versionError" @close="addOpen = false" @generate="body => { tab = body.type; emit('generateAddition', body); }" @add="body => { tab = body.type as 'VIDEO' | 'IMAGE' | 'CAROUSEL'; emit('add', body); }" @add-uploads="(body, receipt) => { tab = body.type; emit('addUploads', body, receipt); }" @upload-batch-finished="emit('uploadBatchFinished')" />
   </div>
@@ -125,6 +141,7 @@ import AddMaterialDialog from './AddMaterialDialog.vue';
 import type { LocalUploadBatch, UploadBatchReceipt } from '@/features/creative/localUploadBatch';
 import MaterialVersionDialog from './MaterialVersionDialog.vue';
 import '../reference/creative-workspace.css';
+import { creationGenerationPreview, type GenerationPreview } from '@/features/delivery/creationApi';
 import type { BatchGenerationCounts, CreationState, CreationMaterial, CreationAdditionBody, GenerationIssue, GenerationVideoStyle, creationAdd } from '@/features/delivery/creationApi';
 import { isGeneratedMaterial, materialSourceLabel } from '@/features/delivery/materialSelection';
 import { regenerationWait } from '@/features/delivery/regenerationPolicy';
@@ -162,6 +179,19 @@ watch(() => [props.state.materialVersions?.map(v => v.material.id).join(','), pr
 const materials = computed(() => props.state.materials.filter(m => m.productId === productId.value));
 const visible = computed(() => materials.value.filter(m => m.type === tab.value));
 const failureRows = computed(() => generationFailureRows(props.state, productId.value, tab.value));
+const reviewPreviews = computed(() => activeGenerationIssues(props.state).filter(issue => issue.previewOnly && issue.materialId));
+const audioPreviewIssue = ref<GenerationIssue | null>(null), audioPreview = ref<GenerationPreview | null>(null), audioPreviewError = ref('');
+let audioPreviewRequest: AbortController | null = null;
+function closeAudioPreview() { audioPreviewRequest?.abort(); audioPreviewRequest = null; audioPreviewIssue.value = null; audioPreview.value = null; audioPreviewError.value = ''; }
+async function openAudioPreview(issue: GenerationIssue) {
+  if (!issue.previewOnly || !issue.materialId) return;
+  closeAudioPreview();
+  const request = new AbortController(); audioPreviewRequest = request; audioPreviewIssue.value = issue;
+  try { const value = await creationGenerationPreview(props.state.planId, issue.materialId, request.signal); if (!request.signal.aborted) audioPreview.value = value; }
+  catch { if (!request.signal.aborted) audioPreviewError.value = '预览暂不可用，请刷新素材状态后再试。'; }
+}
+watch(() => props.state.planId, closeAudioPreview);
+onUnmounted(closeAudioPreview);
 const productIssues = computed(() => activeGenerationIssues(props.state).filter(i => i.productId === productId.value && !i.type));
 const batchTitleIssue = computed(() => activeGenerationIssues(props.state).find(i => i.productId === productId.value && i.type === 'TITLE'));
 const otherFailedProducts = computed(() => props.state.products.filter(p => p.qcProductId !== productId.value && productHasFailure(props.state, p.qcProductId)));
@@ -362,6 +392,7 @@ watch(() => props.state.materials, (next, previous) => {
 watch(productId, () => { selectedId.value = ''; const first = materials.value[0]; if (first && tab.value !== 'TITLE' && !visible.value.length && !failureRows.value.length) tab.value = first.type; });
 </script>
 <style scoped>
+.audio-review-previews{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}.material-preview-hold .material-failure-status{color:var(--el-text-color-secondary)}.audio-review-media video,.audio-review-media audio{display:block;width:100%;max-height:55vh}.audio-review-frames{display:flex;overflow-x:auto;gap:12px;margin-block:12px}.audio-review-frames figure{margin:0;flex:0 0 min(160px,60%)}.audio-review-frames img{display:block;width:100%;height:180px;object-fit:contain}.audio-review-frames figcaption{margin-top:6px;line-height:1.5}
 .live-materials .work--titles{display:block}.work--titles .work__main{width:100%;max-width:none}
 
 .material-failure-list{display:grid;gap:12px;margin-top:12px}

@@ -52,6 +52,19 @@ class GenerationIssueMapperTest {
         var issues=GenerationIssueMapper.from(state(),json.readTree("{\"status\":\"failed\","+groups+"}"));
         assertEquals(1,issues.size());assertEquals("VIDEO",issues.getFirst().type());assertNotNull(issues.getFirst().slotId());
     }
+    @Test void audioReviewPreviewIsVisibleDuringGenerationAndNeverBecomesAMissingSlot() throws Exception {
+        for(String status:List.of("preview","partial_failed")){
+            var job=json.readTree("""
+              {"status":"%s","groups":[{"group_id":"group-1","status":"%s","expected":{"videos":1},"materials":[
+                {"material_id":"original","material_type":"video","version":"v1","status":"%s","content":{"title":"原片"},
+                 "detail":{"set_id":"video-01","preview_only":true,"audio_review_reason":"先预览，台词待复核"}}],
+                "generation_failures":[{"material_type":"video","slot_id":"video-01","message":"旧失败消息"}]}]}
+              """.formatted(status.equals("preview")?"processing":status,status.equals("preview")?"processing":status,status));
+            var issues=GenerationIssueMapper.from(state(),job);
+            assertEquals(1,issues.size());var issue=issues.getFirst();assertTrue(issue.previewOnly());
+            assertEquals("original",issue.materialId());assertEquals("先预览，台词待复核",issue.message());
+        }
+    }
     @Test void unknownPlanningTotalsRemainProductLevelAndLegacyJsonStillLoads() throws Exception {
         var issues=GenerationIssueMapper.from(state(),json.readTree("""
           {"status":"failed","groups":[{"group_id":"group-1","status":"failed","error":{"message":"商品资料不完整"},"materials":[]}]}

@@ -57,6 +57,25 @@ class CreationReviewWorkflowTest {
         assertSame(s,service.publish(tenant,"plan",new CreationWorkflowService.Publish(7,3,"publish-request-000001")));
         verifyNoInteractions(capabilities,payloads,engine);
     }
+    @Test void previewReadsOnlyTheCurrentTenantPlanAndNeverMutatesOrPosts() throws Exception {
+        s.engineJobId="job";s.enginePlanId="apt";s.generationGroupProducts.put("group-1","123");
+        s.products.add(new CreationState.Product("123","123","商品名称",null,null,null,null,null,List.of(),List.of()));
+        s.generationIssues.add(new CreationState.GenerationIssue("123","商品","待复核","CAROUSEL","preview","图文","image_text-01",true));
+        var reply=json.readTree("""
+          {"job_id":"job","ai_plan_task_id":"apt","store_id":"tenant","groups":[{"group_id":"group-1","materials":[
+           {"material_id":"preview","store_id":"tenant","version":"v1","status":"partial_failed","material_type":"image_text",
+            "content":{"title":"图文"},"detail":{"preview_only":true,"image_text_frames":[{"texts":["卖点"],"text_in_image":false}]},
+            "urls":{"image_urls":["https://storage.example/one.png?signature=fixture"],"voice_url":"https://storage.example/one.mp3"}}]}]}
+          """);
+        when(engine.get("/api/v1/capabilities/generation/jobs/job?store_id=tenant")).thenReturn(reply);
+        var view=service.generationPreview(tenant,"plan","preview");
+        assertEquals("https://storage.example/one.mp3",view.audioUrl());assertEquals(List.of(List.of("卖点")),view.frameTexts());
+        assertThrows(BizException.class,()->service.generationPreview(tenant,"plan","different"));
+        ((com.fasterxml.jackson.databind.node.ObjectNode)reply).put("store_id","another-tenant");
+        assertThrows(BizException.class,()->service.generationPreview(tenant,"plan","preview"));
+        verify(engine,never()).post(anyString(),any());verify(store,never()).mutate(anyString(),anyString(),any(),any());
+        assertTrue(s.materials.isEmpty());
+    }
     @Test void uncertainFailedRetryUsesReceiptReadsOnlyAndDoesNotResubmit(){
         s.generationStatus="FAILED";s.engineJobId="engine-job";s.enginePlanId="engine-plan";s.generationCounts.add(new CreationState.GenerationCount("VIDEO",1,2,1));
         when(engine.post(contains("retry-failed"),any())).thenThrow(new BizException(8003,"提交结果待确认"));

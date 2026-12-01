@@ -53,7 +53,8 @@ public class EngineAssetStorage implements StoragePort {
             cache.put(key,new Cached(Instant.now().plusSeconds(30),result));
         }
         for(var group:result.path("groups"))for(var item:group.path("materials"))
-            if(mid.equals(item.path("material_id").asText())&&"succeeded".equals(item.path("status").asText()))return item;
+            if(mid.equals(item.path("material_id").asText())&&"succeeded".equals(item.path("status").asText())
+                    &&!item.path("detail").path("preview_only").asBoolean(false))return item;
         if(!fresh&&cached!=null)return material(tenant,job,mid,true);
         throw new BizException(1521,"引擎素材尚未生成成功或已不可用");
     }

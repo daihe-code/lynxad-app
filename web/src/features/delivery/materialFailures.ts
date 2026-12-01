@@ -21,7 +21,7 @@ export function materialFailureReason(material: CreationMaterial, state: Creatio
 }
 
 export function productHasFailure(state: CreationState, productId: string, type?: string): boolean {
-  return activeGenerationIssues(state).some(i => i.productId === productId && (!type || i.type === type))
+  return activeGenerationIssues(state).some(i => !i.previewOnly && i.productId === productId && (!type || i.type === type))
     || state.materials.some(m => m.productId === productId && (!type || m.type === type) && materialFailed(m));
 }
 

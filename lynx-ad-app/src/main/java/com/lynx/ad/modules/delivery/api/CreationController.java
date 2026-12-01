@@ -6,6 +6,8 @@ import com.lynx.ad.modules.delivery.application.CreationWorkflowService;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
 import com.lynx.ad.modules.delivery.api.dto.CreationView;
 import com.lynx.ad.modules.delivery.infrastructure.adapter.CreationQianchuanGateway;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -60,6 +62,7 @@ public class CreationController {
         return ApiResponse.ok(new VisibilitySetting(saved.planId,saved.revision,saved.packageVersion,saved.confirmedVersion,saved.hideInAweme));
     }
     @RequiresActiveTrial @PostMapping("/{id}/generation") public ApiResponse<CreationView> generate(@PathVariable String id,@RequestBody CreationWorkflowService.Generate req){return view(service.generate(TenantContext.requireTenantId(),id,req));}
+    @GetMapping("/{id}/generation/preview/{material}") public ResponseEntity<ApiResponse<CreationWorkflowService.GenerationPreview>> generationPreview(@PathVariable String id,@PathVariable String material){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(service.generationPreview(TenantContext.requireTenantId(),id,material)));}
     @RequiresActiveTrial @PostMapping("/{id}/generation/additions") public ApiResponse<CreationView> addition(@PathVariable String id,@RequestBody CreationWorkflowService.Addition req){return view(service.addition(TenantContext.requireTenantId(),id,req));}
     @RequiresActiveTrial @PostMapping("/{id}/materials") public ApiResponse<CreationView> add(@PathVariable String id,@RequestBody CreationWorkflowService.MaterialSelection req){return view(service.add(TenantContext.requireTenantId(),id,req));}
     @RequiresActiveTrial @DeleteMapping("/{id}/materials/{material}") public ApiResponse<CreationView> remove(@PathVariable String id,@PathVariable String material,@RequestBody CreationWorkflowService.Feedback req){return view(service.remove(TenantContext.requireTenantId(),id,material,req));}

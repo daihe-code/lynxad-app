@@ -115,7 +115,7 @@ export interface CreationState {
   generationStage?: string;
   generationResultStatus?: string;
   generationCounts?: { type: 'VIDEO' | 'IMAGE' | 'CAROUSEL' | 'TITLE'; completed: number; total: number | null; failed?: number }[];
-  generationIssues?: { productId: string; productName: string; message: string; type?: 'VIDEO' | 'IMAGE' | 'CAROUSEL' | 'TITLE' | null; materialId?: string | null; title?: string | null; slotId?: string | null }[];
+  generationIssues?: { productId: string; productName: string; message: string; type?: 'VIDEO' | 'IMAGE' | 'CAROUSEL' | 'TITLE' | null; materialId?: string | null; title?: string | null; slotId?: string | null; previewOnly?: boolean }[];
   productSelectionLocked?:boolean;
   contentEdit?: {targetPlanId:string;status:string;message?:string;planStatus?:string}; contentEditDraftId?:string;
   materials: CreationMaterial[]; publishStatus: string; publishKey?: string; qcPlanId?: string; publishError?: string;
@@ -123,6 +123,7 @@ export interface CreationState {
 }
 export interface CreationAdditionBody { productId: string; type: 'VIDEO' | 'IMAGE' | 'CAROUSEL'; description: string; requestId: string }
 export type GenerationIssue = NonNullable<CreationState['generationIssues']>[number];
+export type GenerationPreview = { title: string; videoUrl?: string; coverUrl?: string; audioUrl?: string; imageUrls: string[]; frameTexts: string[][] };
 export interface ProductQuery { page: number; pageSize: number; keyword: string; tab: string; unpromoted: boolean; cursor?: string }
 export interface ProductPage { items: CreationProduct[]; total: number; totalPages?: number; nextCursor?: string | null; hasMore?: boolean }
 const root = '/api/v1/delivery/creation';
@@ -136,6 +137,8 @@ export const creationProductSuggestions = (accountId: string, awemeId: string, p
   ...quiet, timeout: 90000, readRetry: false, signal, params: { accountId, awemeId, productIds: productIds.join(','), excludeProductIds:excludeProductIds?.join(','), draftId, refresh },
 });
 export const creationGet = (id: string, signal?: AbortSignal) => apiGet<CreationState>(`${root}/${id}`, {...quiet,signal});
+export const creationGenerationPreview = (id: string, material: string, signal?: AbortSignal) =>
+  apiGet<GenerationPreview>(`${root}/${encodeURIComponent(id)}/generation/preview/${encodeURIComponent(material)}`, {...quiet,signal});
 export const beginContentEdit = (id:string) => apiPost<CreationState>(`${root}/${id}/content-edit`,{},slow);
 export const saveContentEdit = (s:CreationState) => apiPost<CreationState>(`${root}/${s.planId}/content-edit/save`,{revision:s.revision},slow);
 export const verifyContentEdit = (s:CreationState) => apiPost<CreationState>(`${root}/${s.planId}/content-edit/verify`,{},slow);

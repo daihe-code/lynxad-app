@@ -97,7 +97,8 @@ public class CreationState {
     public record GenerationCount(String type,int completed,Integer total,int failed) {
         public GenerationCount(String type,int completed,Integer total){this(type,completed,total,0);}
     }
-    public record GenerationIssue(String productId,String productName,String message,String type,String materialId,String title,String slotId) {
+    public record GenerationIssue(String productId,String productName,String message,String type,String materialId,String title,String slotId,boolean previewOnly) {
+        public GenerationIssue(String productId,String productName,String message,String type,String materialId,String title,String slotId){this(productId,productName,message,type,materialId,title,slotId,false);}
         public GenerationIssue(String productId,String productName,String message){this(productId,productName,message,null,null,null,null);}
     }
     public List<String> generationProductIds = new ArrayList<>();
