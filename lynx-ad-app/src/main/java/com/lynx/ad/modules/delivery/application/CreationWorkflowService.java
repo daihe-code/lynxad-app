@@ -987,6 +987,7 @@ public class CreationWorkflowService {
                     String mid=item.path("material_id").asText();if(mid.isBlank()||current.removedMaterialIds.contains(mid)||current.materials.stream().anyMatch(m->m.id.equals(mid)))continue;
                     var m=new CreationState.Material();m.id=mid;m.engineMaterialId=mid;m.engineJobId=current.engineJobId;m.enginePlanId=current.enginePlanId;m.groupId=groupId;m.productId=productId;
                     m.type=switch(item.path("material_type").asText()){case "video"->"VIDEO";case "image_text"->"CAROUSEL";case "product_card"->"IMAGE";default->"";};if(m.type.isEmpty())continue;
+                    m.enginePreviewAvailable=GenerationIssueMapper.syncingPreview(item);
                     m.separateBatchTitles=current.generationRequestedCounts!=null&&current.regeneration==null;
                     MaterialPointUsage.readVideoDuration(m, item);
                     m.title=item.path("content").path("title").asText();m.text=item.path("content").path("text").asText();
@@ -1044,12 +1045,18 @@ public class CreationWorkflowService {
 
     public record GenerationPreview(String title,String videoUrl,String coverUrl,String audioUrl,List<String> imageUrls,List<List<String>> frameTexts) {}
 
-    /** Fetch short-lived signed URLs on demand; a preview never enters the import/sync pipeline. */
+    /** Read source previews without waiting for or mutating the independent import/sync pipeline. */
     public GenerationPreview generationPreview(TenantId tenant,String id,String materialId){
         var state=store.get(tenant.value(),sharedId(tenant,id,false));
-        if(state.engineJobId==null||state.enginePlanId==null||state.generationIssues.stream().noneMatch(i->i.previewOnly()
-                && materialId.equals(i.materialId())&&!state.generationIssueDismissed(i)))
-            throw new BizException(1503,"此素材不在当前计划的待复核预览中");
+        if(state.engineJobId==null||state.enginePlanId==null||state.removedMaterialIds.contains(materialId))
+            throw new BizException(1503,"此素材不在当前计划的预览范围内");
+        boolean held=state.generationIssues.stream().anyMatch(i->i.previewOnly()
+                && materialId.equals(i.materialId())&&!state.generationIssueDismissed(i));
+        var syncing=state.materials.stream().filter(m->m.enginePreviewAvailable&&!m.excludedFromDelivery&&!m.pendingVersion()
+                && materialId.equals(m.id)&&materialId.equals(m.engineMaterialId)&&state.engineJobId.equals(m.engineJobId)
+                && state.enginePlanId.equals(m.enginePlanId)&&("VIDEO".equals(m.type)||"CAROUSEL".equals(m.type)))
+                .findFirst().orElse(null);
+        if(!held&&syncing==null)throw new BizException(1503,"此素材不在当前计划的预览范围内");
         var job=engine.get("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(state.engineJobId)
                 +"?store_id="+CreationEngineClient.query(tenant.value()));
         if(!state.engineJobId.equals(job.path("job_id").asText())||!state.enginePlanId.equals(job.path("ai_plan_task_id").asText())
@@ -1058,7 +1065,13 @@ public class CreationWorkflowService {
             if(!selectedGenerationGroup(state,group))continue;
             for(var item:group.path("materials")){
                 if(!materialId.equals(item.path("material_id").asText())||!"v1".equals(item.path("version").asText())
-                        ||!tenant.value().equals(item.path("store_id").asText())||!GenerationIssueMapper.previewOnly(item))continue;
+                        ||!tenant.value().equals(item.path("store_id").asText()))continue;
+                String groupId=group.path("group_id").asText();
+                boolean regular=syncing!=null&&groupId.equals(syncing.groupId)
+                        && (state.generationGroupProducts.isEmpty()||Objects.equals(syncing.productId,state.generationGroupProducts.get(groupId)))
+                        && syncing.type.equals(GenerationIssueMapper.type(item.path("material_type").asText()))
+                        && GenerationIssueMapper.syncingPreview(item);
+                if(!regular&&!(held&&GenerationIssueMapper.previewOnly(item)))continue;
                 var urls=item.path("urls"); var images=new ArrayList<String>();var texts=new ArrayList<List<String>>();
                 var frames=item.path("detail").path("image_text_frames");
                 int index=0;
@@ -1077,7 +1090,7 @@ public class CreationWorkflowService {
                         previewHttps(urls.path("voice_url")),images,texts);
             }
         }
-        throw new BizException(1503,"待复核预览已更新，请刷新素材状态");
+        throw new BizException(1503,"素材预览已更新，请刷新素材状态");
     }
 
     private static String previewHttps(JsonNode node){

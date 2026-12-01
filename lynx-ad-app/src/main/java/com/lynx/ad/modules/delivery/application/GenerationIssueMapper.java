@@ -22,6 +22,12 @@ public final class GenerationIssueMapper {
                 && Set.of("preview","partial_failed").contains(item.path("status").asText())
                 && Set.of("video","image_text").contains(item.path("material_type").asText());
     }
+    public static boolean syncingPreview(JsonNode item) {
+        return item.path("detail").path("sync_preview_available").asBoolean(false)
+                && !item.path("detail").path("preview_only").asBoolean(false)
+                && "succeeded".equals(item.path("status").asText())
+                && Set.of("video","image_text").contains(item.path("material_type").asText());
+    }
     public static List<CreationState.GenerationIssue> requested(CreationState state,String reason) {
         var r=state.regeneration;
         if(r!=null)for(var material:state.materials)if(Objects.equals(material.id,r.sourceId)) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { materialProcessingLabel, materialIsReady, materialHasPreview, generationResultLabel, processingSummary, componentLabel } from '../src/features/delivery/materialProcessing.ts';
+import { canPreviewWhileSyncing, materialProcessingLabel, materialIsReady, materialHasPreview, generationResultLabel, processingSummary, componentLabel } from '../src/features/delivery/materialProcessing.ts';
 const material=(syncStatus,stage='SYNC')=>({status:'FAILED',engineMaterialId:'engine-result',processing:{generationStatus:'SUCCEEDED',storageStatus:'SUCCEEDED',reviewStatus:'SUCCEEDED',syncStatus,stage,components:[],canRetrySync:syncStatus==='FAILED'}});
 test('生成成功与同步失败、待确认分开显示，不依赖可过期的预览链接',()=>{
   assert.equal(materialProcessingLabel(material('FAILED')),'素材处理中');
@@ -33,4 +33,14 @@ test('预览失效只影响预览入口，不把已就绪素材改为生成失�
   assert.equal(materialHasPreview(m),false);assert.equal(materialIsReady(m),true);assert.equal(materialProcessingLabel(m),'已就绪');
   m.type='CAROUSEL';m.previewUrl='https://preview.test/audio.mp3';assert.equal(materialHasPreview(m),false);
   m.imageUrls=['https://preview.test/image.jpg'];assert.equal(materialHasPreview(m),true);
+});
+test('Muse 视频和图文可在同步完成前预览，不会变成可投放',()=>{
+  for(const type of ['VIDEO','CAROUSEL']){
+    const m={...material('PENDING'),id:'engine-result',type,enginePreviewAvailable:true};
+    assert.equal(canPreviewWhileSyncing(m),true);
+    assert.equal(materialIsReady(m),false);
+    assert.equal(canPreviewWhileSyncing({...m,enginePreviewAvailable:false}),false);
+    assert.equal(canPreviewWhileSyncing({...m,id:'other-result'}),false);
+    assert.equal(canPreviewWhileSyncing({...m,type:'IMAGE'}),false);
+  }
 });

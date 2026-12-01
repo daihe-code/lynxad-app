@@ -68,19 +68,29 @@ class CreationRecoveryTest {
     }
     @Test void completedEngineJobImportsRealRolesBeforeMakingMaterialsReady() throws Exception {
         var store=mock(CreationStore.class);var engine=mock(CreationEngineClient.class);var importer=mock(CreationAssetImporter.class);var assets=mock(AssetUploadService.class);var payload=mock(CreationPayloadBuilder.class);
-        var s=new CreationState();s.tenantId="tenant";s.userId="user";s.planId="plan";s.accountId="account";s.engineJobId="job";s.generationStatus="RUNNING";s.generationProductIds=List.of("123");
+        var s=new CreationState();s.tenantId="tenant";s.userId="user";s.planId="plan";s.accountId="account";s.engineJobId="job";s.enginePlanId="apt";s.generationStatus="RUNNING";s.generationProductIds=List.of("123");
         s.products.add(new CreationState.Product("123","123","商品",null,null,"https://example.test/main.jpg","",null,List.of(),List.of()));
         when(store.get("tenant","plan")).thenReturn(s);when(store.mutate(any(),any(),isNull(),any())).thenAnswer(call->{Consumer<CreationState> change=call.getArgument(3);change.accept(s);return s;});
         when(engine.get(any())).thenReturn(new ObjectMapper().readTree("""
-          {"job_id":"job","status":"succeeded","progress":{"percent":100},"groups":[{"group_id":"group-1","materials":[
-          {"material_id":"video-result","version":"v1","status":"succeeded","material_type":"video","urls":{"video_url":"https://example.test/real.mp4","cover_url":"https://example.test/real.jpg"},"content":{"title":"真实视频标题","text":"商品描述"}},
+          {"job_id":"job","ai_plan_task_id":"apt","store_id":"tenant","status":"succeeded","progress":{"percent":100},"groups":[{"group_id":"group-1","materials":[
+          {"material_id":"video-result","store_id":"tenant","version":"v1","status":"succeeded","material_type":"video","detail":{"sync_preview_available":true},"urls":{"video_url":"https://example.test/real.mp4","cover_url":"https://example.test/real.jpg"},"content":{"title":"真实视频标题","text":"商品描述"}},
           {"material_id":"image-result","version":"v1","status":"succeeded","material_type":"product_card","urls":{"image_urls":["https://example.test/one.jpg","https://example.test/two.jpg"]},"content":{"title":"图片标题"}}]}]}
           """));
-        when(importer.reference(any(),any(),anyString(),anyString(),anyString(),anyString(),anyString(),any(),anyBoolean())).thenAnswer(call->call.getArgument(2));
         when(assets.detail(any(),anyString())).thenAnswer(call->CreationPayloadTest.asset(call.getArgument(1),"VIDEO","APPROVED",null,null,null));
-        var service=new CreationWorkflowService(store,null,null,null,engine,new ObjectMapper(),importer,assets,null,payload,null,mock(PlatformTransactionManager.class));service.process(s);
+        var service=new CreationWorkflowService(store,null,null,null,engine,new ObjectMapper(),importer,assets,null,payload,null,mock(PlatformTransactionManager.class));
+        when(importer.reference(any(),any(),anyString(),anyString(),anyString(),anyString(),anyString(),any(),anyBoolean())).thenAnswer(call->{
+            if("VIDEO".equals(call.getArgument(5))) {
+                assertEquals("PROCESSING",s.materials.getFirst().status);
+                assertEquals("https://example.test/real.mp4",service.generationPreview(
+                        new com.lynx.ad.common.domain.Ids.TenantId("tenant"),"plan","video-result").videoUrl());
+            }
+            return call.getArgument(2);
+        });
+        service.process(s);
         assertEquals("SUCCEEDED",s.generationStatus);assertEquals(100,s.progress);assertEquals(2,s.materials.size());
         var video=s.materials.getFirst();assertEquals("plan:video-result:VIDEO",video.videoAssetId);assertEquals("plan:video-result:COVER",video.coverAssetId);assertEquals("job",video.engineJobId);
+        assertTrue(video.enginePreviewAvailable);assertFalse(s.materials.get(1).enginePreviewAvailable);
+        verify(importer).reference(any(),any(),contains("video-result"),eq("job"),eq("video-result"),eq("VIDEO"),eq("VIDEO"),eq("account"),eq(false));
         assertEquals(2,s.materials.get(1).imageAssetIds.size());assertTrue(s.materials.stream().allMatch(m->m.status.equals("READY")));
         verify(importer,times(6)).reference(any(),any(),anyString(),eq("job"),anyString(),anyString(),anyString(),any(),anyBoolean()); verify(importer,never()).ingest(any(),any(),anyString(),anyString(),anyString(),any(),anyBoolean());verify(payload,times(2)).materialReady(eq(s),any());
     }

@@ -38,14 +38,14 @@ public record CreationView(
                 failedAnalysis?"FAILED":s.analysisStatus, failedAnalysis?ProductAnalysisOutcome.failureMessage(s.analysis):s.analysisError, s.analysis, s.recommendations,
                 s.generationStatus, customerMessage(s), s.progress,
                 List.copyOf(s.generationProductIds), s.generationStage, List.copyOf(s.generationCounts),
-                s.generationIssues.stream().filter(i->!systemIssue(s,i.materialId())).toList(), s.activeMaterials().stream().map(material->MaterialView.of(material,names.get(material.id))).toList(),
+                s.generationIssues.stream().filter(i->!systemIssue(s,i.materialId())).toList(), s.activeMaterials().stream().map(material->MaterialView.of(material,names.get(material.id),s)).toList(),
                 s.publishStatus, s.publishKey, s.qcPlanId, s.publishError,
                 s.generationAdditions.stream().map(r->AdditionView.of(r,systemIssue(s,r.materialId))).toList(),
                 ProductBasicAnalysisService.analyze(s.products), s.analysisStartedAt, MaterialProcessing.generationResult(s),s.regenerationRetryAt,titlePools(s),s.publishRecovery,s.groupingDecision,s.materialEdit==null?null:new MaterialEditView(s.materialEdit.status,s.materialEdit.message),
                 s.generationSelection==null?null:List.copyOf(s.generationSelection),s.reachedStep(),List.copyOf(s.generationPendingProductIds),s.selectionChange,
                 s.publishedEdit==null?null:new ContentEditView(s.publishedEdit.targetPlanId,s.publishedEdit.status,s.publishedEdit.message,s.publishedEdit.planStatus),s.publishedEditDraftId,
                 com.lynx.ad.modules.delivery.domain.service.CreationProductSelection.locked(s),
-                s.materials.stream().filter(CreationState.Material::pendingVersion).map(m->new MaterialVersionView(m.reviewSourceId,MaterialView.of(m,names.get(m.id)),m.versionDecision)).toList(),
+                s.materials.stream().filter(CreationState.Material::pendingVersion).map(m->new MaterialVersionView(m.reviewSourceId,MaterialView.of(m,names.get(m.id),s),m.versionDecision)).toList(),
                 s.regeneration==null?null:new RevisionView(s.regeneration.requestId,s.regeneration.sourceId,s.regeneration.resultMaterialId,s.regeneration.status),
                 s.titleGeneration==null?null:new TitleGenerationView(s.titleGeneration.status,s.titleGeneration.message,s.titleGeneration.requestId,s.titleGeneration.productId,s.titleGeneration.kind,s.titleGeneration.addition),outcome(s),s.publishedMaterialsCurrent,s.generationVideoStyle,s.generationRequestedCounts);
     }
@@ -79,14 +79,17 @@ public record CreationView(
             String engineMaterialId, List<String> titles, List<String> imageUrls,
             String generationRequestId,String generationDescription,JsonNode creativeProfile,String creativeProfileStatus,
             String deliverySource,String deliveryMode,String deliveryFamilyId,String typographyStatus, MaterialProcessing processing,String displayName,
-            Integer width,Integer height,Double durationSec,String source,String addedVia) {
-        static MaterialView of(CreationState.Material m,String displayName) {
+            Integer width,Integer height,Double durationSec,String source,String addedVia,boolean enginePreviewAvailable) {
+        static MaterialView of(CreationState.Material m,String displayName,CreationState state) {
             boolean systemIssue=CreationSyncRecovery.systemIssue(m);
+            boolean preview=m.enginePreviewAvailable&&!m.excludedFromDelivery&&!m.pendingVersion()&&!state.removedMaterialIds.contains(m.id)
+                    && state.engineJobId!=null&&state.engineJobId.equals(m.engineJobId)
+                    && state.enginePlanId!=null&&state.enginePlanId.equals(m.enginePlanId);
             return new MaterialView(m.id, m.productId, m.type, m.title, m.text, systemIssue&&!m.excludedFromDelivery?"PROCESSING":m.status, systemIssue?null:m.error,
                     m.previewUrl, m.posterUrl, m.engineMaterialId, List.copyOf(m.titles),
                     List.copyOf(m.imageUrls),m.generationRequestId,m.generationDescription,m.creativeProfile,m.creativeProfileStatus,
                     m.deliverySource,m.deliveryMode,m.deliveryFamilyId,m.typographyStatus,CreationSyncRecovery.customerProgress(m),displayName,
-                    m.width,m.height,m.durationSec,m.source!=null?m.source:m.engineMaterialId!=null?"LYNX":"UPLOAD",m.addedVia);
+                    m.width,m.height,m.durationSec,m.source!=null?m.source:m.engineMaterialId!=null?"LYNX":"UPLOAD",m.addedVia,preview);
         }
     }
 }

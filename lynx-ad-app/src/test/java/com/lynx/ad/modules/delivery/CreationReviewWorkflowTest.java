@@ -76,6 +76,33 @@ class CreationReviewWorkflowTest {
         verify(engine,never()).post(anyString(),any());verify(store,never()).mutate(anyString(),anyString(),any(),any());
         assertTrue(s.materials.isEmpty());
     }
+    @Test void syncingCarouselCanPreviewWithoutChangingImportOrPublishState() throws Exception {
+        s.engineJobId="job";s.enginePlanId="apt";s.generationGroupProducts.put("group-1","123");
+        s.products.add(new CreationState.Product("123","123","商品名称",null,null,null,null,null,List.of(),List.of()));
+        var m=new CreationState.Material();m.id=m.engineMaterialId="carousel";m.engineJobId="job";m.enginePlanId="apt";
+        m.groupId="group-1";m.productId="123";m.type="CAROUSEL";m.enginePreviewAvailable=true;s.materials.add(m);
+        var reply=json.readTree("""
+          {"job_id":"job","ai_plan_task_id":"apt","store_id":"tenant","groups":[{"group_id":"group-1","materials":[
+           {"material_id":"carousel","store_id":"tenant","version":"v1","status":"succeeded","material_type":"image_text",
+            "content":{"title":"图文"},"detail":{"sync_preview_available":true,"image_text_frames":[{"texts":["卖点"],"text_in_image":false}]},
+            "urls":{"image_urls":["https://storage.example/one.png?signature=fixture"],"voice_url":"https://storage.example/one.mp3"}}]}]}
+          """);
+        when(engine.get("/api/v1/capabilities/generation/jobs/job?store_id=tenant")).thenReturn(reply);
+        var view=com.lynx.ad.modules.delivery.api.dto.CreationView.of(s);
+        assertTrue(view.materials().getFirst().enginePreviewAvailable());assertEquals("PROCESSING",view.materials().getFirst().status());
+        var preview=service.generationPreview(tenant,"plan","carousel");
+        assertEquals(List.of("https://storage.example/one.png?signature=fixture"),preview.imageUrls());
+        assertEquals("https://storage.example/one.mp3",preview.audioUrl());assertEquals(List.of(List.of("卖点")),preview.frameTexts());
+        var item=(com.fasterxml.jackson.databind.node.ObjectNode)reply.path("groups").get(0).path("materials").get(0);
+        item.put("store_id","outside");assertThrows(BizException.class,()->service.generationPreview(tenant,"plan","carousel"));
+        item.put("store_id","tenant").put("status","partial_failed");
+        assertThrows(BizException.class,()->service.generationPreview(tenant,"plan","carousel"));
+        m.engineJobId="old-job";
+        assertFalse(com.lynx.ad.modules.delivery.api.dto.CreationView.of(s).materials().getFirst().enginePreviewAvailable());
+        assertThrows(BizException.class,()->service.generationPreview(tenant,"plan","carousel"));
+        assertEquals("PROCESSING",m.status);assertNull(m.carouselId);assertNull(s.qcPlanId);
+        verify(engine,never()).post(anyString(),any());verify(store,never()).mutate(anyString(),anyString(),any(),any());
+    }
     @Test void uncertainFailedRetryUsesReceiptReadsOnlyAndDoesNotResubmit(){
         s.generationStatus="FAILED";s.engineJobId="engine-job";s.enginePlanId="engine-plan";s.generationCounts.add(new CreationState.GenerationCount("VIDEO",1,2,1));
         when(engine.post(contains("retry-failed"),any())).thenThrow(new BizException(8003,"提交结果待确认"));

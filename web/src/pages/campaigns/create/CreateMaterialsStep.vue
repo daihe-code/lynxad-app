@@ -6,8 +6,9 @@
       <GenerationNoticeResult :state="state" @focus="focusNotice" />
       <template v-if="batchRunning">
       <MaterialGenerationProgress ref="generationProgress" :state="state" :reconnecting="reconnecting" :busy="busy || running" :can-retry="canGenerate" @retry="type => emit('retryGeneration', type)" />
-      <div v-if="reviewPreviews.length" class="audio-review-previews" aria-label="可预览的待复核素材">
+      <div v-if="reviewPreviews.length || syncPreviews.length" class="audio-review-previews" aria-label="已生成的素材预览">
         <button v-for="issue in reviewPreviews" :key="issue.materialId!" class="sync-retry" type="button" @click="openAudioPreview(issue)">预览{{ issue.title || (issue.type === 'VIDEO' ? '视频' : '图文') }} · 音轨待复核</button>
+        <button v-for="m in syncPreviews" :key="m.id" class="sync-retry" type="button" @click="openSyncPreview(m)">预览{{ m.title || (m.type === 'VIDEO' ? '视频' : '图文') }}</button>
       </div>
       </template>
       <template v-else>
@@ -43,6 +44,7 @@
                 </button>
                 <p v-if="materialFailed(m) || activeGenerationIssues(state).some(issue => issue.materialId === m.id)" class="material-failure-reason" role="alert"><span class="material-failure-badge" aria-hidden="true">!</span><span>失败原因：{{ materialFailureReason(m, state) }}</span></p>
                 <div class="material-actions">
+                <button v-if="canPreviewWhileSyncing(m) && (!materialIsReady(m) || (m.type === 'VIDEO' ? !m.previewUrl : !m.imageUrls?.length))" class="sync-retry" type="button" @click="openSyncPreview(m)">预览素材</button>
                 <button v-if="(pendingVersion(m.id) || state.materialRevision?.sourceId === m.id && running) && (!readOnly || materialActions)" class="sync-retry" type="button" :disabled="busy" @click="reviewSourceId = m.id">{{ pendingVersion(m.id)?.material.status === 'READY' ? '新版本待处理' : pendingVersion(m.id) ? '查看新版本' : '查看生成进度' }}</button>
                 <span v-if="!readOnly || materialActions" class="matrow__ops">
                   <template v-if="!readOnly">
@@ -108,8 +110,8 @@
       <p class="generation-help">未勾选的商品仍保留在投放计划中，需从素材库补充素材。<br />所有商品配齐素材后，才能{{ contentEditing ? '保存修改' : '发布投放' }}。</p>
       <template #footer><span class="generation-count" aria-live="polite">已选 <b>{{ generationIds.length }}</b> 款商品</span><button class="btn-brand" type="button" :disabled="busy || generationSubmitting || running || !!generationCountError" @click="submitGeneration">{{ busy || generationSubmitting ? '正在提交…' : generationIds.length ? '为所选商品生成素材' : '不智能生成，继续编辑' }}</button></template>
     </ReferenceModal>
-    <ReferenceModal v-if="audioPreviewIssue" title="素材预览 · 音轨待复核" :width="630" @close="closeAudioPreview">
-      <p>{{ audioPreviewIssue.message }}</p>
+    <ReferenceModal v-if="sourcePreview" :title="sourcePreview.message ? '素材预览 · 音轨待复核' : audioPreview?.title || '素材预览'" :width="630" @close="closeAudioPreview">
+      <p v-if="sourcePreview.message">{{ sourcePreview.message }}</p>
       <p v-if="audioPreviewError" role="alert">{{ audioPreviewError }}</p>
       <p v-else-if="!audioPreview" role="status">正在读取原素材…</p>
       <div v-else class="audio-review-media">
@@ -145,7 +147,7 @@ import { creationGenerationPreview, type GenerationPreview } from '@/features/de
 import type { BatchGenerationCounts, CreationState, CreationMaterial, CreationAdditionBody, GenerationIssue, GenerationVideoStyle, creationAdd } from '@/features/delivery/creationApi';
 import { isGeneratedMaterial, materialSourceLabel } from '@/features/delivery/materialSelection';
 import { regenerationWait } from '@/features/delivery/regenerationPolicy';
-import { materialIsReady, materialHasPreview, materialProcessingLabel } from '@/features/delivery/materialProcessing';
+import { canPreviewWhileSyncing, materialIsReady, materialHasPreview, materialProcessingLabel } from '@/features/delivery/materialProcessing';
 import { activeGenerationIssues, generationFailureRows, materialFailed, materialFailureReason, productHasFailure, systemSyncIssue } from '@/features/delivery/materialFailures';
 import { hasVideoMetadata, videoMetadataLabel, readVideoMetadata } from '@/features/delivery/videoMetadata';
 import { batchGenerationRunning, generationPromptProductIds, hasGenerationDecision, shouldPromptGeneration, selectedGenerationProducts } from '@/features/delivery/generationSelection';
@@ -180,14 +182,20 @@ const materials = computed(() => props.state.materials.filter(m => m.productId =
 const visible = computed(() => materials.value.filter(m => m.type === tab.value));
 const failureRows = computed(() => generationFailureRows(props.state, productId.value, tab.value));
 const reviewPreviews = computed(() => activeGenerationIssues(props.state).filter(issue => issue.previewOnly && issue.materialId));
-const audioPreviewIssue = ref<GenerationIssue | null>(null), audioPreview = ref<GenerationPreview | null>(null), audioPreviewError = ref('');
+const syncPreviews = computed(() => props.state.materials.filter(canPreviewWhileSyncing));
+const sourcePreview = ref<{ message?: string } | null>(null), audioPreview = ref<GenerationPreview | null>(null), audioPreviewError = ref('');
 let audioPreviewRequest: AbortController | null = null;
-function closeAudioPreview() { audioPreviewRequest?.abort(); audioPreviewRequest = null; audioPreviewIssue.value = null; audioPreview.value = null; audioPreviewError.value = ''; }
-async function openAudioPreview(issue: GenerationIssue) {
-  if (!issue.previewOnly || !issue.materialId) return;
+function closeAudioPreview() { audioPreviewRequest?.abort(); audioPreviewRequest = null; sourcePreview.value = null; audioPreview.value = null; audioPreviewError.value = ''; }
+function openAudioPreview(issue: GenerationIssue) {
+  if (issue.previewOnly && issue.materialId) return openSourcePreview(issue.materialId, issue.message);
+}
+function openSyncPreview(m: CreationMaterial) {
+  if (canPreviewWhileSyncing(m)) return openSourcePreview(m.id);
+}
+async function openSourcePreview(materialId: string, message?: string) {
   closeAudioPreview();
-  const request = new AbortController(); audioPreviewRequest = request; audioPreviewIssue.value = issue;
-  try { const value = await creationGenerationPreview(props.state.planId, issue.materialId, request.signal); if (!request.signal.aborted) audioPreview.value = value; }
+  const request = new AbortController(); audioPreviewRequest = request; sourcePreview.value = { message };
+  try { const value = await creationGenerationPreview(props.state.planId, materialId, request.signal); if (!request.signal.aborted) audioPreview.value = value; }
   catch { if (!request.signal.aborted) audioPreviewError.value = '预览暂不可用，请刷新素材状态后再试。'; }
 }
 watch(() => props.state.planId, closeAudioPreview);

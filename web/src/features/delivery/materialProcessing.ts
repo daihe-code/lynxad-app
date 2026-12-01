@@ -10,6 +10,10 @@ export function materialIsReady(material: CreationMaterial): boolean {
 export function materialHasPreview(material: CreationMaterial): boolean {
   return !!(material.posterUrl || material.imageUrls?.length || (material.type === 'VIDEO' && material.previewUrl));
 }
+export function canPreviewWhileSyncing(material: CreationMaterial): boolean {
+  return material.enginePreviewAvailable === true && !!material.id && material.id === material.engineMaterialId
+    && (material.type === 'VIDEO' || material.type === 'CAROUSEL');
+}
 export function materialProcessingLabel(material: CreationMaterial): string {
   const p=material.processing;
   if (systemSyncIssue(material)) return '素材处理中';

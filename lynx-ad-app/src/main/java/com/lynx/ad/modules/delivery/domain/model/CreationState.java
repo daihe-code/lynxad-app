@@ -194,6 +194,7 @@ public class CreationState {
         public JsonNode creativeProfile;
         public String creativeProfileStatus;
         public String deliverySource, deliveryMode, deliveryFamilyId, typographyStatus;
+        public boolean enginePreviewAvailable;
         public String videoAssetId, coverAssetId, textAssetId, audioAssetId, carouselId;
         public List<String> imageAssetIds = new ArrayList<>();
         public String status = "PROCESSING", error, previewUrl, posterUrl;
