@@ -1017,11 +1017,11 @@ public class CreationWorkflowService {
                 if(!Objects.equals(s.engineJobId,polledJobId)||!Set.of("RUNNING","IMPORTING","FAILED").contains(s.generationStatus))return;
                 for(var batch:titleImports)applyBatchTitles(s,batch);
                 for(var m:ready)if(!s.removedMaterialIds.contains(m.id)&&s.materials.stream().noneMatch(x->x.id.equals(m.id))&&(m.pendingVersion()?s.materials.size()<200:s.activeMaterials().size()<100)){s.materials.add(m);if(m.pendingVersion())s.changed();else s.mediaChanged();}
-                s.progress=engineProgress(s,job);s.generationMessage=job.path("progress").path("message").asText("正在登记引擎素材并同步千川");
+                s.progress=engineProgress(s,job);
                 updateGenerationSummary(s,job);
                 s.generationStage=job.path("progress").path("stage").asText("generation");
-                if(Set.of("succeeded","partial_failed","failed","cancelled").contains(status)){s.engineTerminalStatus=status;s.engineTerminalJobId=polledJobId;s.generationStatus="IMPORTING";s.generationStage="syncing";s.progress=Math.max(s.progress,80);if(generationNotices!=null)generationNotices.generated(s);}
-                else {s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.generationStatus="RUNNING";s.resetGenerationReconciliation();}
+                if(Set.of("succeeded","partial_failed","failed","cancelled").contains(status)){s.engineTerminalStatus=status;s.engineTerminalJobId=polledJobId;s.generationStatus="IMPORTING";s.generationStage="syncing";s.generationMessage="正在准备本次生成结果";s.progress=Math.max(s.progress,80);if(generationNotices!=null)generationNotices.generated(s);}
+                else {s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.generationStatus="RUNNING";s.generationMessage="正在生成投放素材";s.resetGenerationReconciliation();}
             });
         }
         current=store.get(snapshot.tenantId,id);
@@ -1041,9 +1041,9 @@ public class CreationWorkflowService {
             s.generationStatus=succeeded?"SUCCEEDED":"FAILED";s.progress=succeeded?100:Math.max(s.progress,80);
             boolean audioPending=!s.generationIssues.isEmpty()&&s.generationIssues.stream().allMatch(CreationState.GenerationIssue::previewOnly)
                     &&s.materials.stream().noneMatch(m->"FAILED".equals(m.status));
-            s.generationMessage=succeeded?(titlesOnly?"标题已生成":"素材已就绪并同步千川"):audioPending?
-                "素材已生成，部分音轨待复核，可先预览，不会同步千川":!titlesOnly&&s.materials.stream().anyMatch(m->"FAILED".equals(m.status))?
-                "部分素材同步未完成，可继续使用已就绪素材":"部分 AI 创意未完成，已有可用素材已保留，可从下方选用";
+            s.generationMessage=succeeded?(titlesOnly?"标题已生成":"素材已就绪"):audioPending?
+                "素材已生成，部分音轨待复核，可先预览":!titlesOnly&&s.materials.stream().anyMatch(m->"FAILED".equals(m.status))?
+                "部分素材暂不可用，可继续使用已就绪素材":"部分 AI 创意未完成，已有可用素材已保留，可从下方选用";
             s.generationStage="finished";
         });
     }
@@ -1214,7 +1214,7 @@ public class CreationWorkflowService {
                 s.generationCounts=new ArrayList<>(List.of(new CreationState.GenerationCount(r.type,1,1)));
             }
             s.progress=outputs.isEmpty()?engineProgress(s,job):Math.max(s.progress,80);
-            s.generationMessage=outputs.isEmpty()?job.path("progress").path("message").asText("新增素材生成中"):"新增素材已生成，正在同步千川";
+            s.generationMessage=outputs.isEmpty()?"新增素材生成中":"正在准备新增素材";
         });
         if(terminal)store.mutate(tenant,id,null,s->{if(Objects.equals(s.engineJobId,request.engineJobId)){s.engineTerminalStatus=job.path("status").asText();s.engineTerminalJobId=request.engineJobId;}});
         var current=store.get(tenant,id);String currentMaterialId=additionRecord(current,rid).materialId;
@@ -1224,7 +1224,7 @@ public class CreationWorkflowService {
         final var saved=current.materials.stream().filter(m->Objects.equals(m.id,savedMaterialId)).findFirst().orElse(null);
         boolean ready=saved!=null&&"READY".equals(saved.status);
         if(terminal&&(saved==null||Set.of("READY","FAILED").contains(saved.status))) {
-            if(ready)store.mutate(tenant,id,null,s->{finishGeneration(s,false);var done=additionRecord(s,rid);done.status="SUCCEEDED";done.error=null;s.generationStatus="SUCCEEDED";s.generationMessage="新增素材已生成并同步千川";s.generationStage="finished";s.progress=100;s.generationCounts=new ArrayList<>(List.of(new CreationState.GenerationCount(done.type,1,1)));});
+            if(ready)store.mutate(tenant,id,null,s->{finishGeneration(s,false);var done=additionRecord(s,rid);done.status="SUCCEEDED";done.error=null;s.generationStatus="SUCCEEDED";s.generationMessage="新增素材已就绪";s.generationStage="finished";s.progress=100;s.generationCounts=new ArrayList<>(List.of(new CreationState.GenerationCount(done.type,1,1)));});
             else failAddition(tenant,id,rid,saved!=null&&saved.error!=null?saved.error:GenerationIssueMapper.message(job.path("error"),"本次新增素材未完成，原有素材已保留"));
         }
     }

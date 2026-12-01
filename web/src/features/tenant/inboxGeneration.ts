@@ -10,7 +10,7 @@ export function generationNotice(item: InboxMessage) {
   const body = outcome === 'FAILED' ? '本次未生成素材，原有素材保持不变。请查看失败原因。'
     : outcome === 'PARTIAL' ? `已生成${Number.isFinite(produced) ? ` ${produced} 条` : '部分'}素材，部分任务未完成。可查看结果和失败原因。`
     : outcome === 'NEW_VERSION' ? '新素材已生成，请预览后确认使用。'
-    : `素材已生成${Number.isFinite(produced) ? ` ${produced} 条` : ''}，可查看结果及登记、检查和同步状态。`;
+    : Number.isFinite(produced) ? `已生成 ${produced} 条素材，可查看本次结果。` : '素材已生成，可查看本次结果。';
   return { title, planName, body, outcome, action: outcome === 'FAILED' ? '查看失败原因' : outcome === 'NEW_VERSION' ? '查看新版本' : '查看素材结果' };
 }
 

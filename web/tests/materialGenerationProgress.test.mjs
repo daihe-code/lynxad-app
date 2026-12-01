@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { materialGenerationProgress as progress } from '../src/features/delivery/materialGenerationProgress.ts';
 
 const counts = (...pairs) => pairs.map(([completed,total]) => ({ completed, total }));
@@ -25,4 +26,10 @@ test('转入同步不倒退，未真正结束不显示 100%', () => {
   assert.equal(progress(counts([12,12]), 'RUNNING', 100).percent, 99);
   assert.equal(progress(counts([4,12]), 'IMPORTING', 91).percent, 91);
   assert.equal(progress(counts([12,12]), 'SUCCEEDED', 99).percent, 100);
+});
+
+test('用户进度页统一显示生成中，不展示后台同步', () => {
+  const page = readFileSync(new URL('../src/pages/campaigns/create/MaterialGenerationProgress.vue', import.meta.url), 'utf8');
+  assert.match(page, /class="gauge__cap">生成中/);
+  assert.doesNotMatch(page, /千川|同步中|正在登记/);
 });

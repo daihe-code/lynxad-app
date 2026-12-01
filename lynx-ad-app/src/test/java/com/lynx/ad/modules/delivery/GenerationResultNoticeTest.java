@@ -10,6 +10,14 @@ import org.mockito.ArgumentCaptor;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 class GenerationResultNoticeTest {
+    @Test void completedGenerationCopyDoesNotExposeBackgroundProcessing(){
+        var outbox=mock(InboxOutboxStore.class);var notice=new GenerationResultNotice(outbox);
+        var s=new CreationState();s.planId="plan";s.tenantId="tenant";s.name="测试计划";s.engineJobId="job";s.engineTerminalStatus="succeeded";s.generationStatus="IMPORTING";
+        s.generationCounts.add(new CreationState.GenerationCount("IMAGE",4,4));
+        notice.generated(s);
+        verify(outbox).enqueue(any(),anyString(),eq("素材生成完成"),eq("计划「测试计划」\n已生成 4 条素材，可查看本次结果。"),any(),any());
+        assertEquals("IMPORTING",s.generationStatus);
+    }
     @Test void noticeDistinguishesGenerationFromSyncAndUsesStableOutcomeIdentity(){
         var outbox=mock(InboxOutboxStore.class);var notice=new GenerationResultNotice(outbox);
         var s=new CreationState();s.planId="plan";s.tenantId="tenant";s.name="测试计划";s.engineJobId="job";s.engineTerminalStatus="partial_failed";

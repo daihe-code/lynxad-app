@@ -7,6 +7,13 @@ test('历史0产出消息改为失败，部分结果只保留一份计划摘要�
   const zero=generationNotice(legacy(0));assert.equal(zero.title,'素材生成失败');assert.equal(zero.action,'查看失败原因');assert.equal(zero.planName,'旧计划');assert.doesNotMatch(zero.body,/部分|成功结果已保留/);
   const partial=generationNotice(legacy(4));assert.equal(partial.title,'部分素材生成完成');assert.equal(partial.action,'查看素材结果');assert.match(partial.body,/4 条素材/);assert.doesNotMatch(partial.body,/旧计划|返回本计划/);
 });
+test('新旧生成成功通知只呈现生成结果，不暴露后台同步过程',()=>{
+  const old={...legacy(4),title:'素材生成完成'};
+  const current={...old,result:{outcome:'GENERATED',creationPlanId:'plan',jobId:'job',produced:4}};
+  for(const item of [old,current]) assert.equal(generationNotice(item).body,'已生成 4 条素材，可查看本次结果。');
+  const state={planId:'plan',engineJobId:'job',materials:[]};
+  assert.equal(generationNoticeTarget(state,current).note,'素材当前状态请在下方查看。');
+});
 test('消息进入素材步骤并携带唯一消息标识，修改中的素材使用确切工作草稿',()=>{
   assert.deepEqual(generationNoticeRoute(legacy(4)),{path:'/campaigns/plan',query:{step:'3',notice:'notice'}});
   const version={...legacy(1),bizType:'CREATION_EDIT_GENERATED',bizId:'original',result:{outcome:'NEW_VERSION',planName:'原计划',creationPlanId:'working',jobId:'job',materialId:'new',produced:1}};

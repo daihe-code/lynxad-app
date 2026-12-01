@@ -102,7 +102,7 @@ public class CreationMaterialProcessing {
         String stage,message=null;
         if(!"SUCCEEDED".equals(storage)) {
             if("FAILED".equals(material.status)&&"REGISTRATION".equals(material.failureStage))storage="FAILED";
-            stage="REGISTRATION";message="FAILED".equals(storage)?"产物已保留，素材登记失败，可重新检查登记状态。":"UNKNOWN".equals(storage)?"素材登记状态暂时无法核验。":"正在登记素材，尚未开始同步千川。";
+            stage="REGISTRATION";message="FAILED".equals(storage)?"产物已保留，素材登记失败，可重新检查登记状态。":"UNKNOWN".equals(storage)?"素材登记状态暂时无法核验。":"正在准备素材。";
         }else if(!"SUCCEEDED".equals(review)){stage="REVIEW";message=Set.of("REJECTED","FAILED").contains(review)?"素材质检未通过，请查看原因后处理。":"正在等待素材质检结果。";}
         else if(!"SUCCEEDED".equals(sync)){stage="SYNC";message=switch(sync) {
             case "UNCERTAIN" -> "千川上传结果待确认，请核对上传记录，不会自动重复上传。";
@@ -113,7 +113,7 @@ public class CreationMaterialProcessing {
             case "UNKNOWN" -> "千川同步状态暂时无法核验。";
             default -> "正在同步千川，生成产物已保留。";
         };}
-        else if(!"READY".equals(material.status)){stage="VALIDATION";message=material.error==null?"文件已同步，正在核验投放素材和标题。":safe(material.error);}
+        else if(!"READY".equals(material.status)){stage="VALIDATION";message=material.error==null?"正在检查素材和标题。":safe(material.error);}
         else stage="READY";
         boolean canRetry="SUCCEEDED".equals(storage)&&"SUCCEEDED".equals(review)&&!retry.isEmpty()
                 &&!Set.of("UNCERTAIN","WAITING_AUTH","REJECTED","UNKNOWN").contains(sync);

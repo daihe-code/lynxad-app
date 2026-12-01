@@ -72,7 +72,7 @@ final class CreationRegeneration {
         String material=row.path("material_id").asText();
         if(!identifier(material)||r.parentId.equals(material)){update(snapshot,request,s->s.generationMessage="修订尚未返回新的素材标识，继续保留原素材");return false;}
         var accepted=new AtomicBoolean();
-        update(snapshot,request,s->{s.regeneration.resultMaterialId=material;s.regeneration.status="SUCCEEDED";s.generationStatus="RUNNING";s.generationMessage="本次修订已生成，正在登记新素材并同步千川";accepted.set(true);});
+        update(snapshot,request,s->{s.regeneration.resultMaterialId=material;s.regeneration.status="SUCCEEDED";s.generationStatus="RUNNING";s.generationMessage="正在准备本次重新生成的素材";accepted.set(true);});
         return accepted.get();
     }
     static boolean outputMatches(CreationState s,JsonNode job) {
