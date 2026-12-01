@@ -24,6 +24,7 @@ export interface CreationMaterial {
   titles: string[]; imageUrls?: string[];
     width?: number | null; height?: number | null; durationSec?: number | null;
   generationRequestId?: string; generationDescription?: string;
+  directorAvailable?: boolean;
   creativeProfile?: Record<string, unknown>; creativeProfileStatus?: string;
   deliverySource?: 'product_reference' | 'ai_generated';
   deliveryMode?: 'full' | 'simplified' | 'image_only'; deliveryFamilyId?: string;
@@ -125,6 +126,16 @@ export interface CreationState {
 export interface CreationAdditionBody { productId: string; type: 'VIDEO' | 'IMAGE' | 'CAROUSEL'; description: string; requestId: string }
 export type GenerationIssue = NonNullable<CreationState['generationIssues']>[number];
 export type GenerationPreview = { title: string; videoUrl?: string; coverUrl?: string; audioUrl?: string; imageUrls: string[]; frameTexts: string[][] };
+export interface GenerationDirector {
+  campaign: { ratio: string; ratio_reason: string; palette: string; lighting: string; setting: string; reference_roles: string[] };
+  direction: { route: string; premise: string; reason: string; camera: string };
+  buyer: { audience: string; need: string; benefit: string; evidence: string };
+  shots: { start: number; end: number; scene: string; visual: string; line: string; delivery: string; cue: string; reference: number }[];
+  frames: { role: string; visual: string; caption: string; spoken?: string; reference: number }[];
+  sound?: { voice: string; music: string; bpm: number; cues: string; why: string } | null;
+  duration_seconds?: number | null;
+  prompts: { role: string; text: string }[];
+}
 export interface ProductQuery { page: number; pageSize: number; keyword: string; tab: string; unpromoted: boolean; cursor?: string }
 export interface ProductPage { items: CreationProduct[]; total: number; totalPages?: number; nextCursor?: string | null; hasMore?: boolean }
 const root = '/api/v1/delivery/creation';
@@ -140,6 +151,8 @@ export const creationProductSuggestions = (accountId: string, awemeId: string, p
 export const creationGet = (id: string, signal?: AbortSignal) => apiGet<CreationState>(`${root}/${id}`, {...quiet,signal});
 export const creationGenerationPreview = (id: string, material: string, signal?: AbortSignal) =>
   apiGet<GenerationPreview>(`${root}/${encodeURIComponent(id)}/generation/preview/${encodeURIComponent(material)}`, {...quiet,signal});
+export const creationGenerationDirector = (id: string, material: string, signal?: AbortSignal) =>
+  apiGet<GenerationDirector>(`${root}/${encodeURIComponent(id)}/generation/director/${encodeURIComponent(material)}`, {...quiet,signal});
 export const beginContentEdit = (id:string) => apiPost<CreationState>(`${root}/${id}/content-edit`,{},slow);
 export const saveContentEdit = (s:CreationState) => apiPost<CreationState>(`${root}/${s.planId}/content-edit/save`,{revision:s.revision},slow);
 export const verifyContentEdit = (s:CreationState) => apiPost<CreationState>(`${root}/${s.planId}/content-edit/verify`,{},slow);

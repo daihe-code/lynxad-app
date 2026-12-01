@@ -35,4 +35,16 @@ class MaterialPointUsageTest {
         var quote = new GenerationCharges.Quote(null, Map.of("video", 1), Map.of("video", BigDecimal.valueOf(240)));
         assertEquals(Map.of("video", 1), MaterialPointUsage.delivered(quote, List.of(video)));
     }
+
+    @Test
+    void onlyThePinnedLongFormReservationChangesTheCeiling() {
+        var video = new Material(); video.type="VIDEO"; video.durationSec=37.8;
+        var reserved=MaterialPointUsage.reserve("VIDEO",2,45);
+        assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,90),reserved);
+        assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,60),MaterialPointUsage.reserve("VIDEO",2));
+        assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,60),MaterialPointUsage.reserve("VIDEO",1,200));
+        var quote=new GenerationCharges.Quote(null,reserved,Map.of(WorkspacePricing.VIDEO_SECOND,BigDecimal.valueOf(65)));
+        assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,38),MaterialPointUsage.delivered(quote,List.of(video),45));
+        assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,30),MaterialPointUsage.delivered(quote,List.of(video)));
+    }
 }

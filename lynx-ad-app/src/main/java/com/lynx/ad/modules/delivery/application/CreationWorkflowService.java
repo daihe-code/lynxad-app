@@ -36,6 +36,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class CreationWorkflowService {
     private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(CreationWorkflowService.class);
     private static final CreationState.BatchGenerationCounts DEFAULT_BATCH_COUNTS = new CreationState.BatchGenerationCounts(1, 1, 1, 1);
+    @org.springframework.beans.factory.annotation.Value("${lynx.delivery.muse-director-video-ceiling:30}")
+    private int directorVideoCeiling=30;
     private com.lynx.ad.modules.billing.application.GenerationCharges charges;
     @org.springframework.beans.factory.annotation.Autowired
     public void generationCharges(com.lynx.ad.modules.billing.application.GenerationCharges value) { charges=value; regeneration.generationCharges(value); }
@@ -55,7 +57,8 @@ public class CreationWorkflowService {
             delivered.add(m);
         }
         var quote = charges.quote(s.tenantId, s.generationChargeKey);
-        var usage=MaterialPointUsage.delivered(quote,delivered);
+        var usage=MaterialPointUsage.delivered(quote,delivered,s.generationRetry==null&&s.regeneration==null
+                &&s.generationVideoCeilingSeconds!=null?s.generationVideoCeilingSeconds:30);
         if(!rejected&&quote!=null&&quote.requested().containsKey("title"))
             usage.put("title",s.generationImportedTitles.values().stream().mapToInt(Integer::intValue).sum());
         charges.finish(s.tenantId,s.generationChargeKey,usage);
@@ -427,11 +430,12 @@ public class CreationWorkflowService {
             var counts=g.counts==null?DEFAULT_BATCH_COUNTS:g.counts;
             validateBatchCounts(s,selected,counts);
             s.generationRequestedCounts=counts;
+            s.generationVideoCeilingSeconds=counts.videos()>0?MaterialPointUsage.videoCeiling(directorVideoCeiling):null;
             int products=selected.size();
             var requested = new HashMap<String,Integer>();
             var media=Map.of("VIDEO",counts.videos(),"IMAGE",counts.productCards(),"CAROUSEL",counts.carousels());
             media.forEach((type,count)->{
-                if(count>0)MaterialPointUsage.reserve(type,count*products)
+                if(count>0)MaterialPointUsage.reserve(type,count*products,Objects.requireNonNullElse(s.generationVideoCeilingSeconds,30))
                         .forEach((kind,quantity)->requested.merge(kind,quantity,Integer::sum));
             });
             if(counts.titles()>0)requested.put("title",counts.titles()*products);
@@ -936,6 +940,8 @@ public class CreationWorkflowService {
                 if(counts!=null) {
                     constraints.put("generation_counts",Map.of("video_count",counts.videos(),"product_card_count",counts.productCards(),
                             "image_count",counts.carousels(),"title_count",counts.titles()));
+                    if(counts.videos()>0&&snapshot.generationVideoCeilingSeconds!=null&&snapshot.generationVideoCeilingSeconds>30)
+                        constraints.put("reserved_video_seconds_per_item",snapshot.generationVideoCeilingSeconds);
                     if(counts.titles()>0) {
                         var existing=new LinkedHashMap<String,List<String>>();
                         snapshot.generationGroupProducts.forEach((group,product)->{
@@ -988,6 +994,7 @@ public class CreationWorkflowService {
                     var m=new CreationState.Material();m.id=mid;m.engineMaterialId=mid;m.engineJobId=current.engineJobId;m.enginePlanId=current.enginePlanId;m.groupId=groupId;m.productId=productId;
                     m.type=switch(item.path("material_type").asText()){case "video"->"VIDEO";case "image_text"->"CAROUSEL";case "product_card"->"IMAGE";default->"";};if(m.type.isEmpty())continue;
                     m.enginePreviewAvailable=GenerationIssueMapper.syncingPreview(item);
+                    m.directorAvailable=item.path("detail").path("director_available").asBoolean(false);
                     m.separateBatchTitles=current.generationRequestedCounts!=null&&current.regeneration==null;
                     MaterialPointUsage.readVideoDuration(m, item);
                     m.title=item.path("content").path("title").asText();m.text=item.path("content").path("text").asText();
@@ -1044,6 +1051,25 @@ public class CreationWorkflowService {
     private record BatchTitles(String productId,List<String> titles,List<String> added,String textAssetId) {}
 
     public record GenerationPreview(String title,String videoUrl,String coverUrl,String audioUrl,List<String> imageUrls,List<List<String>> frameTexts) {}
+
+    /** A director packet is only readable through its bound campaign and material. */
+    public JsonNode generationDirector(TenantId tenant,String id,String materialId) {
+        var state=store.get(tenant.value(),sharedId(tenant,id,false));
+        var material=state.materials.stream().filter(m->materialId.equals(m.id)&&m.directorAvailable
+                &&m.engineMaterialId!=null&&m.enginePlanId!=null&&!m.excludedFromDelivery
+                &&!state.removedMaterialIds.contains(m.id)).findFirst()
+                .orElseThrow(()->new BizException(1503,"这条素材没有可查看的导演稿"));
+        var record=engine.get("/api/v1/materials/"+CreationEngineClient.query(material.engineMaterialId));
+        var content=record.path("content");var director=content.path("director_packet");
+        if(!material.engineMaterialId.equals(record.path("id").asText())||!tenant.value().equals(record.path("store_id").asText())
+                ||!material.enginePlanId.equals(record.path("ai_plan_task_id").asText())
+                ||!Objects.equals(material.groupId,record.path("group_id").asText())
+                ||!Objects.equals(material.productId,content.path("target_product_id").asText())
+                ||!additionTarget(material.type).equals(record.path("material_type").asText())
+                ||!director.isObject()||!"muse_campaign_director_v1".equals(director.path("version").asText()))
+            throw new BizException(1503,"导演稿归属不符或已更新");
+        return director;
+    }
 
     /** Read source previews without waiting for or mutating the independent import/sync pipeline. */
     public GenerationPreview generationPreview(TenantId tenant,String id,String materialId){
@@ -1184,6 +1210,7 @@ public class CreationWorkflowService {
             if(!request.productId.equals(product)){failAddition(tenant,id,rid,"新增素材关联了其他商品");return;}
             String mid=item.path("material_id").asText();if(mid.isBlank())continue;
             var m=new CreationState.Material();m.id=mid;m.engineMaterialId=mid;m.engineJobId=request.engineJobId;m.enginePlanId=snapshot.enginePlanId;m.groupId=group.path("group_id").asText();m.productId=request.productId;m.type=request.type;
+            m.directorAvailable=item.path("detail").path("director_available").asBoolean(false);
             MaterialPointUsage.readVideoDuration(m, item);
             m.deliverySource=item.path("detail").path("delivery_source").asText(null);
             m.deliveryMode=item.path("detail").path("delivery_mode").asText(null);

@@ -108,6 +108,7 @@ public class CreationState {
         public int media() { return videos + productCards + carousels; }
     }
     public BatchGenerationCounts generationRequestedCounts;
+    public Integer generationVideoCeilingSeconds;
     public Map<String,Integer> generationImportedTitles = new LinkedHashMap<>();
     public Map<String,String> generationGroupProducts = new LinkedHashMap<>();
     /** Null means undecided; an empty list records the explicit choice to use existing/uploaded materials. */
@@ -195,6 +196,7 @@ public class CreationState {
         public String creativeProfileStatus;
         public String deliverySource, deliveryMode, deliveryFamilyId, typographyStatus;
         public boolean enginePreviewAvailable;
+        public boolean directorAvailable;
         public String videoAssetId, coverAssetId, textAssetId, audioAssetId, carouselId;
         public List<String> imageAssetIds = new ArrayList<>();
         public String status = "PROCESSING", error, previewUrl, posterUrl;

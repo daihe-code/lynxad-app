@@ -16,8 +16,14 @@ public final class MaterialPointUsage {
     private MaterialPointUsage() {}
 
     public static Map<String, Integer> reserve(String type, int quantity) {
+        return reserve(type,quantity,MAX_VIDEO_SECONDS);
+    }
+
+    static int videoCeiling(int configured) { return Math.clamp(configured,MAX_VIDEO_SECONDS,60); }
+
+    public static Map<String, Integer> reserve(String type, int quantity,int perVideoCeiling) {
         return switch (GenerationCharges.kind(type)) {
-            case "video" -> Map.of(WorkspacePricing.VIDEO_SECOND, MAX_VIDEO_SECONDS * quantity);
+            case "video" -> Map.of(WorkspacePricing.VIDEO_SECOND, videoCeiling(perVideoCeiling) * quantity);
             case "image" -> Map.of(WorkspacePricing.IMAGE_UNIT, 2 * quantity);
             case "native_image_text" -> Map.of(WorkspacePricing.IMAGE_UNIT, 2 * MAX_CAROUSEL_IMAGES * quantity);
             default -> throw new IllegalArgumentException("Unsupported material charge: " + type);
@@ -36,6 +42,10 @@ public final class MaterialPointUsage {
     }
 
     public static Map<String, Integer> delivered(GenerationCharges.Quote quote, Iterable<Material> materials) {
+        return delivered(quote,materials,MAX_VIDEO_SECONDS);
+    }
+
+    public static Map<String, Integer> delivered(GenerationCharges.Quote quote, Iterable<Material> materials,int perVideoCeiling) {
         var totals = new HashMap<String, Integer>();
         if (quote == null) return totals;
         for (var material : materials) {
@@ -45,7 +55,7 @@ public final class MaterialPointUsage {
                 totals.merge(legacyKind, 1, Integer::sum);
             } else if ("VIDEO".equals(material.type)) {
                 int seconds = material.durationSec == null ? DEFAULT_VIDEO_SECONDS
-                        : Math.clamp((int) Math.round(material.durationSec), 1, MAX_VIDEO_SECONDS);
+                        : Math.clamp(Math.round(material.durationSec), 1, videoCeiling(perVideoCeiling));
                 totals.merge(WorkspacePricing.VIDEO_SECOND, seconds, Integer::sum);
             } else if (!"product_reference".equals(material.deliverySource)) {
                 int units = material.billingImageUnits != null ? material.billingImageUnits
