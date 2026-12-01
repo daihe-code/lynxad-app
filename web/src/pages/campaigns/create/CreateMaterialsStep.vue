@@ -44,7 +44,6 @@
                 </button>
                 <p v-if="materialFailed(m) || activeGenerationIssues(state).some(issue => issue.materialId === m.id)" class="material-failure-reason" role="alert"><span class="material-failure-badge" aria-hidden="true">!</span><span>失败原因：{{ materialFailureReason(m, state) }}</span></p>
                 <div class="material-actions">
-                <button v-if="m.directorAvailable" class="sync-retry" type="button" @click="directorMaterialId = m.id">导演稿</button>
                 <button v-if="canPreviewWhileSyncing(m) && (!materialIsReady(m) || (m.type === 'VIDEO' ? !m.previewUrl : !m.imageUrls?.length))" class="sync-retry" type="button" @click="openSyncPreview(m)">预览素材</button>
                 <button v-if="(pendingVersion(m.id) || state.materialRevision?.sourceId === m.id && running) && (!readOnly || materialActions)" class="sync-retry" type="button" :disabled="busy" @click="reviewSourceId = m.id">{{ pendingVersion(m.id)?.material.status === 'READY' ? '新版本待处理' : pendingVersion(m.id) ? '查看新版本' : '查看生成进度' }}</button>
                 <span v-if="!readOnly || materialActions" class="matrow__ops">
@@ -111,7 +110,6 @@
       <p class="generation-help">未勾选的商品仍保留在投放计划中，需从素材库补充素材。<br />所有商品配齐素材后，才能{{ contentEditing ? '保存修改' : '发布投放' }}。</p>
       <template #footer><span class="generation-count" aria-live="polite">已选 <b>{{ generationIds.length }}</b> 款商品</span><button class="btn-brand" type="button" :disabled="busy || generationSubmitting || running || !!generationCountError" @click="submitGeneration">{{ busy || generationSubmitting ? '正在提交…' : generationIds.length ? '为所选商品生成素材' : '不智能生成，继续编辑' }}</button></template>
     </ReferenceModal>
-    <MaterialDirectorDialog v-if="directorMaterialId" :key="`${state.planId}:${directorMaterialId}`" :plan-id="state.planId" :material-id="directorMaterialId" @close="directorMaterialId = ''" />
     <ReferenceModal v-if="sourcePreview" :title="sourcePreview.message ? '素材预览 · 音轨待复核' : audioPreview?.title || '素材预览'" :width="630" @close="closeAudioPreview">
       <p v-if="sourcePreview.message">{{ sourcePreview.message }}</p>
       <p v-if="audioPreviewError" role="alert">{{ audioPreviewError }}</p>
@@ -144,7 +142,6 @@ import type { TitleAddition, TitleAdditionReceipt } from '@/features/delivery/ti
 import AddMaterialDialog from './AddMaterialDialog.vue';
 import type { LocalUploadBatch, UploadBatchReceipt } from '@/features/creative/localUploadBatch';
 import MaterialVersionDialog from './MaterialVersionDialog.vue';
-import MaterialDirectorDialog from './MaterialDirectorDialog.vue';
 import '../reference/creative-workspace.css';
 import { creationGenerationPreview, type GenerationPreview } from '@/features/delivery/creationApi';
 import type { BatchGenerationCounts, CreationState, CreationMaterial, CreationAdditionBody, GenerationIssue, GenerationVideoStyle, creationAdd } from '@/features/delivery/creationApi';
@@ -187,8 +184,6 @@ const failureRows = computed(() => generationFailureRows(props.state, productId.
 const reviewPreviews = computed(() => activeGenerationIssues(props.state).filter(issue => issue.previewOnly && issue.materialId));
 const syncPreviews = computed(() => props.state.materials.filter(canPreviewWhileSyncing));
 const sourcePreview = ref<{ message?: string } | null>(null), audioPreview = ref<GenerationPreview | null>(null), audioPreviewError = ref('');
-const directorMaterialId = ref('');
-watch(() => props.state.planId, () => { directorMaterialId.value = ''; });
 let audioPreviewRequest: AbortController | null = null;
 function closeAudioPreview() { audioPreviewRequest?.abort(); audioPreviewRequest = null; sourcePreview.value = null; audioPreview.value = null; audioPreviewError.value = ''; }
 function openAudioPreview(issue: GenerationIssue) {

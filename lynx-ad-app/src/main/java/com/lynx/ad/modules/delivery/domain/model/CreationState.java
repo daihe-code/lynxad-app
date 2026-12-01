@@ -196,7 +196,6 @@ public class CreationState {
         public String creativeProfileStatus;
         public String deliverySource, deliveryMode, deliveryFamilyId, typographyStatus;
         public boolean enginePreviewAvailable;
-        public boolean directorAvailable;
         public String videoAssetId, coverAssetId, textAssetId, audioAssetId, carouselId;
         public List<String> imageAssetIds = new ArrayList<>();
         public String status = "PROCESSING", error, previewUrl, posterUrl;
