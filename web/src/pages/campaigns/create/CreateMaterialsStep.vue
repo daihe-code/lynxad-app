@@ -6,10 +6,6 @@
       <GenerationNoticeResult :state="state" @focus="focusNotice" />
       <template v-if="batchRunning">
       <MaterialGenerationProgress ref="generationProgress" :state="state" :reconnecting="reconnecting" :busy="busy || running" :can-retry="canGenerate" @retry="type => emit('retryGeneration', type)" />
-      <div v-if="reviewPreviews.length || syncPreviews.length" class="audio-review-previews" aria-label="已生成的素材预览">
-        <button v-for="issue in reviewPreviews" :key="issue.materialId!" class="sync-retry" type="button" @click="openAudioPreview(issue)">预览{{ issue.title || (issue.type === 'VIDEO' ? '视频' : '图文') }} · 音轨待复核</button>
-        <button v-for="m in syncPreviews" :key="m.id" class="sync-retry" type="button" @click="openSyncPreview(m)">预览{{ m.title || (m.type === 'VIDEO' ? '视频' : '图文') }}</button>
-      </div>
       </template>
       <template v-else>
       <div v-if="showStatusNotice" class="tip" role="status"><ReferenceIcon class="tip__icon" name="tipmark" /><p class="tip__text">{{ statusMessage }}<span v-if="typographyPendingCount"> 有 {{ typographyPendingCount }} 条素材的文字待完善，现有画面已保留。</span></p></div>
@@ -181,8 +177,6 @@ watch(() => [props.state.materialVersions?.map(v => v.material.id).join(','), pr
 const materials = computed(() => props.state.materials.filter(m => m.productId === productId.value));
 const visible = computed(() => materials.value.filter(m => m.type === tab.value));
 const failureRows = computed(() => generationFailureRows(props.state, productId.value, tab.value));
-const reviewPreviews = computed(() => activeGenerationIssues(props.state).filter(issue => issue.previewOnly && issue.materialId));
-const syncPreviews = computed(() => props.state.materials.filter(canPreviewWhileSyncing));
 const sourcePreview = ref<{ message?: string } | null>(null), audioPreview = ref<GenerationPreview | null>(null), audioPreviewError = ref('');
 let audioPreviewRequest: AbortController | null = null;
 function closeAudioPreview() { audioPreviewRequest?.abort(); audioPreviewRequest = null; sourcePreview.value = null; audioPreview.value = null; audioPreviewError.value = ''; }
@@ -404,7 +398,7 @@ watch(() => props.state.materials, (next, previous) => {
 watch(productId, () => { selectedId.value = ''; const first = materials.value[0]; if (first && tab.value !== 'TITLE' && !visible.value.length && !failureRows.value.length) tab.value = first.type; });
 </script>
 <style scoped>
-.audio-review-previews{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}.material-preview-hold .material-failure-status{color:var(--el-text-color-secondary)}.audio-review-media video,.audio-review-media audio{display:block;width:100%;max-height:55vh}.audio-review-frames{display:flex;overflow-x:auto;gap:12px;margin-block:12px}.audio-review-frames figure{margin:0;flex:0 0 min(160px,60%)}.audio-review-frames img{display:block;width:100%;height:180px;object-fit:contain}.audio-review-frames figcaption{margin-top:6px;line-height:1.5}
+.material-preview-hold .material-failure-status{color:var(--el-text-color-secondary)}.audio-review-media video,.audio-review-media audio{display:block;width:100%;max-height:55vh}.audio-review-frames{display:flex;overflow-x:auto;gap:12px;margin-block:12px}.audio-review-frames figure{margin:0;flex:0 0 min(160px,60%)}.audio-review-frames img{display:block;width:100%;height:180px;object-fit:contain}.audio-review-frames figcaption{margin-top:6px;line-height:1.5}
 .live-materials .work--titles{display:block}.work--titles .work__main{width:100%;max-width:none}
 
 .material-failure-list{display:grid;gap:12px;margin-top:12px}

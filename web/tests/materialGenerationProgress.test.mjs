@@ -35,6 +35,18 @@ test('用户进度页统一显示生成中，不展示后台同步', () => {
   assert.doesNotMatch(page, /千川|同步中|正在登记/);
 });
 
+test('批量生成进度不展示预览按钮，结果页保留素材预览', () => {
+  const page = readFileSync(new URL('../src/pages/campaigns/create/CreateMaterialsStep.vue', import.meta.url), 'utf8');
+  const branches = page.match(/<template v-if="batchRunning">([\s\S]*?)<\/template>\s*<template v-else>([\s\S]*?)<\/main>/);
+  assert.ok(branches, '应分别保留批量生成进度和素材结果分支');
+  const [, running, results] = branches;
+  assert.match(running, /<MaterialGenerationProgress\b/);
+  assert.doesNotMatch(running, /<button\b|预览/);
+  assert.match(results, /<MaterialPreview\b/);
+  assert.match(results, /@click="openSyncPreview\(m\)">预览素材<\/button>/);
+  assert.match(results, /@click="openAudioPreview\(issue\)">预览素材<\/button>/);
+});
+
 test('余额预检错误复用数量校验提示，不清空选择或先进入进度', () => {
   const message = '本次预计需要 800 积分，当前可用 700 积分，差 100 积分';
   const rejection = requestFailure({ code: 1903, message }, { method: 'POST' });
