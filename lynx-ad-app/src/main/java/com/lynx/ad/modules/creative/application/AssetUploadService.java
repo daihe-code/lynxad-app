@@ -15,7 +15,10 @@ import com.lynx.ad.modules.creative.infrastructure.persistence.AssetUploadReposi
 import com.lynx.ad.modules.identity.domain.model.Platform;
 import com.lynx.ad.modules.identity.domain.port.OauthAccountRepository;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.*;
 import org.springframework.dao.DuplicateKeyException;
@@ -76,6 +79,36 @@ public class AssetUploadService {
             return finalizeStored(tenant,a,checked);
         }catch(BizException e){repository.storageFailed(a,e.getMessage());throw e;}
         catch(Exception e){repository.storageFailed(a,"引擎产物入库失败");throw new BizException(1521,"引擎产物入库失败");}
+    }
+
+    String storeGeneratedBatchTitles(TenantId tenant,UserId user,String request,String text) {
+        if(request==null||!request.matches("ordinary-titles:[0-9a-f-]{36}")||text==null||text.isBlank()||text.length()>50_000
+                ||text.codePoints().anyMatch(c->Character.isISOControl(c)&&c!='\n'&&c!='\r'&&c!='\t'))
+            throw new BizException(1521,"引擎标题批次不合法");
+        var name="titles.txt";var spec=AssetFilePolicy.spec(name);var bytes=text.getBytes(StandardCharsets.UTF_8);
+        AssetFilePolicy.size(spec,bytes.length);
+        String md5;
+        try { md5=HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(bytes)); }
+        catch(NoSuchAlgorithmException unavailable){throw new IllegalStateException(unavailable);}
+        // Do not inherit or share a review with uploaded/user-edited text, even for identical content.
+        var contentKey="TEXT:AI_BATCH_TITLES:"+md5;
+        var existing=repository.request(tenant.value(),request).or(()->repository.content(tenant.value(),contentKey));
+        if(existing.isPresent())return generatedTitleMatch(tenant,existing.get(),text);
+        var now=Instant.now();var asset=new Asset(UUID.randomUUID().toString(),tenant.value(),user.value(),request,
+                "TEXT",name,spec.contentType(),bytes.length,null,"STORED",properties.getStorage().getAssetMode(),
+                null,null,md5,true,null,null,text,null,null,now,now);
+        try { repository.insertGeneratedBatchTitles(asset,contentKey); return asset.id(); }
+        catch(DuplicateKeyException concurrent){
+            return generatedTitleMatch(tenant,repository.request(tenant.value(),request)
+                    .or(()->repository.content(tenant.value(),contentKey)).orElseThrow(()->concurrent),text);
+        }
+    }
+
+    private String generatedTitleMatch(TenantId tenant,Asset asset,String text) {
+        if(!"STORED".equals(asset.storageStatus())||!text.equals(asset.textContent())
+                ||!repository.isGeneratedBatchTitles(tenant.value(),asset.id()))
+            throw new BizException(1520,"标题批次标识已用于其他文案");
+        return asset.id();
     }
 
     public void queueUnassigned() {for(var asset:repository.unassigned())queueDefaultTarget(asset);}

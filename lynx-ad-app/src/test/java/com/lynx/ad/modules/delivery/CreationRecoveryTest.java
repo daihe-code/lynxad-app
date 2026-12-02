@@ -104,6 +104,32 @@ class CreationRecoveryTest {
         assertThrows(IllegalStateException.class,()->service.send(a));service.send(a);
         verify(qc,times(1)).create(any(),any(),any(),any());verify(store).finishPublish("tenant","key","CREATED","9007199254740993",null);verify(store,never()).finishPublish(eq("tenant"),eq("key"),eq("UNCERTAIN"),any(),any());
     }
+
+    @Test void effectiveTitleManualReviewFinishesWithReviewIssueAndPreservesExistingVideo() throws Exception {
+        var store=mock(CreationStore.class);var engine=mock(CreationEngineClient.class);
+        var importer=mock(CreationAssetImporter.class);var assets=mock(AssetUploadService.class);var json=new ObjectMapper();
+        var s=new CreationState();s.tenantId="tenant";s.userId="user";s.planId="plan";s.accountId="account";
+        s.engineJobId="job";s.enginePlanId="apt";s.generationStatus="RUNNING";s.generationProductIds=List.of("123");
+        s.products.add(new CreationState.Product("123","123","训练篮球",null,null,null,null,null,List.of(),List.of()));
+        var clip=new CreationState.Material();clip.id="video-result";clip.engineJobId="job";clip.engineMaterialId=clip.id;clip.productId="123";
+        clip.type="VIDEO";clip.status="PROCESSING";clip.videoAssetId="video";clip.coverAssetId="cover";clip.textAssetId="video-text";
+        clip.titles=List.of("训练篮球先从场上随手传接开始");s.materials.add(clip);
+        var pool=new CreationState.TitlePool();pool.customTitles.addAll(clip.titles);pool.customTextAssetId="batch-titles";s.titlePools.put("123",pool);
+        when(store.get("tenant","plan")).thenReturn(s);
+        when(store.mutate(any(),any(),isNull(),any())).thenAnswer(call->{Consumer<CreationState> change=call.getArgument(3);change.accept(s);return s;});
+        when(engine.get(any())).thenReturn(json.readTree("{\"job_id\":\"job\",\"status\":\"succeeded\",\"groups\":[]}"));
+        when(assets.detail(any(),eq("video"))).thenReturn(CreationPayloadTest.asset("video","VIDEO","APPROVED","account","UPLOADED","platform-video"));
+        when(assets.detail(any(),eq("cover"))).thenReturn(CreationPayloadTest.asset("cover","IMAGE","APPROVED","account","UPLOADED","platform-cover"));
+        when(assets.detail(any(),eq("batch-titles"))).thenReturn(CreationPayloadTest.asset("batch-titles","TEXT","MANUAL_REVIEW",null,null,null));
+        var payload=new CreationPayloadBuilder(json,assets,null,null);
+        new CreationWorkflowService(store,null,null,null,engine,json,importer,assets,null,payload,null,mock(PlatformTransactionManager.class)).process(s);
+        assertEquals("FAILED",s.generationStatus);
+        assertEquals("REVIEW",s.materials.getFirst().failureStage);
+        assertEquals("video",s.materials.getFirst().videoAssetId);
+        assertEquals("cover",s.materials.getFirst().coverAssetId);
+        verify(assets,never()).detail(any(),eq("video-text"));
+        verifyNoInteractions(importer);verify(engine,never()).post(any(),any());
+    }
     @Test void partialFailureKeepsSuccessfulResultsAndDoesNotInventMissingProductCounts() throws Exception {
         var store=mock(CreationStore.class);var engine=mock(CreationEngineClient.class);
         var s=new CreationState();s.tenantId="tenant";s.planId="plan";s.engineJobId="job";s.generationStatus="RUNNING";s.generationProductIds=List.of("123","456");

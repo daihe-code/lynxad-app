@@ -1242,8 +1242,11 @@ public class CreationWorkflowService {
             if(added.isEmpty())continue;
             var combined=new ArrayList<>(pool.customTitles);combined.addAll(added);
             String text=String.join("\n",combined);
-            String asset=importer.ingest(new TenantId(state.tenantId),new UserId(state.userId),
-                    state.planId+":batch-titles:"+state.engineJobId+":"+product+":"+hash(text),text,"TEXT",null,false);
+            var tenant=new TenantId(state.tenantId);var user=new UserId(state.userId);
+            String key=state.planId+":batch-titles:"+state.engineJobId+":"+product+":"+hash(text);
+            // Only the exact newly accepted engine batch is eligible; saved/edited titles may already exist in the pool.
+            String asset=pool.customTitles.isEmpty()?importer.ingestGeneratedBatchTitles(tenant,user,key,text)
+                    :importer.ingest(tenant,user,key,text,"TEXT",null,false);
             imports.add(new BatchTitles(product,combined,added,asset));
         }
         return imports;
@@ -1454,7 +1457,9 @@ public class CreationWorkflowService {
             try{payloads.materialReady(s,m);m.status="READY";m.error=null;m.failureStage=null;}
             catch(BizException e){m.status="PROCESSING";m.error=e.getMessage();m.failureCode=e.code();
                 if(e.code()==1520)m.status="FAILED";
-                var refs=new ArrayList<>(m.imageAssetIds);if(m.videoAssetId!=null)refs.add(m.videoAssetId);if(m.coverAssetId!=null)refs.add(m.coverAssetId);if(m.audioAssetId!=null)refs.add(m.audioAssetId);if(m.textAssetId!=null)refs.add(m.textAssetId);
+                var refs=new ArrayList<>(m.imageAssetIds);if(m.videoAssetId!=null)refs.add(m.videoAssetId);if(m.coverAssetId!=null)refs.add(m.coverAssetId);if(m.audioAssetId!=null)refs.add(m.audioAssetId);
+                String effectiveTitle=CreationPayloadBuilder.effectiveTitleAssetId(s,m);
+                if(effectiveTitle!=null)refs.add(effectiveTitle);
                 for(String ref:refs){var a=assets.detail(tenant,ref);if(a.aiReview()!=null&&Set.of("REJECTED","MANUAL_REVIEW","FAILED").contains(a.aiReview().status())){m.status="FAILED";m.failureStage="REVIEW";m.error=a.aiReview().summary();}
                     var failedSync=a.syncs().stream().filter(x->s.accountId.equals(x.accountId())&&Set.of("FAILED","UNCERTAIN","PAUSED").contains(x.status())).findFirst();
                     if(failedSync.isPresent()&&!"REVIEW".equals(m.failureStage)){m.status="FAILED";m.failureStage="SYNC";m.error=failedSync.get().errorMessage()==null?"千川同步未完成，请在素材中心查看并重试":failedSync.get().errorMessage();}}

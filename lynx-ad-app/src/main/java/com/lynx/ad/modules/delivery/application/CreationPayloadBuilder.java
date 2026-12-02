@@ -43,14 +43,18 @@ public class CreationPayloadBuilder {
         var a=approved(s,id,kind);
         return a.syncs().stream().filter(x->s.accountId.equals(x.accountId())&&"UPLOADED".equals(x.status())&&!"REJECTED".equals(x.reviewStatus())&&x.objectId()!=null&&!x.objectId().isBlank()).findFirst().orElseThrow(()->new BizException(1503,"素材尚未同步所选千川账户或已被平台拒绝"));
     }
+    static String effectiveTitleAssetId(CreationState s,CreationState.Material m) {
+        var pool=s.titlePools.get(m.productId);
+        String title=pool==null?null:"IMAGE".equals(m.type)?pool.cardTextAssetId:pool.customTextAssetId;
+        return title==null?m.textAssetId:title;
+    }
     public void materialReady(CreationState s,CreationState.Material m) {
         var pool=s.titlePools.get(m.productId);
         var copy=pool==null?m.titles:"IMAGE".equals(m.type)?pool.cardTitles:pool.customTitles;
         if(copy.isEmpty())copy=m.titles;
-        String textId=pool==null?null:"IMAGE".equals(m.type)?pool.cardTextAssetId:pool.customTextAssetId;
         try {DeliveryInputPolicy.titles(copy,false);}
         catch(BizException invalid){throw new BizException(1520,invalid.getMessage());}
-        approved(s,textId==null?m.textAssetId:textId,"TEXT");
+        approved(s,effectiveTitleAssetId(s,m),"TEXT");
         switch(m.type) {
             case "VIDEO" -> {uploaded(s,m.videoAssetId,"VIDEO");uploaded(s,m.coverAssetId,"IMAGE");}
             case "IMAGE" -> {if(m.imageAssetIds.isEmpty())throw new BizException(1503,"图片素材未补齐");for(String id:m.imageAssetIds){cardImage(approved(s,id,"IMAGE"));uploaded(s,id,"IMAGE");}}

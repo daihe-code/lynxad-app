@@ -36,9 +36,7 @@ public class CreationMaterialProcessing {
         if(assets==null)return new Inspection(MaterialProcessing.legacy(material),List.of());
         var refs=new LinkedHashMap<String,String>();
         material.sourceUrls.keySet().forEach(key->refs.put(key,null));refs.putAll(material.importedAssets);
-        refs.put("TEXT",material.textAssetId);
-        var pool=state.titlePools.get(material.productId);
-        if(pool!=null){String copy="IMAGE".equals(material.type)?pool.cardTextAssetId:pool.customTextAssetId;if(copy!=null)refs.put("TEXT",copy);}
+        refs.put("TEXT",CreationPayloadBuilder.effectiveTitleAssetId(state,material));
         if("VIDEO".equals(material.type)){put(refs,"VIDEO",material.videoAssetId);put(refs,"COVER",material.coverAssetId);}
         if("CAROUSEL".equals(material.type))put(refs,"AUDIO",material.audioAssetId);
         for(int i=0;i<material.imageAssetIds.size();i++)put(refs,"IMAGE_"+i,material.imageAssetIds.get(i));

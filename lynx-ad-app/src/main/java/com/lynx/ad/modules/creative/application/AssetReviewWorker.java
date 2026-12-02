@@ -45,9 +45,11 @@ public class AssetReviewWorker {
             if(review.createdAt().isBefore(Instant.now().minusSeconds(1800))) throw new BizException(1525,"AI 审核等待超过 30 分钟，请检查引擎任务后重试");
             if(review.reviewId()==null && (kind==AssetKind.VIDEO || kind==AssetKind.IMAGE) && "local".equalsIgnoreCase(asset.storageMode()))
                 throw new BizException(1525,"素材已保存到本地，云端审核无法读取本机链接；请重试审核，先转存平台 OSS");
-            var result=review.reviewId()==null
-                    ? engine.submit(kind,kind==AssetKind.TEXT ? null : RoutedStoragePort.select(storage,asset.storageMode()).getUrl(new TenantId(asset.tenantId()),asset.objectKey()),asset.textContent(),asset.tenantId(),asset.id())
-                    : engine.poll(kind,review.reviewId());
+            AssetReviewPort.Result result;
+            if(review.reviewId()!=null)result=engine.poll(kind,review.reviewId());
+            else if(kind==AssetKind.TEXT&&repository.isGeneratedBatchTitles(asset.tenantId(),asset.id()))
+                result=engine.submitGeneratedBatchTitles(asset.textContent(),asset.tenantId(),asset.id());
+            else result=engine.submit(kind,kind==AssetKind.TEXT ? null : RoutedStoragePort.select(storage,asset.storageMode()).getUrl(new TenantId(asset.tenantId()),asset.objectKey()),asset.textContent(),asset.tenantId(),asset.id());
             repository.finishReview(review,result);
             if("APPROVED".equals(result.status())) repository.activate(asset.tenantId(),asset.id());
         } catch(BizException ex) { repository.failReview(review,ex.getMessage()); }

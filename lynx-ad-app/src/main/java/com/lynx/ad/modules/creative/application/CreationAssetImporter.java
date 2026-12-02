@@ -58,4 +58,10 @@ public class CreationAssetImporter {
         }catch(BizException e){throw e;}catch(Exception e){throw new BizException(1521,"文案保存失败");}
         finally{AssetUploadService.remove(temp);}
     }
+
+    /** Only the server's ordinary-generation workflow may register a pure engine title batch. */
+    public String ingestGeneratedBatchTitles(TenantId tenant,UserId user,String key,String value) {
+        String request="ordinary-titles:"+UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
+        return assets.storeGeneratedBatchTitles(tenant,user,request,value);
+    }
 }

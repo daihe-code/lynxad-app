@@ -90,6 +90,19 @@ class AiEngineAssetReviewContractTest {
         assertEquals("FAILED",adapter.submit(AssetKind.TEXT,null,"内容","tenant-a","asset-a").status());
         assertThrows(BizException.class,()->adapter.submit(AssetKind.TEXT,null,"x".repeat(50001),"tenant-a","asset-a"));
     }
+    @Test void ordinaryGeneratedTitlesUseOnlyServerSelectedContextAndKeepProviderRejection() throws Exception {
+        response.set(verdict("text","rejected",false));
+        String title="训练篮球，传接球时看清深色沟槽";
+        assertEquals("REJECTED",adapter.submitGeneratedBatchTitles(title,"tenant-a","asset-a").status());
+        var request=mapper.readTree(body.get());
+        assertEquals("ordinary_generated_titles",request.path("context").path("source").asText());
+        assertEquals("asset-a",request.path("context").path("asset_id").asText());
+        assertEquals(title,request.path("content_text").asText());
+        assertFalse(request.has("expected_price"));
+        assertEquals("/api/v1/capabilities/review/text",path.get());
+        adapter.submit(AssetKind.TEXT,null,title,"tenant-a","asset-a");
+        assertEquals("local_upload",mapper.readTree(body.get()).path("context").path("source").asText());
+    }
     @Test void malformedOrMismatchedResponsesFailClosed() {
         response.set("{\"material_type\":\"image\",\"status\":\"succeeded\",\"passed\":true}");
         assertEquals("FAILED",adapter.submit(AssetKind.IMAGE,"https://oss.example/image",null,"tenant-a","asset-a").status());

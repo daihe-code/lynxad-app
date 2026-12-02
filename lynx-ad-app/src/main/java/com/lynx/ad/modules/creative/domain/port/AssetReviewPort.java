@@ -7,5 +7,6 @@ import java.util.List;
 public interface AssetReviewPort {
     record Result(String status, String reviewId, String decision, String summary, List<String> reasons, String error) {}
     Result submit(AssetKind kind, String materialUrl, String textContent, String tenantId, String assetId);
+    Result submitGeneratedBatchTitles(String text,String tenantId,String assetId);
     Result poll(AssetKind kind, String reviewId);
 }

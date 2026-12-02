@@ -61,6 +61,20 @@ public class AssetUploadRepository {
         jdbc.update("INSERT INTO creative_asset(id,tenant_id,user_id,request_id,kind,filename,content_type,size_bytes,object_key,storage_status,storage_mode,is_aigc,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             a.id(),a.tenantId(),a.userId(),a.requestId(),a.kind(),a.filename(),a.contentType(),a.sizeBytes(),a.objectKey(),a.storageStatus(),a.storageMode(),a.isAigc(),Timestamp.from(a.createdAt()),Timestamp.from(a.updatedAt()));
     }
+    @org.springframework.transaction.annotation.Transactional
+    public void insertGeneratedBatchTitles(Asset a,String contentKey) {
+        jdbc.update("""
+                INSERT INTO creative_asset(id,tenant_id,user_id,request_id,kind,filename,content_type,size_bytes,
+                    storage_status,storage_mode,is_aigc,content_key,md5,text_content,path_version,origin,created_at,updated_at)
+                VALUES(?,?,?,?,'TEXT',?,?,?,'STORED',?,TRUE,?,?,?,'DB','AI_BATCH_TITLES',?,?)
+                """,a.id(),a.tenantId(),a.userId(),a.requestId(),a.filename(),a.contentType(),a.sizeBytes(),a.storageMode(),
+                contentKey,a.md5(),a.textContent(),Timestamp.from(a.createdAt()),Timestamp.from(a.updatedAt()));
+        queueReview(a.tenantId(),a.id());
+    }
+    public boolean isGeneratedBatchTitles(String tenant,String id) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM creative_asset WHERE tenant_id=? AND id=? AND kind='TEXT' AND origin='AI_BATCH_TITLES'",
+                Integer.class,tenant,id)>0;
+    }
     public record StorageMetadata(String bucket,String endpoint,String pathVersion,String origin,Long durationMs,String etag,String previewAssetId,String objectKey) {
         public StorageMetadata(String bucket,String endpoint,String pathVersion,String origin,Long durationMs,String etag,String previewAssetId){this(bucket,endpoint,pathVersion,origin,durationMs,etag,previewAssetId,null);}
     }

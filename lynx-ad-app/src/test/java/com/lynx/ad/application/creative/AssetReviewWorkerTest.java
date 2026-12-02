@@ -44,6 +44,21 @@ class AssetReviewWorkerTest {
         verify(repository).finishReview(eq(review),argThat(r->r.reviewId().equals("rev_saved")));
         verify(repository,never()).activate(anyString(),anyString());
     }
+    @Test void onlyStoredBatchTitleProfileUsesScopedReviewAndDoesNotOverrideVerdict() {
+        file("TEXT","titles.txt",22);
+        var queued=review(null);
+        var manual=new AssetReviewPort.Result("MANUAL_REVIEW","rev_batch","manual_review","明确的待核风险",List.of(),null);
+        when(engine.submit(AssetKind.TEXT,null,"content","tenant-a","asset")).thenReturn(manual);
+        worker.process(queued);
+        verify(engine).submit(AssetKind.TEXT,null,"content","tenant-a","asset");
+        verify(engine,never()).submitGeneratedBatchTitles(anyString(),anyString(),anyString());
+        when(repository.isGeneratedBatchTitles("tenant-a","asset")).thenReturn(true);
+        when(engine.submitGeneratedBatchTitles("content","tenant-a","asset")).thenReturn(manual);
+        worker.process(queued);
+        verify(repository,times(2)).finishReview(queued,manual);
+        verify(repository,never()).activate(anyString(),anyString());
+        verify(engine).submitGeneratedBatchTitles("content","tenant-a","asset");
+    }
     @Test void bothAsyncTypesPersistTaskAndResumePollingWithoutCreatingAnother() {
         for(var kind:List.of(AssetKind.VIDEO,AssetKind.AUDIO)) {
             reset(repository,storage,engine); file(kind.name());

@@ -607,7 +607,28 @@ class CreationBasicAnalysisWorkflowTest {
         assertEquals(List.of("已有的有效投放标题","新生成的有效投放标题"),saved.get().titlePools.get("123").customTitles);
         assertEquals(List.of("新生成的有效投放标题"),saved.get().titlePools.get("123").customGeneratedTitles);
         assertTrue(saved.get().materials.isEmpty());
+        verify(importer,never()).ingestGeneratedBatchTitles(any(),any(),anyString(),anyString());
         verify(charges).finish(eq("tenant"),anyString(),eq(Map.of("title",1)));
+    }
+
+    @Test void pureNewTitleBatchUsesScopedGeneratedTitleReviewAndNeverTheUploadedTextPath() throws Exception {
+        var queued=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
+                CreationState.VideoStyle.AUTO,new CreationState.BatchGenerationCounts(0,0,0,2)));
+        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
+        when(engine.post(eq(JOB_ROUTE),any())).thenReturn(json.createObjectNode().put("job_id","title-job"));
+        when(engine.get(JOB_ROUTE+"/title-job?store_id=tenant")).thenReturn(json.readTree("""
+                {"job_id":"title-job","status":"succeeded","groups":[{"group_id":"group-1",
+                  "expected":{"videos":0,"product_cards":0,"image_texts":0,"titles":2},"materials":[],
+                  "titles":["训练篮球先从场上随手传接开始","训练篮球适合放学后和同伴练习运球"]}]}
+                """));
+        String copy="训练篮球先从场上随手传接开始\n训练篮球适合放学后和同伴练习运球";
+        when(importer.ingestGeneratedBatchTitles(eq(tenant),eq(new UserId("user")),contains(":batch-titles:title-job:123:"),eq(copy)))
+                .thenReturn("generated-titles");
+        service.process(queued);
+        service.process(copy(saved.get()));
+        assertEquals("generated-titles",saved.get().titlePools.get("123").customTextAssetId);
+        verify(importer).ingestGeneratedBatchTitles(eq(tenant),eq(new UserId("user")),contains(":batch-titles:title-job:123:"),eq(copy));
+        verify(importer,never()).ingest(any(),any(),anyString(),anyString(),anyString(),any(),anyBoolean());
     }
 
     @Test void registrationFailureDoesNotPretendThatMediaSubmissionIsUncertain() {

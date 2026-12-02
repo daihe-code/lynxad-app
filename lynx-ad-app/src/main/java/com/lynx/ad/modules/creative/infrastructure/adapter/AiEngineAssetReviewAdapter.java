@@ -25,9 +25,15 @@ public class AiEngineAssetReviewAdapter implements AssetReviewPort {
     public AiEngineAssetReviewAdapter(LynxAdProperties properties, ObjectMapper mapper,
             @Value("${lynx.ad.monitoring.engine-api-key:}") String apiKey) { this.properties=properties; this.mapper=mapper; this.apiKey=apiKey; }
     @Override public Result submit(AssetKind kind, String url, String text, String tenant, String asset) {
+        return submit(kind,url,text,tenant,asset,"local_upload");
+    }
+    @Override public Result submitGeneratedBatchTitles(String text,String tenant,String asset) {
+        return submit(AssetKind.TEXT,null,text,tenant,asset,"ordinary_generated_titles");
+    }
+    private Result submit(AssetKind kind,String url,String text,String tenant,String asset,String source) {
         Map<String,Object> body=new LinkedHashMap<>();
         body.put("platform","douyin"); body.put("store_id",tenant);
-        body.put("context",Map.of("asset_id",asset,"source","local_upload"));
+        body.put("context",Map.of("asset_id",asset,"source",source));
         if(kind==AssetKind.TEXT) {
             if(text==null || text.isBlank() || text.length()>50000) throw new BizException(1525,"文本审核支持 1–50000 个字符，请拆分文件后重新上传");
             body.put("content_text",text);
