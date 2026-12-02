@@ -420,6 +420,111 @@ class CreationBasicAnalysisWorkflowTest {
         verifyNoInteractions(engine);
     }
 
+    private static final String JOB_ROUTE="/api/v1/capabilities/generation/jobs";
+    private static final String JOB_POLL=JOB_ROUTE+"/job?store_id=tenant";
+    private static final String BUDGET_ROUTE=JOB_ROUTE+"/job/render-budget";
+    private static final String FILM_PLAN="a".repeat(64);
+
+    private GenerationCharges queuePlannedBatch() throws Exception {
+        var charges=mock(GenerationCharges.class);
+        service.generationCharges(charges);
+        when(engine.plannedGenerationEnabled()).thenReturn(true);
+        var counts=new CreationState.BatchGenerationCounts(2,0,0,0);
+        var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),CreationState.VideoStyle.AUTO,counts));
+        assertTrue(initial.generationPlanFirst);
+        assertNull(initial.generationChargeKey);
+        verify(charges).requirePlanningAccess("tenant","account","user");
+        verify(charges,never()).hold(anyString(),anyString(),anyString(),anyString(),anyMap());
+        verify(charges,never()).holdPlanned(anyString(),anyString(),anyString(),anyString(),anyMap());
+        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
+        when(engine.post(eq(JOB_ROUTE+"/plan-first"),any())).thenAnswer(call->{
+            var constraints=json.valueToTree(call.getArgument(1)).path("constraints");
+            assertEquals(60,constraints.path("planned_video_ceiling").intValue());
+            assertFalse(constraints.has("reserved_video_seconds_per_item"));
+            return json.createObjectNode().put("job_id","job");
+        });
+        service.process(copy(initial));
+        assertEquals("RUNNING",saved.get().generationStatus);
+        assertNull(saved.get().generationChargeKey);
+        verify(engine,never()).post(eq(JOB_ROUTE),any());
+        return charges;
+    }
+
+    private String plannedReceipt() {
+        return """
+          {"job_id":"job","store_id":"tenant","ai_plan_task_id":"task","status":"awaiting_render_budget",
+           "render_budget":{"plan_id":"%s","state":"pending","groups":[
+             {"group_id":"group-1","titles":0,"slots":[
+               {"slot_id":"video-01","type":"video","seconds":42},
+               {"slot_id":"video-02","type":"video","seconds":4}]}]}}
+          """.formatted(FILM_PLAN);
+    }
+
+    @Test void plannedBatchHoldsExactSecondsOnceThenSettlesDeliveredDuration() throws Exception {
+        var charges=queuePlannedBatch();
+        String chargeKey="planned:"+id+":job";
+        var quote=Map.of(WorkspacePricing.VIDEO_SECOND,46);
+        when(charges.holdPlanned("tenant",chargeKey,"account","user",quote)).thenReturn(true);
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree(plannedReceipt()));
+        when(engine.post(eq(BUDGET_ROUTE),any())).thenThrow(new BizException(8003,"回执超时"))
+                .thenReturn(json.createObjectNode().put("decision","approved"));
+        assertThrows(BizException.class,()->service.process(copy(saved.get())));
+        assertEquals(chargeKey,saved.get().generationChargeKey);
+        service.process(copy(saved.get()));
+        verify(charges,times(1)).holdPlanned("tenant",chargeKey,"account","user",quote);
+        verify(engine,times(2)).post(BUDGET_ROUTE,Map.of(
+                "store_id","tenant","ai_plan_task_id","task","plan_id",FILM_PLAN,"decision","approve"));
+        assertEquals(Map.of("group-1/video-01",42,"group-1/video-02",4),saved.get().generationBudgetVideoSeconds);
+        for(int i=0;i<2;i++) {
+            var material=new CreationState.Material();
+            material.id="video-"+i;material.type="VIDEO";material.productId="123";material.engineJobId="job";
+            material.status="READY";material.durationSec=i==0?40.2:3.2;
+            saved.get().materials.add(material);
+        }
+        when(charges.quote("tenant",chargeKey)).thenReturn(new GenerationCharges.Quote(null,quote,Map.of(WorkspacePricing.VIDEO_SECOND,BigDecimal.ONE)));
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree("{\"job_id\":\"job\",\"status\":\"succeeded\",\"groups\":[]}"));
+        service.process(copy(saved.get()));
+        verify(charges).finish("tenant",chargeKey,Map.of(WorkspacePricing.VIDEO_SECOND,43));
+        assertNull(saved.get().generationChargeKey);
+    }
+
+    @Test void insufficientPointsPersistDeclineBeforeTheCallbackAndNeverApprove() throws Exception {
+        var charges=queuePlannedBatch();
+        when(charges.holdPlanned(anyString(),anyString(),anyString(),anyString(),anyMap())).thenThrow(new BizException(1903,"可用积分不足"));
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree(plannedReceipt()));
+        when(engine.post(eq(BUDGET_ROUTE),any())).thenThrow(new BizException(8003,"回执超时"))
+                .thenReturn(json.createObjectNode().put("decision","declined"));
+        assertThrows(BizException.class,()->service.process(copy(saved.get())));
+        assertNull(saved.get().generationChargeKey);
+        service.process(copy(saved.get()));
+        verify(charges,times(1)).holdPlanned(anyString(),anyString(),anyString(),anyString(),anyMap());
+        verify(engine,times(2)).post(BUDGET_ROUTE,Map.of(
+                "store_id","tenant","ai_plan_task_id","task","plan_id",FILM_PLAN,"decision","decline"));
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree("{\"job_id\":\"job\",\"status\":\"failed\",\"groups\":[]}"));
+        service.process(copy(saved.get()));
+        assertEquals("FAILED",saved.get().generationStatus);
+        assertTrue(saved.get().generationMessage.contains("可用积分不足"));
+        verify(charges,never()).finish(anyString(),anyString(),anyMap());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"other-tenant","other-task","duplicate-slot","seconds-over-cap","non-integral","non-selected-group"})
+    void invalidOrForeignPlanCannotReserveOrApprove(String invalid) throws Exception {
+        var charges=queuePlannedBatch();
+        String value=plannedReceipt();
+        value=switch(invalid) {
+            case "other-tenant" -> value.replace("\"tenant\"","\"foreign\"");
+            case "other-task" -> value.replace("\"task\"","\"other\"");
+            case "duplicate-slot" -> value.replace("video-02","video-01");
+            case "seconds-over-cap" -> value.replace("42","61");
+            case "non-integral" -> value.replace("42","42.5");
+            default -> value.replace("group-1","group-2");
+        };
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree(value));
+        assertThrows(BizException.class,()->service.process(copy(saved.get())));
+        verify(charges,never()).holdPlanned(anyString(),anyString(),anyString(),anyString(),anyMap());
+        verify(engine,never()).post(eq(BUDGET_ROUTE),any());
+    }
+
     @Test void titleOnlyBatchAppendsAndSettlesOnlyNewTitles() throws Exception {
         var counts=new CreationState.BatchGenerationCounts(0,0,0,1);
         var charges=mock(GenerationCharges.class);

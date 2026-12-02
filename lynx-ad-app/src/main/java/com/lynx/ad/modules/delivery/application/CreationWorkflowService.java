@@ -38,6 +38,8 @@ public class CreationWorkflowService {
     private static final CreationState.BatchGenerationCounts DEFAULT_BATCH_COUNTS = new CreationState.BatchGenerationCounts(1, 1, 1, 1);
     @org.springframework.beans.factory.annotation.Value("${lynx.delivery.muse-director-video-ceiling:30}")
     private int directorVideoCeiling=30;
+    @org.springframework.beans.factory.annotation.Value("${lynx.delivery.plan-first-video-ceiling:60}")
+    private int planFirstVideoCeiling=60;
     private com.lynx.ad.modules.billing.application.GenerationCharges charges;
     @org.springframework.beans.factory.annotation.Autowired
     public void generationCharges(com.lynx.ad.modules.billing.application.GenerationCharges value) { charges=value; regeneration.generationCharges(value); }
@@ -63,6 +65,60 @@ public class CreationWorkflowService {
             usage.put("title",s.generationImportedTitles.values().stream().mapToInt(Integer::intValue).sum());
         charges.finish(s.tenantId,s.generationChargeKey,usage);
         s.generationChargeKey=null;s.generationChargeBaseline=new ArrayList<>();
+    }
+
+    private static boolean plannedBatch(CreationState s) {
+        return s.generationPlanFirst&&s.generationRetry==null&&s.regeneration==null&&s.pendingAdditionId==null;
+    }
+
+    private boolean dispatchPlannedBudget(CreationState current,JsonNode job) {
+        if(!plannedBatch(current)||!"awaiting_render_budget".equals(job.path("status").asText()))return false;
+        if(!current.tenantId.equals(job.path("store_id").asText())
+                ||!current.enginePlanId.equals(job.path("ai_plan_task_id").asText()))throw new BizException(8002,"分镜预算归属不匹配");
+        var frozen=PlannedGenerationBudget.read(current,job.path("render_budget"));
+        var chargeKey="planned:"+current.planId+":"+current.engineJobId;
+        CreationState saved;
+        try {
+            saved=store.mutate(current.tenantId,current.planId,null,s->{
+                if(!samePlannedBatch(s,current))return;
+                if(s.generationBudgetId!=null&&!s.generationBudgetId.equals(frozen.id()))
+                    throw new BizException(8002,"任务已绑定其他分镜预算");
+                if(s.generationBudgetDeniedReason!=null)return;
+                if(charges==null)throw new BizException(1904,"规划计费暂不可用");
+                if(s.generationChargeKey==null) {
+                    if(!charges.holdPlanned(s.tenantId,chargeKey,s.accountId,s.generationPlanningActor,frozen.requested()))
+                        throw new BizException(1904,"未能完成生成积分预占");
+                    s.generationChargeKey=chargeKey;
+                    s.generationChargeBaseline=s.materials.stream().map(m->m.id).toList();
+                    s.generationBudgetId=frozen.id();
+                    s.generationBudgetVideoSeconds=new LinkedHashMap<>(frozen.videoSeconds());
+                } else if(!chargeKey.equals(s.generationChargeKey)||!frozen.id().equals(s.generationBudgetId)) {
+                    throw new BizException(8002,"生成任务积分预占不匹配");
+                }
+            });
+        } catch(BizException denied) {
+            if(!Set.of(1903,1904,403).contains(denied.code()))throw denied;
+            // The attempted hold transaction has rolled back. Persist a single
+            // decision before sending it, so a lost engine reply is safe to repeat.
+            saved=store.mutate(current.tenantId,current.planId,null,s->{
+                if(samePlannedBatch(s,current)&&s.generationChargeKey==null) {
+                    s.generationBudgetId=frozen.id();
+                    s.generationBudgetDeniedReason=denied.getMessage()+"，本次未生成素材";
+                }
+            });
+        }
+        if(!samePlannedBatch(saved,current)||!frozen.id().equals(saved.generationBudgetId))return true;
+        boolean approved=saved.generationBudgetDeniedReason==null;
+        if(approved&&!chargeKey.equals(saved.generationChargeKey))return true;
+        engine.post("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(current.engineJobId)+"/render-budget",
+                Map.of("store_id",saved.tenantId,"ai_plan_task_id",saved.enginePlanId,
+                        "plan_id",frozen.id(),"decision",approved?"approve":"decline"));
+        return true;
+    }
+
+    private static boolean samePlannedBatch(CreationState s,CreationState expected) {
+        return plannedBatch(s)&&"RUNNING".equals(s.generationStatus)
+                &&Objects.equals(s.engineJobId,expected.engineJobId)&&Objects.equals(s.enginePlanId,expected.enginePlanId);
     }
     private final CreationStore store;
     private final AdPlanRepository plans;
@@ -430,7 +486,12 @@ public class CreationWorkflowService {
             var counts=g.counts==null?DEFAULT_BATCH_COUNTS:g.counts;
             validateBatchCounts(s,selected,counts);
             s.generationRequestedCounts=counts;
-            s.generationVideoCeilingSeconds=counts.videos()>0?MaterialPointUsage.videoCeiling(directorVideoCeiling):null;
+            s.generationPlanFirst=counts.videos()>0&&charges!=null&&engine.plannedGenerationEnabled();
+            if(s.generationPlanFirst)s.pendingAdditionId=null;
+            s.generationPlanningActor=s.generationPlanFirst?TenantContext.current().map(p->p.userId().value()).orElse(s.userId):null;
+            s.generationBudgetId=null;s.generationBudgetDeniedReason=null;s.generationBudgetVideoSeconds.clear();
+            s.generationVideoCeilingSeconds=counts.videos()>0?MaterialPointUsage.videoCeiling(
+                    s.generationPlanFirst?planFirstVideoCeiling:directorVideoCeiling):null;
             int products=selected.size();
             var requested = new HashMap<String,Integer>();
             var media=Map.of("VIDEO",counts.videos(),"IMAGE",counts.productCards(),"CAROUSEL",counts.carousels());
@@ -439,7 +500,8 @@ public class CreationWorkflowService {
                         .forEach((kind,quantity)->requested.merge(kind,quantity,Integer::sum));
             });
             if(counts.titles()>0)requested.put("title",counts.titles()*products);
-            holdGeneration(s,"initial:"+id+":"+s.revision,requested);
+            if(s.generationPlanFirst)charges.requirePlanningAccess(s.tenantId,s.accountId,s.generationPlanningActor);
+            else holdGeneration(s,"initial:"+id+":"+s.revision,requested);
             s.generationGroupProducts.clear();for(int n=0;n<s.products.size();n++)s.generationGroupProducts.put("group-"+(n+1),s.products.get(n).qcProductId());
             s.generationRetry=null;s.regeneration=null;s.generationProductIds=new ArrayList<>(new LinkedHashSet<>(g.productIds));s.generationStatus="QUEUED";s.generationMessage="等待 AI 引擎生成";s.previousEngineJobId=s.engineJobId;s.engineJobId=null;s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.pendingRegenerationId=null;s.progress=0;s.changed();
             s.generationStage="queued";s.generationCounts.clear();s.generationIssues.clear();s.generationImportedTitles.clear();s.resetGenerationReconciliation();
@@ -867,7 +929,7 @@ public class CreationWorkflowService {
     public void discard(TenantId tenant,String requestedId) {
         String id=sharedId(tenant,requestedId,true);
         var s=store.get(tenant.value(),id);if(s.publishedEdit!=null){compositions.discard(tenant,id);return;}if(!Set.of("NONE","FAILED").contains(s.publishStatus))throw new BizException(1403,"已提交发布的计划不能丢弃");
-        store.mutate(tenant.value(),id,null,state->{if(!Set.of("NONE","FAILED").contains(state.publishStatus))throw new BizException(1403,"计划已提交");if(state.generationChargeKey!=null)throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");finishAnalysis(state, false);state.analysisStatus="CANCELLED";state.generationStatus="CANCELLED";});
+        store.mutate(tenant.value(),id,null,state->{if(!Set.of("NONE","FAILED").contains(state.publishStatus))throw new BizException(1403,"计划已提交");if(state.generationChargeKey!=null||plannedBatch(state)&&Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","UNCERTAIN").contains(state.generationStatus))throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");finishAnalysis(state, false);state.analysisStatus="CANCELLED";state.generationStatus="CANCELLED";});
         if(s.engineJobId!=null)try{engine.post("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(s.engineJobId)+"/control",Map.of("store_id",s.tenantId,"action","cancel"));}catch(BizException ignored){}
         tx.executeWithoutResult(status->{if(!plans.discardDraft(tenant,new PlanId(id)))throw new BizException(1403,"仅可丢弃未发布草稿");bindings.upsert(new PlanId(id),List.of());store.delete(tenant.value(),id);});
     }
@@ -913,7 +975,10 @@ public class CreationWorkflowService {
             return;
         }
         if("QUEUED".equals(snapshot.generationStatus)) {
-            if (charges!=null) try { charges.validate(snapshot.tenantId,snapshot.generationChargeKey); }
+            if (charges!=null) try {
+                if(plannedBatch(snapshot))charges.requirePlanningAccess(snapshot.tenantId,snapshot.accountId,snapshot.generationPlanningActor);
+                else charges.validate(snapshot.tenantId,snapshot.generationChargeKey);
+            }
             catch (BizException denied) { store.mutate(snapshot.tenantId,id,null,s->{finishGeneration(s,true);s.generationStatus="FAILED";s.generationMessage=denied.getMessage();}); return; }
             if(snapshot.enginePlanId==null) {
                 CreationState registered;
@@ -940,7 +1005,8 @@ public class CreationWorkflowService {
                 if(counts!=null) {
                     constraints.put("generation_counts",Map.of("video_count",counts.videos(),"product_card_count",counts.productCards(),
                             "image_count",counts.carousels(),"title_count",counts.titles()));
-                    if(counts.videos()>0&&snapshot.generationVideoCeilingSeconds!=null&&snapshot.generationVideoCeilingSeconds>30)
+                    if(plannedBatch(snapshot))constraints.put("planned_video_ceiling",snapshot.generationVideoCeilingSeconds);
+                    else if(counts.videos()>0&&snapshot.generationVideoCeilingSeconds!=null&&snapshot.generationVideoCeilingSeconds>30)
                         constraints.put("reserved_video_seconds_per_item",snapshot.generationVideoCeilingSeconds);
                     if(counts.titles()>0) {
                         var existing=new LinkedHashMap<String,List<String>>();
@@ -960,7 +1026,7 @@ public class CreationWorkflowService {
                     constraints.put("video_strategy","product_showcase");
                 if(explicitStyle&&(counts==null||counts.videos()>0))constraints.put("video_visual_style",style.name().toLowerCase(Locale.ROOT));
                 body.put("constraints",constraints);
-                var job=engine.post("/api/v1/capabilities/generation/jobs",body);String jobId=job.path("job_id").asText(job.path("id").asText());
+                var job=engine.post("/api/v1/capabilities/generation/jobs"+(plannedBatch(snapshot)?"/plan-first":""),body);String jobId=job.path("job_id").asText(job.path("id").asText());
                 if(jobId.isBlank())throw new BizException(8003,"引擎未返回生成任务 ID，提交结果待确认");
                 store.mutate(snapshot.tenantId,id,null,s->{if("SUBMITTING".equals(s.generationStatus)){s.engineJobId=jobId;s.groups=groups;s.generationStatus="RUNNING";s.generationMessage="AI 引擎生成中";}});
             }catch(BizException e){store.mutate(snapshot.tenantId,id,null,s->{if("SUBMITTING".equals(s.generationStatus)){s.generationStatus=e.code()==8003?"UNCERTAIN":"FAILED";s.generationMessage=e.getMessage();if("FAILED".equals(s.generationStatus)){finishGeneration(s,true);s.generationIssues=new ArrayList<>(GenerationIssueMapper.requested(s,s.generationMessage));}}});}
@@ -977,6 +1043,7 @@ public class CreationWorkflowService {
             });
             var job=engine.get("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(polledJobId)+"?store_id="+CreationEngineClient.query(current.tenantId));
             if(!polledJobId.equals(job.path("job_id").asText()))throw new BizException(8002,"生成任务响应不匹配");
+            if(dispatchPlannedBudget(current,job))return;
             if(!CreationRegeneration.outputMatches(current,job)) {
                 String request=current.regeneration.requestId;
                 store.mutate(current.tenantId,id,null,s->{if(s.regeneration!=null&&request.equals(s.regeneration.requestId))s.generationMessage="正在等待本次修订的新素材记录，原素材已保留，不采用旧任务结果";});return;
@@ -996,6 +1063,15 @@ public class CreationWorkflowService {
                     m.enginePreviewAvailable=GenerationIssueMapper.syncingPreview(item);
                     m.separateBatchTitles=current.generationRequestedCounts!=null&&current.regeneration==null;
                     MaterialPointUsage.readVideoDuration(m, item);
+                    if(plannedBatch(current)) {
+                        if(current.generationBudgetId==null||current.generationChargeKey==null||current.generationBudgetDeniedReason!=null)
+                            throw new BizException(8002,"素材缺少已确认的生成积分预占");
+                        if("VIDEO".equals(m.type)) {
+                            var seconds=current.generationBudgetVideoSeconds.get(PlannedGenerationBudget.slotKey(groupId,item.path("detail").path("set_id").asText()));
+                            if(seconds==null||m.durationSec==null||Math.round(m.durationSec)>seconds)
+                                throw new BizException(8002,"视频时长不符合已确认的分镜预算");
+                        }
+                    }
                     m.title=item.path("content").path("title").asText();m.text=item.path("content").path("text").asText();
                     m.deliverySource=item.path("detail").path("delivery_source").asText(null);
                     m.deliveryMode=item.path("detail").path("delivery_mode").asText(null);
@@ -1044,6 +1120,10 @@ public class CreationWorkflowService {
             s.generationMessage=succeeded?(titlesOnly?"标题已生成":"素材已就绪"):audioPending?
                 "素材已生成，部分音轨待复核，可先预览":!titlesOnly&&s.materials.stream().anyMatch(m->"FAILED".equals(m.status))?
                 "部分素材暂不可用，可继续使用已就绪素材":"部分 AI 创意未完成，已有可用素材已保留，可从下方选用";
+            if(plannedBatch(s)&&s.generationBudgetDeniedReason!=null) {
+                s.generationMessage=s.generationBudgetDeniedReason;
+                s.generationIssues=new ArrayList<>(GenerationIssueMapper.requested(s,s.generationMessage));
+            }
             s.generationStage="finished";
         });
     }

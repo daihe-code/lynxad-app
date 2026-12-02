@@ -16,6 +16,9 @@ public class CreationEngineClient {
     private final LynxAdProperties properties;
     private final ObjectMapper json;
     private final String apiKey;
+    @Value("${lynx.delivery.plan-first-generation-key:}") private String planFirstGenerationKey="";
+    @Value("${lynx.delivery.plan-first-generation-enabled:false}") private boolean planFirstGenerationEnabled;
+    public boolean plannedGenerationEnabled(){return planFirstGenerationEnabled&&planFirstGenerationKey.strip().length()>=32;}
     private com.lynx.ad.modules.identity.application.EngineExecutionTickets executionTickets;
     @org.springframework.beans.factory.annotation.Autowired public void executionTickets(com.lynx.ad.modules.identity.application.EngineExecutionTickets value) { executionTickets=value; }
     private final HttpClient http=HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build();
@@ -77,6 +80,11 @@ public class CreationEngineClient {
         try {
             var req=HttpRequest.newBuilder(URI.create(base()+path)).timeout(Duration.ofSeconds(240)).header("Accept","application/json").header("X-LynxAd-Caller","lynxad-app");
             if(apiKey!=null&&!apiKey.isBlank())req.header("X-API-Key",apiKey);
+            if(payload!=null&&(path.equals("/api/v1/capabilities/generation/jobs/plan-first")||path.endsWith("/render-budget"))) {
+                var key=planFirstGenerationKey.strip();
+                if(key.length()<32)throw new BizException(8001,"规划计费服务未配置");
+                req.header("X-LynxAd-Render-Authorization",key);
+            }
             String ticket=null;
             if(payload!=null&&executionTickets!=null) {
                 ticket=executionTickets.header(json.valueToTree(payload));

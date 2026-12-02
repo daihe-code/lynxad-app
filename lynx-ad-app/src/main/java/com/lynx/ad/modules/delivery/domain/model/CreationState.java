@@ -109,6 +109,11 @@ public class CreationState {
     }
     public BatchGenerationCounts generationRequestedCounts;
     public Integer generationVideoCeilingSeconds;
+    public boolean generationPlanFirst;
+    public String generationPlanningActor;
+    public String generationBudgetId;
+    public String generationBudgetDeniedReason;
+    public Map<String,Integer> generationBudgetVideoSeconds = new LinkedHashMap<>();
     public Map<String,Integer> generationImportedTitles = new LinkedHashMap<>();
     public Map<String,String> generationGroupProducts = new LinkedHashMap<>();
     /** Null means undecided; an empty list records the explicit choice to use existing/uploaded materials. */

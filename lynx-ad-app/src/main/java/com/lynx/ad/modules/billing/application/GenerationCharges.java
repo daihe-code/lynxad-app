@@ -68,12 +68,30 @@ public class GenerationCharges {
         if (!pricing.isEnabled()) throw new BizException(1904, "智能生成暂不可用");
     }
 
+    /** Planning is allowed before an amount is known; rendering still requires a held quote. */
+    public void requirePlanningAccess(String tenant,String binding,String actor) {
+        requireAccess(tenant);
+        bindings.validatePaid(bindings.executionScope(tenant,binding,actor));
+        credits.ensureCurrentGrant(tenant);
+        if(wallet.balance(tenant).available().signum()<=0)
+            throw new BizException(1903,"可用积分不足");
+    }
+
     @Transactional
     public boolean hold(String tenant,String task,String binding,String fallbackActor,Map<String,Integer> requested) {
-        foundation.ensure(tenant);
-        requireAccess(tenant);
         String actor = TenantContext.tenantId().filter(t -> t.value().equals(tenant))
                 .map(t -> TenantContext.userId().value()).orElse(fallbackActor);
+        return holdForActor(tenant,task,binding,actor,requested);
+    }
+
+    @Transactional
+    public boolean holdPlanned(String tenant,String task,String binding,String planningActor,Map<String,Integer> requested) {
+        return holdForActor(tenant,task,binding,planningActor,requested);
+    }
+
+    private boolean holdForActor(String tenant,String task,String binding,String actor,Map<String,Integer> requested) {
+        foundation.ensure(tenant);
+        requireAccess(tenant);
         var scope = bindings.executionScope(tenant,binding,actor);
         bindings.validatePaid(scope);
         var previous = quote(tenant,task);
