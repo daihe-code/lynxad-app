@@ -13,7 +13,7 @@
             <circle cx="440" cy="559" r="82.5" fill="currentColor" />
             <circle cx="860" cy="559" r="82.5" fill="currentColor" />
           </svg>
-          {{ usesReferenceHeader ? '坤境智营' : '坤境' }}
+          <span class="brand-name">{{ usesReferenceHeader ? '坤境智营' : '坤境' }}</span>
         </router-link>
         <el-menu id="app-navigation" mode="horizontal" :ellipsis="false" :default-active="active" @select="navOpen = false" :class="{ 'mobile-menu-open': usesReferenceHeader && navOpen }" router>
           <el-menu-item v-if="user.me?.memberRole !== 'FINANCE'" index="/campaigns">广告投放</el-menu-item>
@@ -138,6 +138,13 @@ async function onLogout() {
   font-weight: 800;
   font-size: 22px;
   color: var(--color-primary);
+}
+.topbar .brand:focus:not(:focus-visible),
+.topbar .brand:focus-visible { outline: none; }
+.topbar .brand:focus-visible .brand-name {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: .22em;
 }
 .right {
   display: flex;
