@@ -103,6 +103,25 @@ class CreationReviewWorkflowTest {
         assertEquals("PROCESSING",m.status);assertNull(m.carouselId);assertNull(s.qcPlanId);
         verify(engine,never()).post(anyString(),any());verify(store,never()).mutate(anyString(),anyString(),any(),any());
     }
+    @Test void productCardContentPreviewUsesTheExistingReadOnlyEndpoint() throws Exception {
+        s.engineJobId="job";s.enginePlanId="apt";s.generationGroupProducts.put("group-1","123");
+        s.products.add(new CreationState.Product("123","123","商品名称",null,null,null,null,null,List.of(),List.of()));
+        var reply=json.readTree("""
+          {"job_id":"job","ai_plan_task_id":"apt","store_id":"tenant","status":"partial_failed","groups":[{"group_id":"group-1","materials":[
+           {"material_id":"card","store_id":"tenant","version":"v1","status":"partial_failed","material_type":"product_card",
+            "content":{"title":"使用场景商品卡"},"detail":{"preview_only":true,"preview_reason":"使用画面待核验","set_id":"product_card-01"},
+            "urls":{"image_urls":["https://storage.example/card.png?signature=fixture"]}}]}]}
+          """);
+        s.generationIssues.addAll(com.lynx.ad.modules.delivery.application.GenerationIssueMapper.from(s,reply));
+        when(engine.get("/api/v1/capabilities/generation/jobs/job?store_id=tenant")).thenReturn(reply);
+        var preview=service.generationPreview(tenant,"plan","card");
+        assertEquals(List.of("https://storage.example/card.png?signature=fixture"),preview.imageUrls());
+        assertEquals(List.of(List.of()),preview.frameTexts());assertNull(preview.audioUrl());
+        var item=(com.fasterxml.jackson.databind.node.ObjectNode)reply.path("groups").get(0).path("materials").get(0);
+        item.put("store_id","outside");assertThrows(BizException.class,()->service.generationPreview(tenant,"plan","card"));
+        assertTrue(s.materials.isEmpty());
+        verify(engine,never()).post(anyString(),any());verify(store,never()).mutate(anyString(),anyString(),any(),any());
+    }
     @Test void uncertainFailedRetryUsesReceiptReadsOnlyAndDoesNotResubmit(){
         s.generationStatus="FAILED";s.engineJobId="engine-job";s.enginePlanId="engine-plan";s.generationCounts.add(new CreationState.GenerationCount("VIDEO",1,2,1));
         when(engine.post(contains("retry-failed"),any())).thenThrow(new BizException(8003,"提交结果待确认"));

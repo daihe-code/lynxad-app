@@ -592,7 +592,8 @@ public class CreationWorkflowService {
                     s.generationIssues.stream().filter(i->request.type.equals(i.type())&&!s.generationIssueDismissed(i)&&i.slotId()!=null).toList();
             var failed=issues.stream().filter(i->!i.previewOnly()).toList();
             if(failed.isEmpty()&&issues.stream().anyMatch(CreationState.GenerationIssue::previewOnly))
-                throw new BizException(1503,"素材已生成，音轨待复核，不应重新生成画面");
+                throw new BizException(1503,issues.stream().anyMatch(CreationState.GenerationIssue::contentCheck)
+                        ?"素材已生成，内容待核验，不应重新生成整套素材":"素材已生成，音轨待复核，不应重新生成画面");
             retry.targets=failed.stream().map(i->new CreationState.GenerationRetryTarget(i.productId(),i.slotId())).distinct().toList();
             if(retry.targets.isEmpty()&&s.dismissedGenerationIssues.stream().anyMatch(d->Objects.equals(s.engineJobId,d.jobId())))throw new BizException(1503,"当前没有可重试的失败项，请刷新后重试");
             int count=retry.targets.isEmpty()?s.generationCounts.stream().filter(c->c.type().equals(request.type)).mapToInt(CreationState.GenerationCount::failed).sum():retry.targets.size();
@@ -1115,10 +1116,12 @@ public class CreationWorkflowService {
             boolean completeCounts=s.generationCounts.stream().allMatch(c->c.total()==null||c.completed()>=c.total());
             boolean succeeded=all&&replacement&&completeCounts&&(titlesOnly||!s.materials.isEmpty()&&s.materials.stream().allMatch(m->"READY".equals(m.status)))&&"succeeded".equals(s.engineTerminalStatus);
             s.generationStatus=succeeded?"SUCCEEDED":"FAILED";s.progress=succeeded?100:Math.max(s.progress,80);
-            boolean audioPending=!s.generationIssues.isEmpty()&&s.generationIssues.stream().allMatch(CreationState.GenerationIssue::previewOnly)
+            boolean previewPending=!s.generationIssues.isEmpty()&&s.generationIssues.stream().allMatch(CreationState.GenerationIssue::previewOnly)
                     &&s.materials.stream().noneMatch(m->"FAILED".equals(m.status));
-            s.generationMessage=succeeded?(titlesOnly?"标题已生成":"素材已就绪"):audioPending?
-                "素材已生成，部分音轨待复核，可先预览":!titlesOnly&&s.materials.stream().anyMatch(m->"FAILED".equals(m.status))?
+            s.generationMessage=succeeded?(titlesOnly?"标题已生成":"素材已就绪"):previewPending?
+                (s.generationIssues.stream().anyMatch(CreationState.GenerationIssue::contentCheck)
+                    ?"素材已生成，部分内容待核验，可先预览":"素材已生成，部分音轨待复核，可先预览")
+                :!titlesOnly&&s.materials.stream().anyMatch(m->"FAILED".equals(m.status))?
                 "部分素材暂不可用，可继续使用已就绪素材":"部分 AI 创意未完成，已有可用素材已保留，可从下方选用";
             if(plannedBatch(s)&&s.generationBudgetDeniedReason!=null) {
                 s.generationMessage=s.generationBudgetDeniedReason;

@@ -7,7 +7,7 @@
       <template v-if="batchRunning">
       <MaterialGenerationProgress ref="generationProgress" :state="state" :reconnecting="reconnecting" :busy="busy || running" :can-retry="canGenerate" @retry="type => emit('retryGeneration', type)" />
       <div v-if="reviewPreviews.length || syncPreviews.length" class="audio-review-previews" aria-label="已生成的素材预览">
-        <button v-for="issue in reviewPreviews" :key="issue.materialId!" class="sync-retry" type="button" @click="openAudioPreview(issue)">预览{{ issue.title || (issue.type === 'VIDEO' ? '视频' : '图文') }} · 音轨待复核</button>
+        <button v-for="issue in reviewPreviews" :key="issue.materialId!" class="sync-retry" type="button" @click="openIssuePreview(issue)">预览{{ issue.title || (issue.type ? tabs[issue.type] : '素材') }} · {{ previewReviewStatus(issue) }}</button>
         <button v-for="m in syncPreviews" :key="m.id" class="sync-retry" type="button" @click="openSyncPreview(m)">预览{{ m.title || (m.type === 'VIDEO' ? '视频' : '图文') }}</button>
       </div>
       </template>
@@ -60,9 +60,9 @@
             <p v-if="!visible.length && !failureRows.length" class="empty">当前商品暂无{{ tabs[tab] }}素材{{ readOnly && !additionActions ? '。' : canGenerate ? '，可智能生成或从素材库选择。' : '，可本地上传或从素材库选择。' }}</p>
           </template>
           <div v-if="failureRows.length" class="material-failure-list">
-            <article v-for="(issue, index) in failureRows" :key="issue.slotId || issue.materialId || index" class="material-generation-failure" :class="{'material-preview-hold': issue.previewOnly}" :aria-label="issue.previewOnly ? `${tabs[tab]}音轨待复核` : `${tabs[tab]}生成失败`">
-              <div class="material-failure-heading"><span v-if="!issue.previewOnly" class="material-failure-badge" aria-hidden="true">!</span><div class="material-failure-body"><strong>{{ issue.title || tabs[tab] }}</strong><span class="material-failure-status">{{ issue.previewOnly ? '音轨待复核 · 暂不可投放' : '生成失败' }}</span></div></div>
-              <button v-if="issue.previewOnly" class="sync-retry" type="button" @click="openAudioPreview(issue)">预览素材</button>
+            <article v-for="(issue, index) in failureRows" :key="issue.slotId || issue.materialId || index" class="material-generation-failure" :class="{'material-preview-hold': issue.previewOnly}" :aria-label="issue.previewOnly ? `${tabs[tab]}${previewReviewStatus(issue)}` : `${tabs[tab]}生成失败`">
+              <div class="material-failure-heading"><span v-if="!issue.previewOnly" class="material-failure-badge" aria-hidden="true">!</span><div class="material-failure-body"><strong>{{ issue.title || tabs[tab] }}</strong><span class="material-failure-status">{{ issue.previewOnly ? `${previewReviewStatus(issue)} · 暂不可投放` : '生成失败' }}</span></div></div>
+              <button v-if="issue.previewOnly" class="sync-retry" type="button" @click="openIssuePreview(issue)">预览素材</button>
               <span v-if="!readOnly && issue.slotId" class="matrow__ops">
                 <el-tooltip v-if="canGenerate && !issue.previewOnly" content="重试" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action" type="button" :disabled="busy || running || materialEditPending" aria-label="重试生成素材" @click="emit('retryFailure', issue)"><ReferenceIcon name="refresh" /></button></span></el-tooltip>
                 <el-tooltip content="删除" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action material-action--delete" type="button" :disabled="busy || running || materialEditPending" aria-label="删除失败素材" @click="emit('deleteFailure', issue)"><ReferenceIcon name="trash" /></button></span></el-tooltip>
@@ -110,14 +110,14 @@
       <p class="generation-help">未勾选的商品仍保留在投放计划中，需从素材库补充素材。<br />所有商品配齐素材后，才能{{ contentEditing ? '保存修改' : '发布投放' }}。</p>
       <template #footer><span class="generation-count" aria-live="polite">已选 <b>{{ generationIds.length }}</b> 款商品</span><button class="btn-brand" type="button" :disabled="busy || generationSubmitting || running || !!generationCountError" @click="submitGeneration">{{ busy || generationSubmitting ? '正在提交…' : generationIds.length ? '为所选商品生成素材' : '不智能生成，继续编辑' }}</button></template>
     </ReferenceModal>
-    <ReferenceModal v-if="sourcePreview" :title="sourcePreview.message ? '素材预览 · 音轨待复核' : audioPreview?.title || '素材预览'" :width="630" @close="closeAudioPreview">
+    <ReferenceModal v-if="sourcePreview" :title="sourcePreview.status ? `素材预览 · ${sourcePreview.status}` : audioPreview?.title || '素材预览'" :width="630" @close="closeAudioPreview">
       <p v-if="sourcePreview.message">{{ sourcePreview.message }}</p>
       <p v-if="audioPreviewError" role="alert">{{ audioPreviewError }}</p>
       <p v-else-if="!audioPreview" role="status">正在读取原素材…</p>
       <div v-else class="audio-review-media">
         <video v-if="audioPreview.videoUrl" controls playsinline preload="metadata" :src="audioPreview.videoUrl" :poster="audioPreview.coverUrl" />
         <template v-else>
-          <div class="audio-review-frames"><figure v-for="(url,index) in audioPreview.imageUrls" :key="index"><img :src="url" :alt="`图文第 ${index+1} 张`" loading="lazy" /><figcaption v-if="audioPreview.frameTexts[index]?.length">{{ audioPreview.frameTexts[index]?.join(' · ') }}</figcaption></figure></div>
+          <div class="audio-review-frames"><figure v-for="(url,index) in audioPreview.imageUrls" :key="index"><img :src="url" :alt="sourcePreview.isCard ? '商品卡图片' : `图文第 ${index+1} 张`" loading="lazy" /><figcaption v-if="audioPreview.frameTexts[index]?.length">{{ audioPreview.frameTexts[index]?.join(' · ') }}</figcaption></figure></div>
           <audio v-if="audioPreview.audioUrl" controls preload="none" :src="audioPreview.audioUrl" aria-label="原始图文音轨" />
         </template>
       </div>
@@ -183,18 +183,20 @@ const visible = computed(() => materials.value.filter(m => m.type === tab.value)
 const failureRows = computed(() => generationFailureRows(props.state, productId.value, tab.value));
 const reviewPreviews = computed(() => activeGenerationIssues(props.state).filter(issue => issue.previewOnly && issue.materialId));
 const syncPreviews = computed(() => props.state.materials.filter(canPreviewWhileSyncing));
-const sourcePreview = ref<{ message?: string } | null>(null), audioPreview = ref<GenerationPreview | null>(null), audioPreviewError = ref('');
+const sourcePreview = ref<{ message?: string; status?: string; isCard?: boolean } | null>(null), audioPreview = ref<GenerationPreview | null>(null), audioPreviewError = ref('');
 let audioPreviewRequest: AbortController | null = null;
 function closeAudioPreview() { audioPreviewRequest?.abort(); audioPreviewRequest = null; sourcePreview.value = null; audioPreview.value = null; audioPreviewError.value = ''; }
-function openAudioPreview(issue: GenerationIssue) {
-  if (issue.previewOnly && issue.materialId) return openSourcePreview(issue.materialId, issue.message);
+function previewReviewStatus(issue: GenerationIssue) { return issue.contentCheck ? '内容待核验' : '音轨待复核'; }
+function openIssuePreview(issue: GenerationIssue) {
+  if (issue.previewOnly && issue.materialId) return openSourcePreview(issue.materialId,
+    { message: issue.message, status: previewReviewStatus(issue), isCard: issue.type === 'IMAGE' });
 }
 function openSyncPreview(m: CreationMaterial) {
   if (canPreviewWhileSyncing(m)) return openSourcePreview(m.id);
 }
-async function openSourcePreview(materialId: string, message?: string) {
+async function openSourcePreview(materialId: string, options: NonNullable<typeof sourcePreview.value> = {}) {
   closeAudioPreview();
-  const request = new AbortController(); audioPreviewRequest = request; sourcePreview.value = { message };
+  const request = new AbortController(); audioPreviewRequest = request; sourcePreview.value = options;
   try { const value = await creationGenerationPreview(props.state.planId, materialId, request.signal); if (!request.signal.aborted) audioPreview.value = value; }
   catch { if (!request.signal.aborted) audioPreviewError.value = '预览暂不可用，请刷新素材状态后再试。'; }
 }
