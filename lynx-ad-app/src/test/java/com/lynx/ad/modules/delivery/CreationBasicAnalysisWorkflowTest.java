@@ -430,13 +430,16 @@ class CreationBasicAnalysisWorkflowTest {
         var charges=mock(GenerationCharges.class);
         service.generationCharges(charges);
         when(engine.plannedGenerationEnabled()).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"plannedGenerationOverageEnabled",true);
         var counts=new CreationState.BatchGenerationCounts(2,0,0,0);
         var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),CreationState.VideoStyle.AUTO,counts));
         assertTrue(initial.generationPlanFirst);
+        assertEquals("plan-first:"+id+":1",initial.generationAdmissionKey);
         assertNull(initial.generationChargeKey);
-        verify(charges).requirePlanningAccess("tenant","account","user");
+        verify(charges).admitPlanning("tenant",initial.generationAdmissionKey,"account","user",Map.of(WorkspacePricing.VIDEO_SECOND,30));
         verify(charges,never()).hold(anyString(),anyString(),anyString(),anyString(),anyMap());
         verify(charges,never()).holdPlanned(anyString(),anyString(),anyString(),anyString(),anyMap());
+        verify(charges,never()).holdAdmittedPlanned(anyString(),anyString(),anyString(),anyString(),anyMap(),anyString());
         when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq(JOB_ROUTE+"/plan-first"),any())).thenAnswer(call->{
             var constraints=json.valueToTree(call.getArgument(1)).path("constraints");
@@ -447,8 +450,40 @@ class CreationBasicAnalysisWorkflowTest {
         service.process(copy(initial));
         assertEquals("RUNNING",saved.get().generationStatus);
         assertNull(saved.get().generationChargeKey);
+        verify(charges,never()).requirePlanningAccess(anyString(),anyString(),anyString());
+        verify(charges).validatePlanningScope("tenant","account","user");
         verify(engine,never()).post(eq(JOB_ROUTE),any());
         return charges;
+    }
+
+    @Test void insufficientEstimateRejectsInitialBatchBeforeQueueingOrCallingEngine() {
+        var charges=mock(GenerationCharges.class);
+        service.generationCharges(charges);
+        when(engine.plannedGenerationEnabled()).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"plannedGenerationOverageEnabled",true);
+        var estimated=Map.of(WorkspacePricing.VIDEO_SECOND,30,WorkspacePricing.IMAGE_UNIT,16,"title",3);
+        doThrow(new BizException(1903,"本次预计需要 2193 积分，当前可用 1800 积分，差 393 积分"))
+                .when(charges).admitPlanning("tenant","plan-first:"+id+":1","account","user",estimated);
+        var error=assertThrows(BizException.class,()->service.generate(tenant,id,new CreationWorkflowService.Generate(
+                1,List.of("123"),CreationState.VideoStyle.AUTO,new CreationState.BatchGenerationCounts(2,2,1,3))));
+        assertEquals(1903,error.code());
+        assertTrue(error.getMessage().contains("差 393 积分"));
+        assertNull(saved.get().generationAdmissionKey);
+        assertNull(saved.get().generationChargeKey);
+        assertNotEquals("QUEUED",saved.get().generationStatus);
+        verify(engine,never()).post(anyString(),any());
+        verify(charges,never()).holdAdmittedPlanned(anyString(),anyString(),anyString(),anyString(),anyMap(),anyString());
+    }
+
+    @Test void rolloutSwitchOffUsesTheExistingPlanFirstFlowWithoutAdmission() {
+        var charges=mock(GenerationCharges.class);
+        service.generationCharges(charges);
+        when(engine.plannedGenerationEnabled()).thenReturn(true);
+        var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),CreationState.VideoStyle.AUTO));
+        assertTrue(initial.generationPlanFirst);
+        assertNull(initial.generationAdmissionKey);
+        verify(charges).requirePlanningAccess("tenant","account","user");
+        verify(charges,never()).admitPlanning(anyString(),anyString(),anyString(),anyString(),anyMap());
     }
 
     private String plannedReceipt() {
@@ -464,15 +499,17 @@ class CreationBasicAnalysisWorkflowTest {
     @Test void plannedBatchHoldsExactSecondsOnceThenSettlesDeliveredDuration() throws Exception {
         var charges=queuePlannedBatch();
         String chargeKey="planned:"+id+":job";
+        String admission=saved.get().generationAdmissionKey;
         var quote=Map.of(WorkspacePricing.VIDEO_SECOND,46);
-        when(charges.holdPlanned("tenant",chargeKey,"account","user",quote)).thenReturn(true);
+        when(charges.holdAdmittedPlanned("tenant",chargeKey,"account","user",quote,admission)).thenReturn(true);
         when(engine.get(JOB_POLL)).thenReturn(json.readTree(plannedReceipt()));
         when(engine.post(eq(BUDGET_ROUTE),any())).thenThrow(new BizException(8003,"回执超时"))
                 .thenReturn(json.createObjectNode().put("decision","approved"));
         assertThrows(BizException.class,()->service.process(copy(saved.get())));
         assertEquals(chargeKey,saved.get().generationChargeKey);
         service.process(copy(saved.get()));
-        verify(charges,times(1)).holdPlanned("tenant",chargeKey,"account","user",quote);
+        verify(charges,times(1)).holdAdmittedPlanned("tenant",chargeKey,"account","user",quote,admission);
+        verify(charges,never()).holdPlanned(anyString(),anyString(),anyString(),anyString(),anyMap());
         verify(engine,times(2)).post(BUDGET_ROUTE,Map.of(
                 "store_id","tenant","ai_plan_task_id","task","plan_id",FILM_PLAN,"decision","approve"));
         assertEquals(Map.of("group-1/video-01",42,"group-1/video-02",4),saved.get().generationBudgetVideoSeconds);
@@ -486,11 +523,14 @@ class CreationBasicAnalysisWorkflowTest {
         when(engine.get(JOB_POLL)).thenReturn(json.readTree("{\"job_id\":\"job\",\"status\":\"succeeded\",\"groups\":[]}"));
         service.process(copy(saved.get()));
         verify(charges).finish("tenant",chargeKey,Map.of(WorkspacePricing.VIDEO_SECOND,43));
+        verify(charges).releasePlanningAdmission("tenant",admission);
+        assertNull(saved.get().generationAdmissionKey);
         assertNull(saved.get().generationChargeKey);
     }
 
-    @Test void insufficientPointsPersistDeclineBeforeTheCallbackAndNeverApprove() throws Exception {
+    @Test void olderPlannedBatchesWithoutAnAdmissionKeepStrictReservation() throws Exception {
         var charges=queuePlannedBatch();
+        saved.get().generationAdmissionKey=null; // Simulate an in-flight task persisted before estimate admission existed.
         when(charges.holdPlanned(anyString(),anyString(),anyString(),anyString(),anyMap())).thenThrow(new BizException(1903,"可用积分不足"));
         when(engine.get(JOB_POLL)).thenReturn(json.readTree(plannedReceipt()));
         when(engine.post(eq(BUDGET_ROUTE),any())).thenThrow(new BizException(8003,"回执超时"))
@@ -508,6 +548,19 @@ class CreationBasicAnalysisWorkflowTest {
         verify(charges,never()).finish(anyString(),anyString(),anyMap());
     }
 
+    @Test void definitivePlanningDenialReleasesTheEstimateRatherThanKeepingTheBalanceBlocked() throws Exception {
+        var charges=queuePlannedBatch();
+        String admission=saved.get().generationAdmissionKey;
+        when(charges.holdAdmittedPlanned(anyString(),anyString(),anyString(),anyString(),anyMap(),eq(admission)))
+                .thenThrow(new BizException(403,"账号授权已失效"));
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree(plannedReceipt()));
+        when(engine.post(eq(BUDGET_ROUTE),any())).thenReturn(json.createObjectNode().put("decision","declined"));
+        service.process(copy(saved.get()));
+        verify(charges).releasePlanningAdmission("tenant",admission);
+        assertNull(saved.get().generationAdmissionKey);
+        verify(engine).post(BUDGET_ROUTE,Map.of("store_id","tenant","ai_plan_task_id","task","plan_id",FILM_PLAN,"decision","decline"));
+    }
+
     @ParameterizedTest @ValueSource(strings={"other-tenant","other-task","duplicate-slot","seconds-over-cap","non-integral","non-selected-group"})
     void invalidOrForeignPlanCannotReserveOrApprove(String invalid) throws Exception {
         var charges=queuePlannedBatch();
@@ -523,6 +576,7 @@ class CreationBasicAnalysisWorkflowTest {
         when(engine.get(JOB_POLL)).thenReturn(json.readTree(value));
         assertThrows(BizException.class,()->service.process(copy(saved.get())));
         verify(charges,never()).holdPlanned(anyString(),anyString(),anyString(),anyString(),anyMap());
+        verify(charges,never()).holdAdmittedPlanned(anyString(),anyString(),anyString(),anyString(),anyMap(),anyString());
         verify(engine,never()).post(eq(BUDGET_ROUTE),any());
     }
 

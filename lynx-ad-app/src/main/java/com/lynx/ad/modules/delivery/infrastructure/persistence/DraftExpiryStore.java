@@ -42,6 +42,17 @@ public class DraftExpiryStore {
         return jdbc.queryForObject("SELECT COUNT(*) FROM delivery_publish_attempt WHERE tenant_id=? AND plan_id=? AND status IN ('QUEUED','SENDING','UNCERTAIN','CREATED')",
                 Integer.class, key.tenant, key.id) > 0;
     }
+    private static boolean hasGenerationAdmission(JsonNode state) {
+        return state != null && !state.path("generationAdmissionKey").asText("").isBlank();
+    }
+    private static boolean admittedGenerationPending(JsonNode state) {
+        return hasGenerationAdmission(state)
+                && Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","UNCERTAIN").contains(state.path("generationStatus").asText());
+    }
+    private static boolean admittedRenderPending(JsonNode state) {
+        // Once a render is authorized, keep the draft available to the worker until it can account for delivery.
+        return admittedGenerationPending(state) && !state.path("generationChargeKey").asText("").isBlank();
+    }
     private List<Draft> drafts(Key key, boolean lock) {
         return jdbc.query("SELECT status,qc_plan_id,source,created_at FROM ad_plan WHERE tenant_id=? AND id=?" + (lock ? " FOR UPDATE SKIP LOCKED" : ""),
                 (row,n) -> new Draft(row.getString(1),row.getString(2),row.getString(3),row.getTimestamp(4).toInstant()),key.tenant,key.id);
@@ -53,8 +64,17 @@ public class DraftExpiryStore {
         if ("DELETED".equals(draft.status)) throw new BizException(1405,"计划已删除或草稿已过期，请返回计划列表");
         if (!localDraft(draft) || !DraftExpiryPolicy.expired(draft.createdAt,now)) return;
         var states=jdbc.query("SELECT state_json FROM delivery_creation WHERE tenant_id=? AND plan_id=?",(r,n)->state(r.getString(1)),tenant,id);
-        if (!publishPending(key,states.isEmpty()?null:states.getFirst()))
+        var saved=states.isEmpty()?null:states.getFirst();
+        if (!admittedRenderPending(saved) && !publishPending(key,saved))
             throw new BizException(1405,"草稿已超过7天有效期，已从计划列表移除，请重新创建计划");
+    }
+    /** Legacy plan-list removal must obey the same in-flight restriction as the wizard. */
+    public void assertNoAdmittedGenerationForDiscard(String tenant,String id) {
+        // Called inside the removal transaction. Keep the creation -> ad_plan lock order.
+        var saved=jdbc.query("SELECT state_json FROM delivery_creation WHERE tenant_id=? AND plan_id=? FOR UPDATE",
+                (r,n)->state(r.getString(1)),tenant,id);
+        if(!saved.isEmpty()&&admittedGenerationPending(saved.getFirst()))
+            throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");
     }
     public int expireDue(String tenant, Instant now, int limit) {
         var args=new ArrayList<Object>();args.add(Timestamp.from(now.minus(DraftExpiryPolicy.LIFETIME)));
@@ -76,10 +96,15 @@ public class DraftExpiryStore {
         var rows=drafts(key,true);if(rows.isEmpty())return false;
         var draft=rows.getFirst();if(!localDraft(draft)||!DraftExpiryPolicy.expired(draft.createdAt,now))return false;
         var saved=creation==null?null:state(creation.body);
-        if(publishPending(key,saved))return false;
+        if(admittedRenderPending(saved)||publishPending(key,saved))return false;
         if(jdbc.update("UPDATE ad_plan SET status='DELETED' WHERE tenant_id=? AND id=? AND status='DRAFT' AND qc_plan_id IS NULL",key.tenant,key.id)!=1)return false;
         jdbc.update("DELETE FROM ad_plan_creative WHERE ad_plan_id=?",key.id);
         if(saved instanceof ObjectNode body) {
+            if (hasGenerationAdmission(body)) {
+                if (charges == null) throw new IllegalStateException("Generation billing unavailable for draft cleanup");
+                charges.releasePlanningAdmission(key.tenant,body.path("generationAdmissionKey").asText());
+                body.remove("generationAdmissionKey");
+            }
             if (charges != null && body.path("analysisChargeKey").isTextual()) {
                 charges.finish(key.tenant, body.path("analysisChargeKey").asText(), Map.of());
                 body.remove("analysisChargeKey");

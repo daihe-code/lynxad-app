@@ -1,8 +1,11 @@
 package com.lynx.ad.modules.delivery.infrastructure.persistence;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lynx.ad.common.exception.BizException;
+import com.lynx.ad.modules.billing.application.GenerationCharges;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
 import com.lynx.ad.modules.delivery.domain.service.DraftExpiryPolicy;
 import java.sql.Timestamp;
@@ -36,6 +39,13 @@ class DraftExpiryStoreTest {
         jdbc.update("INSERT INTO delivery_creation VALUES(?,?,7,?,?,?,?)",id,tenant,body,pending,lease==null?null:Timestamp.from(lease),Timestamp.from(now));
     }
     String status(String id){return jdbc.queryForObject("SELECT status FROM ad_plan WHERE id=?",String.class,id);}
+    ObjectNode saveAdmission(String id,boolean approved) throws Exception {
+        var body=(ObjectNode)json.readTree(jdbc.queryForObject("SELECT state_json FROM delivery_creation WHERE plan_id=?",String.class,id));
+        body.put("generationAdmissionKey","admission-"+id);
+        if(approved)body.put("generationChargeKey","charge-"+id);
+        jdbc.update("UPDATE delivery_creation SET state_json=? WHERE plan_id=?",body.toString(),id);
+        return body;
+    }
     @Test void sevenDaysUsesCreationTimeAndIncludesExactDeadline() {
         assertFalse(DraftExpiryPolicy.expired(now.minusSeconds(604799),now));
         assertTrue(DraftExpiryPolicy.expired(now.minusSeconds(604800),now));
@@ -78,6 +88,45 @@ class DraftExpiryStoreTest {
         assertFalse(store.claim(snapshot));assertEquals(1,expiry.expireDue("tenant",Instant.now(),200));
         assertTrue(store.due().isEmpty());assertThrows(BizException.class,()->store.get("tenant","old"));
         assertDoesNotThrow(()->expiry.assertAvailable("foreign","old",Instant.now()));
+    }
+    @Test void expiredUnfundedPlanningReleasesAdmissionButApprovedRenderCanFinish() throws Exception {
+        var charges=mock(GenerationCharges.class);expiry.generationCharges(charges);
+        for(String id:new String[]{"planning","rendering"}) {
+            plan(id,"tenant","DRAFT",null,now.minusSeconds(900000));creation(id,"tenant","NONE",1,null);
+        }
+        saveAdmission("planning",false);
+        var rendering=saveAdmission("rendering",true);
+        assertThrows(BizException.class,()->expiry.assertAvailable("tenant","planning",now));
+        assertDoesNotThrow(()->expiry.assertAvailable("tenant","rendering",now));
+        assertEquals(1,expiry.expireDue("tenant",now,200));
+        assertEquals("DELETED",status("planning"));assertEquals("DRAFT",status("rendering"));
+        var cancelled=json.readTree(jdbc.queryForObject("SELECT state_json FROM delivery_creation WHERE plan_id='planning'",String.class));
+        assertEquals("CANCELLED",cancelled.path("generationStatus").asText());
+        assertFalse(cancelled.has("generationAdmissionKey"));
+        verify(charges).releasePlanningAdmission("tenant","admission-planning");
+        verifyNoMoreInteractions(charges);
+        rendering.remove(java.util.List.of("generationAdmissionKey","generationChargeKey"));
+        rendering.put("generationStatus","SUCCEEDED");
+        jdbc.update("UPDATE delivery_creation SET state_json=? WHERE plan_id='rendering'",rendering.toString());
+        assertEquals(1,expiry.expireDue("tenant",now,200));
+        assertEquals("DELETED",status("rendering"));verifyNoMoreInteractions(charges);
+    }
+    @Test void draftDiscardGuardOnlyBlocksInFlightAdmissionsInItsOwnWorkspace() throws Exception {
+        creation("planned","tenant","NONE",1,null);saveAdmission("planned",false);
+        creation("legacy","tenant","NONE",1,null);
+        var t=new TransactionTemplate(manager);
+        assertEquals(1403,assertThrows(BizException.class,()->t.executeWithoutResult(s->expiry.assertNoAdmittedGenerationForDiscard("tenant","planned"))).code());
+        assertDoesNotThrow(()->t.executeWithoutResult(s->expiry.assertNoAdmittedGenerationForDiscard("foreign","planned")));
+        assertDoesNotThrow(()->t.executeWithoutResult(s->expiry.assertNoAdmittedGenerationForDiscard("tenant","legacy")));
+    }
+    @Test void expiryDoesNotHideTheDraftWhenAdmissionReleaseFails() throws Exception {
+        var charges=mock(GenerationCharges.class);expiry.generationCharges(charges);
+        doThrow(new IllegalStateException("wallet unavailable")).when(charges).releasePlanningAdmission("tenant","admission-planning");
+        plan("planning","tenant","DRAFT",null,now.minusSeconds(900000));creation("planning","tenant","NONE",1,null);
+        saveAdmission("planning",false);
+        assertThrows(IllegalStateException.class,()->expiry.expireDue("tenant",now,200));
+        assertEquals("DRAFT",status("planning"));
+        assertTrue(jdbc.queryForObject("SELECT state_json FROM delivery_creation WHERE plan_id='planning'",String.class).contains("admission-planning"));
     }
     @Test void aLockedConcurrentEditIsSkippedUntilItsTransactionFinishes() throws Exception {
         plan("locked","tenant","DRAFT",null,now.minusSeconds(900000));creation("locked","tenant","NONE",0,null);

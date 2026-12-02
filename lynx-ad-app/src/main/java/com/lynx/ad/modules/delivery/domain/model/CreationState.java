@@ -111,6 +111,7 @@ public class CreationState {
     public Integer generationVideoCeilingSeconds;
     public boolean generationPlanFirst;
     public String generationPlanningActor;
+    public String generationAdmissionKey;
     public String generationBudgetId;
     public String generationBudgetDeniedReason;
     public Map<String,Integer> generationBudgetVideoSeconds = new LinkedHashMap<>();

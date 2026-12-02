@@ -31,14 +31,18 @@ public class PointWalletService {
     }
     public record Wallet(BigDecimal available,BigDecimal frozen,BigDecimal consumed,long version) {}
     public record Adjustment(Wallet wallet, boolean applied) {}
-    public record Reservation(String id,String tenantId,String taskKey,String bindingId,String actorUserId,BigDecimal amount,BigDecimal settled,String status) {}
+    public record Reservation(String id,String tenantId,String taskKey,String bindingId,String actorUserId,BigDecimal amount,
+                              BigDecimal settled,String status,BigDecimal fundedAmount,String admissionKey) {
+        BigDecimal funded() { return fundedAmount==null?amount:fundedAmount; }
+    }
+    private record Admission(String key,BigDecimal amount) {}
     public record Shortfall(String tenant, BigDecimal required) {}
     public Wallet balance(String tenant) {
         return readBalance(tenant, false);
     }
     private Wallet readBalance(String tenant, boolean forUpdate) {
         return jdbc.query("SELECT * FROM point_wallet WHERE tenant_id=?" + (forUpdate ? " FOR UPDATE" : ""),
-                (r,i)->new Wallet(r.getBigDecimal("available"),r.getBigDecimal("frozen"),r.getBigDecimal("consumed"),r.getLong("version")),tenant)
+                (r,i)->new Wallet(r.getBigDecimal("available").subtract(r.getBigDecimal("debt")),r.getBigDecimal("frozen"),r.getBigDecimal("consumed"),r.getLong("version")),tenant)
                 .stream().findFirst().orElseThrow(()->new BizException(1901,"积分账户尚未初始化"));
     }
     private Wallet lock(String tenant) {
@@ -50,6 +54,13 @@ public class PointWalletService {
         if(value==null||value.scale()>4||value.precision()-value.scale()>16||(zero?value.signum()<0:value.signum()<=0)) throw new BizException(1901,"积分数量无效");
         return value.setScale(4);
     }
+    /** Keep storage nonnegative; the public available balance is signed. */
+    private void updateWallet(String tenant,BigDecimal signed,BigDecimal frozenDelta,BigDecimal consumedDelta) {
+        var available=amount(signed.max(BigDecimal.ZERO),true);
+        var debt=amount(signed.negate().max(BigDecimal.ZERO),true);
+        jdbc.update("UPDATE point_wallet SET available=?,debt=?,frozen=frozen+?,consumed=consumed+?,version=version+1 WHERE tenant_id=?",
+                available,debt,frozenDelta,consumedDelta,tenant);
+    }
     private void key(String key,int max) {if(key==null||key.isBlank()||key.length()>max)throw new BizException(1901,"积分记账标识无效");}
     Optional<Reservation> reservation(String tenant,String task) {
         return readReservation(tenant, task, false);
@@ -57,9 +68,15 @@ public class PointWalletService {
     Optional<Reservation> reservationForUpdate(String tenant, String task) {
         return readReservation(tenant, task, true);
     }
+    /** Called inside the generation charge transaction before examining settlement state. */
+    Optional<Reservation> lockWalletAndReservation(String tenant,String task) {
+        lock(tenant);
+        return reservationForUpdate(tenant,task);
+    }
     private Optional<Reservation> readReservation(String tenant, String task, boolean forUpdate) {
         return jdbc.query("SELECT * FROM point_reservation WHERE tenant_id=? AND task_key=?" + (forUpdate ? " FOR UPDATE" : ""),
-                (r,i)->new Reservation(r.getString("id"),tenant,task,r.getString("binding_id"),r.getString("actor_user_id"),r.getBigDecimal("amount"),r.getBigDecimal("settled"),r.getString("status")),tenant,task)
+                (r,i)->new Reservation(r.getString("id"),tenant,task,r.getString("binding_id"),r.getString("actor_user_id"),
+                        r.getBigDecimal("amount"),r.getBigDecimal("settled"),r.getString("status"),r.getBigDecimal("funded_amount"),r.getString("admission_key")),tenant,task)
                 .stream().findFirst();
     }
     private void ledger(String tenant,String event,String type,BigDecimal value,Reservation r) {
@@ -74,16 +91,17 @@ public class PointWalletService {
     public Wallet credit(String tenant,String event,BigDecimal value,String actor) {
         key(event,160);value=amount(value,false);
         var before = lock(tenant);
-        var old=jdbc.queryForList("SELECT event_type,amount FROM point_ledger WHERE tenant_id=? AND event_key=?",tenant,event);
+        var old=jdbc.queryForList("SELECT event_type,amount FROM point_ledger WHERE tenant_id=? AND event_key=? FOR UPDATE",tenant,event);
         if(!old.isEmpty()) {
             if(!"CREDIT".equals(old.getFirst().get("event_type"))||value.compareTo((BigDecimal)old.getFirst().get("amount"))!=0)throw new BizException(1902,"积分请求标识已用于其他操作");
             return before;
         }
-        jdbc.update("UPDATE point_wallet SET available=available+?,version=version+1 WHERE tenant_id=?",value,tenant);
+        var signed=before.available().add(value);
+        updateWallet(tenant,signed,BigDecimal.ZERO,BigDecimal.ZERO);
         String entry = UUID.randomUUID().toString();
         jdbc.update("INSERT INTO point_ledger(id,tenant_id,event_key,event_type,amount,actor_user_id) VALUES(?,?,?,'CREDIT',?,?)",
                 entry,tenant,event,value,actor);
-        var after = balance(tenant);
+        var after = readBalance(tenant,true);
         if (event.startsWith("recharge:")) notices.recharged(tenant, entry, value, after.available());
         return after;
     }
@@ -95,7 +113,7 @@ public class PointWalletService {
         String event = prefix + fingerprint;
         key(event,160);
         var before = lock(tenant);
-        var previous = jdbc.queryForList("SELECT event_key FROM point_ledger WHERE tenant_id=? AND event_key LIKE ?",
+        var previous = jdbc.queryForList("SELECT event_key FROM point_ledger WHERE tenant_id=? AND event_key LIKE ? FOR UPDATE",
                 String.class, tenant, prefix + "%");
         if (!previous.isEmpty()) {
             if (!previous.getFirst().equals(event)) throw new BizException(409, "该请求已用于其他积分调整，请重新确认");
@@ -104,46 +122,107 @@ public class PointWalletService {
         if (before.version() != expectedVersion) throw new BizException(409, "可用积分已变化，请核对余额后重新确认");
         boolean increase = change.signum() > 0;
         BigDecimal after = increase ? before.available().add(value) : before.available().subtract(value);
-        if (after.signum() < 0) throw new BizException(1903, "扣减积分不能超过可用积分");
-        amount(after, true);
-        jdbc.update("UPDATE point_wallet SET available=?,version=version+1 WHERE tenant_id=?", after, tenant);
+        if (!increase && after.signum() < 0) throw new BizException(1903, "扣减积分不能超过可用积分");
+        updateWallet(tenant,after,BigDecimal.ZERO,BigDecimal.ZERO);
         ledger(tenant, event, increase ? "ADMIN_CREDIT" : "ADMIN_DEBIT", value, null);
-        return new Adjustment(balance(tenant), true);
+        return new Adjustment(readBalance(tenant,true), true);
     }
+
+    /** Admission is a preflight commitment, not a charge or a provisional wallet hold. */
+    @Transactional
+    public void admitPlanned(String tenant,String admissionKey,BigDecimal estimate) {
+        key(admissionKey,128);estimate=amount(estimate,false);
+        var before=lock(tenant);
+        var pending=jdbc.query("SELECT admission_key,amount FROM workspace_generation_admission WHERE tenant_id=? FOR UPDATE",
+                (r,i)->new Admission(r.getString(1),r.getBigDecimal(2)),tenant);
+        BigDecimal committed=BigDecimal.ZERO;
+        for(var entry:pending) {
+            if(admissionKey.equals(entry.key())) {
+                if(estimate.compareTo(entry.amount())!=0)throw new BizException(1902,"生成任务的预估积分已变化");
+                return;
+            }
+            committed=committed.add(entry.amount());
+        }
+        var available=before.available().signum()<0?before.available():before.available().subtract(committed).max(BigDecimal.ZERO);
+        if(available.compareTo(estimate)<0) {
+            if(before.available().compareTo(estimate)<0)reportShortfall(tenant,estimate);
+            throw new BizException(1903,"本次预计需 "+display(estimate)+" 积分，当前可用于新任务 "+display(available)
+                    +" 积分，还差 "+display(estimate.subtract(available))+" 积分");
+        }
+        jdbc.update("INSERT INTO workspace_generation_admission(tenant_id,admission_key,amount) VALUES(?,?,?)",tenant,admissionKey,estimate);
+    }
+
+    private static String display(BigDecimal value) { return value.stripTrailingZeros().toPlainString(); }
+
+    @Transactional
+    public void releasePlannedAdmission(String tenant,String admissionKey) {
+        key(admissionKey,128);lock(tenant);
+        jdbc.update("DELETE FROM workspace_generation_admission WHERE tenant_id=? AND admission_key=?",tenant,admissionKey);
+    }
+
+    @Transactional
+    public Reservation reserveAdmittedPlanned(String tenant,String admissionKey,String task,String binding,String actor,BigDecimal plannedValue) {
+        key(admissionKey,128);key(task,128);plannedValue=amount(plannedValue,false);
+        var before=lock(tenant);
+        var old=reservationForUpdate(tenant,task);
+        if(old.isPresent()) return matchingReservation(old.get(),admissionKey,binding,actor,plannedValue);
+        validateBinding(tenant,binding,actor);
+        if(jdbc.update("DELETE FROM workspace_generation_admission WHERE tenant_id=? AND admission_key=?",tenant,admissionKey)!=1)
+            throw new BizException(1903,"生成任务未通过提交前的积分预估");
+        // The quoted amount is still the settlement ceiling. Freeze only funds that actually exist.
+        var funded=plannedValue.min(before.available().max(BigDecimal.ZERO));
+        return createReservation(tenant,task,binding,actor,before,plannedValue,funded,admissionKey);
+    }
+
+    private Reservation matchingReservation(Reservation old,String admissionKey,String binding,String actor,BigDecimal value) {
+        if(old.amount().compareTo(value)!=0||!Objects.equals(binding,old.bindingId())||!Objects.equals(actor,old.actorUserId())
+                ||!Objects.equals(admissionKey,old.admissionKey()))throw new BizException(1902,"任务积分预占信息不一致");
+        return old;
+    }
+
+    private void validateBinding(String tenant,String binding,String actor) {
+        if(binding!=null&&jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE id=? AND tenant_id=? AND bound_user_id=? AND status='ACTIVE'",Integer.class,binding,tenant,actor)!=1)
+            throw new BizException(403,"积分任务账户归属不匹配");
+    }
+
     @Transactional
     public Reservation reserve(String tenant,String task,String binding,String actor,BigDecimal value) {
         key(task,128);value=amount(value,false);
         var before = lock(tenant);
-        var old=reservation(tenant,task);
-        if(old.isPresent()) {
-            var r=old.get();
-            if(r.amount().compareTo(value)!=0||!Objects.equals(binding,r.bindingId())||!Objects.equals(actor,r.actorUserId()))throw new BizException(1902,"任务积分预占信息不一致");
-            return r;
-        }
-        if(binding!=null&&jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE id=? AND tenant_id=? AND bound_user_id=? AND status='ACTIVE'",Integer.class,binding,tenant,actor)!=1)throw new BizException(403,"积分任务账户归属不匹配");
+        var old=reservationForUpdate(tenant,task);
+        if(old.isPresent())return matchingReservation(old.get(),null,binding,actor,value);
+        validateBinding(tenant,binding,actor);
         if (before.available().compareTo(value) < 0) {
             reportShortfall(tenant, value);
             throw new BizException(1903, "可用积分不足");
         }
-        jdbc.update("UPDATE point_wallet SET available=available-?,frozen=frozen+?,version=version+1 WHERE tenant_id=?",value,value,tenant);
+        return createReservation(tenant,task,binding,actor,before,value,value,null);
+    }
+
+    private Reservation createReservation(String tenant,String task,String binding,String actor,Wallet before,BigDecimal quoted,BigDecimal funded,String admissionKey) {
+        if(funded.signum()>0)updateWallet(tenant,before.available().subtract(funded),funded,BigDecimal.ZERO);
         String id=UUID.randomUUID().toString();
-        jdbc.update("INSERT INTO point_reservation(id,tenant_id,task_key,binding_id,actor_user_id,amount,status) VALUES(?,?,?,?,?,?,'HELD')",id,tenant,task,binding,actor,value);
-        var r=reservation(tenant,task).orElseThrow();ledger(tenant,"reserve:"+id,"RESERVE",value,r);return r;
+        jdbc.update("INSERT INTO point_reservation(id,tenant_id,task_key,binding_id,actor_user_id,amount,funded_amount,admission_key,status) VALUES(?,?,?,?,?,?,?,?,'HELD')",
+                id,tenant,task,binding,actor,quoted,admissionKey==null?null:funded,admissionKey);
+        var r=reservationForUpdate(tenant,task).orElseThrow();
+        if(funded.signum()>0)ledger(tenant,"reserve:"+id,"RESERVE",funded,r);
+        return r;
     }
     @Transactional
     public Reservation settle(String tenant,String task,BigDecimal actual) {
-        actual=amount(actual,true);lock(tenant);
+        actual=amount(actual,true);var before=lock(tenant);
         var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
         if(actual.compareTo(r.amount())>0)throw new BizException(1901,"结算积分不能超过已确认的预占额度");
         if(!"HELD".equals(r.status())) {
             if(!"SETTLED".equals(r.status())||r.settled().compareTo(actual)!=0)throw new BizException(1902,"积分任务已结束，不能重复结算");
             return r;
         }
-        jdbc.update("UPDATE point_wallet SET available=available+?,frozen=frozen-?,consumed=consumed+?,version=version+1 WHERE tenant_id=?",r.amount().subtract(actual),r.amount(),actual,tenant);
+        var signed=before.available().add(r.funded()).subtract(actual);
+        updateWallet(tenant,signed,r.funded().negate(),actual);
         jdbc.update("UPDATE point_reservation SET status='SETTLED',settled=? WHERE id=? AND tenant_id=?",actual,r.id(),tenant);
         ledger(tenant,"settle:"+r.id(),"SETTLE",actual,r);
-        if (actual.signum() > 0) notices.consumed(tenant, r.id(), actual, balance(tenant).available());
-        return reservation(tenant,task).orElseThrow();
+        if (actual.signum() > 0) notices.consumed(tenant,r.id(),actual,signed);
+        return reservationForUpdate(tenant,task).orElseThrow();
     }
 
     void reportShortfall(String tenant, BigDecimal required) {
@@ -165,21 +244,22 @@ public class PointWalletService {
     }
     @Transactional
     public Reservation release(String tenant,String task) {
-        lock(tenant);var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
+        var before=lock(tenant);var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
         if("RELEASED".equals(r.status()))return r;
         if(!"HELD".equals(r.status()))throw new BizException(1902,"已结算任务须走退款流程");
-        jdbc.update("UPDATE point_wallet SET available=available+?,frozen=frozen-?,version=version+1 WHERE tenant_id=?",r.amount(),r.amount(),tenant);
+        if(r.funded().signum()>0)updateWallet(tenant,before.available().add(r.funded()),r.funded().negate(),BigDecimal.ZERO);
         jdbc.update("UPDATE point_reservation SET status='RELEASED' WHERE id=? AND tenant_id=?",r.id(),tenant);
-        ledger(tenant,"release:"+r.id(),"RELEASE",r.amount(),r);return reservation(tenant,task).orElseThrow();
+        if(r.funded().signum()>0)ledger(tenant,"release:"+r.id(),"RELEASE",r.funded(),r);
+        return reservationForUpdate(tenant,task).orElseThrow();
     }
     @Transactional
     public Reservation refund(String tenant,String task) {
-        lock(tenant);var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
+        var before=lock(tenant);var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
         if("REFUNDED".equals(r.status()))return r;
         if(!"SETTLED".equals(r.status()))throw new BizException(1902,"仅已结算任务可以退款");
-        jdbc.update("UPDATE point_wallet SET available=available+?,consumed=consumed-?,version=version+1 WHERE tenant_id=?",r.settled(),r.settled(),tenant);
+        updateWallet(tenant,before.available().add(r.settled()),BigDecimal.ZERO,r.settled().negate());
         jdbc.update("UPDATE point_reservation SET status='REFUNDED' WHERE id=? AND tenant_id=?",r.id(),tenant);
-        ledger(tenant,"refund:"+r.id(),"REFUND",r.settled(),r);return reservation(tenant,task).orElseThrow();
+        ledger(tenant,"refund:"+r.id(),"REFUND",r.settled(),r);return reservationForUpdate(tenant,task).orElseThrow();
     }
     public List<Map<String,Object>> ledger(String tenant,int page,int size) {
         int limit=Math.clamp(size,1,100),offset=(Math.clamp(page,1,10000)-1)*limit;

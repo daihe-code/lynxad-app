@@ -49,7 +49,7 @@ public class PointLedgerService {
         int current = Math.clamp(page, 1, 10000);
         var sql = new StringBuilder("""
                 WITH ledger AS (
-                    SELECT l.id, l.tenant_id, l.event_key, l.created_at, l.amount, r.amount AS reserved_amount,
+                    SELECT l.id, l.tenant_id, l.event_key, l.created_at, l.amount, COALESCE(r.funded_amount, r.amount) AS reserved_amount,
                         r.task_key, COALESCE(l.actor_user_id, r.actor_user_id) AS actor_id,
                         COALESCE(l.binding_id, r.binding_id) AS binding_id,
                         CASE

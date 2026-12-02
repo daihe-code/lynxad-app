@@ -40,6 +40,8 @@ public class CreationWorkflowService {
     private int directorVideoCeiling=30;
     @org.springframework.beans.factory.annotation.Value("${lynx.delivery.plan-first-video-ceiling:60}")
     private int planFirstVideoCeiling=60;
+    @org.springframework.beans.factory.annotation.Value("${lynx.delivery.planned-generation-overage-enabled:false}")
+    private boolean plannedGenerationOverageEnabled;
     private com.lynx.ad.modules.billing.application.GenerationCharges charges;
     @org.springframework.beans.factory.annotation.Autowired
     public void generationCharges(com.lynx.ad.modules.billing.application.GenerationCharges value) { charges=value; regeneration.generationCharges(value); }
@@ -49,7 +51,14 @@ public class CreationWorkflowService {
         s.generationChargeKey=key;
         s.generationChargeBaseline=s.materials.stream().map(m->m.id).toList();
     }
+    private void releasePlanningAdmission(CreationState s) {
+        if(charges==null||s.generationAdmissionKey==null)return;
+        // A booked estimate has no ledger entry. This is a no-op after exact reservation converted it.
+        charges.releasePlanningAdmission(s.tenantId,s.generationAdmissionKey);
+        s.generationAdmissionKey=null;
+    }
     private void finishGeneration(CreationState s, boolean rejected) {
+        releasePlanningAdmission(s);
         if (charges==null || s.generationChargeKey==null) return;
         var delivered = new ArrayList<CreationState.Material>();
         if (!rejected) for (var m:s.materials) {
@@ -86,7 +95,11 @@ public class CreationWorkflowService {
                 if(s.generationBudgetDeniedReason!=null)return;
                 if(charges==null)throw new BizException(1904,"规划计费暂不可用");
                 if(s.generationChargeKey==null) {
-                    if(!charges.holdPlanned(s.tenantId,chargeKey,s.accountId,s.generationPlanningActor,frozen.requested()))
+                    boolean held=s.generationAdmissionKey==null
+                            ? charges.holdPlanned(s.tenantId,chargeKey,s.accountId,s.generationPlanningActor,frozen.requested())
+                            : charges.holdAdmittedPlanned(s.tenantId,chargeKey,s.accountId,s.generationPlanningActor,
+                                    frozen.requested(),s.generationAdmissionKey);
+                    if(!held)
                         throw new BizException(1904,"未能完成生成积分预占");
                     s.generationChargeKey=chargeKey;
                     s.generationChargeBaseline=s.materials.stream().map(m->m.id).toList();
@@ -102,6 +115,7 @@ public class CreationWorkflowService {
             // decision before sending it, so a lost engine reply is safe to repeat.
             saved=store.mutate(current.tenantId,current.planId,null,s->{
                 if(samePlannedBatch(s,current)&&s.generationChargeKey==null) {
+                    releasePlanningAdmission(s);
                     s.generationBudgetId=frozen.id();
                     s.generationBudgetDeniedReason=denied.getMessage()+"，本次未生成素材";
                 }
@@ -485,6 +499,7 @@ public class CreationWorkflowService {
             var selected=new LinkedHashSet<>(g.productIds);
             var counts=g.counts==null?DEFAULT_BATCH_COUNTS:g.counts;
             validateBatchCounts(s,selected,counts);
+            releasePlanningAdmission(s);
             s.generationRequestedCounts=counts;
             s.generationPlanFirst=counts.videos()>0&&charges!=null&&engine.plannedGenerationEnabled();
             if(s.generationPlanFirst)s.pendingAdditionId=null;
@@ -500,7 +515,14 @@ public class CreationWorkflowService {
                         .forEach((kind,quantity)->requested.merge(kind,quantity,Integer::sum));
             });
             if(counts.titles()>0)requested.put("title",counts.titles()*products);
-            if(s.generationPlanFirst)charges.requirePlanningAccess(s.tenantId,s.accountId,s.generationPlanningActor);
+            if(s.generationPlanFirst&&plannedGenerationOverageEnabled) {
+                // Use the same non-video units as the final hold, and estimate a typical video until Muse plans it.
+                requested.put(WorkspacePricing.VIDEO_SECOND,
+                        MaterialPointUsage.estimatedVideoSeconds(counts.videos()*products));
+                String admission="plan-first:"+id+":"+s.revision;
+                charges.admitPlanning(s.tenantId,admission,s.accountId,s.generationPlanningActor,requested);
+                s.generationAdmissionKey=admission;
+            } else if(s.generationPlanFirst)charges.requirePlanningAccess(s.tenantId,s.accountId,s.generationPlanningActor);
             else holdGeneration(s,"initial:"+id+":"+s.revision,requested);
             s.generationGroupProducts.clear();for(int n=0;n<s.products.size();n++)s.generationGroupProducts.put("group-"+(n+1),s.products.get(n).qcProductId());
             s.generationRetry=null;s.regeneration=null;s.generationProductIds=new ArrayList<>(new LinkedHashSet<>(g.productIds));s.generationStatus="QUEUED";s.generationMessage="等待 AI 引擎生成";s.previousEngineJobId=s.engineJobId;s.engineJobId=null;s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.pendingRegenerationId=null;s.progress=0;s.changed();
@@ -929,9 +951,14 @@ public class CreationWorkflowService {
     public void discard(TenantId tenant,String requestedId) {
         String id=sharedId(tenant,requestedId,true);
         var s=store.get(tenant.value(),id);if(s.publishedEdit!=null){compositions.discard(tenant,id);return;}if(!Set.of("NONE","FAILED").contains(s.publishStatus))throw new BizException(1403,"已提交发布的计划不能丢弃");
-        store.mutate(tenant.value(),id,null,state->{if(!Set.of("NONE","FAILED").contains(state.publishStatus))throw new BizException(1403,"计划已提交");if(state.generationChargeKey!=null||plannedBatch(state)&&Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","UNCERTAIN").contains(state.generationStatus))throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");finishAnalysis(state, false);state.analysisStatus="CANCELLED";state.generationStatus="CANCELLED";});
+        store.mutate(tenant.value(),id,null,state->{if(!Set.of("NONE","FAILED").contains(state.publishStatus))throw new BizException(1403,"计划已提交");if(state.generationChargeKey!=null||plannedBatch(state)&&Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","UNCERTAIN").contains(state.generationStatus))throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");releasePlanningAdmission(state);finishAnalysis(state, false);state.analysisStatus="CANCELLED";state.generationStatus="CANCELLED";});
         if(s.engineJobId!=null)try{engine.post("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(s.engineJobId)+"/control",Map.of("store_id",s.tenantId,"action","cancel"));}catch(BizException ignored){}
-        tx.executeWithoutResult(status->{if(!plans.discardDraft(tenant,new PlanId(id)))throw new BizException(1403,"仅可丢弃未发布草稿");bindings.upsert(new PlanId(id),List.of());store.delete(tenant.value(),id);});
+        tx.executeWithoutResult(status->{
+            // Recheck under the creation lock: a new admission may have raced the earlier engine cancel.
+            store.mutate(tenant.value(),id,null,state->{if(state.generationAdmissionKey!=null)
+                throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");});
+            if(!plans.discardDraft(tenant,new PlanId(id)))throw new BizException(1403,"仅可丢弃未发布草稿");bindings.upsert(new PlanId(id),List.of());store.delete(tenant.value(),id);
+        });
     }
     public void process(CreationState snapshot) {
         if(snapshot.publishedEditPending()&&compositions!=null){compositions.process(snapshot);return;}
@@ -976,7 +1003,10 @@ public class CreationWorkflowService {
         }
         if("QUEUED".equals(snapshot.generationStatus)) {
             if (charges!=null) try {
-                if(plannedBatch(snapshot))charges.requirePlanningAccess(snapshot.tenantId,snapshot.accountId,snapshot.generationPlanningActor);
+                if(plannedBatch(snapshot)) {
+                    if(snapshot.generationAdmissionKey==null)charges.requirePlanningAccess(snapshot.tenantId,snapshot.accountId,snapshot.generationPlanningActor);
+                    else charges.validatePlanningScope(snapshot.tenantId,snapshot.accountId,snapshot.generationPlanningActor);
+                }
                 else charges.validate(snapshot.tenantId,snapshot.generationChargeKey);
             }
             catch (BizException denied) { store.mutate(snapshot.tenantId,id,null,s->{finishGeneration(s,true);s.generationStatus="FAILED";s.generationMessage=denied.getMessage();}); return; }
@@ -1096,7 +1126,10 @@ public class CreationWorkflowService {
                 s.progress=engineProgress(s,job);
                 updateGenerationSummary(s,job);
                 s.generationStage=job.path("progress").path("stage").asText("generation");
-                if(Set.of("succeeded","partial_failed","failed","cancelled").contains(status)){s.engineTerminalStatus=status;s.engineTerminalJobId=polledJobId;s.generationStatus="IMPORTING";s.generationStage="syncing";s.generationMessage="正在准备本次生成结果";s.progress=Math.max(s.progress,80);if(generationNotices!=null)generationNotices.generated(s);}
+                if(Set.of("succeeded","partial_failed","failed","cancelled").contains(status)){
+                    if(s.generationChargeKey==null)releasePlanningAdmission(s);
+                    s.engineTerminalStatus=status;s.engineTerminalJobId=polledJobId;s.generationStatus="IMPORTING";s.generationStage="syncing";s.generationMessage="正在准备本次生成结果";s.progress=Math.max(s.progress,80);if(generationNotices!=null)generationNotices.generated(s);
+                }
                 else {s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.generationStatus="RUNNING";s.generationMessage="正在生成投放素材";s.resetGenerationReconciliation();}
             });
         }

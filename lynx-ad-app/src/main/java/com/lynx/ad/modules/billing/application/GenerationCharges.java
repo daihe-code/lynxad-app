@@ -70,26 +70,49 @@ public class GenerationCharges {
 
     /** Planning is allowed before an amount is known; rendering still requires a held quote. */
     public void requirePlanningAccess(String tenant,String binding,String actor) {
-        requireAccess(tenant);
-        bindings.validatePaid(bindings.executionScope(tenant,binding,actor));
+        validatePlanningScope(tenant,binding,actor);
         credits.ensureCurrentGrant(tenant);
         if(wallet.balance(tenant).available().signum()<=0)
             throw new BizException(1903,"可用积分不足");
+    }
+
+    public void validatePlanningScope(String tenant,String binding,String actor) {
+        requireAccess(tenant);
+        bindings.validatePaid(bindings.executionScope(tenant,binding,actor));
+    }
+
+    @Transactional
+    public void admitPlanning(String tenant,String admission,String binding,String actor,Map<String,Integer> estimated) {
+        validatePlanningScope(tenant,binding,actor);
+        credits.ensureCurrentGrant(tenant);
+        wallet.admitPlanned(tenant,admission,estimated.entrySet().stream()
+                .map(item->pricing.rate(item.getKey()).multiply(BigDecimal.valueOf(item.getValue())))
+                .reduce(BigDecimal.ZERO,BigDecimal::add));
+    }
+
+    public void releasePlanningAdmission(String tenant,String admission) {
+        wallet.releasePlannedAdmission(tenant,admission);
     }
 
     @Transactional
     public boolean hold(String tenant,String task,String binding,String fallbackActor,Map<String,Integer> requested) {
         String actor = TenantContext.tenantId().filter(t -> t.value().equals(tenant))
                 .map(t -> TenantContext.userId().value()).orElse(fallbackActor);
-        return holdForActor(tenant,task,binding,actor,requested);
+        return holdForActor(tenant,task,binding,actor,requested,null);
     }
 
     @Transactional
     public boolean holdPlanned(String tenant,String task,String binding,String planningActor,Map<String,Integer> requested) {
-        return holdForActor(tenant,task,binding,planningActor,requested);
+        return holdForActor(tenant,task,binding,planningActor,requested,null);
     }
 
-    private boolean holdForActor(String tenant,String task,String binding,String actor,Map<String,Integer> requested) {
+    @Transactional
+    public boolean holdAdmittedPlanned(String tenant,String task,String binding,String planningActor,
+                                       Map<String,Integer> requested,String admission) {
+        return holdForActor(tenant,task,binding,planningActor,requested,java.util.Objects.requireNonNull(admission));
+    }
+
+    private boolean holdForActor(String tenant,String task,String binding,String actor,Map<String,Integer> requested,String admission) {
         foundation.ensure(tenant);
         requireAccess(tenant);
         var scope = bindings.executionScope(tenant,binding,actor);
@@ -108,7 +131,8 @@ public class GenerationCharges {
         var quote = new Quote(scope,new TreeMap<>(requested),rates);
         BigDecimal value = quote.total();
         credits.ensureCurrentGrant(tenant);
-        wallet.reserve(tenant,task,binding,scope.actorUserId(),value);
+        if(admission==null)wallet.reserve(tenant,task,binding,scope.actorUserId(),value);
+        else wallet.reserveAdmittedPlanned(tenant,admission,task,binding,scope.actorUserId(),value);
         try { jdbc.update("INSERT INTO workspace_generation_charge(tenant_id,task_key,rates_json) VALUES(?,?,?)",tenant,task,json.writeValueAsString(quote)); }
         catch (java.io.IOException ex) { throw new IllegalStateException(ex); }
         return true;
@@ -199,7 +223,7 @@ public class GenerationCharges {
     private void settle(String tenant,String task,Quote quote,Map<String,Integer> delivered) {
         if (quote.total().signum() == 0) return;
         foundation.ensure(tenant);
-        if (wallet.reservationForUpdate(tenant,task).filter(r -> "HELD".equals(r.status())).isEmpty()) return;
+        if (wallet.lockWalletAndReservation(tenant,task).filter(r -> "HELD".equals(r.status())).isEmpty()) return;
         List<SettledItem> items = quote.requested().entrySet().stream().sorted(Map.Entry.comparingByKey())
                 .map(entry -> {
                     int quantity = Math.clamp(delivered.getOrDefault(entry.getKey(), 0), 0, entry.getValue());

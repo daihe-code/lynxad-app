@@ -104,7 +104,7 @@
               </select>
             </label>
           </div>
-          <p v-if="generationCountError" class="generation-count-error" role="alert">{{ generationCountError }}</p>
+          <p v-if="generationCountError || generationSubmitError" class="generation-count-error" role="alert">{{ generationCountError || generationSubmitError }}</p>
         </fieldset>
       </template>
       <p class="generation-help">未勾选的商品仍保留在投放计划中，需从素材库补充素材。<br />所有商品配齐素材后，才能{{ contentEditing ? '保存修改' : '发布投放' }}。</p>
@@ -156,7 +156,7 @@ const titlePending=computed(()=>!!props.state.titleGeneration && ['SENDING','PRO
 const materialEditPending = computed(() => !!props.state.materialEdit && !['SUCCEEDED','FAILED'].includes(props.state.materialEdit.status));
 const published = computed(() => !!props.state.qcPlanId || props.state.publishStatus === 'CREATED');
 const planName = defineModel<string>('planName', { required: true });
-const emit = defineEmits<{ retryVisibility:[]; addTitle:[body:TitleAddition,receipt:TitleAdditionReceipt]; retryFailure:[issue:GenerationIssue]; deleteFailure:[issue:GenerationIssue]; account:[key:string]; navigate:[step:number]; saveDraft: []; retryGeneration: [type: 'VIDEO'|'IMAGE'|'CAROUSEL']; regenerateTitle: [productId:string,kind:'CUSTOM'|'CARD',index:number,original:string]; productTitles: [productId:string,kind:'CUSTOM'|'CARD',titles:string[]]; visibility: [hideInAweme: boolean]; context: [id: string]; generate: [ids: string[], videoStyle?: GenerationVideoStyle, counts?: BatchGenerationCounts]; generateAddition: [body: CreationAdditionBody]; resolveVersion: [id: string, decision: 'REPLACE' | 'KEEP_BOTH' | 'DISCARD']; action: [action: 'regenerate' | 'delete', id: string]; titles: [id: string, titles: string[]]; recheck: [id: string]; retrySync: [id: string]; verifySync: [id: string]; refreshStatus: []; typography: [id: string]; prev: []; confirm: []; publish: []; cancel: []; add: [body: Parameters<typeof creationAdd>[1]]; addUploads: [body: LocalUploadBatch, receipt: UploadBatchReceipt]; uploadBatchFinished: [] }>();
+const emit = defineEmits<{ retryVisibility:[]; addTitle:[body:TitleAddition,receipt:TitleAdditionReceipt]; retryFailure:[issue:GenerationIssue]; deleteFailure:[issue:GenerationIssue]; account:[key:string]; navigate:[step:number]; saveDraft: []; retryGeneration: [type: 'VIDEO'|'IMAGE'|'CAROUSEL']; regenerateTitle: [productId:string,kind:'CUSTOM'|'CARD',index:number,original:string]; productTitles: [productId:string,kind:'CUSTOM'|'CARD',titles:string[]]; visibility: [hideInAweme: boolean]; context: [id: string]; generate: [ids: string[], videoStyle?: GenerationVideoStyle, counts?: BatchGenerationCounts, onInsufficient?: (message: string) => void]; generateAddition: [body: CreationAdditionBody]; resolveVersion: [id: string, decision: 'REPLACE' | 'KEEP_BOTH' | 'DISCARD']; action: [action: 'regenerate' | 'delete', id: string]; titles: [id: string, titles: string[]]; recheck: [id: string]; retrySync: [id: string]; verifySync: [id: string]; refreshStatus: []; typography: [id: string]; prev: []; confirm: []; publish: []; cancel: []; add: [body: Parameters<typeof creationAdd>[1]]; addUploads: [body: LocalUploadBatch, receipt: UploadBatchReceipt]; uploadBatchFinished: [] }>();
 const now = ref(Date.now()), timer = setInterval(() => { now.value = Date.now(); }, 1000);
 onUnmounted(() => clearInterval(timer));
 watch(() => props.state.regenerationRetryAt, () => { now.value = Date.now(); }, { flush: 'sync' });
@@ -247,8 +247,8 @@ function metadataLabel(m: CreationMaterial) {
 }
 const missing = computed(() => props.state.products.filter(p => !props.state.materials.some(m => m.productId === p.qcProductId && materialIsReady(m))));
 const ready = computed(() => !titlePending.value && !!props.state.materials.length && !missing.value.length && props.state.materials.every(materialIsReady));
-const running = computed(() => generationSubmitting.value || ['QUEUED','SUBMITTING','RUNNING','IMPORTING','REVISING','UNCERTAIN'].includes(props.state.generationStatus));
-const batchRunning = computed(() => batchGenerationRunning(props.state,generationSubmitting.value));
+const running = computed(() => ['QUEUED','SUBMITTING','RUNNING','IMPORTING','REVISING','UNCERTAIN'].includes(props.state.generationStatus));
+const batchRunning = computed(() => batchGenerationRunning(props.state));
 const showStatusNotice=computed(()=>props.reconnecting || typographyPendingCount.value>0 || props.state.publishStatus === 'FAILED');
 const statusMessage = computed(() => props.state.publishStatus === 'FAILED' ? props.state.publishError || '发布未完成，请核查投放结果。' : props.reconnecting ? '暂时无法更新进度，正在重新连接。已有结果已保留。' : running.value ? '素材准备中，任务会在后台继续，完成后可返回草稿查看。' : previewableCount.value ? '素材已准备，请预览并确认本次投放内容。后续处理问题会显示在对应素材下。' : props.state.materials.length ? '素材记录已保留，预览暂不可用，请核查处理状态。' : '请选择需要生成素材的商品，或从素材库补齐素材。');
 const visibilityValue = computed(() => props.visibilityValue ?? props.state.hideInAweme);
@@ -309,6 +309,8 @@ function savedGenerationCounts(): BatchGenerationCounts {
 }
 const generationVideoStyle = ref<GenerationVideoStyle>(savedVideoStyle());
 const requestedCounts = ref(savedGenerationCounts());
+const generationSubmitError = ref('');
+watch([generationIds, generationVideoStyle, requestedCounts], () => { generationSubmitError.value = ''; }, { deep: true });
 const generationCountError = computed(() => {
   if (!generationIds.value.length) return '';
   const { videos, productCards, carousels, titles } = requestedCounts.value;
@@ -352,10 +354,12 @@ function toggleGeneration(id: string) {
 function submitGeneration() {
   if (props.readOnly || props.busy || generationSubmitting.value || running.value || generationCountError.value || (generationIds.value.length > 0 && !canGenerate.value)) return;
   generationPromptHandled.value = true;
-  generationOpen.value = false;
+  generationSubmitError.value = '';
   generationSubmitting.value = true;
-  if (generationIds.value.length) emit('generate', [...generationIds.value], generationVideoStyle.value, { ...requestedCounts.value });
-  else emit('generate', []);
+  // Keep the selection visible until the server has admitted and queued the task.
+  if (generationIds.value.length) emit('generate', [...generationIds.value], generationVideoStyle.value, { ...requestedCounts.value },
+    message => { generationSubmitError.value = message; });
+  else { generationOpen.value = false; emit('generate', []); }
 }
 function deferGeneration() {
   generationPromptHandled.value = true;

@@ -118,7 +118,9 @@ public class AdminAccountModeration {
         }
         if (exists("SELECT COUNT(*) FROM billing_order WHERE tenant_id=? AND status='PENDING_PAY'", tenant)
                 || exists("SELECT COUNT(*) FROM billing_subscription WHERE tenant_id=? AND status IN ('ACTIVE','PENDING_DOWNGRADE') AND period_end>CURRENT_TIMESTAMP", tenant)
-                || exists("SELECT COUNT(*) FROM point_wallet WHERE tenant_id=? AND (available>0 OR frozen>0)", tenant)) {
+                || exists("SELECT COUNT(*) FROM point_wallet WHERE tenant_id=? AND (available>0 OR frozen>0 OR debt>0)", tenant)
+                || exists("SELECT COUNT(*) FROM workspace_generation_admission WHERE tenant_id=?", tenant)
+                || exists("SELECT COUNT(*) FROM point_reservation WHERE tenant_id=? AND status='HELD'", tenant)) {
             throw new BizException(1904, "请先处理该工作空间的套餐、订单和积分余额");
         }
     }

@@ -45,7 +45,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers(disabledWithoutDocker = true)
 class MysqlSchemaSmokeIT {
 
-    private static final String LATEST_VERSION = "56";
+    private static final String LATEST_VERSION = "64";
 
     @SuppressWarnings("resource")
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0")
@@ -107,6 +107,36 @@ class MysqlSchemaSmokeIT {
         var shared = points.balance(tenant);
         assertEquals(new BigDecimal("160.0000"), shared.available());
         assertEquals(charge, shared.frozen());
+    }
+
+    @Test
+    void generationAdmissionUsesCurrentCommitmentWithAnOlderMysqlSnapshot() {
+        String tenant=UUID.randomUUID().toString();
+        jdbc().update("INSERT INTO sys_tenant(id,name) VALUES(?,?)",tenant,"Generation admission test");
+        points.credit(tenant,"initial-recharge",new BigDecimal("400"));
+        var checkout=new TransactionTemplate(transactionManager);
+        checkout.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        try(var pool=Executors.newSingleThreadExecutor()) {
+            var rejected=assertThrows(BizException.class,()->checkout.executeWithoutResult(status->{
+                assertEquals(new BigDecimal("400.0000"),points.balance(tenant).available());
+                try {
+                    pool.submit(()->points.admitPlanned(tenant,"first",new BigDecimal("240"))).get(15,TimeUnit.SECONDS);
+                } catch(InterruptedException ex) {
+                    Thread.currentThread().interrupt();throw new AssertionError(ex);
+                } catch(java.util.concurrent.ExecutionException|java.util.concurrent.TimeoutException ex) {
+                    throw new AssertionError(ex);
+                }
+                points.admitPlanned(tenant,"insufficient-uncommitted",new BigDecimal("240"));
+            }));
+            assertEquals(1903,rejected.code());
+        }
+        assertEquals(new BigDecimal("400.0000"),points.balance(tenant).available());
+        points.reserveAdmittedPlanned(tenant,"first","planned",null,"child",new BigDecimal("500"));
+        assertEquals(new BigDecimal("0.0000"),points.balance(tenant).available());
+        points.settle(tenant,"planned",new BigDecimal("450"));
+        assertEquals(new BigDecimal("-50.0000"),points.balance(tenant).available());
+        points.credit(tenant,"recharge:after-debt",new BigDecimal("80"));
+        assertEquals(new BigDecimal("30.0000"),points.balance(tenant).available());
     }
 
     @Test

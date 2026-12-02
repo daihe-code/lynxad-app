@@ -78,7 +78,7 @@ class AccountInitializationTest {
         jdbc.execute("ALTER TABLE tenant_member ADD permission_version BIGINT DEFAULT 1 NOT NULL");
         jdbc.execute("CREATE TABLE client_space(id VARCHAR(36) PRIMARY KEY,tenant_id VARCHAR(36),name VARCHAR(128),is_default BOOLEAN)");
         jdbc.execute("CREATE TABLE point_wallet(tenant_id VARCHAR(36) PRIMARY KEY,available NUMERIC(20,4) DEFAULT 0,frozen NUMERIC(20,4) DEFAULT 0,consumed NUMERIC(20,4) DEFAULT 0,version BIGINT DEFAULT 1)");
-        jdbc.execute("CREATE TABLE point_reservation(id VARCHAR(36),tenant_id VARCHAR(36),task_key VARCHAR(128),binding_id VARCHAR(36),actor_user_id VARCHAR(36),amount NUMERIC(20,4))");
+        jdbc.execute("CREATE TABLE point_reservation(id VARCHAR(36),tenant_id VARCHAR(36),task_key VARCHAR(128),binding_id VARCHAR(36),actor_user_id VARCHAR(36),amount NUMERIC(20,4),status VARCHAR(16))");
         jdbc.execute("CREATE TABLE point_ledger(id VARCHAR(36),tenant_id VARCHAR(36),event_key VARCHAR(160),event_type VARCHAR(16),amount NUMERIC(20,4),reservation_id VARCHAR(36),binding_id VARCHAR(36),actor_user_id VARCHAR(36),created_at TIMESTAMP)");
         jdbc.execute("CREATE TABLE workspace_session_revocation(session_id VARCHAR(64) PRIMARY KEY,expires_at TIMESTAMP)");
         jdbc.execute("CREATE TABLE ad_account_binding(id VARCHAR(36),tenant_id VARCHAR(36),bound_user_id VARCHAR(36),status VARCHAR(24),real_account_id VARCHAR(64))");
@@ -90,7 +90,8 @@ class AccountInitializationTest {
                 new org.springframework.core.io.ClassPathResource("db/migration/V53__workspace_team_and_points.sql"),
                 new org.springframework.core.io.ClassPathResource("db/" + ("MySQL".equals(mode) ? "migration-mysql" : "migration") + "/V54__platform_account_moderation.sql"),
                 new org.springframework.core.io.ClassPathResource("db/migration/V56__workspace_child_roles.sql"),
-                new org.springframework.core.io.ClassPathResource("db/migration/V61__point_settlement_details.sql")).execute(ds);
+                new org.springframework.core.io.ClassPathResource("db/migration/V61__point_settlement_details.sql"),
+                new org.springframework.core.io.ClassPathResource("db/migration/V64__ordinary_generation_points_overage.sql")).execute(ds);
         var config = new MybatisConfiguration();
         config.setMapUnderscoreToCamelCase(true);
         for (Class<?> mapper : List.of(UserMapper.class, UserProfileMapper.class, TenantMapper.class, TenantMemberMapper.class)) config.addMapper(mapper);
@@ -249,6 +250,15 @@ class AccountInitializationTest {
         assertThrows(BizException.class, () -> moderation.delete(user, "测试删除"));
         assertEquals(principal.userId(), jwt.parse(token).userId());
         jdbc.update("UPDATE point_wallet SET available=0 WHERE tenant_id=?", tenant);
+        jdbc.update("UPDATE point_wallet SET debt=5 WHERE tenant_id=?", tenant);
+        assertThrows(BizException.class, () -> moderation.delete(user, "不能销户免除欠分"));
+        jdbc.update("UPDATE point_wallet SET debt=0 WHERE tenant_id=?", tenant);
+        jdbc.update("INSERT INTO workspace_generation_admission(tenant_id,admission_key,amount) VALUES(?,'admitted',5)", tenant);
+        assertThrows(BizException.class, () -> moderation.delete(user, "规划仍有在途估算"));
+        jdbc.update("DELETE FROM workspace_generation_admission WHERE tenant_id=?", tenant);
+        jdbc.update("INSERT INTO point_reservation(tenant_id,amount,status,funded_amount,admission_key) VALUES(?,5,'HELD',0,'admitted')",tenant);
+        assertThrows(BizException.class, () -> moderation.delete(user, "零实付预占仍待结算"));
+        jdbc.update("UPDATE point_reservation SET status='SETTLED' WHERE tenant_id=?", tenant);
         moderation.block(phone, user, "测试拉黑");
         moderation.delete(user, "测试删除");
         moderation.delete(user, "重复提交");

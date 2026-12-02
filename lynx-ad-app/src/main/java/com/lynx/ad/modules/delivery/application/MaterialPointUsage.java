@@ -21,6 +21,9 @@ public final class MaterialPointUsage {
 
     static int videoCeiling(int configured) { return Math.clamp(configured,MAX_VIDEO_SECONDS,60); }
 
+    /** The usual short ad is a pre-submit estimate, neither a forced length nor a rendering cap. */
+    static int estimatedVideoSeconds(int quantity) { return DEFAULT_VIDEO_SECONDS * quantity; }
+
     public static Map<String, Integer> reserve(String type, int quantity,int perVideoCeiling) {
         return switch (GenerationCharges.kind(type)) {
             case "video" -> Map.of(WorkspacePricing.VIDEO_SECOND, videoCeiling(perVideoCeiling) * quantity);

@@ -151,8 +151,8 @@ export const creationRecommendations = (id: string, refresh = false) => apiGet<C
 export const creationGoal = (s: CreationState, body: { name: string; smartBidType: string; budget: number; roi2Goal: number | null; scheduleType: string; startDate: string | null; endDate: string | null }) => apiPut<CreationState>(`${root}/${s.planId}/goal`, { revision: s.revision, ...body });
 export const creationStep = (s: CreationState, step: number) =>
   apiPut<CreationState>(`${root}/${s.planId}/step`, { revision: s.revision, step }, s.skipProductAnalysis && step === 2 ? quiet : undefined);
-export const creationGenerate = (s: CreationState, productIds: string[], videoStyle?: GenerationVideoStyle, counts?: BatchGenerationCounts) =>
-  apiPost<CreationState>(`${root}/${s.planId}/generation`, { revision: s.revision, productIds, videoStyle, counts });
+export const creationGenerate = (s: CreationState, productIds: string[], videoStyle?: GenerationVideoStyle, counts?: BatchGenerationCounts, inlineFailure = false) =>
+  apiPost<CreationState>(`${root}/${s.planId}/generation`, { revision: s.revision, productIds, videoStyle, counts }, inlineFailure ? quiet : undefined);
 export const creationRetryGeneration = (s: CreationState, type: 'VIDEO'|'IMAGE'|'CAROUSEL', issue?: GenerationIssue) => apiPost<CreationState>(`${root}/${s.planId}/generation/retry`, { revision:s.revision,type, ...(issue ? {productId:issue.productId,slotId:issue.slotId} : {}) }, slow);
 export const creationDeleteGenerationFailure = (s: CreationState, issue: GenerationIssue) => apiDelete<CreationState>(`${root}/${s.planId}/generation/failures`, { data: {revision:s.revision,productId:issue.productId,type:issue.type,slotId:issue.slotId} });
 export const creationAddition = (s: CreationState, body: CreationAdditionBody) => apiPost<CreationState>(`${root}/${s.planId}/generation/additions`, { revision: s.revision, ...body });

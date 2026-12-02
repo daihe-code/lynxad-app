@@ -207,6 +207,7 @@ public class PlanCommandService {
         AdPlan plan = require(tenantId, id);
         if (plan.status() != com.lynx.ad.modules.delivery.domain.model.PlanStatus.DRAFT || plan.qcPlanId().isPresent())
             throw new BizException(1403, "仅可丢弃尚未投放的草稿");
+        if (draftExpiry != null) draftExpiry.assertNoAdmittedGenerationForDiscard(tenantId.value(),id.value());
         if (!planRepository.discardDraft(tenantId, id)) throw new BizException(1404, "计划状态已变化，请刷新后操作");
         bindingStore.upsert(id, List.of());
         recordPlan(tenantId, id.value(), "丢弃草稿：" + plan.name().text());

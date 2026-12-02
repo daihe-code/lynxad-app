@@ -17,7 +17,13 @@ test('新增素材进入生成页，已有素材的版本修订继续使用原�
   assert.equal(batchGenerationRunning({...existing,generationAdditions:[{status:'RUNNING'}]}),true);
   assert.equal(batchGenerationRunning({...existing,generationStatus:'REVISING'}),false);
   assert.equal(batchGenerationRunning({...existing,generationCounts:[{}]}),false);
-  assert.equal(batchGenerationRunning(draft(),true),true);
+});
+test('余额预检拒绝时草稿仍在素材选择；服务器确认排队后才进入生成进度', () => {
+  const before=draft();
+  assert.equal(batchGenerationRunning(before),false);
+  assert.equal(shouldPromptGeneration(before),true);
+  assert.equal(batchGenerationRunning({...before,generationStatus:'QUEUED'}),true);
+  assert.equal(shouldPromptGeneration({...before,generationStatus:'QUEUED'}),false);
 });
 test('新增素材从排队到同步完成前一直显示生成页，重新进入也恢复本次进度', () => {
   const existing={...draft(),generationStatus:'SUCCEEDED',generationCounts:[{type:'VIDEO',completed:0,total:1}],materials:[{status:'READY'}]};

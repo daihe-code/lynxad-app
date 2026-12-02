@@ -63,7 +63,8 @@ public class AccountSystemPersistenceTest {
         new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V53__workspace_team_and_points.sql"),
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V56__workspace_child_roles.sql"),
-                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V61__point_settlement_details.sql")).execute(ds);
+                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V61__point_settlement_details.sql"),
+                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V64__ordinary_generation_points_overage.sql")).execute(ds);
         var foundation=new WorkspaceFoundation(jdbc);var quotas=mock(EntitlementQueryService.class);when(quotas.adAccountLimit(any())).thenReturn(2);
         return new Fixture(jdbc,new TransactionTemplate(new DataSourceTransactionManager(ds)),new AccountBindingRegistry(jdbc,quotas,foundation),
                 new PointWalletService(jdbc, foundation, mock(PointActivityNotice.class), mock(ApplicationEventPublisher.class)));
@@ -126,6 +127,99 @@ public class AccountSystemPersistenceTest {
                     "POINTS_CONSUMED|本次消耗 7 积分，剩余 7 积分。"), Set.copyOf(messages));
             assertEquals(1, outbox.due(new TenantId("b"), 10).size());
         }
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void admittedStoryboardSettlesOnlyDeliveryAsDebtAndRechargeRepaysWithoutDuplication(String mode) throws Exception {
+        var f=fixture(mode);
+        f.jdbc.execute("ALTER TABLE sys_user ADD phone VARCHAR(20)");
+        f.jdbc.execute("CREATE TABLE user_profile(user_id VARCHAR(36) PRIMARY KEY, nickname VARCHAR(64))");
+        f.tx.executeWithoutResult(s->f.points.credit("a","recharge:opening",new BigDecimal("100")));
+        var rejected=assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->f.points.admitPlanned("a","too-much",new BigDecimal("101"))));
+        assertEquals(1903,rejected.code());
+        assertTrue(rejected.getMessage().contains("还差 1 积分"));
+        f.tx.executeWithoutResult(s->f.points.admitPlanned("a","allowed",new BigDecimal("80")));
+        f.tx.executeWithoutResult(s->f.points.admitPlanned("a","allowed",new BigDecimal("80")));
+        assertEquals(new BigDecimal("100.0000"),f.points.balance("a").available());
+        assertEquals(0,f.points.balance("a").frozen().signum());
+        assertEquals(1,f.points.ledger("a",1,10).size());
+        assertEquals(1903,assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->
+                f.points.reserveAdmittedPlanned("b","allowed","other-tenant",null,"b",new BigDecimal("1")))).code());
+        assertEquals(1903,assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->
+                f.points.reserveAdmittedPlanned("a","too-much","unadmitted",null,"a",new BigDecimal("1")))).code());
+        assertEquals(1903,assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->
+                f.points.reserve("a","strict",null,"a",new BigDecimal("130")))).code());
+        var hold=f.tx.execute(s->f.points.reserveAdmittedPlanned("a","allowed","production",null,"a",new BigDecimal("130")));
+        assertEquals(hold,f.tx.execute(s->f.points.reserveAdmittedPlanned("a","allowed","production",null,"a",new BigDecimal("130"))));
+        assertEquals(0,f.jdbc.queryForObject("SELECT COUNT(*) FROM workspace_generation_admission",Integer.class));
+        assertEquals(new BigDecimal("130.0000"),hold.amount());
+        assertEquals(new BigDecimal("100.0000"),hold.fundedAmount());
+        assertEquals(0,f.points.balance("a").available().signum());
+        assertEquals(new BigDecimal("100.0000"),f.points.balance("a").frozen());
+        for(int retry=0;retry<2;retry++) f.tx.executeWithoutResult(s->f.points.settle("a","production",new BigDecimal("125")));
+        assertEquals(new BigDecimal("-25.0000"),f.points.balance("a").available());
+        assertEquals(0,f.points.balance("a").frozen().signum());
+        assertEquals(new BigDecimal("125.0000"),f.points.balance("a").consumed());
+        assertEquals(1903,assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->
+                f.points.admitPlanned("a","do-not-add-debt",BigDecimal.ONE))).code());
+        var ledger=new PointLedgerService(f.jdbc,new com.fasterxml.jackson.databind.ObjectMapper());
+        var settled=ledger.history("a",null,PointLedgerService.Kind.SETTLE,1).records();
+        assertEquals(1,settled.size());
+        assertEquals("125.0000",settled.getFirst().amount());
+        assertEquals("-25.0000",settled.getFirst().availableChange());
+        for(int retry=0;retry<2;retry++) f.tx.executeWithoutResult(s->f.points.credit("a","recharge:partial",new BigDecimal("10")));
+        assertEquals(new BigDecimal("-15.0000"),f.points.balance("a").available());
+        f.tx.executeWithoutResult(s->f.points.credit("a","recharge:rest",new BigDecimal("20")));
+        assertEquals(new BigDecimal("5.0000"),f.points.balance("a").available());
+        for(int retry=0;retry<2;retry++) f.tx.executeWithoutResult(s->f.points.refund("a","production"));
+        assertEquals(new BigDecimal("130.0000"),f.points.balance("a").available());
+        assertEquals(0,f.points.balance("a").consumed().signum());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void concurrentEstimatesShareOneAdmissionBudgetAndAbandonedPlanningReleasesIt(String mode) throws Exception {
+        var f=fixture(mode);
+        f.tx.executeWithoutResult(s->f.points.credit("a","recharge:opening",new BigDecimal("100")));
+        var start=new CountDownLatch(1);
+        try(var pool=Executors.newFixedThreadPool(2)) {
+            var attempts=new ArrayList<Future<String>>();
+            for(String key:List.of("first","second")) attempts.add(pool.submit(()->{
+                start.await();
+                try { f.tx.executeWithoutResult(s->f.points.admitPlanned("a",key,new BigDecimal("60")));return key; }
+                catch(BizException rejected) { assertEquals(1903,rejected.code());return ""; }
+            }));
+            start.countDown();
+            var admissions=new ArrayList<String>();
+            for(var attempt:attempts) { var won=attempt.get(15,TimeUnit.SECONDS);if(!won.isEmpty())admissions.add(won); }
+            assertEquals(1,admissions.size());
+            f.tx.executeWithoutResult(s->f.points.releasePlannedAdmission("a",admissions.getFirst()));
+        }
+        f.tx.executeWithoutResult(s->f.points.admitPlanned("a","next",new BigDecimal("100")));
+        f.tx.executeWithoutResult(s->f.points.reserveAdmittedPlanned("a","next","unrendered",null,"a",new BigDecimal("150")));
+        f.tx.executeWithoutResult(s->f.points.release("a","unrendered"));
+        assertEquals(new BigDecimal("100.0000"),f.points.balance("a").available());
+        assertEquals(0,f.points.balance("a").frozen().signum());
+        assertEquals(0,f.points.balance("a").consumed().signum());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void queuedAdmissionStillRunsIfAnotherConfirmedJobUsesTheRestBeforePlanningFinishes(String mode) throws Exception {
+        var f=fixture(mode);
+        f.tx.executeWithoutResult(s->{
+            f.points.credit("a","recharge:opening",new BigDecimal("100"));
+            f.points.admitPlanned("a","first",new BigDecimal("50"));
+            f.points.admitPlanned("a","second",new BigDecimal("50"));
+            f.points.reserveAdmittedPlanned("a","first","job-one",null,"a",new BigDecimal("140"));
+            assertEquals(0,f.points.reserveAdmittedPlanned("a","second","job-two",null,"a",new BigDecimal("80")).fundedAmount().signum());
+        });
+        assertEquals(0,f.points.balance("a").available().signum());
+        f.tx.executeWithoutResult(s->{
+            f.points.settle("a","job-two",new BigDecimal("75"));
+            f.points.release("a","job-one");
+        });
+        assertEquals(new BigDecimal("25.0000"),f.points.balance("a").available());
+        assertEquals(new BigDecimal("75.0000"),f.points.balance("a").consumed());
+        assertEquals(0,f.points.balance("a").frozen().signum());
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
