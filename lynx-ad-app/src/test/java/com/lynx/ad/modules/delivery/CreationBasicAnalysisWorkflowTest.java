@@ -370,7 +370,7 @@ class CreationBasicAnalysisWorkflowTest {
         var main="https://assets.test/main.jpg";
         var detail="https://assets.test/detail.jpg";
         saved.get().products=List.of(new CreationState.Product("123","123","测试商品",new BigDecimal("100"),
-                null,main,"家居",10L,List.of(),List.of(),null,null,null,null,List.of(main,detail,detail)));
+                null,main,"家居",10L,List.of(),List.of(),null,null,null,null,List.of(main,detail,detail),"山海道"));
         var queued=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
                 CreationState.VideoStyle.PRODUCT_SHOWCASE));
         assertEquals(CreationState.VideoStyle.PRODUCT_SHOWCASE,CreationView.of(copy(queued)).generationVideoStyle());
@@ -378,8 +378,9 @@ class CreationBasicAnalysisWorkflowTest {
         when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenAnswer(call->{
             var payload=json.valueToTree(call.getArgument(1));
             assertEquals("product_showcase",payload.path("constraints").path("video_strategy").asText());
-            assertEquals(json.valueToTree(List.of(main,detail)),
-                    payload.path("product_groups").get(0).path("products").get(0).path("image_urls"));
+            var item=payload.path("product_groups").get(0).path("products").get(0);
+            assertEquals(json.valueToTree(List.of(main,detail)),item.path("image_urls"));
+            assertEquals("山海道",item.path("brand_name").asText());
             return json.createObjectNode().put("job_id","job");
         });
         service.process(copy(queued));

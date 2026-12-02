@@ -131,7 +131,7 @@ public class CreationQianchuanGateway {
             String cover=p.path("img").asText(p.path("image_url").asText(null));
             if((cover==null || cover.isBlank()) && !gallery.isEmpty())cover=gallery.getFirst();
             items.add(new Product(id,id,p.path("name").asText(),price,manual.get(id),cover,
-                    p.path("category_name").asText(""),p.path("stock_num").isNumber()?p.path("stock_num").longValue():null,tags,reasons,quote,p.path("channel_id").asText(null),null,sales(p.get("sell_num")),List.copyOf(gallery)));
+                    p.path("category_name").asText(""),p.path("stock_num").isNumber()?p.path("stock_num").longValue():null,tags,reasons,quote,p.path("channel_id").asText(null),null,sales(p.get("sell_num")),List.copyOf(gallery),catalogBrand(p)));
         }
         long total=info.path("total_number").asLong(items.size());
         long totalPages=info.path("total_page").asLong(Page.pageCount(total,size));
@@ -191,8 +191,15 @@ public class CreationQianchuanGateway {
             if(quote==null && p.priceInfo()!=null)quote=p.priceInfo().staleCopy();
             BigDecimal manual=p.priceInfo()==null && Objects.equals(p.price(),p.userPrice())?null:p.userPrice();
             if(savedManual.containsKey(p.qcProductId()))manual=savedManual.get(p.qcProductId());
-            return new Product(p.productId(),p.qcProductId(),p.name(),quote==null?p.price():quote.minPrice(),manual,p.imageUrl(),p.category(),p.stock(),p.tags(),p.unavailableReasons(),quote,p.channelId(),p.draft(),p.sales(),p.imageUrls());
+            return new Product(p.productId(),p.qcProductId(),p.name(),quote==null?p.price():quote.minPrice(),manual,p.imageUrl(),p.category(),p.stock(),p.tags(),p.unavailableReasons(),quote,p.channelId(),p.draft(),p.sales(),p.imageUrls(),p.brandName());
         }).toList();
+    }
+    private static String catalogBrand(JsonNode product) {
+        String named=product.path("brand_name").isTextual()?product.path("brand_name").asText().strip():"";
+        String brand=product.path("brand").isTextual()?product.path("brand").asText().strip():"";
+        if(!named.isBlank()&&!brand.isBlank()&&!named.equalsIgnoreCase(brand))return null;
+        String value=named.isBlank()?brand:named;
+        return value.isBlank()||value.length()>40?null:value;
     }
     private static Long sales(JsonNode value) {
         if(value==null||value.isNull())return null;

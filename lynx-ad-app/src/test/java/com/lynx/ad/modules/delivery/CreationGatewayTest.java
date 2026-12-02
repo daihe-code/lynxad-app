@@ -49,7 +49,7 @@ class CreationGatewayTest {
     }
     @Test void numberedCatalogRetainsThePlatformPageCountAndProductGallery() throws Exception {
         serve("""
-            {"code":0,"data":{"product_list":[{"id":1001,"name":"商品","square_image_list":[
+            {"code":0,"data":{"product_list":[{"id":1001,"name":"商品","brand_name":"山海道","square_image_list":[
               {"img_url":"https://example.test/front.jpg"},{"img_url":"https://example.test/side.jpg"},
               {"img_url":"https://example.test/front.jpg"},{}]}],"page_info":{"total_page":10}}}
             """,200);
@@ -59,6 +59,16 @@ class CreationGatewayTest {
         assertEquals("https://example.test/front.jpg",product.imageUrl());
         assertEquals(List.of("https://example.test/front.jpg","https://example.test/side.jpg"),product.imageUrls());
         assertEquals(product.imageUrls(),product.withDraft(null).imageUrls());
+        assertEquals("山海道",product.withDraft(null).brandName());
+    }
+    @Test void catalogNeverTakesBrandFromATitleOrConflictingFields() throws Exception {
+        serve("""
+            {"code":0,"data":{"product_list":[{"id":1001,"name":"【山海道】商品"},
+              {"id":1002,"name":"另一个商品","brand":"甲","brand_name":"乙"}]}}
+            """,200);
+        var page=gateway.products(new TenantId("t"),"a","123",1,10,null,"ALL",false,null);
+        assertEquals(2,page.items().size());
+        assertTrue(page.items().stream().allMatch(product->product.brandName()==null));
     }
     @Test void recommendationScanDoesNotFanOutSkuPriceRequests() throws Exception {
         serve("{\"code\":0,\"data\":{\"product_list\":[{\"id\":9007199254740995,\"name\":\"真实商品\",\"price\":800}],\"page_info\":{\"total_number\":42}}}",200);
