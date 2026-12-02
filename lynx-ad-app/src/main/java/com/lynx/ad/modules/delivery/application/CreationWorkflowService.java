@@ -36,6 +36,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class CreationWorkflowService {
     private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(CreationWorkflowService.class);
     private static final CreationState.BatchGenerationCounts DEFAULT_BATCH_COUNTS = new CreationState.BatchGenerationCounts(1, 1, 1, 1);
+    private static final String TITLE_RECHECK="TITLE_RECHECK";
     @org.springframework.beans.factory.annotation.Value("${lynx.delivery.muse-director-video-ceiling:30}")
     private int directorVideoCeiling=30;
     @org.springframework.beans.factory.annotation.Value("${lynx.delivery.plan-first-video-ceiling:60}")
@@ -220,6 +221,7 @@ public class CreationWorkflowService {
                 catch(BizException conflict){if(conflict.code()!=1404)throw conflict;s=store.get(tenant.value(),id);}
             }
         }
+        s=recheckLegacyBatchTitlesOnRead(s);
         s=reconcileGenerationOnRead(s);
         s=refreshGeneratedFiles(tenant,s);
         s.products=new ArrayList<>(currentProductPrices(tenant,s));
@@ -306,6 +308,107 @@ public class CreationWorkflowService {
             return store.get(s.tenantId,s.planId);
         }
         finally{store.release(s);}
+    }
+
+    private CreationState recheckLegacyBatchTitlesOnRead(CreationState snapshot) {
+        if(engine==null||assets==null||importer==null)return snapshot;
+        var candidates=GeneratedBatchTitleRecovery.candidates(snapshot);
+        if(candidates.isEmpty()||!store.claim(snapshot))return snapshot;
+        try {
+            store.assertExecutionAllowed(snapshot);
+            var tenant=new TenantId(snapshot.tenantId);
+            var eligible=candidates.stream().filter(candidate->GeneratedBatchTitleRecovery.isLegacyManual(candidate,
+                    assets.detail(tenant,candidate.oldAssetId()))).toList();
+            if(eligible.isEmpty())return snapshot; // Includes new-profile results: do not submit another review.
+            var job=engine.get("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(snapshot.engineJobId)
+                    +"?store_id="+CreationEngineClient.query(snapshot.tenantId));
+            var replacements=new LinkedHashMap<GeneratedBatchTitleRecovery.Candidate,String>();
+            for(var candidate:eligible)if(GeneratedBatchTitleRecovery.hasOriginalTitles(snapshot,job,candidate)) {
+                String key=snapshot.planId+":batch-titles:"+snapshot.engineJobId+":"+candidate.productId()+":"+hash(candidate.text());
+                String asset=importer.ingestGeneratedBatchTitles(tenant,new UserId(snapshot.userId),key,candidate.text());
+                if(asset!=null&&!asset.equals(candidate.oldAssetId()))replacements.put(candidate,asset);
+            }
+            if(replacements.isEmpty())return snapshot;
+            return store.mutate(snapshot.tenantId,snapshot.planId,snapshot.revision,state->{
+                if(!Objects.equals(snapshot.engineJobId,state.engineJobId))return;
+                var current=GeneratedBatchTitleRecovery.candidates(state);
+                for(var entry:replacements.entrySet()) {
+                    var candidate=entry.getKey();if(!current.contains(candidate))continue;
+                    String newAsset=entry.getValue();
+                    state.titlePools.get(candidate.productId()).customTextAssetId=newAsset;
+                    for(var material:state.materials)if(candidate.materialIds().contains(material.id)) {
+                        material.status="PROCESSING";material.failureStage=null;material.failureCode=null;
+                        material.error=null;material.processing=null;
+                        state.batchTitleRecheckTargets.put(material.id,newAsset);
+                    }
+                }
+                if(!state.batchTitleRecheckTargets.isEmpty()) {
+                    state.generationStatus=TITLE_RECHECK;
+                    state.generationMessage="素材已生成，正在重新核验标题";
+                    state.changed();
+                }
+            });
+        }catch(BizException unavailable){return store.get(snapshot.tenantId,snapshot.planId);}
+        catch(RuntimeException unavailable){
+            log.warn("Generated title recovery was not applied for plan {}",snapshot.planId,unavailable);
+            return store.get(snapshot.tenantId,snapshot.planId);
+        }finally{store.release(snapshot);}
+    }
+
+    /** Recheck the text result against the existing media references, never import, upload, generate or settle again. */
+    private void finishLegacyBatchTitleRechecks(CreationState snapshot) {
+        if(!"succeeded".equals(snapshot.engineTerminalStatus)||!Objects.equals(snapshot.engineJobId,snapshot.engineTerminalJobId)
+                ||snapshot.generationChargeKey!=null||!Set.of("NONE","FAILED").contains(snapshot.publishStatus))return;
+        record Outcome(String asset,String stage,String error) {}
+        var tenant=new TenantId(snapshot.tenantId);
+        var outcomes=new LinkedHashMap<String,Outcome>();
+        for(var material:snapshot.materials) {
+            String asset=snapshot.batchTitleRecheckTargets.get(material.id);
+            if(asset==null||!asset.equals(CreationPayloadBuilder.effectiveTitleAssetId(snapshot,material)))continue;
+            var title=assets.detail(tenant,asset).aiReview();
+            if(title==null||Set.of("QUEUED","RUNNING","PENDING").contains(title.status()))continue;
+            if(!"APPROVED".equals(title.status())) {
+                outcomes.put(material.id,new Outcome(asset,"REVIEW",title.summary()==null?title.errorMessage():title.summary()));
+                continue;
+            }
+            try {
+                payloads.materialReady(snapshot,material);
+                outcomes.put(material.id,new Outcome(asset,null,null));
+            }catch(BizException notReady){
+                var progress=materialProcessing.inspect(snapshot,material).progress();
+                // A title approval must not turn an already queued media upload into a failure.
+                if("SYNC".equals(progress.stage())&&Set.of("PENDING","RUNNING").contains(progress.syncStatus())
+                        &&videoUploadPending(snapshot,material))continue;
+                String stage=Set.of("REGISTRATION","REVIEW","SYNC").contains(progress.stage())?progress.stage():"VALIDATION";
+                outcomes.put(material.id,new Outcome(asset,stage,notReady.getMessage()));
+            }
+        }
+        if(outcomes.isEmpty())return;
+        store.mutate(snapshot.tenantId,snapshot.planId,snapshot.revision,state->{
+            if(!TITLE_RECHECK.equals(state.generationStatus)||!Objects.equals(snapshot.engineJobId,state.engineJobId))return;
+            for(var material:state.materials) {
+                var result=outcomes.get(material.id);
+                if(result==null||!Objects.equals(result.asset(),state.batchTitleRecheckTargets.get(material.id))
+                        ||!Objects.equals(result.asset(),CreationPayloadBuilder.effectiveTitleAssetId(state,material)))continue;
+                material.status=result.stage()==null?"READY":"FAILED";
+                material.failureStage=result.stage();material.error=result.error();material.processing=null;
+                state.batchTitleRecheckTargets.remove(material.id);
+            }
+            if(state.batchTitleRecheckTargets.isEmpty()) {
+                boolean ready=!state.materials.isEmpty()&&state.materials.stream().allMatch(m->"READY".equals(m.status))
+                        &&state.generationCounts.stream().allMatch(c->c.total()==null||c.completed()>=c.total());
+                state.generationStatus=ready?"SUCCEEDED":"FAILED";
+                state.generationMessage=ready?"素材已就绪":"部分素材暂不可用，可继续使用已就绪素材";
+                state.generationStage="finished";
+                if(ready)state.progress=100;
+            }
+            state.changed();
+        });
+    }
+    private boolean videoUploadPending(CreationState state,CreationState.Material material) {
+        var tenant=new TenantId(state.tenantId);
+        return List.of(material.videoAssetId,material.coverAssetId).stream().anyMatch(id->assets.detail(tenant,id).syncs().stream()
+                .anyMatch(sync->Objects.equals(state.accountId,sync.accountId())&&Set.of("QUEUED","RUNNING").contains(sync.status())));
     }
     private CreationState refreshGeneratedFiles(TenantId tenant,CreationState snapshot) {
         if(importer==null||!Set.of("NONE","FAILED").contains(snapshot.publishStatus)
@@ -951,17 +1054,18 @@ public class CreationWorkflowService {
     public void discard(TenantId tenant,String requestedId) {
         String id=sharedId(tenant,requestedId,true);
         var s=store.get(tenant.value(),id);if(s.publishedEdit!=null){compositions.discard(tenant,id);return;}if(!Set.of("NONE","FAILED").contains(s.publishStatus))throw new BizException(1403,"已提交发布的计划不能丢弃");
-        store.mutate(tenant.value(),id,null,state->{if(!Set.of("NONE","FAILED").contains(state.publishStatus))throw new BizException(1403,"计划已提交");if(state.generationChargeKey!=null||plannedBatch(state)&&Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","UNCERTAIN").contains(state.generationStatus))throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");releasePlanningAdmission(state);finishAnalysis(state, false);state.analysisStatus="CANCELLED";state.generationStatus="CANCELLED";});
+        store.mutate(tenant.value(),id,null,state->{if(!Set.of("NONE","FAILED").contains(state.publishStatus))throw new BizException(1403,"计划已提交");if(TITLE_RECHECK.equals(state.generationStatus)||state.generationChargeKey!=null||plannedBatch(state)&&Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","UNCERTAIN").contains(state.generationStatus))throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");releasePlanningAdmission(state);finishAnalysis(state, false);state.analysisStatus="CANCELLED";state.generationStatus="CANCELLED";});
         if(s.engineJobId!=null)try{engine.post("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(s.engineJobId)+"/control",Map.of("store_id",s.tenantId,"action","cancel"));}catch(BizException ignored){}
         tx.executeWithoutResult(status->{
             // Recheck under the creation lock: a new admission may have raced the earlier engine cancel.
-            store.mutate(tenant.value(),id,null,state->{if(state.generationAdmissionKey!=null)
+            store.mutate(tenant.value(),id,null,state->{if(state.generationAdmissionKey!=null||TITLE_RECHECK.equals(state.generationStatus))
                 throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");});
             if(!plans.discardDraft(tenant,new PlanId(id)))throw new BizException(1403,"仅可丢弃未发布草稿");bindings.upsert(new PlanId(id),List.of());store.delete(tenant.value(),id);
         });
     }
     public void process(CreationState snapshot) {
         if(snapshot.publishedEditPending()&&compositions!=null){compositions.process(snapshot);return;}
+        if(TITLE_RECHECK.equals(snapshot.generationStatus)){finishLegacyBatchTitleRechecks(snapshot);return;}
         if(publishedMaterials!=null&&PublishedMaterialService.pending(snapshot)
                 &&(!"GENERATING".equals(snapshot.materialEdit.status)||Set.of("SUCCEEDED","FAILED").contains(snapshot.generationStatus))) {
             publishedMaterials.process(snapshot);return;
@@ -1547,6 +1651,7 @@ public class CreationWorkflowService {
         if(Set.of("QUEUED","SUBMITTING","REVISING","RUNNING","IMPORTING","UNCERTAIN").contains(s.generationStatus))throw new BizException(1403,"任务正在执行，请等待完成后修改");
     }
     private static void appendable(CreationState s){
+        if(TITLE_RECHECK.equals(s.generationStatus))throw new BizException(1403,"标题正在核验，请等待本次结果后修改");
         if(s.titleGenerationPending())throw new BizException(1403,"标题正在生成，请等待本次结果后修改");
         if(s.publishedEdit!=null&&!"DRAFT".equals(s.publishedEdit.status))throw new BizException(1403,"保存结果待核查或已完成，请先核查原计划");
         if(!Set.of("NONE","FAILED").contains(s.publishStatus))throw new BizException(1403,"计划正在发布或已发布，不可修改草稿");

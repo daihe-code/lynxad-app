@@ -84,6 +84,7 @@ public class CreationState {
                 && Set.of("NONE","FAILED").contains(publishStatus) && pendingAdditionId==null;
     }
     public boolean needsGenerationReconciliation() { return hasFailedGenerationSummary()&&generationReconciliationAttempts<10; }
+    @com.fasterxml.jackson.annotation.JsonIgnore public boolean batchTitleRecheckPending() { return "TITLE_RECHECK".equals(generationStatus)&&!batchTitleRecheckTargets.isEmpty(); }
     public void resetGenerationReconciliation() { generationReconciliationAttempts=0;generationReconciledAt=0; }
     public int progress;
     public String generationStage;
@@ -116,6 +117,7 @@ public class CreationState {
     public String generationBudgetDeniedReason;
     public Map<String,Integer> generationBudgetVideoSeconds = new LinkedHashMap<>();
     public Map<String,Integer> generationImportedTitles = new LinkedHashMap<>();
+    public Map<String,String> batchTitleRecheckTargets = new LinkedHashMap<>();
     public Map<String,String> generationGroupProducts = new LinkedHashMap<>();
     /** Null means undecided; an empty list records the explicit choice to use existing/uploaded materials. */
     public List<String> generationSelection;

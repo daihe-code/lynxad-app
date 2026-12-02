@@ -79,6 +79,7 @@ public class CreationStore {
         if(principal.tenantId().isEmpty()||!state.tenantId.equals(principal.tenantId().get().value()))throw new BizException(403,"计划工作空间不匹配");
         if(state.accountId!=null&&!state.accountId.isBlank())executionBindings.executionScope(state.tenantId,state.accountId,principal.userId().value());
     }
+    public void assertExecutionAllowed(CreationState snapshot) { requireUserExecution(snapshot); }
     public List<CreationState> due() {
         return jdbc.query("SELECT state_json FROM delivery_creation c WHERE work_pending=1 AND (lease_until IS NULL OR lease_until<?)"
                         +(expiry==null?"":" AND NOT EXISTS (SELECT 1 FROM ad_plan p WHERE p.tenant_id=c.tenant_id AND p.id=c.plan_id AND p.status='DELETED')")+" ORDER BY updated_at LIMIT 100",
@@ -124,7 +125,7 @@ public class CreationStore {
         boolean missingRevisionReceipt=s.regeneration!=null&&"UNCERTAIN".equals(s.regeneration.status)
                 &&(s.regeneration.revisionId==null||s.regeneration.executionJobId==null);
         return s.publishedEditPending()||s.materialEditPending()||Set.of("QUEUED","RUNNING").contains(s.analysisStatus)||!missingRevisionReceipt&&Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","REVISING","UNCERTAIN").contains(s.generationStatus)
-                ||s.needsGenerationReconciliation()||s.needsMaterialRecovery()||s.materials.stream().anyMatch(m->"PROCESSING".equals(m.status)) ? 1 : 0;
+                ||s.batchTitleRecheckPending()||s.needsGenerationReconciliation()||s.needsMaterialRecovery()||s.materials.stream().anyMatch(m->"PROCESSING".equals(m.status)) ? 1 : 0;
     }
     public Set<String> usedMedia(String tenant) {
         Set<String> result=new HashSet<>();

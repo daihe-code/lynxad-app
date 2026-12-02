@@ -12,6 +12,8 @@ import com.lynx.ad.modules.creative.application.*;
 import java.util.*;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.transaction.PlatformTransactionManager;
 
 class CreationRecoveryTest {
@@ -129,6 +131,68 @@ class CreationRecoveryTest {
         assertEquals("cover",s.materials.getFirst().coverAssetId);
         verify(assets,never()).detail(any(),eq("video-text"));
         verifyNoInteractions(importer);verify(engine,never()).post(any(),any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"APPROVED","REJECTED"})
+    void reopeningTheLegacyGeneratedBatchRechecksOnlyTheOriginalTitlesAndKeepsVideoVisible(String result) throws Exception {
+        var store=mock(CreationStore.class);var engine=mock(CreationEngineClient.class);
+        var importer=mock(CreationAssetImporter.class);var assets=mock(AssetUploadService.class);var json=new ObjectMapper();
+        var tenant=new com.lynx.ad.common.domain.Ids.TenantId("tenant");
+        var s=new CreationState();s.tenantId="tenant";s.userId="user";s.planId="plan";s.accountId="account";
+        s.engineJobId="job";s.engineTerminalJobId="job";s.enginePlanId="apt";s.engineTerminalStatus="succeeded";
+        s.generationStatus="FAILED";s.generationProductIds=List.of("123");s.generationGroupProducts.put("group-1","123");
+        s.generationRequestedCounts=new CreationState.BatchGenerationCounts(1,0,0,1);s.generationImportedTitles.put("123",1);
+        s.generationCounts.add(new CreationState.GenerationCount("VIDEO",1,1));s.generationCounts.add(new CreationState.GenerationCount("TITLE",1,1));
+        s.products.add(new CreationState.Product("123","123","训练篮球",null,null,null,null,null,List.of(),List.of()));
+        String title="训练篮球先从场上随手传接开始";
+        var pool=new CreationState.TitlePool();pool.customTitles.add(title);pool.customGeneratedTitles.add(title);
+        pool.customTextAssetId="legacy";pool.provenanceRecorded=true;s.titlePools.put("123",pool);
+        var clip=new CreationState.Material();clip.id="video-result";clip.engineJobId="job";clip.engineMaterialId=clip.id;
+        clip.enginePlanId="apt";clip.productId="123";clip.groupId="group-1";clip.separateBatchTitles=true;
+        clip.type="VIDEO";clip.status="FAILED";clip.failureStage="REVIEW";clip.failureCode=1503;
+        clip.videoAssetId="video";clip.coverAssetId="cover";clip.textAssetId="video-text";clip.titles=List.of(title);s.materials.add(clip);
+        when(store.get("tenant","plan")).thenReturn(s);when(store.claim(s)).thenReturn(true);
+        when(store.mutate(any(),any(),any(),any())).thenAnswer(call->{Consumer<CreationState> change=call.getArgument(3);change.accept(s);return s;});
+        when(engine.get("/api/v1/capabilities/generation/jobs/job?store_id=tenant")).thenReturn(json.readTree("""
+                {"job_id":"job","store_id":"tenant","ai_plan_task_id":"apt","status":"succeeded",
+                 "groups":[{"group_id":"group-1","titles":["训练篮球先从场上随手传接开始"]}]}
+                """));
+        var oldReview=new com.lynx.ad.modules.creative.infrastructure.persistence.AssetUploadRepository.Review(
+                "legacy","tenant","MANUAL_REVIEW",null,"manual_review","缺少无关价格资料",List.of(),null,1,java.time.Instant.now());
+        var metadata=new com.lynx.ad.modules.creative.infrastructure.persistence.AssetUploadRepository.StorageMetadata(
+                null,null,"DB","LOCAL_UPLOAD",null,null,null);
+        when(assets.detail(tenant,"legacy")).thenReturn(new AssetUploadService.Detail("legacy","TEXT","titles.txt",80,
+                "STORED","oss",false,null,null,null,title,"",null,"",List.of(),oldReview,metadata));
+        when(importer.ingestGeneratedBatchTitles(eq(tenant),any(),contains(":batch-titles:job:123:"),eq(title))).thenReturn("recheck");
+        when(assets.detail(eq(tenant),eq("video"))).thenReturn(CreationPayloadTest.asset("video","VIDEO","APPROVED","account","UPLOADED","platform-video"));
+        when(assets.detail(eq(tenant),eq("cover"))).thenReturn(CreationPayloadTest.asset("cover","IMAGE","APPROVED","account","UPLOADED","platform-cover"));
+        when(assets.detail(eq(tenant),eq("recheck"))).thenReturn(CreationPayloadTest.asset("recheck","TEXT","QUEUED",null,null,null));
+        var charges=mock(com.lynx.ad.modules.billing.application.GenerationCharges.class);
+        var payload=new CreationPayloadBuilder(json,assets,null,null);
+        var service=new CreationWorkflowService(store,null,null,null,engine,json,importer,assets,null,payload,null,mock(PlatformTransactionManager.class));
+        service.generationCharges(charges);
+        service.get(tenant,"plan");
+        assertEquals("TITLE_RECHECK",s.generationStatus);assertEquals("PROCESSING",clip.status);assertNull(clip.error);
+        assertNotEquals("REJECTED",clip.processing.reviewStatus());assertEquals("recheck",pool.customTextAssetId);
+        assertEquals("url",clip.previewUrl);assertEquals("url",clip.posterUrl);assertTrue(s.batchTitleRecheckPending());
+        service.process(s);assertEquals("TITLE_RECHECK",s.generationStatus);
+        when(assets.detail(eq(tenant),eq("recheck"))).thenReturn(CreationPayloadTest.asset("recheck","TEXT",result,null,null,null));
+        if("APPROVED".equals(result)) {
+            when(assets.detail(tenant,"cover")).thenReturn(CreationPayloadTest.asset("cover","IMAGE","APPROVED","account","QUEUED",null));
+            service.process(s);assertEquals("PROCESSING",clip.status);assertNull(clip.error);
+            when(assets.detail(tenant,"cover")).thenReturn(CreationPayloadTest.asset("cover","IMAGE","APPROVED","account","UPLOADED","platform-cover"));
+        }
+        service.process(s);
+        boolean approved="APPROVED".equals(result);
+        assertEquals(approved?"SUCCEEDED":"FAILED",s.generationStatus);assertTrue(s.batchTitleRecheckTargets.isEmpty());
+        assertEquals(approved?"READY":"FAILED",clip.status);assertEquals(approved?null:"REVIEW",clip.failureStage);
+        if(approved)assertEquals(100,s.progress);
+        assertEquals("video",clip.videoAssetId);assertEquals("cover",clip.coverAssetId);
+        assertEquals("video-text",clip.textAssetId);assertEquals("job",clip.engineJobId);
+        verify(importer).ingestGeneratedBatchTitles(eq(tenant),any(),contains(":batch-titles:job:123:"),eq(title));
+        verifyNoMoreInteractions(importer);verify(engine).get("/api/v1/capabilities/generation/jobs/job?store_id=tenant");
+        verifyNoMoreInteractions(engine);verifyNoInteractions(charges);
     }
     @Test void partialFailureKeepsSuccessfulResultsAndDoesNotInventMissingProductCounts() throws Exception {
         var store=mock(CreationStore.class);var engine=mock(CreationEngineClient.class);
