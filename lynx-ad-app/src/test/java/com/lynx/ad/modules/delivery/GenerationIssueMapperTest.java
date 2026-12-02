@@ -62,21 +62,8 @@ class GenerationIssueMapperTest {
               """.formatted(status.equals("preview")?"processing":status,status.equals("preview")?"processing":status,status));
             var issues=GenerationIssueMapper.from(state(),job);
             assertEquals(1,issues.size());var issue=issues.getFirst();assertTrue(issue.previewOnly());
-            assertFalse(issue.contentCheck());
             assertEquals("original",issue.materialId());assertEquals("先预览，台词待复核",issue.message());
         }
-    }
-    @Test void stillImageAndCarouselContentChecksPreservePreviewsAndTheirOwnReason() throws Exception {
-        var issues=GenerationIssueMapper.from(state(),json.readTree("""
-          {"status":"partial_failed","groups":[{"group_id":"group-1","status":"partial_failed","expected":{"product_cards":1,"image_texts":1},"materials":[
-            {"material_id":"card","material_type":"product_card","version":"v1","status":"partial_failed","detail":{"set_id":"product_card-01","preview_only":true,"preview_reason":"商品卡暂未确认使用动作，已有图片保留预览"}},
-            {"material_id":"carousel","material_type":"image_text","version":"v1","status":"partial_failed","detail":{"set_id":"image_text-01","preview_only":true,"preview_reason":"第 2 张暂未确认使用动作，已有图片保留预览"}}],
-            "generation_failures":[{"material_type":"product_card","slot_id":"product_card-01","message":"不要误报整项失败"}]}]}
-          """));
-        assertEquals(List.of("IMAGE","CAROUSEL"),issues.stream().map(CreationState.GenerationIssue::type).toList());
-        assertEquals(List.of("card","carousel"),issues.stream().map(CreationState.GenerationIssue::materialId).toList());
-        assertTrue(issues.stream().allMatch(i->i.previewOnly()&&i.contentCheck()&&!i.message().contains("音轨")));
-        assertEquals("第 2 张暂未确认使用动作，已有图片保留预览",issues.getLast().message());
     }
     @Test void unknownPlanningTotalsRemainProductLevelAndLegacyJsonStillLoads() throws Exception {
         var issues=GenerationIssueMapper.from(state(),json.readTree("""

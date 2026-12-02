@@ -116,7 +116,7 @@ export interface CreationState {
   generationStage?: string;
   generationResultStatus?: string;
   generationCounts?: { type: 'VIDEO' | 'IMAGE' | 'CAROUSEL' | 'TITLE'; completed: number; total: number | null; failed?: number }[];
-  generationIssues?: { productId: string; productName: string; message: string; type?: 'VIDEO' | 'IMAGE' | 'CAROUSEL' | 'TITLE' | null; materialId?: string | null; title?: string | null; slotId?: string | null; previewOnly?: boolean; contentCheck?: boolean }[];
+  generationIssues?: { productId: string; productName: string; message: string; type?: 'VIDEO' | 'IMAGE' | 'CAROUSEL' | 'TITLE' | null; materialId?: string | null; title?: string | null; slotId?: string | null; previewOnly?: boolean }[];
   productSelectionLocked?:boolean;
   contentEdit?: {targetPlanId:string;status:string;message?:string;planStatus?:string}; contentEditDraftId?:string;
   materials: CreationMaterial[]; publishStatus: string; publishKey?: string; qcPlanId?: string; publishError?: string;

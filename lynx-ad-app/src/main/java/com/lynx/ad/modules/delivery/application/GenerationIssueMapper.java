@@ -20,7 +20,7 @@ public final class GenerationIssueMapper {
     public static boolean previewOnly(JsonNode item) {
         return item.path("detail").path("preview_only").asBoolean(false)
                 && Set.of("preview","partial_failed").contains(item.path("status").asText())
-                && Set.of("video","image_text","product_card").contains(item.path("material_type").asText());
+                && Set.of("video","image_text").contains(item.path("material_type").asText());
     }
     public static boolean syncingPreview(JsonNode item) {
         return item.path("detail").path("sync_preview_available").asBoolean(false)
@@ -58,13 +58,9 @@ public final class GenerationIssueMapper {
                 String slot=item.path("detail").path("set_id").asText(item.path("material_slot_id").asText(mid==null?type:mid));
                 if(previewOnly(item)&&mid!=null&&!mid.isBlank()) {
                     var detail=item.path("detail");
-                    var previewReason=detail.path("preview_reason");
-                    String reason=previewReason.isTextual()?previewReason.asText().strip():"";
-                    boolean contentCheck=!reason.isEmpty()||"IMAGE".equals(type);
-                    if(reason.isEmpty())reason=contentCheck?"内容待核验，素材可先预览":detail.path("audio_review_reason").asText("音轨待复核，素材可先预览");
-                    if(reason.length()>300)reason=reason.substring(0,300);
+                    var reason=detail.path("audio_review_reason").asText("音轨待复核，素材可先预览");
                     slots.put(type+":"+slot,new CreationState.GenerationIssue(product.qcProductId(),product.name(),reason,type,mid,
-                            item.path("content").path("title").asText(LABELS.get(type)+"素材"),slot,true,contentCheck));
+                            item.path("content").path("title").asText(LABELS.get(type)+"素材"),slot,true));
                     continue;
                 }
                 if("succeeded".equals(item.path("status").asText())) {
