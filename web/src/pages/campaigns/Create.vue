@@ -48,7 +48,7 @@ import { recommendedRoiDefault } from '@/features/delivery/creationRoiDefault';
 import { creationReachedStep } from '@/features/delivery/creationProgress';
 import { selectionImpact, selectionImpactText } from '@/features/delivery/selectionImpact';
 import { productSelectionLocked } from '@/features/delivery/generationSelection';
-import { quoteNeedsReview, quoteReviewKey } from '@/features/delivery/creationQuoteReview';
+import { preparePublishQuote } from '@/features/delivery/creationQuoteReview';
 import { creationBudgetError } from '@/features/delivery/budgetValidation';
 import { useCreationModeBudgets } from '@/features/delivery/creationModeBudgets';
 import { awemeLabels } from '@/features/identity/awemeLabels';
@@ -127,7 +127,7 @@ const selectionReady = computed(() => {
 const analysisPending = computed(() => !skipProductAnalysis.value && !!state.value && ['QUEUED','RUNNING'].includes(state.value.analysisStatus));
 const working = computed(() => !!state.value && ['QUEUED','RUNNING','REVISING','SUBMITTING','UNCERTAIN','IMPORTING'].includes(state.value.generationStatus));
 const selectionLocked=computed(()=>contentLocked.value || productSelectionLocked(state.value));
-const reconcileId = ref(''), reviewedQuote=ref('');
+const reconcileId = ref('');
 const maxStep = computed(() => contentEditing.value ? 4 : selectionReady.value || resumeMaterialEntry.value ? Math.max(step.value, state.value?.budget != null ? 3 : 2) : 1);
 async function reconcile() { await run(async () => { acceptWrite(await api.creationReconcile(state.value!, reconcileId.value.trim())); }); }
 const roi = ref(''), mode = ref<'CUSTOM'|'CONSERVATIVE'>('CUSTOM'), name = ref(''), duration = ref<'long'|'custom'>('long');
@@ -302,7 +302,7 @@ async function ensureSelection() {
   const saved = await api.creationSelect({ planId: state.value?.planId, revision: state.value?.revision, accountId: account.value.accountId, awemeId: account.value.awemeId, productIds: selected.value.map(p => p.qcProductId) }, inlineSelectionFailure.value);
   if (fresh) autosave.suspend();
   state.value = saved;
-  if(selectionChanged && !contentEditing.value){resetBudgets();restoreRoi('');reviewedQuote.value='';}
+  if(selectionChanged && !contentEditing.value){resetBudgets();restoreRoi('');}
   name.value ||= state.value.name; selected.value = state.value.products;
   if (fresh) { await autosave.activate(true); }
   else autosave.acknowledge(['productIds',...(selectionChanged ? draftGoalFields : emptyName ? ['name' as const] : [])]);
@@ -487,7 +487,6 @@ async function recoverPublishFailure(choice: PublishFailureTarget) {
     if (recovery.refreshEstimate) {
       const previous = state.value!;
       acceptRecommendations(previous, await api.creationRecommendations(previous.planId, true));
-      reviewedQuote.value = '';
     }
     await persistStep(targetStep);
     step.value = targetStep;
@@ -498,16 +497,6 @@ async function recoverPublishFailure(choice: PublishFailureTarget) {
     await productStep.value?.confirmProductAdjustment();
   }
 }
-async function reviewPublishEstimate() {
-  if(!state.value || busy.value)return;
-  await run(async()=>{
-    const old=estimate.value.roi;
-    const previous=state.value!;
-    acceptRecommendations(previous,await api.creationRecommendations(previous.planId,true));
-    try { await ElMessageBox.confirm(`日预算保持 ${budget.value} 元，不会自动增加。此前预计 ROI：${old}；当前平台预估：${estimate.value.roi}。请核对目标与预算，确认后可再次点击发布。`, '核对最新平台预估', {confirmButtonText:'已核对，返回素材',cancelButtonText:'返回目标设置'}); reviewedQuote.value=quoteReviewKey(state.value!,budget.value); step.value=3; }
-    catch { step.value=2; }
-  });
-}
 async function verifyContent(){await run(async()=>{if(!state.value)return;acceptRead(await api.verifyContentEdit(state.value));await contentSaved();});}
 let contentSaveHandled=false;
 async function contentSaved(){const s=state.value;if(s?.contentEdit?.status==='SUCCEEDED' && !contentSaveHandled){contentSaveHandled=true;autosave.discard();if(props.publishedWorkspace){await props.onPublishedSaved?.();return;}ElMessage.success('修改已保存到原投放计划');await router.replace({path:`/campaigns/${s.contentEdit.targetPlanId}/edit`,query:{step:'3'}});}}
@@ -516,8 +505,22 @@ async function publish() {
     try{await ElMessageBox.confirm('将当前商品、标题与素材保存到原投放计划。保留商品的现有素材继续使用，移出的商品及其素材将停止在本计划中展示和投放；素材中心文件保留。已发生的生成用量不会撤销。','保存商品与素材修改',{confirmButtonText:'保存修改',cancelButtonText:'返回核对',type:'warning'});}catch{return;}
     await run(async()=>{acceptWrite(await api.saveContentEdit(state.value!));await contentSaved();schedulePoll();});return;
   }
-  if(state.value && (quoteNeedsReview({...state.value,smartBidType:mode.value},budget.value) || state.value.publishRecovery === 'REFRESH_ESTIMATE') && reviewedQuote.value !== quoteReviewKey(state.value,budget.value)){await reviewPublishEstimate();return;}
-  await run(async () => { if(name.value.trim() !== state.value!.name)await persistGoal(); const s = state.value!; const key = s.publishStatus === 'FAILED' ? crypto.randomUUID() : sessionStorage.getItem(`creation:${s.planId}:${s.revision}`) || crypto.randomUUID(); sessionStorage.setItem(`creation:${s.planId}:${s.revision}`, key); acceptWrite(await api.creationPublish(s, key)); autosave.discard(); step.value = 4; schedulePoll(); }); }
+  await run(async () => {
+    if(!state.value)return;
+    const selectedAccount=accountKey.value;
+    if(name.value.trim() !== state.value.name)await persistGoal();
+    const previous=state.value;
+    if(!previous || disposed || selectedAccount!==accountKey.value || step.value!==3 || !['NONE','FAILED'].includes(previous.publishStatus))return;
+    const s=await preparePublishQuote(previous,()=>api.creationRecommendations(previous.planId,true));
+    if(disposed || state.value!==previous || selectedAccount!==accountKey.value || step.value!==3)return;
+    if(s!==previous)acceptRecommendations(previous,s);
+    const cacheKey=`creation:${s.planId}:${s.revision}`;
+    const key=s.publishStatus==='FAILED'?crypto.randomUUID():sessionStorage.getItem(cacheKey)||crypto.randomUUID();
+    sessionStorage.setItem(cacheKey,key);
+    acceptWrite(await api.creationPublish(s,key));
+    autosave.discard();step.value=4;schedulePoll();
+  });
+}
 function cancel() { if(contentEditing.value){
   if(!contentLocked.value)void ElMessageBox.confirm('是否暂存本次商品与素材调整？暂存后可从原计划“修改”入口继续编辑，原投放内容保持不变。若丢弃修改，已生成素材仍保留在素材中心，生成用量不会撤销。','离开商品与素材调整',{confirmButtonText:'暂存并离开',cancelButtonText:'丢弃本次修改',distinguishCancelAndClose:true,type:'warning'}).then(saveAndLeave).catch(reason=>{if(reason==='cancel')void discardAndLeave();});
   else void router.push('/campaigns');return;
