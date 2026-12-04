@@ -215,6 +215,7 @@ public class CreationState {
         public String status = "PROCESSING", error, previewUrl, posterUrl;
         public Integer width, height;
         public Double durationSec;
+        public boolean actualVideoDuration;
         public Integer billingImageUnits;
         public String failureStage;
         public Integer failureCode;

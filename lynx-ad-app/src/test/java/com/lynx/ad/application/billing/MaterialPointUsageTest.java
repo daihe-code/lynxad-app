@@ -1,5 +1,6 @@
 package com.lynx.ad.application.billing;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lynx.ad.modules.billing.application.GenerationCharges;
 import com.lynx.ad.modules.billing.application.WorkspacePricing;
 import com.lynx.ad.modules.delivery.application.MaterialPointUsage;
@@ -46,5 +47,22 @@ class MaterialPointUsageTest {
         var quote=new GenerationCharges.Quote(null,reserved,Map.of(WorkspacePricing.VIDEO_SECOND,BigDecimal.valueOf(65)));
         assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,38),MaterialPointUsage.delivered(quote,List.of(video),45));
         assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,30),MaterialPointUsage.delivered(quote,List.of(video)));
+    }
+
+    @Test
+    void acceptsMeasuredUncappedSecondsOnlyWithTheEngineDetailMarker() throws Exception {
+        var json=new ObjectMapper();
+        var quote=new GenerationCharges.Quote(null,Map.of(WorkspacePricing.VIDEO_SECOND,30),
+                Map.of(WorkspacePricing.VIDEO_SECOND,BigDecimal.ONE));
+        var newVideo=new Material();newVideo.type="VIDEO";
+        MaterialPointUsage.readVideoDuration(newVideo,json.readTree("""
+                {"detail":{"duration_seconds":63.51,"video_duration_policy":"muse_actual_v1"}}
+                """));
+        var oldVideo=new Material();oldVideo.type="VIDEO";
+        MaterialPointUsage.readVideoDuration(oldVideo,json.readTree("""
+                {"detail":{"duration_seconds":63.51},"content":{"video_duration_policy":"muse_actual_v1"}}
+                """));
+        assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,64),MaterialPointUsage.delivered(quote,List.of(newVideo)));
+        assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,30),MaterialPointUsage.delivered(quote,List.of(oldVideo)));
     }
 }

@@ -206,10 +206,20 @@ public class GenerationCharges {
 
     @Transactional
     public void finish(String tenant,String task,Map<String,Integer> delivered) {
+        finish(tenant,task,delivered,false);
+    }
+
+    /** Only for measured Muse video delivered by the opt-in ordinary-generation contract. */
+    @Transactional
+    public void finishActualVideo(String tenant,String task,Map<String,Integer> delivered) {
+        finish(tenant,task,delivered,true);
+    }
+
+    private void finish(String tenant,String task,Map<String,Integer> delivered,boolean billActualVideo) {
         if (task == null) return;
         var quote = quote(tenant,task);
         if (quote == null) return;
-        settle(tenant,task,quote,delivered);
+        settle(tenant,task,quote,delivered,billActualVideo);
     }
 
     @Transactional
@@ -217,16 +227,17 @@ public class GenerationCharges {
         if (task == null) return;
         var quote = quote(tenant,task);
         if (quote == null) return;
-        settle(tenant,task,quote,quote.requested());
+        settle(tenant,task,quote,quote.requested(),false);
     }
 
-    private void settle(String tenant,String task,Quote quote,Map<String,Integer> delivered) {
+    private void settle(String tenant,String task,Quote quote,Map<String,Integer> delivered,boolean billActualVideo) {
         if (quote.total().signum() == 0) return;
         foundation.ensure(tenant);
         if (wallet.lockWalletAndReservation(tenant,task).filter(r -> "HELD".equals(r.status())).isEmpty()) return;
         List<SettledItem> items = quote.requested().entrySet().stream().sorted(Map.Entry.comparingByKey())
                 .map(entry -> {
-                    int quantity = Math.clamp(delivered.getOrDefault(entry.getKey(), 0), 0, entry.getValue());
+                    int quantity = Math.clamp(delivered.getOrDefault(entry.getKey(), 0), 0,
+                            billActualVideo&&WorkspacePricing.VIDEO_SECOND.equals(entry.getKey()) ? Integer.MAX_VALUE : entry.getValue());
                     BigDecimal rate = quote.rates().get(entry.getKey());
                     return new SettledItem(entry.getKey(), quantity, rate.toPlainString(),
                             rate.multiply(BigDecimal.valueOf(quantity)).toPlainString());
@@ -235,7 +246,9 @@ public class GenerationCharges {
             wallet.release(tenant, task);
             return;
         }
-        wallet.settle(tenant,task,total(quote,delivered));
+        var actual = items.stream().map(item -> new BigDecimal(item.points())).reduce(BigDecimal.ZERO,BigDecimal::add);
+        if (billActualVideo&&actual.compareTo(quote.total())>0) wallet.settleActualVideo(tenant,task,actual);
+        else wallet.settle(tenant,task,actual);
         try {
             jdbc.update("UPDATE workspace_generation_charge SET settlement_json=? WHERE tenant_id=? AND task_key=?",
                     json.writeValueAsString(items), tenant, task);

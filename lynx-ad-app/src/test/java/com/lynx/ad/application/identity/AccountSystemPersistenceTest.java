@@ -356,6 +356,37 @@ public class AccountSystemPersistenceTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void museDeliveryCanExceedEstimateAndChargeTheActualSecondsOnce(String mode) throws Exception {
+        var f=fixture(mode);
+        bind(f,"a","x","1001","ACTIVE","a",null);
+        var pricing=new WorkspacePricing();
+        pricing.setEnabled(true);
+        pricing.getGenerationPoints().put(WorkspacePricing.VIDEO_SECOND,2L);
+        pricing.getGenerationPoints().put(WorkspacePricing.IMAGE_UNIT,1L);
+        var subscriptions=mock(SubscriptionSupport.class);
+        var tenant=new TenantId("a");
+        when(subscriptions.effective(eq(tenant),any())).thenReturn(Optional.of(activeSubscription(tenant,9900)));
+        var charges=new GenerationCharges(pricing,mock(WorkspacePointOrders.class),new WorkspaceFoundation(f.jdbc),
+                f.points,f.bindings,f.jdbc,new com.fasterxml.jackson.databind.ObjectMapper(),subscriptions);
+        f.tx.executeWithoutResult(s->{
+            f.points.credit("a","first-credit",new BigDecimal("100"));
+            assertTrue(charges.hold("a","muse-v3","x","a",Map.of(WorkspacePricing.VIDEO_SECOND,30,WorkspacePricing.IMAGE_UNIT,1)));
+        });
+        var delivered=Map.of(WorkspacePricing.VIDEO_SECOND,65,WorkspacePricing.IMAGE_UNIT,5);
+        f.tx.executeWithoutResult(s->{
+            charges.finishActualVideo("a","muse-v3",delivered);
+            charges.finishActualVideo("a","muse-v3",delivered);
+        });
+        assertEquals(0,new BigDecimal("131").compareTo(f.points.balance("a").consumed()));
+        assertEquals(0,new BigDecimal("-31").compareTo(f.points.balance("a").available()));
+        assertEquals(0,f.points.balance("a").frozen().signum());
+        assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->
+                charges.hold("a","another","x","a",Map.of(WorkspacePricing.VIDEO_SECOND,1))));
+        f.tx.executeWithoutResult(s->f.points.credit("a","recharge",new BigDecimal("50")));
+        assertEquals(0,new BigDecimal("19").compareTo(f.points.balance("a").available()));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void generationUsesTheOriginalRateAndOnlyChargesDeliveredMaterials(String mode) throws Exception {
         var f=fixture(mode);
         bind(f,"a","x","1001","ACTIVE","a",null);

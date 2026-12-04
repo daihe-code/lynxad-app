@@ -210,9 +210,18 @@ public class PointWalletService {
     }
     @Transactional
     public Reservation settle(String tenant,String task,BigDecimal actual) {
+        return settle(tenant,task,actual,false);
+    }
+
+    @Transactional
+    public Reservation settleActualVideo(String tenant,String task,BigDecimal actual) {
+        return settle(tenant,task,actual,true);
+    }
+
+    private Reservation settle(String tenant,String task,BigDecimal actual,boolean allowOverage) {
         actual=amount(actual,true);var before=lock(tenant);
         var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
-        if(actual.compareTo(r.amount())>0)throw new BizException(1901,"结算积分不能超过已确认的预占额度");
+        if(!allowOverage&&actual.compareTo(r.amount())>0)throw new BizException(1901,"结算积分不能超过已确认的预占额度");
         if(!"HELD".equals(r.status())) {
             if(!"SETTLED".equals(r.status())||r.settled().compareTo(actual)!=0)throw new BizException(1902,"积分任务已结束，不能重复结算");
             return r;

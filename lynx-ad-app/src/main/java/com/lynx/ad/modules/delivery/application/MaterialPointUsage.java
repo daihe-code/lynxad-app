@@ -35,9 +35,13 @@ public final class MaterialPointUsage {
 
     public static void readVideoDuration(Material material, JsonNode item) {
         if (!"VIDEO".equals(material.type)) return;
-        double seconds = item.path("detail").path("duration_seconds")
+        var detail = item.path("detail");
+        double seconds = detail.path("duration_seconds")
                 .asDouble(item.path("content").path("duration_seconds").asDouble());
-        if (Double.isFinite(seconds) && seconds > 0) material.durationSec = seconds;
+        if (Double.isFinite(seconds) && seconds > 0 && seconds <= Integer.MAX_VALUE) {
+            material.durationSec = seconds;
+            material.actualVideoDuration = "muse_actual_v1".equals(detail.path("video_duration_policy").asText());
+        }
     }
 
     public static int imageUnits(Integer width, Integer height) {
@@ -58,8 +62,9 @@ public final class MaterialPointUsage {
                 totals.merge(legacyKind, 1, Integer::sum);
             } else if ("VIDEO".equals(material.type)) {
                 int seconds = material.durationSec == null ? DEFAULT_VIDEO_SECONDS
-                        : Math.clamp(Math.round(material.durationSec), 1, videoCeiling(perVideoCeiling));
-                totals.merge(WorkspacePricing.VIDEO_SECOND, seconds, Integer::sum);
+                        : Math.clamp(Math.round(material.durationSec), 1,
+                                material.actualVideoDuration ? Integer.MAX_VALUE : videoCeiling(perVideoCeiling));
+                totals.merge(WorkspacePricing.VIDEO_SECOND, seconds, Math::addExact);
             } else if (!"product_reference".equals(material.deliverySource)) {
                 int units = material.billingImageUnits != null ? material.billingImageUnits
                         : Math.max(1, material.imageAssetIds.size()) * imageUnits(material.width, material.height);

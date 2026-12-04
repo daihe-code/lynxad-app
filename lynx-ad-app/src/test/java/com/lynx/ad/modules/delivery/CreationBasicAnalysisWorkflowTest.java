@@ -520,7 +520,8 @@ class CreationBasicAnalysisWorkflowTest {
           """.formatted(FILM_PLAN);
     }
 
-    @Test void plannedBatchHoldsExactSecondsOnceThenSettlesDeliveredDuration() throws Exception {
+    @ParameterizedTest @ValueSource(booleans={false,true})
+    void plannedBatchHoldsExactSecondsOnceThenSettlesDeliveredDuration(boolean actualVideo) throws Exception {
         var charges=queuePlannedBatch();
         String chargeKey="planned:"+id+":job";
         String admission=saved.get().generationAdmissionKey;
@@ -540,13 +541,15 @@ class CreationBasicAnalysisWorkflowTest {
         for(int i=0;i<2;i++) {
             var material=new CreationState.Material();
             material.id="video-"+i;material.type="VIDEO";material.productId="123";material.engineJobId="job";
-            material.status="READY";material.durationSec=i==0?40.2:3.2;
+            material.status="READY";material.durationSec=i==0?(actualVideo?63.2:40.2):3.2;
+            material.actualVideoDuration=actualVideo;
             saved.get().materials.add(material);
         }
         when(charges.quote("tenant",chargeKey)).thenReturn(new GenerationCharges.Quote(null,quote,Map.of(WorkspacePricing.VIDEO_SECOND,BigDecimal.ONE)));
         when(engine.get(JOB_POLL)).thenReturn(json.readTree("{\"job_id\":\"job\",\"status\":\"succeeded\",\"groups\":[]}"));
         service.process(copy(saved.get()));
-        verify(charges).finish("tenant",chargeKey,Map.of(WorkspacePricing.VIDEO_SECOND,43));
+        if(actualVideo)verify(charges).finishActualVideo("tenant",chargeKey,Map.of(WorkspacePricing.VIDEO_SECOND,66));
+        else verify(charges).finish("tenant",chargeKey,Map.of(WorkspacePricing.VIDEO_SECOND,43));
         verify(charges).releasePlanningAdmission("tenant",admission);
         assertNull(saved.get().generationAdmissionKey);
         assertNull(saved.get().generationChargeKey);

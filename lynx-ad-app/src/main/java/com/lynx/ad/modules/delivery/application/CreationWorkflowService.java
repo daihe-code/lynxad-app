@@ -73,7 +73,9 @@ public class CreationWorkflowService {
                 &&s.generationVideoCeilingSeconds!=null?s.generationVideoCeilingSeconds:30);
         if(!rejected&&quote!=null&&quote.requested().containsKey("title"))
             usage.put("title",s.generationImportedTitles.values().stream().mapToInt(Integer::intValue).sum());
-        charges.finish(s.tenantId,s.generationChargeKey,usage);
+        if (delivered.stream().anyMatch(m->"VIDEO".equals(m.type)&&m.actualVideoDuration))
+            charges.finishActualVideo(s.tenantId,s.generationChargeKey,usage);
+        else charges.finish(s.tenantId,s.generationChargeKey,usage);
         s.generationChargeKey=null;s.generationChargeBaseline=new ArrayList<>();
     }
 
@@ -676,7 +678,7 @@ public class CreationWorkflowService {
             if(actor!=null&&!actor.isBlank())body.put("generation_actor",Map.of("user_id",actor,"delivery_plan_id",id));
             body.put("product_id",request.productId);body.put("target",additionTarget(request.type));body.put("instruction",description);
             body.put("budget",s.budget);if(s.roi2Goal!=null)body.put("roi",s.roi2Goal);
-            var p=engineProduct(product);p.put("image_urls",List.of(product.imageUrl()));body.put("product",p);
+            var p=engineProduct(product);p.put("image_urls",generationImages(product));body.put("product",p);
             if(creativeContexts!=null)creativeContexts.hydrate(s);
             body.put("existing_materials",s.materials.stream().filter(m->request.productId.equals(m.productId)).map(m->{var previous=new LinkedHashMap<String,Object>();previous.put("product_id",m.productId);previous.put("material_id",m.engineMaterialId==null?m.id:m.engineMaterialId);previous.put("material_type",additionTarget(m.type));previous.put("title",m.title==null?"":m.title);if(m.creativeProfile!=null)previous.put("creative_profile",m.creativeProfile);previous.put("copy_excerpt",m.text==null?"":m.text.substring(0,Math.min(500,m.text.length())));return previous;}).toList());
             for(int n=s.materials.size()-1;n>=0;n--){var m=s.materials.get(n);if(request.productId.equals(m.productId)&&m.engineJobId!=null&&m.groupId!=null){body.put("job_id",m.engineJobId);body.put("group_id",m.groupId);if(m.enginePlanId!=null){body.put("ai_plan_task_id",m.enginePlanId);s.enginePlanId=m.enginePlanId;}break;}}
@@ -1210,7 +1212,7 @@ public class CreationWorkflowService {
                             throw new BizException(8002,"素材缺少已确认的生成积分预占");
                         if("VIDEO".equals(m.type)) {
                             var seconds=current.generationBudgetVideoSeconds.get(PlannedGenerationBudget.slotKey(groupId,item.path("detail").path("set_id").asText()));
-                            if(seconds==null||m.durationSec==null||Math.round(m.durationSec)>seconds)
+                            if(seconds==null||m.durationSec==null||(!m.actualVideoDuration&&Math.round(m.durationSec)>seconds))
                                 throw new BizException(8002,"视频时长不符合已确认的分镜预算");
                         }
                     }
