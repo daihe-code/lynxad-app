@@ -1,6 +1,7 @@
 package com.lynx.ad.application.creative;
 
 import com.lynx.ad.common.domain.Ids.TenantId;
+import com.lynx.ad.common.domain.Ids.UserId;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.creative.application.*;
 import com.lynx.ad.modules.creative.infrastructure.persistence.*;
@@ -72,6 +73,28 @@ class CarouselServiceTest {
         assertThrows(BizException.class,()->service.create(new TenantId("tenant-b"),new CarouselService.Create("request-id-123456","name","text",List.of("image"),"audio",List.of())));
         assertThrows(BizException.class,()->service.detail(new TenantId("tenant-b"),"group"));
         verify(groups,never()).insert(any(),any()); verifyNoInteractions(uploads);
+    }
+    @Test void generatedCarouselWithoutAudioKeepsItsImagesAndUserUploadStillRequiresAudio() {
+        var tenant=new TenantId("tenant-a");
+        var user=new UserId("user");
+        var image=asset("image","IMAGE");
+        var review=new AssetUploadRepository.Review("image","tenant-a","NOT_REQUIRED",null,"NOT_REQUIRED","ok",List.of(),null,0,Instant.now());
+        when(assets.require("tenant-a","image")).thenReturn(image);
+        when(uploads.detail(tenant,"image")).thenReturn(new AssetUploadService.Detail("image","IMAGE",image.filename(),100,
+                "STORED","oss",false,"md5",1,1,null,"url",null,Instant.now().toString(),List.of(),review));
+        var saved=new java.util.concurrent.atomic.AtomicReference<CarouselRepository.Bundle>();
+        var expected=List.of(new CarouselRepository.Part("IMAGE",0,"image"));
+        doAnswer(call->{saved.set(call.getArgument(0));assertEquals(expected,call.getArgument(1));return null;})
+                .when(groups).insert(any(),any());
+        when(groups.require(eq("tenant-a"),anyString())).thenAnswer(call->saved.get());
+        when(groups.parts(any())).thenReturn(expected);
+        var request=new CarouselService.Create("request-id-123456","name",null,List.of("image"),null,List.of());
+        assertThrows(BizException.class,()->service.create(tenant,user,request));
+        var created=service.createGenerated(tenant,user,request);
+        assertEquals("NOT_REQUIRED",created.aiReview().status());
+        assertEquals(List.of("IMAGE"),created.parts().stream().map(CarouselService.Part::role).toList());
+        verify(assets).activate("tenant-a","image");
+        verify(assets,never()).require(eq("tenant-a"),isNull());
     }
     @Test void carouselRejectsWavEvenWhenOnlySavedToPlatform() {
         when(assets.require("tenant-a","text")).thenReturn(asset("text","TEXT"));

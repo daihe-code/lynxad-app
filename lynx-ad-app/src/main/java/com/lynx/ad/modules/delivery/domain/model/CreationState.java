@@ -216,6 +216,7 @@ public class CreationState {
         public Integer width, height;
         public Double durationSec;
         public boolean actualVideoDuration;
+        public boolean museOptionalCarouselAudio;
         public Integer billingImageUnits;
         public String failureStage;
         public Integer failureCode;

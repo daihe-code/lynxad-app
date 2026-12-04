@@ -32,6 +32,16 @@ public class CarouselService {
     }
     @Transactional
     public Detail create(TenantId tenant, UserId user, Create request) {
+        return create(tenant,user,request,false);
+    }
+
+    /** Internal path for a trusted engine result that lets Muse decide whether to supply audio. */
+    @Transactional
+    public Detail createGenerated(TenantId tenant, UserId user, Create request) {
+        return create(tenant,user,request,true);
+    }
+
+    private Detail create(TenantId tenant, UserId user, Create request, boolean audioOptional) {
         if(request.requestId()==null || !request.requestId().matches("[A-Za-z0-9_-]{16,64}")) throw new BizException(1520,"图文请求标识不合法");
         String name=request.name()==null ? "" : request.name().trim();
         if(name.isBlank() || name.length()>100) throw new BizException(1520,"图文名称须为 1-100 个字符");
@@ -46,11 +56,13 @@ public class CarouselService {
             if(text.textContent()==null || text.textContent().isBlank()) throw new BizException(1520,"图文文本不能为空");
         }
         for(int i=0;i<images.size();i++) parts.add(part(tenant,"IMAGE",i,images.get(i)));
-        parts.add(part(tenant,"AUDIO",0,request.audioAssetId()));
-        var audio=assets.require(tenant.value(),request.audioAssetId());
-        if(!Set.of("audio/mpeg","audio/mp4").contains(AssetFilePolicy.spec(audio.filename()).contentType()))
-            throw new BizException(1520,"图文音频仅支持 MP3、M4A 格式");
-        AssetFilePolicy.size(AssetFilePolicy.spec(audio.filename()),audio.sizeBytes());
+        if(!audioOptional||(request.audioAssetId()!=null&&!request.audioAssetId().isBlank())) {
+            parts.add(part(tenant,"AUDIO",0,request.audioAssetId()));
+            var audio=assets.require(tenant.value(),request.audioAssetId());
+            if(!Set.of("audio/mpeg","audio/mp4").contains(AssetFilePolicy.spec(audio.filename()).contentType()))
+                throw new BizException(1520,"图文音频仅支持 MP3、M4A 格式");
+            AssetFilePolicy.size(AssetFilePolicy.spec(audio.filename()),audio.sizeBytes());
+        }
         for(String target:targets) {
             if(target==null || target.isBlank()) throw new BizException(1201,"授权账户标识不合法");
             var account=accounts.findById(tenant,new AccountId(target)).orElseThrow(()->new BizException(1201,"账户不存在或不属于当前坤境账户"));

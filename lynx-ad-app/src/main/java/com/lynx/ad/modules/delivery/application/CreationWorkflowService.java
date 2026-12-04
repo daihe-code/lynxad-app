@@ -1224,7 +1224,7 @@ public class CreationWorkflowService {
                     m.titles=new ArrayList<>(List.of(m.title));var urls=item.path("urls");
                     if("VIDEO".equals(m.type)){m.sourceUrls.put("VIDEO",urls.path("video_url").asText());m.sourceUrls.put("COVER",urls.path("cover_url").asText());}
                     else {int n=0;for(var url:urls.path("image_urls"))m.sourceUrls.put("IMAGE_"+n++,url.asText());}
-                    if("CAROUSEL".equals(m.type))m.sourceUrls.put("AUDIO",urls.path("voice_url").asText());
+                    readGeneratedCarouselAudio(m,item);
                     String parent=item.path("detail").path("parent_material_id").asText(null);m.replacesId=parent;
                     if(current.regeneration!=null&&mid.equals(current.regeneration.resultMaterialId)&&Objects.equals(parent,current.regeneration.parentId)){m.replacesId=null;m.reviewSourceId=current.regeneration.sourceId;m.versionDecision="PENDING";}
                     ready.add(m);
@@ -1428,7 +1428,7 @@ public class CreationWorkflowService {
             m.generationRequestId=rid;m.generationDescription=request.description;m.title=item.path("content").path("title").asText();m.text=item.path("content").path("text").asText();m.titles=new ArrayList<>(List.of(m.title));
             var urls=item.path("urls");if("VIDEO".equals(m.type)){m.sourceUrls.put("VIDEO",urls.path("video_url").asText());m.sourceUrls.put("COVER",urls.path("cover_url").asText());}
             else{int n=0;for(var url:urls.path("image_urls"))m.sourceUrls.put("IMAGE_"+n++,url.asText());}
-            if("CAROUSEL".equals(m.type))m.sourceUrls.put("AUDIO",urls.path("voice_url").asText());
+            readGeneratedCarouselAudio(m,item);
             outputs.add(m);
         }
         if(outputs.size()>1){failAddition(tenant,id,rid,"单条新增任务返回多条素材，已停止导入");return;}
@@ -1516,6 +1516,13 @@ public class CreationWorkflowService {
         String id=s.generationGroupProducts.get(group.path("group_id").asText());
         final String product=id;return product!=null&&s.products.stream().anyMatch(p->product.equals(p.qcProductId()));
     }
+    static void readGeneratedCarouselAudio(CreationState.Material material,JsonNode item) {
+        if(!"CAROUSEL".equals(material.type))return;
+        material.museOptionalCarouselAudio="muse_optional_v1".equals(item.path("detail").path("carousel_audio_policy").asText());
+        String audioUrl=item.path("urls").path("voice_url").asText("");
+        if(!material.museOptionalCarouselAudio||!audioUrl.isBlank())material.sourceUrls.put("AUDIO",audioUrl);
+    }
+
     private void processMaterial(CreationState s,CreationState.Material m) {
         processMaterial(s,m,false);
     }
@@ -1556,7 +1563,11 @@ public class CreationWorkflowService {
             if(!m.importedAssets.isEmpty())m.imageAssetIds=m.importedAssets.entrySet().stream().filter(e->e.getKey().startsWith("IMAGE_")).map(Map.Entry::getValue).toList();
             if (charges != null) measureGeneratedImages(s.tenantId, s.userId, s.planId, m);
             if("CAROUSEL".equals(m.type)&&m.carouselId==null) {
-                m.carouselId=carousels.create(tenant,new UserId(s.userId),carouselRequest(s,m)).id();
+                var request=carouselRequest(s,m);
+                var user=new UserId(s.userId);
+                m.carouselId=(m.museOptionalCarouselAudio
+                        ?carousels.createGenerated(tenant,user,request)
+                        :carousels.create(tenant,user,request)).id();
             }
             var mediaId="VIDEO".equals(m.type)?m.videoAssetId:!m.imageAssetIds.isEmpty()?m.imageAssetIds.getFirst():null;
             if(mediaId!=null){
