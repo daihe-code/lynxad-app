@@ -85,6 +85,9 @@ public class CreationEngineClient {
                 if(key.length()<32)throw new BizException(8001,"规划计费服务未配置");
                 req.header("X-LynxAd-Render-Authorization",key);
             }
+            if(payload!=null&&(path.equals("/api/v1/capabilities/generation/jobs")
+                    ||path.equals("/api/v1/capabilities/generation/materials/additions"))&&planFirstGenerationKey.strip().length()>=32)
+                req.header("X-LynxAd-Render-Authorization",planFirstGenerationKey.strip());
             String ticket=null;
             if(payload!=null&&executionTickets!=null) {
                 ticket=executionTickets.header(json.valueToTree(payload));

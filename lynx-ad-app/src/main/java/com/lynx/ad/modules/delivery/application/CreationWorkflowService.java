@@ -606,7 +606,8 @@ public class CreationWorkflowService {
             s.generationRequestedCounts=counts;
             s.generationPlanFirst=counts.videos()>0&&charges!=null&&engine.plannedGenerationEnabled();
             if(s.generationPlanFirst)s.pendingAdditionId=null;
-            s.generationPlanningActor=s.generationPlanFirst?TenantContext.current().map(p->p.userId().value()).orElse(s.userId):null;
+            // The queued dispatcher has no browser session; retain the actual submitting user for any asset mix.
+            s.generationPlanningActor=TenantContext.current().map(p->p.userId().value()).orElse(s.userId);
             s.generationBudgetId=null;s.generationBudgetDeniedReason=null;s.generationBudgetVideoSeconds.clear();
             s.generationVideoCeilingSeconds=counts.videos()>0?MaterialPointUsage.videoCeiling(
                     s.generationPlanFirst?planFirstVideoCeiling:directorVideoCeiling):null;
@@ -671,6 +672,8 @@ public class CreationWorkflowService {
             if(s.activeMaterials().size()>=100)throw new BizException(1503,"每个计划最多使用100个素材");
             holdGeneration(s,"addition:"+id+":"+request.requestId,MaterialPointUsage.reserve(request.type,1));
             var body=new LinkedHashMap<String,Object>();body.put("store_id",s.tenantId);body.put("ai_plan_task_id",s.enginePlanId);body.put("request_id",request.requestId);
+            String actor=TenantContext.current().map(p->p.userId().value()).orElse(s.userId);
+            if(actor!=null&&!actor.isBlank())body.put("generation_actor",Map.of("user_id",actor,"delivery_plan_id",id));
             body.put("product_id",request.productId);body.put("target",additionTarget(request.type));body.put("instruction",description);
             body.put("budget",s.budget);if(s.roi2Goal!=null)body.put("roi",s.roi2Goal);
             var p=engineProduct(product);p.put("image_urls",List.of(product.imageUrl()));body.put("product",p);
@@ -1134,6 +1137,8 @@ public class CreationWorkflowService {
                     var p=engineProduct(product);p.put("image_urls",generationImages(product));selected.add(Map.of("group_id","group-"+(i+1),"products",List.of(p)));
                 }
                 var body=new LinkedHashMap<String,Object>(groupBody);body.put("product_groups",selected);body.put("platform","douyin");
+                String actor=snapshot.generationPlanningActor!=null?snapshot.generationPlanningActor:snapshot.userId;
+                if(actor!=null&&!actor.isBlank())body.put("generation_actor",Map.of("user_id",actor,"delivery_plan_id",id));
                 var constraints=new LinkedHashMap<String,Object>();constraints.put("source","lynxad-app");
                 var counts=snapshot.generationRequestedCounts;
                 if(counts!=null) {
@@ -1158,7 +1163,7 @@ public class CreationWorkflowService {
                 boolean explicitStyle=style!=null&&style!=CreationState.VideoStyle.AUTO&&style!=CreationState.VideoStyle.PRODUCT_SHOWCASE;
                 if(counts!=null||explicitStyle||style==CreationState.VideoStyle.PRODUCT_SHOWCASE)
                     constraints.put("video_strategy","product_showcase");
-                if(explicitStyle&&(counts==null||counts.videos()>0))constraints.put("video_visual_style",style.name().toLowerCase(Locale.ROOT));
+                if(explicitStyle)constraints.put("video_visual_style",style.name().toLowerCase(Locale.ROOT));
                 body.put("constraints",constraints);
                 var job=engine.post("/api/v1/capabilities/generation/jobs"+(plannedBatch(snapshot)?"/plan-first":""),body);String jobId=job.path("job_id").asText(job.path("id").asText());
                 if(jobId.isBlank())throw new BizException(8003,"引擎未返回生成任务 ID，提交结果待确认");
@@ -1177,6 +1182,9 @@ public class CreationWorkflowService {
             });
             var job=engine.get("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(polledJobId)+"?store_id="+CreationEngineClient.query(current.tenantId));
             if(!polledJobId.equals(job.path("job_id").asText()))throw new BizException(8002,"生成任务响应不匹配");
+            if((job.hasNonNull("store_id")&&!Objects.equals(current.tenantId,job.path("store_id").asText()))
+                    || (job.hasNonNull("ai_plan_task_id")&&!Objects.equals(current.enginePlanId,job.path("ai_plan_task_id").asText())))
+                throw new BizException(8002,"生成任务响应的店铺或投放计划不匹配");
             if(dispatchPlannedBudget(current,job))return;
             if(!CreationRegeneration.outputMatches(current,job)) {
                 String request=current.regeneration.requestId;

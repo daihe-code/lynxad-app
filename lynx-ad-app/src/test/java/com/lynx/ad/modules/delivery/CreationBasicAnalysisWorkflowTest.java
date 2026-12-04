@@ -397,7 +397,10 @@ class CreationBasicAnalysisWorkflowTest {
                 eq(Map.of(WorkspacePricing.VIDEO_SECOND,150,WorkspacePricing.IMAGE_UNIT,140,"title",10)));
         when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenAnswer(call->{
-            var constraints=json.valueToTree(call.getArgument(1)).path("constraints");
+            var payload=json.valueToTree(call.getArgument(1));
+            assertEquals("user",payload.path("generation_actor").path("user_id").asText());
+            assertEquals(id,payload.path("generation_actor").path("delivery_plan_id").asText());
+            var constraints=payload.path("constraints");
             assertEquals("cream",constraints.path("video_visual_style").asText());
             assertEquals("product_showcase",constraints.path("video_strategy").asText());
             assertEquals(json.valueToTree(Map.of("video_count",5,"product_card_count",10,"image_count",10,"title_count",10)),
@@ -406,6 +409,27 @@ class CreationBasicAnalysisWorkflowTest {
         });
         service.process(copy(queued));
         assertEquals("RUNNING",saved.get().generationStatus);
+    }
+
+    @Test void cardAndTitleBatchKeepsTheAuthenticatedEditorAndStyleAfterLeavingTheRequest() {
+        TenantContext.set(new TenantPrincipal(new UserId("editor"),Optional.of(tenant),Optional.empty(),SysRole.USER));
+        var queued=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
+                CreationState.VideoStyle.RETRO,new CreationState.BatchGenerationCounts(0,1,0,1)));
+        TenantContext.clear();
+        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
+        when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenAnswer(call->{
+            var payload=json.valueToTree(call.getArgument(1));
+            assertEquals("editor",payload.path("generation_actor").path("user_id").asText());
+            assertEquals(id,payload.path("generation_actor").path("delivery_plan_id").asText());
+            assertEquals("retro",payload.path("constraints").path("video_visual_style").asText());
+            return json.createObjectNode().put("job_id","job");
+        });
+        service.process(copy(queued));
+        assertEquals("RUNNING",saved.get().generationStatus);
+        when(engine.get("/api/v1/capabilities/generation/jobs/job?store_id=tenant")).thenReturn(
+                json.createObjectNode().put("job_id","job").put("store_id","tenant").put("ai_plan_task_id","other-plan"));
+        assertThrows(BizException.class,()->service.process(copy(saved.get())));
+        assertTrue(saved.get().materials.isEmpty());
     }
 
     @Test void quantitiesAbovePerProductLimitsAreRejectedBeforeQueueing() {
