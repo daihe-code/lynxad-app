@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { productAdjustmentNotice, selectionImpact, selectionImpactText } from '../src/features/delivery/selectionImpact.ts';
 import { shouldPromptGeneration, selectedGenerationProducts, hasGenerationDecision } from '../src/features/delivery/generationSelection.ts';
@@ -17,6 +18,17 @@ test('已投放计划明确保留原目标并在保存成功后更新，避免�
   assert.match(notice.analysisGoal,/预算、ROI 等目标保留/);assert.match(notice.analysisGoal,/重新核对/);
   assert.match(notice.effective,/保存修改.*同步成功后/);assert.doesNotMatch(notice.analysisGoal,/目标将清空/);
 });
+
+test('已投放计划跳过智能分析时仍有调整入口，沿用现有编辑草稿',()=>{
+  const step=readFileSync(new URL('../src/pages/campaigns/create/CreateProductsStep.vue',import.meta.url),'utf8');
+  const workspace=readFileSync(new URL('../src/pages/campaigns/PlanWorkspace.vue',import.meta.url),'utf8');
+  const summary=step.slice(step.indexOf('<section v-if="!analysisOpen"'),step.indexOf('<section v-if="analysisOpen"'));
+  assert.match(summary,/<button v-if="readOnly && allowAdjustment"[^>]*:disabled="adjustmentDisabled"[^>]*@click="adjustProducts">[^\n]*调整商品<\/button>/);
+  assert.match(step,/const adjustmentDisabled = computed\(\(\) => props\.saving \|\| props\.selectionLocked \|\| !!props\.adjustmentBlockedReason \|\| adjustmentConfirming\.value\)/);
+  assert.match(workspace,/<CreateProductsStep[^\n]*:allow-adjustment="productAdjustmentAvailable"[^\n]*@adjust="startContentEdit"[^\n]*read-only embedded/);
+  assert.match(workspace,/const result=await beginContentEdit\(plan\.value\.planId\);adjustProductsOnOpen\.value=true;contentDraftId\.value=result\.planId/);
+});
+
 test('新增商品提示保留原素材，只默认选中新商品生成',()=>{
   const impact=selectionImpact([a,b],[a,b,c],[{productId:'123'},{productId:'456'}]);
   assert.equal(impact.retainedMaterials,2);assert.equal(impact.removedMaterials,0);assert.match(selectionImpactText(impact),/无需重复生成/);

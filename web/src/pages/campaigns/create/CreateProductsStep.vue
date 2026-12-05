@@ -20,7 +20,10 @@
       <p v-if="selectionLocked" class="analysis-stale" role="status">素材正在生成或处理中，暂不能新增、删除或替换商品，请完成后再调整。</p>
       <section v-if="!analysisOpen" class="panel" aria-labelledby="panel-goods">
         <div class="panel__pad">
-          <div class="panel__head"><div class="min-w-0"><h2 class="panel__title" id="panel-goods" tabindex="-1">{{ readOnly ? '投放商品' : '选择要投放广告的商品' }}</h2><p class="panel__sub">{{ readOnly ? `当前计划已选择 ${selected.length} 款商品` : '确认商品组合，为下一步准备投放素材' }}</p></div></div>
+          <div class="panel__head">
+            <div class="min-w-0"><h2 class="panel__title" id="panel-goods" tabindex="-1">{{ readOnly ? '投放商品' : '选择要投放广告的商品' }}</h2><p class="panel__sub">{{ readOnly ? `当前计划已选择 ${selected.length} 款商品` : '确认商品组合，为下一步准备投放素材' }}</p></div>
+            <button v-if="readOnly && allowAdjustment" class="analysis-adjust" type="button" :disabled="adjustmentDisabled" :title="adjustmentBlockedReason" @click="adjustProducts"><PreparationIcon name="refresh"/>调整商品</button>
+          </div>
           <p v-if="!readOnly && !recommendationsOpen && !tipDismissed" class="tip" role="note" aria-label="商品投放建议">
             <svg class="tip__icon h-[17px] w-[17px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor" /><path d="M12 6.4v7.2M12 17.1h.01" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" /></svg>
             <span class="tip__text">结合搭配场景和已有 ROI 目标选择商品。<span class="tip__accent">点击已选商品，查看 AI 商品组合推荐</span></span>
@@ -91,7 +94,7 @@
                 </div>
               </el-popover>
             </div>
-            <button v-if="!readOnly || allowAdjustment" class="analysis-adjust" type="button" :disabled="saving || selectionLocked || !!adjustmentBlockedReason || adjustmentConfirming" :title="adjustmentBlockedReason" @click="adjustProducts"><PreparationIcon name="refresh"/>调整商品</button>
+            <button v-if="!readOnly || allowAdjustment" class="analysis-adjust" type="button" :disabled="adjustmentDisabled" :title="adjustmentBlockedReason" @click="adjustProducts"><PreparationIcon name="refresh"/>调整商品</button>
           </div>
           <aside v-if="basicAnalysis && (!basicAnalysis.canContinue || basicAnalysis.issues.length)" class="basic-analysis" :class="{ 'basic-analysis--blocked': !basicAnalysis.canContinue }" aria-label="商品基础检查">
             <strong>{{ basicAnalysis.canContinue ? '商品基础检查已通过' : '商品基础检查未通过' }}</strong>
@@ -177,6 +180,7 @@ const analysisOpen = computed({
   },
 });
 const adjustmentConfirming = ref(false);
+const adjustmentDisabled = computed(() => props.saving || props.selectionLocked || !!props.adjustmentBlockedReason || adjustmentConfirming.value);
 const analysisPanel = ref<HTMLElement>();
 const { sourceProduct: suggestionSource, products: suggestedProducts, result: suggestionResult, failure: suggestionsFailure, loading: suggestionsLoading, load: loadSuggestions } = useProductSuggestions({
   account: () => props.readOnly ? undefined : props.account,
@@ -250,7 +254,7 @@ async function showAllProducts() {
   await nextTick(); revealCatalog();
 }
 async function adjustProducts() {
-  if (props.saving || props.selectionLocked || props.adjustmentBlockedReason || adjustmentConfirming.value) return;
+  if (adjustmentDisabled.value) return;
   adjustmentConfirming.value = true;
   try {
     await ElMessageBox.confirm(h(ProductAdjustmentNotice, { published: props.contentEditing }), '调整商品', {
@@ -258,7 +262,7 @@ async function adjustProducts() {
     });
   } catch { return; }
   finally { adjustmentConfirming.value = false; }
-  if (props.saving || props.selectionLocked || props.adjustmentBlockedReason) return;
+  if (adjustmentDisabled.value) return;
   emit('adjustConfirmed');
   await openProductAdjustment();
 }
