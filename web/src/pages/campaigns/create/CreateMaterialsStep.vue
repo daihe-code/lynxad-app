@@ -3,7 +3,6 @@
     <CreationFrame v-if="!embedded" :step="3" navigable :navigation-disabled="busy" :reached-step="reachedStep" :max-step="maxStep ?? 3" @navigate="step => emit('navigate',step)" :account="account" :accounts="readOnly ? [] : accounts" :account-switch-disabled="busy || running || readOnly" :account-chips="accountChips" @account="emit('account', $event)" />
     <main class="ad-main"><div class="container-page"><section class="panel"><div class="panel__pad">
       <h2 class="panel__title">{{ batchRunning ? '生成投放素材' : published ? '已投放素材' : '确定投放素材' }}</h2><p class="panel__sub">{{ batchRunning ? `我正在为你选中的 ${state.generationProductIds.length || state.products.length} 款商品准备素材，生成后由你预览确认` : published ? '当前计划使用的素材，点击素材或标题可查看投放效果预览' : '我已整理好素材，请预览并确认用于本次投放的内容' }}</p>
-      <GenerationNoticeResult :state="state" @focus="focusNotice" />
       <template v-if="batchRunning">
       <MaterialGenerationProgress ref="generationProgress" :state="state" :reconnecting="reconnecting" :busy="busy || running" :can-retry="canGenerate" @retry="type => emit('retryGeneration', type)" />
       </template>
@@ -130,8 +129,8 @@ import CreationFooter from './CreationFooter.vue';
 import ReferenceModal from '../reference/ReferenceModal.vue';
 import ReferenceIcon from '../reference/ReferenceIcon.vue';
 import MaterialGenerationProgress from './MaterialGenerationProgress.vue';
-import GenerationNoticeResult from './GenerationNoticeResult.vue';
 import type { generationNoticeTarget } from '@/features/delivery/generationNoticeTarget';
+import { useGenerationNoticeFocus } from '@/features/delivery/useGenerationNoticeFocus';
 import MaterialPreview from './MaterialPreview.vue';
 import MaterialTitleList from './ProductTitleList.vue';
 import type { TitleAddition, TitleAdditionReceipt } from '@/features/delivery/titleAddition';
@@ -160,7 +159,7 @@ const regenerationWaitSeconds = computed(() => regenerationWait(props.state.rege
 const tabs = { VIDEO: '视频', IMAGE: '图片', CAROUSEL: '图文', TITLE: '标题' };
 const titleOnlyBatch = computed(() => {
   const counts = props.state.generationRequestedCounts;
-  return !!counts && counts.titles > 0 && counts.videos + counts.productCards + counts.carousels === 0;
+  return !!counts && (counts.titles ?? 0) > 0 && counts.videos + counts.productCards + counts.carousels === 0;
 });
 const productId = ref(props.initialProductId || props.state.products[0]?.qcProductId || ''),
   tab = ref<keyof typeof tabs>(props.initialTab || (titleOnlyBatch.value ? 'TITLE' : 'VIDEO')), selectedId = ref('');
@@ -170,6 +169,7 @@ function focusNotice(target: NonNullable<ReturnType<typeof generationNoticeTarge
   if (target.materialId) { selectedId.value = target.materialId; const version = props.state.materialVersions?.find(v => v.material.id === target.materialId); if (version) reviewSourceId.value = version.sourceId; }
 }
 const reviewSourceId = ref('');
+useGenerationNoticeFocus(() => props.state, focusNotice);
 const pendingVersion = (id: string) => props.state.materialVersions?.find(v => v.sourceId === id);
 const reviewSource = computed(() => props.state.materials.find(m => m.id === reviewSourceId.value));
 watch(() => props.state.materialRevision?.requestId, (id, previous) => { if (id && id !== previous && (!props.readOnly || props.materialActions)) reviewSourceId.value = props.state.materialRevision?.sourceId || ''; });
@@ -290,14 +290,15 @@ const videoStyles = [
 ] as const;
 const countOptions = [
   { key: 'videos', label: '视频', max: 5 }, { key: 'productCards', label: '商品卡片', max: 10 },
-  { key: 'carousels', label: '图文', max: 10 }, { key: 'titles', label: '标题', max: 10 },
+  { key: 'carousels', label: '图文', max: 10 },
 ] as const;
 function savedVideoStyle(): GenerationVideoStyle {
   const style = props.state.generationVideoStyle;
   return !style || style === 'PRODUCT_SHOWCASE' ? 'AUTO' : style;
 }
-function savedGenerationCounts(): BatchGenerationCounts {
-  const counts = { ...(props.state.generationRequestedCounts ?? { videos: 1, productCards: 1, carousels: 1, titles: 1 }) };
+function savedGenerationCounts() {
+  const { videos, productCards, carousels } = props.state.generationRequestedCounts ?? { videos: 1, productCards: 1, carousels: 1 };
+  const counts = { videos, productCards, carousels };
   for (const { key, max } of countOptions) counts[key] = Math.min(counts[key], max);
   return counts;
 }
@@ -307,17 +308,12 @@ const generationSubmitError = ref('');
 watch([generationIds, generationVideoStyle, requestedCounts], () => { generationSubmitError.value = ''; }, { deep: true });
 const generationCountError = computed(() => {
   if (!generationIds.value.length) return '';
-  const { videos, productCards, carousels, titles } = requestedCounts.value;
+  const { videos, productCards, carousels } = requestedCounts.value;
   const assetsPerProduct = videos + productCards + carousels;
-  if (!assetsPerProduct && !titles) return '请至少生成一项素材。';
+  if (!assetsPerProduct) return '请至少生成一项素材。';
   if (assetsPerProduct * generationIds.value.length + props.state.materials.length > 100) {
     return '本次生成与已有素材合计不能超过 100 条。';
   }
-  if (titles > 0 && generationIds.value.some(id => {
-    const pool = props.state.titlePools?.[id];
-    return pool && (pool.customTitles.length + titles > 29
-      || new Set([...pool.customTitles, ...pool.cardTitles]).size + titles > 30);
-  })) return '本次生成与商品已有标题合计超过上限，请减少标题数量。';
   return '';
 });
 watch(() => props.state.planId, () => {
@@ -425,7 +421,7 @@ watch(productId, () => { selectedId.value = ''; const first = materials.value[0]
 .generation-style-option { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; min-height: 36px; border: 1px solid #e0e2ef; border-radius: 8px; cursor: pointer; font-size: 13px; }
 .generation-style-option.is-selected { border-color: #575cf6; background: #f5f4ff; color: #433bd1; }
 .generation-style-option input { margin: 0; accent-color: var(--color-primary, #575cf6); }
-.generation-quantities { display: grid; grid-template-columns: repeat(4, minmax(0, 110px)); gap: 8px; }
+.generation-quantities { display: grid; grid-template-columns: repeat(3, minmax(0, 110px)); gap: 8px; }
 .generation-quantities label { display: grid; gap: 5px; font-size: 13px; color: #525570; }
 .generation-quantities select { width: 100%; height: 36px; padding: 0 8px; border: 1px solid #e0e2ef; border-radius: 8px; background: #fff; color: #1a1b2e; font: inherit; }
 .generation-count-error { margin: 6px 0 0; font-size: 12px; color: #c53848; }

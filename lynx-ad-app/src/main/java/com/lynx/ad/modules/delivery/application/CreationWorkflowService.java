@@ -620,7 +620,10 @@ public class CreationWorkflowService {
                 if(count>0)MaterialPointUsage.reserve(type,count*products,Objects.requireNonNullElse(s.generationVideoCeilingSeconds,30))
                         .forEach((kind,quantity)->requested.merge(kind,quantity,Integer::sum));
             });
-            if(counts.titles()>0)requested.put("title",counts.titles()*products);
+            int titleReservation=counts.automaticTitles()?selected.stream()
+                    .mapToInt(product->ProductTitlePool.availableBatchSlots(ProductTitlePool.of(s,product))).sum()
+                    :counts.fixedTitles()*products;
+            if(titleReservation>0)requested.put("title",titleReservation);
             if(s.generationPlanFirst&&plannedGenerationOverageEnabled) {
                 // Use the same non-video units as the final hold, and estimate a typical video until Muse plans it.
                 requested.put(WorkspacePricing.VIDEO_SECOND,
@@ -634,21 +637,19 @@ public class CreationWorkflowService {
             s.generationRetry=null;s.regeneration=null;s.generationProductIds=new ArrayList<>(new LinkedHashSet<>(g.productIds));s.generationStatus="QUEUED";s.generationMessage="等待 AI 引擎生成";s.previousEngineJobId=s.engineJobId;s.engineJobId=null;s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.pendingRegenerationId=null;s.progress=0;s.changed();
             s.generationStage="queued";s.generationCounts.clear();s.generationIssues.clear();s.generationImportedTitles.clear();s.resetGenerationReconciliation();
             media.forEach((type,count)->s.generationCounts.add(new CreationState.GenerationCount(type,0,count*products)));
-            s.generationCounts.add(new CreationState.GenerationCount("TITLE",0,counts.titles()*products));
+            if(!counts.automaticTitles())s.generationCounts.add(new CreationState.GenerationCount("TITLE",0,counts.fixedTitles()*products));
         });
     }
     private static void validateBatchCounts(CreationState state,Set<String> products,CreationState.BatchGenerationCounts counts) {
         if(counts.videos()<0||counts.videos()>5
-                ||List.of(counts.productCards(),counts.carousels(),counts.titles()).stream().anyMatch(n->n<0||n>10)
-                ||counts.media()+counts.titles()==0)
-            throw new BizException(1503,"每款商品最多生成 5 条视频、10 张商品卡片、10 条图文、10 个标题，至少生成一项");
+                ||List.of(counts.productCards(),counts.carousels(),counts.fixedTitles()).stream().anyMatch(n->n<0||n>10)
+                ||counts.media()+counts.fixedTitles()==0)
+            throw new BizException(1503,counts.automaticTitles()?"每款商品最多生成 5 条视频、10 张商品卡片、10 条图文，至少生成一项"
+                    :"每款商品最多生成 5 条视频、10 张商品卡片、10 条图文、10 个标题，至少生成一项");
         if(state.activeMaterials().size()+counts.media()*products.size()>100)
             throw new BizException(1503,"本次生成与已有素材合计不能超过 100 条");
         for(String product:products) {
-            var pool=ProductTitlePool.of(state,product);
-            var existing=new HashSet<>(pool.customTitles);existing.addAll(pool.cardTitles);
-            if(counts.titles()>0&&(pool.customTitles.size()+counts.titles()>DeliveryInputPolicy.RULES.customTitleMaximum()
-                    ||existing.size()+counts.titles()>30))
+            if(counts.fixedTitles()>0&&counts.fixedTitles()>ProductTitlePool.availableCustomSlots(ProductTitlePool.of(state,product)))
                 throw new BizException(1503,"本次生成与商品已有标题合计超过上限，请减少标题数量");
         }
     }
@@ -1145,11 +1146,12 @@ public class CreationWorkflowService {
                 var counts=snapshot.generationRequestedCounts;
                 if(counts!=null) {
                     constraints.put("generation_counts",Map.of("video_count",counts.videos(),"product_card_count",counts.productCards(),
-                            "image_count",counts.carousels(),"title_count",counts.titles()));
+                            "image_count",counts.carousels(),"title_count",counts.fixedTitles()));
+                    if(counts.automaticTitles())constraints.put("automatic_product_titles",true);
                     if(plannedBatch(snapshot))constraints.put("planned_video_ceiling",snapshot.generationVideoCeilingSeconds);
                     else if(counts.videos()>0&&snapshot.generationVideoCeilingSeconds!=null&&snapshot.generationVideoCeilingSeconds>30)
                         constraints.put("reserved_video_seconds_per_item",snapshot.generationVideoCeilingSeconds);
-                    if(counts.titles()>0) {
+                    if(counts.automaticTitles()||counts.fixedTitles()>0) {
                         var existing=new LinkedHashMap<String,List<String>>();
                         snapshot.generationGroupProducts.forEach((group,product)->{
                             if(snapshot.generationProductIds.contains(product)) {
@@ -1231,8 +1233,15 @@ public class CreationWorkflowService {
                 }
             }
             String status=job.path("status").asText();
+            var titleContext=current;
+            if(current.generationRequestedCounts!=null&&current.generationRequestedCounts.automaticTitles()
+                    &&!ready.isEmpty()&&Set.of("succeeded","partial_failed","failed","cancelled").contains(status)) {
+                // Account for new card titles before placing automatic titles in the platform pool.
+                titleContext=json.convertValue(current,CreationState.class);
+                titleContext.materials.addAll(ready.stream().filter(m->"IMAGE".equals(m.type)).toList());
+            }
             var titleImports=Set.of("succeeded","partial_failed","failed","cancelled").contains(status)
-                    ? prepareBatchTitles(current,job) : List.<BatchTitles>of();
+                    ? prepareBatchTitles(titleContext,job) : List.<BatchTitles>of();
             store.mutate(current.tenantId,id,null,s->{
                 if(!Objects.equals(s.engineJobId,polledJobId)||!Set.of("RUNNING","IMPORTING","FAILED").contains(s.generationStatus))return;
                 for(var batch:titleImports)applyBatchTitles(s,batch);
@@ -1274,7 +1283,8 @@ public class CreationWorkflowService {
             s.generationStage="finished";
         });
     }
-    private record BatchTitles(String productId,List<String> titles,List<String> added,String textAssetId) {}
+    private record TitleListUpdate(List<String> titles,List<String> added,String textAssetId,boolean replaceDerived) {}
+    private record BatchTitles(String productId,TitleListUpdate custom,TitleListUpdate card) {}
 
     public record GenerationPreview(String title,String videoUrl,String coverUrl,String audioUrl,List<String> imageUrls,List<List<String>> frameTexts) {}
 
@@ -1336,41 +1346,66 @@ public class CreationWorkflowService {
     }
     private List<BatchTitles> prepareBatchTitles(CreationState state,JsonNode job) {
         var counts=state.generationRequestedCounts;
-        if(counts==null||counts.titles()==0||state.regeneration!=null||state.generationRetry!=null)return List.of();
+        if(counts==null||(!counts.automaticTitles()&&counts.fixedTitles()==0)||state.regeneration!=null||state.generationRetry!=null)return List.of();
         var imports=new ArrayList<BatchTitles>();
         for(var group:job.path("groups")) {
             String product=state.generationGroupProducts.get(group.path("group_id").asText());
             if(product==null||!state.generationProductIds.contains(product)||state.generationImportedTitles.containsKey(product))continue;
             var pool=ProductTitlePool.of(state,product);
-            var existing=new HashSet<>(pool.customTitles);existing.addAll(pool.cardTitles);
-            var added=new ArrayList<String>();
-            for(var title:group.path("titles")) {
-                if(added.size()>=counts.titles()||existing.size()>=30
-                        ||pool.customTitles.size()+added.size()>=DeliveryInputPolicy.RULES.customTitleMaximum())break;
-                if(!title.isTextual())continue;
-                String value=DeliveryInputPolicy.text(title.asText());
-                try { DeliveryInputPolicy.titles(List.of(value),true); }
-                catch(BizException invalid){continue;}
-                if(existing.add(value))added.add(value);
+            TitleListUpdate card=null;
+            if(counts.automaticTitles()) {
+                // A real card title replaces the name inferred from a card image, but never an edited title pool.
+                boolean replaceDerived=pool.cardTextAssetId==null;
+                var previous=replaceDerived?List.<String>of():pool.cardTitles;
+                card=prepareTitleList(state,product,group.path("card_titles"),previous,pool.customTitles,
+                        DeliveryInputPolicy.RULES.customTitleMaximum(),true,replaceDerived);
             }
-            if(added.isEmpty())continue;
-            var combined=new ArrayList<>(pool.customTitles);combined.addAll(added);
-            String text=String.join("\n",combined);
-            var tenant=new TenantId(state.tenantId);var user=new UserId(state.userId);
-            String key=state.planId+":batch-titles:"+state.engineJobId+":"+product+":"+hash(text);
-            // Only the exact newly accepted engine batch is eligible; saved/edited titles may already exist in the pool.
-            String asset=pool.customTitles.isEmpty()?importer.ingestGeneratedBatchTitles(tenant,user,key,text)
-                    :importer.ingest(tenant,user,key,text,"TEXT",null,false);
-            imports.add(new BatchTitles(product,combined,added,asset));
+            var custom=prepareTitleList(state,product,group.path("titles"),pool.customTitles,
+                    card==null?pool.cardTitles:card.titles(),counts.automaticTitles()?DeliveryInputPolicy.RULES.customTitleMaximum():counts.fixedTitles(),false,false);
+            if(card!=null||custom!=null)imports.add(new BatchTitles(product,custom,card));
         }
         return imports;
     }
+    private TitleListUpdate prepareTitleList(CreationState state,String product,JsonNode candidates,List<String> previous,
+                                              List<String> other,int requested,boolean card,boolean replaceDerived) {
+        if(!candidates.isArray())return null;
+        var existing=new HashSet<>(previous);existing.addAll(other);
+        int remaining=Math.min(requested,Math.min(30-existing.size(),DeliveryInputPolicy.RULES.customTitleMaximum()-previous.size()));
+        var added=new ArrayList<String>();
+        for(var title:candidates) {
+            if(added.size()>=remaining)break;
+            if(!title.isTextual())continue;
+            String value=DeliveryInputPolicy.text(title.asText());
+            if(card&&(value.codePointCount(0,value.length())<10||value.codePointCount(0,value.length())>30))continue;
+            try { ProductTitlePool.validate(List.of(value),card); }
+            catch(BizException invalid){continue;}
+            if(existing.add(value))added.add(value);
+        }
+        if(added.isEmpty())return null;
+        var combined=new ArrayList<>(previous);combined.addAll(added);
+        String text=String.join("\n",combined);
+        var tenant=new TenantId(state.tenantId);var user=new UserId(state.userId);
+        String key=state.planId+(card?":batch-card-titles:":":batch-titles:")+state.engineJobId+":"+product+":"+hash(text);
+        // Only pure engine-generated text qualifies for this ingest path.
+        String asset=previous.isEmpty()?importer.ingestGeneratedBatchTitles(tenant,user,key,text)
+                :importer.ingest(tenant,user,key,text,"TEXT",null,false);
+        return new TitleListUpdate(combined,added,asset,replaceDerived);
+    }
     private static void applyBatchTitles(CreationState state,BatchTitles batch) {
-        if(state.generationImportedTitles.putIfAbsent(batch.productId(),batch.added().size())!=null)return;
+        int imported=(batch.custom()==null?0:batch.custom().added().size())+(batch.card()==null?0:batch.card().added().size());
+        if(state.generationImportedTitles.putIfAbsent(batch.productId(),imported)!=null)return;
         var pool=ProductTitlePool.of(state,batch.productId());
-        pool.customTitles=new ArrayList<>(batch.titles());
-        pool.customGeneratedTitles.addAll(batch.added());
-        pool.customTextAssetId=batch.textAssetId();
+        if(batch.custom()!=null) {
+            pool.customTitles=new ArrayList<>(batch.custom().titles());
+            pool.customGeneratedTitles.addAll(batch.custom().added());
+            pool.customTextAssetId=batch.custom().textAssetId();
+        }
+        if(batch.card()!=null) {
+            pool.cardTitles=new ArrayList<>(batch.card().titles());
+            if(batch.card().replaceDerived())pool.cardGeneratedTitles.clear();
+            pool.cardGeneratedTitles.addAll(batch.card().added());
+            pool.cardTextAssetId=batch.card().textAssetId();
+        }
         state.titlePools.put(batch.productId(),pool);
         state.mediaChanged();
     }
@@ -1495,10 +1530,15 @@ public class CreationWorkflowService {
             int failed=known&&terminal?Math.max(0,total-completed-previews):terminal?(int)s.generationIssues.stream().filter(i->type.equals(i.type())&&!i.previewOnly()).count():0;
             s.generationCounts.add(new CreationState.GenerationCount(type,completed,known?Math.max(total,completed):null,failed));
         }
-        if(s.generationRequestedCounts!=null&&s.generationRequestedCounts.titles()>0&&s.regeneration==null&&s.generationRetry==null) {
-            int perProduct=s.generationRequestedCounts.titles();
+        if(s.generationRequestedCounts!=null&&s.regeneration==null&&s.generationRetry==null) {
+            int perProduct=s.generationRequestedCounts.fixedTitles();
             int total=perProduct*s.generationProductIds.size();
             int completed=s.generationImportedTitles.values().stream().mapToInt(Integer::intValue).sum();
+            if(s.generationRequestedCounts.automaticTitles()) {
+                if(completed>0)s.generationCounts.add(new CreationState.GenerationCount("TITLE",completed,completed));
+                return;
+            }
+            if(perProduct==0)return;
             boolean terminal=Set.of("succeeded","partial_failed","failed","cancelled").contains(job.path("status").asText());
             int failed=terminal?Math.max(0,total-completed):0;
             s.generationCounts.add(new CreationState.GenerationCount("TITLE",completed,total,failed));

@@ -27,6 +27,17 @@ public final class ProductTitlePool {
     }
     public static List<String> values(CreationState.TitlePool p,boolean card){return card?p.cardTitles:p.customTitles;}
     public static List<String> generated(CreationState.TitlePool p,boolean card){return card?p.cardGeneratedTitles:p.customGeneratedTitles;}
+    /** Remaining delivery capacity; never use it as a prompt or a required result count. */
+    public static int availableCustomSlots(CreationState.TitlePool pool) {
+        var unique=new HashSet<>(pool.customTitles);unique.addAll(pool.cardTitles);
+        return Math.max(0,Math.min(30-unique.size(),DeliveryInputPolicy.RULES.customTitleMaximum()-pool.customTitles.size()));
+    }
+    /** Automatic batches use the shared delivery capacity for both title types. */
+    public static int availableBatchSlots(CreationState.TitlePool pool) {
+        var unique=new HashSet<>(pool.customTitles);
+        if(pool.cardTextAssetId!=null)unique.addAll(pool.cardTitles);
+        return Math.max(0,30-unique.size());
+    }
     public static void validate(List<String> titles,boolean card) {
         DeliveryInputPolicy.titles(titles,true);
         if(card&&titles.stream().anyMatch(t->t.length()>30))throw new BizException(1503,"商品卡标题最多30字");
