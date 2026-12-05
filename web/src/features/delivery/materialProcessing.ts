@@ -1,11 +1,14 @@
-import type { CreationMaterial, CreationState } from './creationApi';
-import { systemSyncIssue } from './materialFailures.ts';
+import type { CreationMaterial, CreationState, PublishedVideoAudit } from './creationApi';
+import { onlyTitleAwaitingReview, systemSyncIssue, videoDoesNotMeetRules } from './materialFailures.ts';
 export function processingLabel(status?: string): string {
   return ({SUCCEEDED:'完成',NOT_REQUIRED:'无需处理',PENDING:'等待中',RUNNING:'处理中',FAILED:'失败',
     REJECTED:'未通过',UNCERTAIN:'结果待确认',WAITING_AUTH:'等待授权',PAUSED:'已暂停',UNKNOWN:'待核验'} as Record<string,string>)[status || 'UNKNOWN'] || '待核验';
 }
 export function materialIsReady(material: CreationMaterial): boolean {
   return material.status === 'READY' && (!material.processing || material.processing.stage === 'READY');
+}
+export function materialDisplayIsReady(material:CreationMaterial,audit?:PublishedVideoAudit):boolean {
+  return !videoDoesNotMeetRules(material,audit) && (materialIsReady(material)||onlyTitleAwaitingReview(material));
 }
 export function materialHasPreview(material: CreationMaterial): boolean {
   return !!(material.posterUrl || material.imageUrls?.length || (material.type === 'VIDEO' && material.previewUrl));
@@ -14,7 +17,9 @@ export function canPreviewWhileSyncing(material: CreationMaterial): boolean {
   return material.enginePreviewAvailable === true && !!material.id && material.id === material.engineMaterialId
     && (material.type === 'VIDEO' || material.type === 'CAROUSEL');
 }
-export function materialProcessingLabel(material: CreationMaterial): string {
+export function materialProcessingLabel(material: CreationMaterial, audit?:PublishedVideoAudit): string {
+  if(videoDoesNotMeetRules(material,audit))return '视频不符合规则';
+  if(onlyTitleAwaitingReview(material))return '已就绪';
   const p=material.processing;
   if (systemSyncIssue(material)) return '素材处理中';
   if (!p) return material.status === 'READY' ? '已就绪' : '素材处理中';

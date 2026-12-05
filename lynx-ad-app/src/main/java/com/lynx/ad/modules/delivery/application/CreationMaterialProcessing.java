@@ -75,11 +75,14 @@ public class CreationMaterialProcessing {
             };
             String message="FAILED".equals(storage)?asset.errorMessage():Set.of("REJECTED","FAILED").contains(review)
                     ?asset.aiReview().summary()==null?asset.aiReview().errorMessage():asset.aiReview().summary():receipt==null?null:receipt.verification()!=null?receipt.verification().message():receipt.errorMessage();
-            components.add(new MaterialProcessing.Component(key,storage,review,sync,safe(message)));
+            String componentReview="TEXT".equals(key)&&asset.aiReview()!=null&&"MANUAL_REVIEW".equals(asset.aiReview().status())?"MANUAL_REVIEW":review;
+            components.add(new MaterialProcessing.Component(key,storage,componentReview,sync,safe(message)));
             if(!"TEXT".equals(key)&&("FAILED".equals(sync)||"PAUSED".equals(sync)||receipt==null))retry.add(ref);
         }
         String storage=aggregate(components.stream().map(MaterialProcessing.Component::storageStatus).toList(),List.of("FAILED","UNKNOWN","RUNNING","PENDING"));
-        String review=aggregate(components.stream().map(MaterialProcessing.Component::reviewStatus).toList(),List.of("REJECTED","FAILED","UNKNOWN","RUNNING","PENDING"));
+        // The editor can explain the title's actual status separately; the existing
+        // publish gate still treats a title awaiting review as not yet approved.
+        String review=aggregate(components.stream().map(c->"MANUAL_REVIEW".equals(c.reviewStatus())?"REJECTED":c.reviewStatus()).toList(),List.of("REJECTED","FAILED","UNKNOWN","RUNNING","PENDING"));
         if(bundleReview!=null&&!Set.of("APPROVED","NOT_REQUIRED").contains(bundleReview))review=review(bundleReview,false);
         String sync=aggregate(components.stream().map(MaterialProcessing.Component::syncStatus).toList(),List.of("UNCERTAIN","REJECTED","WAITING_AUTH","FAILED","PAUSED","UNKNOWN","RUNNING","PENDING"));
         if("CAROUSEL".equals(material.type)&&material.carouselId!=null) {

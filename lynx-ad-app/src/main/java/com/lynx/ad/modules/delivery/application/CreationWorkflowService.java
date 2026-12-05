@@ -171,6 +171,11 @@ public class CreationWorkflowService {
     @org.springframework.beans.factory.annotation.Autowired public void publishedPreview(PublishedMaterialPreview value){publishedPreview=value;}
     private CreationTitleRegeneration titleRegeneration;
     @org.springframework.beans.factory.annotation.Autowired public void titleRegeneration(CreationTitleRegeneration value){titleRegeneration=value;}
+    private PublishedVideoAudits publishedVideoAudits;
+    @org.springframework.beans.factory.annotation.Autowired public void publishedVideoAudits(PublishedVideoAudits value){publishedVideoAudits=value;}
+    public Map<String,String> videoAudits(TenantId tenant,String requested) {
+        return publishedVideoAudits.read(tenant,requested,store.get(tenant.value(),sharedId(tenant,requested,false)));
+    }
     @org.springframework.beans.factory.annotation.Autowired public void publishedMaterials(PublishedMaterialService value){publishedMaterials=value;}
     @org.springframework.beans.factory.annotation.Autowired public void carouselPlatform(CarouselPlatformService value){materialProcessing.carouselPlatform(value);}
     /** Products, titles and media have one canonical state for both physical mode plans. */

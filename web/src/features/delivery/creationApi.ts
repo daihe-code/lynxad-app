@@ -138,6 +138,9 @@ export const creationProductSuggestions = (accountId: string, awemeId: string, p
   ...quiet, timeout: 90000, readRetry: false, signal, params: { accountId, awemeId, productIds: productIds.join(','), excludeProductIds:excludeProductIds?.join(','), draftId, refresh },
 });
 export const creationGet = (id: string, signal?: AbortSignal) => apiGet<CreationState>(`${root}/${id}`, {...quiet,signal});
+export type PublishedVideoAudit = 'PASS' | 'REJECT' | 'IN_PROGRESS';
+export const creationVideoAudits = (id: string, signal: AbortSignal) =>
+  apiGet<Record<string,PublishedVideoAudit>>(`${root}/${encodeURIComponent(id)}/video-audits`, {...quiet,signal,readRetry:false});
 export const creationGenerationPreview = (id: string, material: string, signal?: AbortSignal) =>
   apiGet<GenerationPreview>(`${root}/${encodeURIComponent(id)}/generation/preview/${encodeURIComponent(material)}`, {...quiet,signal});
 export const beginContentEdit = (id:string) => apiPost<CreationState>(`${root}/${id}/content-edit`,{},slow);

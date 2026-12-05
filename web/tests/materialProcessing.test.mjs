@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canPreviewWhileSyncing, materialProcessingLabel, materialIsReady, materialHasPreview, generationResultLabel, processingSummary, componentLabel } from '../src/features/delivery/materialProcessing.ts';
+import { canPreviewWhileSyncing, materialProcessingLabel, materialDisplayIsReady, materialIsReady, materialHasPreview, generationResultLabel, processingSummary, componentLabel } from '../src/features/delivery/materialProcessing.ts';
+import { materialFailed, titleAwaitingReview, productHasFailure } from '../src/features/delivery/materialFailures.ts';
 const material=(syncStatus,stage='SYNC')=>({status:'FAILED',engineMaterialId:'engine-result',processing:{generationStatus:'SUCCEEDED',storageStatus:'SUCCEEDED',reviewStatus:'SUCCEEDED',syncStatus,stage,components:[],canRetrySync:syncStatus==='FAILED'}});
 test('生成成功与同步失败、待确认分开显示，不依赖可过期的预览链接',()=>{
   assert.equal(materialProcessingLabel(material('FAILED')),'素材处理中');
@@ -43,4 +44,22 @@ test('Muse 视频和图文可在同步完成前预览，不会变成可投放',(
     assert.equal(canPreviewWhileSyncing({...m,id:'other-result'}),false);
     assert.equal(canPreviewWhileSyncing({...m,type:'IMAGE'}),false);
   }
+});
+test('已发布视频按各自平台回执显示，标题待复核单独归属标题且不改变发布门槛',()=>{
+  const shared=material('SUCCEEDED','REVIEW');shared.status='READY';shared.type='VIDEO';shared.productId='lip';
+  shared.processing.reviewStatus='REJECTED';
+  shared.processing.components=[{component:'VIDEO',reviewStatus:'SUCCEEDED'},{component:'COVER',reviewStatus:'SUCCEEDED'},{component:'TEXT',reviewStatus:'MANUAL_REVIEW'}];
+  const videos=['one','two','three'].map(id=>({...shared,id}));
+  const audits={one:'PASS',two:'PASS',three:'REJECT'};
+  assert.deepEqual(videos.map(m=>materialDisplayIsReady(m,audits[m.id])),[true,true,false]);
+  assert.deepEqual(videos.map(m=>materialProcessingLabel(m,audits[m.id])),['已就绪','已就绪','视频不符合规则']);
+  assert.deepEqual(videos.map(m=>materialFailed(m,audits[m.id])),[false,false,true]);
+  assert.equal(videos.some(titleAwaitingReview),true);
+  assert.equal(productHasFailure({materials:videos},'lip','VIDEO',audits),true);
+  assert.equal(productHasFailure({materials:videos},'lip','TITLE',audits),false);
+  assert.equal(materialIsReady(videos[0]),false);
+  assert.equal(materialFailed(videos[2]),false);
+  const badCover={...shared,processing:{...shared.processing,components:[shared.processing.components[0],{component:'COVER',reviewStatus:'REJECTED'},shared.processing.components[2]]}};
+  assert.equal(materialDisplayIsReady(badCover,'PASS'),false);
+  assert.equal(materialProcessingLabel(badCover,'PASS'),'已生成 · 质检未通过');
 });

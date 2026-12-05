@@ -49,6 +49,17 @@ class CreationMaterialProcessingTest {
         when(assets.detail(tenant,"cover")).thenReturn(asset("cover","IMAGE","REJECTED","WAITING_REVIEW"));
         var p=progress.inspect(state,material).progress();assertEquals("REVIEW",p.stage());assertEquals("REJECTED",p.reviewStatus());assertFalse(p.canRetrySync());
     }
+    @Test void sharedTitleManualReviewIsDistinguishableWithoutChangingPublishGate() {
+        material.status="READY";
+        when(assets.detail(tenant,"cover")).thenReturn(asset("cover","IMAGE","APPROVED","UPLOADED"));
+        when(assets.detail(tenant,"text")).thenReturn(asset("text","TEXT","MANUAL_REVIEW",null));
+        var p=progress.inspect(state,material).progress();
+        assertEquals("REVIEW",p.stage());
+        assertEquals("REJECTED",p.reviewStatus());
+        assertEquals("SUCCEEDED",p.syncStatus());
+        assertEquals(Map.of("VIDEO","SUCCEEDED","COVER","SUCCEEDED","TEXT","MANUAL_REVIEW"),
+                p.components().stream().collect(java.util.stream.Collectors.toMap(MaterialProcessing.Component::component,MaterialProcessing.Component::reviewStatus)));
+    }
     @Test void registrationFailurePreservesGenerationSuccessAndBlocksUploadRetry() {
         material.coverAssetId=null;material.failureStage="REGISTRATION";
         var p=progress.inspect(state,material).progress();assertEquals("SUCCEEDED",p.generationStatus());assertEquals("FAILED",p.storageStatus());

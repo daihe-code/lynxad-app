@@ -44,6 +44,9 @@ public class CreationController {
     }
     @RequiresActiveTrial @PostMapping public ApiResponse<CreationView> select(@RequestBody CreationWorkflowService.Selection req){return view(service.select(TenantContext.requireTenantId(),req));}
     @GetMapping("/{id}") public ApiResponse<CreationView> get(@PathVariable String id){return ApiResponse.ok(CreationView.of(service.get(TenantContext.requireTenantId(),id)));}
+    @GetMapping("/{id}/video-audits") public ResponseEntity<ApiResponse<java.util.Map<String,String>>> videoAudits(@PathVariable String id){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(service.videoAudits(TenantContext.requireTenantId(),id)));
+    }
     @RequiresActiveTrial @PostMapping("/{id}/content-edit") public ApiResponse<CreationView> beginContentEdit(@PathVariable String id){return view(compositions.begin(TenantContext.requireTenantId(),id));}
     @RequiresActiveTrial @PostMapping("/{id}/content-edit/save") public ApiResponse<CreationView> saveContentEdit(@PathVariable String id,@RequestBody CreationWorkflowService.Version req,@RequestHeader(value="X-Monitoring-Review",required=false) String review){
         var tenant=TenantContext.requireTenantId();
