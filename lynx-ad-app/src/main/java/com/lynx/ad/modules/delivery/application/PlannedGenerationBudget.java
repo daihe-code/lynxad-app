@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.application.WorkspacePricing;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
+import com.lynx.ad.modules.delivery.domain.service.ProductTitlePool;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -23,8 +24,10 @@ record PlannedGenerationBudget(String id, Map<String,Integer> requested, Map<Str
             String groupId=group.path("group_id").asText("");
             if(!state.generationProductIds.contains(state.generationGroupProducts.get(groupId))||!seenGroups.add(groupId))throw invalid();
             var titles=group.path("titles");
-            if(!titles.isIntegralNumber()||!titles.canConvertToInt()||titles.intValue()<0||titles.intValue()>counts.titles())throw invalid();
-            if(titles.intValue()>0)requested.merge("title",titles.intValue(),Integer::sum);
+            if(!titles.isIntegralNumber()||!titles.canConvertToInt()||titles.intValue()<0||titles.intValue()>counts.fixedTitles())throw invalid();
+            int titleReservation=counts.automaticTitles()?ProductTitlePool.availableCustomSlots(
+                    ProductTitlePool.of(state,state.generationGroupProducts.get(groupId))):titles.intValue();
+            if(titleReservation>0)requested.merge("title",titleReservation,Integer::sum);
             var slots=group.path("slots");
             if(!slots.isArray())throw invalid();
             var seenSlots=new HashSet<String>();

@@ -9,7 +9,7 @@ export interface CreationProduct {
   draft?: { planId: string; planName: string } | null;
 }
 export type GenerationVideoStyle = 'AUTO' | 'PRODUCT_SHOWCASE' | 'CREAM' | 'MINIMAL' | 'NATURAL' | 'TECH' | 'RETRO';
-export interface BatchGenerationCounts { videos: number; productCards: number; carousels: number; titles: number }
+export interface BatchGenerationCounts { videos: number; productCards: number; carousels: number; titles?: number | null }
 export interface ProductSuggestions {
   accountId: string; awemeId: string; sourceProductIds: string[];
   items: { product: CreationProduct; reasons: string[]; matchedProductIds: string[] }[];

@@ -31,8 +31,8 @@ final class GeneratedBatchTitleRecovery {
                 ||!Set.of("NONE","FAILED").contains(Objects.toString(state.publishStatus,""))
                 ||state.qcPlanId!=null||state.publishedEdit!=null||state.materialEdit!=null||state.pendingAdditionId!=null
                 ||state.regeneration!=null||state.pendingRegenerationId!=null||state.generationRetry!=null
-                ||state.titleGeneration!=null||counts==null||counts.videos()<1||counts.titles()<1
-                ||counts.titles()>DeliveryInputPolicy.RULES.customTitleMaximum())
+                ||state.titleGeneration!=null||counts==null||counts.videos()<1||counts.fixedTitles()<1
+                ||counts.fixedTitles()>DeliveryInputPolicy.RULES.customTitleMaximum())
             return List.of();
 
         var result=new ArrayList<Candidate>();
@@ -44,7 +44,7 @@ final class GeneratedBatchTitleRecovery {
             var pool=state.titlePools.get(product);
             if(pool==null||!pool.provenanceRecorded||blank(pool.customTextAssetId)||pool.customTitles==null
                     ||pool.customTitles.isEmpty()||!pool.customTitles.equals(pool.customGeneratedTitles)
-                    ||pool.customTitles.size()>counts.titles()
+                    ||pool.customTitles.size()>counts.fixedTitles()
                     ||!Objects.equals(state.generationImportedTitles.get(product),pool.customTitles.size())
                     ||pool.customTitles.stream().anyMatch(title->blank(title)||!title.equals(DeliveryInputPolicy.text(title))
                             ||title.codePoints().anyMatch(Character::isISOControl)))continue;

@@ -1,8 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { activeGenerationAddition, batchGenerationRunning, hasGenerationDecision, shouldPromptGeneration, selectedGenerationProducts, generationPromptProductIds, productSelectionLocked } from '../src/features/delivery/generationSelection.ts';
 
 const draft = () => ({ products: [{ qcProductId: '123' }, { qcProductId: '456' }], generationStatus: 'NONE', generationProductIds: [], materials: [] });
+
+test('生成数量弹窗只选择三类媒体，旧任务标题数不带入新请求', () => {
+  const step = readFileSync(new URL('../src/pages/campaigns/create/CreateMaterialsStep.vue', import.meta.url), 'utf8');
+  const options = step.match(/const countOptions = \[([\s\S]*?)\] as const/)[1];
+  assert.deepEqual([...options.matchAll(/key: '(\w+)'/g)].map(m => m[1]), ['videos','productCards','carousels']);
+  const saved = step.match(/function savedGenerationCounts\(\)\s*\{([\s\S]*?)\n\}/)[1];
+  const counts = new Function('props','countOptions',saved)(
+    {state:{generationRequestedCounts:{videos:2,productCards:4,carousels:3,titles:8}}},
+    [{key:'videos',max:5},{key:'productCards',max:10},{key:'carousels',max:10}]);
+  assert.deepEqual(counts,{videos:2,productCards:4,carousels:3});
+});
 
 test('图片先就绪时继续展示本次整批进度，等待视频图文完成后再进入确认页', () => {
   const initial={...draft(),generationStatus:'RUNNING',generationCounts:[{},{},{}]};

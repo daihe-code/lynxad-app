@@ -105,8 +105,10 @@ public class CreationState {
     public List<String> generationProductIds = new ArrayList<>();
     public enum VideoStyle { AUTO, PRODUCT_SHOWCASE, CREAM, MINIMAL, NATURAL, TECH, RETRO }
     public VideoStyle generationVideoStyle;
-    public record BatchGenerationCounts(int videos,int productCards,int carousels,int titles) {
+    public record BatchGenerationCounts(int videos,int productCards,int carousels,Integer titles) {
         public int media() { return videos + productCards + carousels; }
+        public boolean automaticTitles() { return titles == null; }
+        public int fixedTitles() { return titles == null ? 0 : titles; }
     }
     public BatchGenerationCounts generationRequestedCounts;
     public Integer generationVideoCeilingSeconds;

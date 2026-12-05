@@ -638,6 +638,49 @@ class CreationBasicAnalysisWorkflowTest {
         verify(charges).finish(eq("tenant"),anyString(),eq(Map.of("title",1)));
     }
 
+    @ParameterizedTest @ValueSource(ints={0,2,12})
+    void automaticBatchHasNoTitleQuotaAndSettlesTheImportedTitles(int generated) throws Exception {
+        var request=json.readValue("""
+                {"revision":1,"productIds":["123"],"counts":{"videos":0,"productCards":1,"carousels":0}}
+                """,CreationWorkflowService.Generate.class);
+        assertTrue(request.counts().automaticTitles());
+        var charges=mock(GenerationCharges.class);
+        service.generationCharges(charges);
+        var reserve=Map.of(WorkspacePricing.IMAGE_UNIT,2,"title",29);
+        when(charges.hold(eq("tenant"),anyString(),eq("account"),eq("user"),eq(reserve))).thenReturn(true);
+        when(charges.quote(eq("tenant"),anyString())).thenReturn(new GenerationCharges.Quote(null,reserve,Map.of("title",BigDecimal.ONE)));
+        var queued=service.generate(tenant,id,request);
+        assertTrue(CreationView.of(copy(queued)).generationRequestedCounts().automaticTitles());
+        assertTrue(queued.generationCounts.stream().noneMatch(c->"TITLE".equals(c.type())));
+        verify(charges).hold(eq("tenant"),anyString(),eq("account"),eq("user"),eq(reserve));
+        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
+        when(engine.post(eq(JOB_ROUTE),any())).thenAnswer(call->{
+            var constraints=json.valueToTree(call.getArgument(1)).path("constraints");
+            assertTrue(constraints.path("automatic_product_titles").asBoolean());
+            assertEquals(0,constraints.path("generation_counts").path("title_count").asInt(-1));
+            return json.createObjectNode().put("job_id","job");
+        });
+        service.process(copy(queued));
+        var ready=new CreationState.Material();ready.id="new-card";ready.productId="123";ready.type="IMAGE";
+        ready.status="READY";ready.engineJobId="job";ready.titles.add("商品卡专用投放标题测试");
+        saved.get().materials.add(ready);
+        var job=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree("""
+                {"job_id":"job","status":"succeeded","groups":[{"group_id":"group-1",
+                 "expected":{"videos":0,"product_cards":1,"image_texts":0,"titles":0},
+                 "materials":[{"material_id":"new-card","version":"v1","status":"succeeded","material_type":"product_card"}]}]}
+                """);
+        var group=(com.fasterxml.jackson.databind.node.ObjectNode)job.path("groups").get(0);
+        var titles=group.putArray("titles");
+        for(int n=0;n<generated;n++)titles.add("训练篮球商品的亮点介绍及使用场景"+n);
+        when(engine.get(JOB_POLL)).thenReturn(job);
+        if(generated>0)when(importer.ingestGeneratedBatchTitles(eq(tenant),eq(new UserId("user")),anyString(),anyString())).thenReturn("auto-titles");
+        service.process(copy(saved.get()));
+        assertEquals("SUCCEEDED",saved.get().generationStatus);
+        assertTrue(saved.get().generationIssues.isEmpty());
+        assertEquals(generated,saved.get().generationImportedTitles.getOrDefault("123",0));
+        verify(charges).finish(eq("tenant"),anyString(),argThat(usage->Integer.valueOf(generated).equals(usage.get("title"))));
+    }
+
     @Test void pureNewTitleBatchUsesScopedGeneratedTitleReviewAndNeverTheUploadedTextPath() throws Exception {
         var queued=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
                 CreationState.VideoStyle.AUTO,new CreationState.BatchGenerationCounts(0,0,0,2)));
