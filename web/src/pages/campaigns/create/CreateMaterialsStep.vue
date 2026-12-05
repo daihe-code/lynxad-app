@@ -3,7 +3,6 @@
     <CreationFrame v-if="!embedded" :step="3" navigable :navigation-disabled="busy" :reached-step="reachedStep" :max-step="maxStep ?? 3" @navigate="step => emit('navigate',step)" :account="account" :accounts="readOnly ? [] : accounts" :account-switch-disabled="busy || running || readOnly" :account-chips="accountChips" @account="emit('account', $event)" />
     <main class="ad-main"><div class="container-page"><section class="panel"><div class="panel__pad">
       <h2 class="panel__title">{{ batchRunning ? '生成投放素材' : published ? '已投放素材' : '确定投放素材' }}</h2><p class="panel__sub">{{ batchRunning ? `我正在为你选中的 ${state.generationProductIds.length || state.products.length} 款商品准备素材，生成后由你预览确认` : published ? '当前计划使用的素材，点击素材或标题可查看投放效果预览' : '我已整理好素材，请预览并确认用于本次投放的内容' }}</p>
-      <GenerationNoticeResult :state="state" @focus="focusNotice" />
       <template v-if="batchRunning">
       <MaterialGenerationProgress ref="generationProgress" :state="state" :reconnecting="reconnecting" :busy="busy || running" :can-retry="canGenerate" @retry="type => emit('retryGeneration', type)" />
       </template>
@@ -130,8 +129,8 @@ import CreationFooter from './CreationFooter.vue';
 import ReferenceModal from '../reference/ReferenceModal.vue';
 import ReferenceIcon from '../reference/ReferenceIcon.vue';
 import MaterialGenerationProgress from './MaterialGenerationProgress.vue';
-import GenerationNoticeResult from './GenerationNoticeResult.vue';
 import type { generationNoticeTarget } from '@/features/delivery/generationNoticeTarget';
+import { useGenerationNoticeFocus } from '@/features/delivery/useGenerationNoticeFocus';
 import MaterialPreview from './MaterialPreview.vue';
 import MaterialTitleList from './ProductTitleList.vue';
 import type { TitleAddition, TitleAdditionReceipt } from '@/features/delivery/titleAddition';
@@ -170,6 +169,7 @@ function focusNotice(target: NonNullable<ReturnType<typeof generationNoticeTarge
   if (target.materialId) { selectedId.value = target.materialId; const version = props.state.materialVersions?.find(v => v.material.id === target.materialId); if (version) reviewSourceId.value = version.sourceId; }
 }
 const reviewSourceId = ref('');
+useGenerationNoticeFocus(() => props.state, focusNotice);
 const pendingVersion = (id: string) => props.state.materialVersions?.find(v => v.sourceId === id);
 const reviewSource = computed(() => props.state.materials.find(m => m.id === reviewSourceId.value));
 watch(() => props.state.materialRevision?.requestId, (id, previous) => { if (id && id !== previous && (!props.readOnly || props.materialActions)) reviewSourceId.value = props.state.materialRevision?.sourceId || ''; });

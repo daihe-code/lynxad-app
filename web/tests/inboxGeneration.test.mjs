@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { generationNotice, generationNoticeRoute } from '../src/features/tenant/inboxGeneration.ts';
 import { generationNoticeTarget } from '../src/features/delivery/generationNoticeTarget.ts';
@@ -31,4 +32,18 @@ test('查看新版本可定位尚未加入投放计划的候选素材',()=>{
   const state={planId:'plan',materials:[{id:'old',productId:'product',type:'VIDEO'}],materialVersions:[{sourceId:'old',material:{id:'new',productId:'product',type:'VIDEO',status:'READY'}}]};
   const message={...legacy(1),result:{outcome:'NEW_VERSION',creationPlanId:'plan',materialId:'new',jobId:'past-job'}};
   assert.equal(generationNoticeTarget(state,message).materialId,'new');assert.equal(state.materials.length,1);
+});
+
+test('素材页不渲染任务消息提示，合法的通知入口仍定位到对应素材',()=>{
+  const step=readFileSync(new URL('../src/pages/campaigns/create/CreateMaterialsStep.vue',import.meta.url),'utf8');
+  assert.doesNotMatch(step,/GenerationNoticeResult|重新加载任务消息|任务消息已不存在/);
+  assert.match(step,/useGenerationNoticeFocus\(\(\) => props\.state, focusNotice\)/);
+});
+
+test('移除页首人工核查入口，保存及后台轮询仍接收完成回执',()=>{
+  const wizard=readFileSync(new URL('../src/pages/campaigns/Create.vue',import.meta.url),'utf8');
+  assert.doesNotMatch(wizard,/核查保存结果|verifyContent/);
+  assert.match(wizard,/acceptWrite\(await api\.saveContentEdit\(state.value!\)\);await contentSaved\(\);schedulePoll\(\)/);
+  assert.match(wizard,/acceptRead\(updated\); if\(contentEditing.value\)await contentSaved\(\)/);
+  assert.match(wizard,/busy \|\| contentLocked \|\| draftRestoring/);
 });

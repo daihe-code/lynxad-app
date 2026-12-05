@@ -142,7 +142,6 @@ export const creationGenerationPreview = (id: string, material: string, signal?:
   apiGet<GenerationPreview>(`${root}/${encodeURIComponent(id)}/generation/preview/${encodeURIComponent(material)}`, {...quiet,signal});
 export const beginContentEdit = (id:string) => apiPost<CreationState>(`${root}/${id}/content-edit`,{},slow);
 export const saveContentEdit = (s:CreationState) => apiPost<CreationState>(`${root}/${s.planId}/content-edit/save`,{revision:s.revision},slow);
-export const verifyContentEdit = (s:CreationState) => apiPost<CreationState>(`${root}/${s.planId}/content-edit/verify`,{},slow);
 export const creationSelect = (body: { planId?: string; revision?: number; accountId: string; awemeId: string; productIds: string[] }, inlineFailure = false) =>
   apiPost<CreationState>(root, body, inlineFailure ? { ...slow, ...quiet } : slow);
 export const creationAnalyze = (s: CreationState, refresh = false) => apiPost<CreationState>(`${root}/${s.planId}/analysis`, { revision: s.revision, refresh }, quiet);
