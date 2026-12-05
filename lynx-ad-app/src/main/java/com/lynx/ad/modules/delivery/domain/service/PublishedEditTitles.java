@@ -2,13 +2,16 @@ package com.lynx.ad.modules.delivery.domain.service;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
 import java.util.*;
 
 /** Compare to the original publication, not to a new review of a whole title pool. */
 public final class PublishedEditTitles {
-    private static final ObjectMapper SNAPSHOT = new ObjectMapper().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+    // The saved original includes platform price quotes whose fetchedAt is an Instant.
+    private static final ObjectMapper SNAPSHOT = new ObjectMapper().registerModule(new JavaTimeModule())
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
     private PublishedEditTitles() {}
 
     public record Issue(String productId,String kind,int index,String message) {}

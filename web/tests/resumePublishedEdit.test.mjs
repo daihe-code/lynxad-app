@@ -43,3 +43,9 @@ test('使用既有素材编辑器的新增、删除、重生成操作，打开�
   assert.match(create,/creationFeedback\(state\.value!,a\.id!,a\.kind,body\)/);
   assert.match(create,/function openAction\(kind: 'regenerate'\|'delete', id: string\)/);
 });
+
+test('已投放计划的素材工作区不提示素材操作单独确认',()=>{
+  const workspace=readFileSync(new URL('../src/pages/campaigns/PlanWorkspace.vue',import.meta.url),'utf8');
+  assert.doesNotMatch(workspace,/素材操作单独确认|计划名称修改需保存/);
+  assert.match(workspace,/class="btn-next-primary"[^\n]*@click="save"[^\n]*保存修改/);
+});

@@ -302,11 +302,7 @@ const productAdjustmentBlockedReason = computed(() => settingsBlocked.value ? '�
 const draftEditor = computed(() => !transferring.value && !archivedPlan.value && editing.value && canEdit.value && !!creation.value && !plan.value?.qcPlanId);
 const showWorkspaceFrame = computed(() => !draftEditor.value && (!contentDraftId.value || step.value === 2 || step.value === 4));
 const footerHint = computed(() => {
-  if (!editing.value || !canEdit.value) return '';
-  if (archivedPlan.value) return '';
-  if (!plan.value?.qcPlanId) return '保存修改后更新草稿';
-  if (transferring.value) return '';
-  return step.value === 3 ? '素材操作单独确认，计划名称修改需保存' : '';
+  return editing.value && canEdit.value && !archivedPlan.value && !plan.value?.qcPlanId ? '保存修改后更新草稿' : '';
 });
 const bidType = computed(() => transferring.value ? transferMode.value : plan.value?.smartBidType || (creation.value?.smartBidType ? `SMART_BID_${creation.value.smartBidType}` : ''));
 const isCost = computed(() => bidType.value === 'SMART_BID_CUSTOM');

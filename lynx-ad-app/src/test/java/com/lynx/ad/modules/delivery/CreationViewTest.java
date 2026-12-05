@@ -2,8 +2,16 @@ package com.lynx.ad.modules.delivery;
 
 import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.lynx.ad.modules.catalog.domain.model.PlatformProductPrice;
 import com.lynx.ad.modules.delivery.api.dto.CreationView;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
+import com.lynx.ad.modules.delivery.domain.service.PublishedEditTitles;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class CreationViewTest {
@@ -68,6 +76,44 @@ class CreationViewTest {
         var product=new CreationState.Product(old.productId(),old.qcProductId(),old.name(),quote.minPrice(),null,null,null,null,java.util.List.of(),java.util.List.of(),quote,null);
         var restored=json.readValue(json.writeValueAsString(product),CreationState.Product.class);
         assertEquals(product,restored);assertEquals("3841023363610968621",restored.qcProductId());
+    }
+    @Test void publishedEditWithSavedPriceTimestampRestoresItsRegeneratedTitleAndRetainedMedia() {
+        var original = new CreationState();
+        original.planId = "published";
+        var price = new PlatformProductPrice(new BigDecimal("30.00"), new BigDecimal("30.00"), null,
+                "QIANCHUAN_AVAILABLE", Instant.parse("2026-12-04T14:14:55.123Z"), false);
+        original.products.add(new CreationState.Product("123", "123", "温感变色润唇膏", price.minPrice(),
+                null, null, null, null, List.of(), List.of(), price, null));
+        var pool = new CreationState.TitlePool();
+        pool.customTitles.add("短标题"); // Unchanged historical title is not a save blocker.
+        pool.customTitles.add("韩姬莲润唇膏，日常出门随身补涂");
+        original.titlePools.put("123", pool);
+        var video = new CreationState.Material();
+        video.id = "existing-video"; video.type = "VIDEO"; video.productId = "123"; video.videoAssetId = "existing-file";
+        original.materials.add(video);
+
+        for (boolean numericTimestamp : List.of(false, true)) {
+            var writer = new ObjectMapper().registerModule(new JavaTimeModule())
+                    .configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, numericTimestamp);
+            var edit = writer.convertValue(original, CreationState.class);
+            edit.planId = "working-copy";
+            edit.publishedEdit = new CreationState.PublishedEdit();
+            edit.publishedEdit.targetPlanId = original.planId;
+            edit.publishedEdit.planStatus = "PAUSED";
+            edit.publishedEdit.original = writer.valueToTree(original);
+            var title = "温感变色润唇膏，素颜出门随身补涂";
+            edit.titlePools.get("123").customTitles.set(1, title);
+
+            var view = CreationView.of(edit);
+            assertEquals("working-copy", view.planId());
+            assertEquals("published", view.contentEdit().targetPlanId());
+            assertEquals("DRAFT", view.contentEdit().status());
+            assertEquals("PAUSED", view.contentEdit().planStatus());
+            assertEquals(Set.of("existing-video"), view.contentEdit().retainedMaterialIds());
+            assertTrue(view.contentEdit().titleIssues().isEmpty());
+            assertEquals(List.of("短标题", title), view.titlePools().get("123").customTitles());
+            assertEquals(price.fetchedAt(), PublishedEditTitles.original(edit).products.getFirst().priceInfo().fetchedAt());
+        }
     }
     @Test void browserReceivesPreviewButNotWorkerStateOrSourceDownloadUrls() throws Exception {
         var s = new CreationState();
