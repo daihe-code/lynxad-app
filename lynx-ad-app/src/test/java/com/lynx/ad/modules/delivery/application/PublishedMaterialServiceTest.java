@@ -15,12 +15,15 @@ import com.lynx.ad.modules.identity.domain.model.Credential;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.*;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 class PublishedMaterialServiceTest {
+    private static final String ORIGINAL_CAROUSEL="1883658282056779123", OTHER_CAROUSEL="1883658282056779124";
     final ObjectMapper json=new ObjectMapper();final TenantId tenant=new TenantId("tenant");
     final Credential credential=new Credential("fake-token",new AdvertiserId("999"),"account");
     final AdPlanRepository plans=mock(AdPlanRepository.class);final PlanTransferStore transfers=mock(PlanTransferStore.class);
@@ -55,6 +58,17 @@ class PublishedMaterialServiceTest {
     ObjectNode detail(String id,String... visuals){var list=json.createArrayNode();var g=json.createObjectNode().put("product_id",123);for(String v:visuals)g.withArray("video_material").add(visual(v).path("video_material").get(0));g.putArray("title_material").addObject().put("title","原标题").put("title_type","CUSTOM");list.add(g);return wrap(id,list);}
     ObjectNode wrap(String id,JsonNode list){var d=json.createObjectNode().put("ad_id",id);d.set("multi_product_creative_list",list);return d;}
     ObjectNode report(String object,String material){var row=json.createObjectNode();row.putArray("product_info").addObject().put("product_id","123");row.putObject("material_info").putObject("video_material").put("video_id",object).put("material_id",material);return row;}
+    ObjectNode carouselReport(String id){var row=json.createObjectNode();row.putArray("product_info").addObject().put("product_id","123");row.putObject("material_info").putObject("carousel_material").put("material_id",id);return row;}
+    void useCarousels(String bindingKey){
+        store.mutate("tenant","plan",null,s->s.materials.forEach(m->m.type="CAROUSEL"));
+        var group=json.createObjectNode().put("product_id",123);
+        group.putArray("carousel_material").addObject().put(bindingKey,new java.math.BigInteger(ORIGINAL_CAROUSEL));
+        group.withArray("carousel_material").addObject().put("carousel_id",new java.math.BigInteger(OTHER_CAROUSEL));
+        remote.put("qc-plan",wrap("qc-plan",json.createArrayNode().add(group)));
+        var selected=json.createObjectNode().put("product_id",123);
+        selected.putArray("carousel_material").addObject().put(bindingKey,new java.math.BigInteger(ORIGINAL_CAROUSEL));
+        doReturn(selected).when(payloads).optimizationMaterial(any(),any());
+    }
     CreationState begin(String action){return store.mutate("tenant","plan",null,s->{service.reserve(tenant,"plan",s,s.materials.getFirst(),action);if(action.equals("regenerate"))s.generationStatus="REVISING";s.changed();});}
     CreationState read(){return store.get("tenant","plan");}
     CreationState readyReplacement(){return store.mutate("tenant","plan",null,s->{var m=material("new");m.replacesId="old";s.materials.add(m);s.generationStatus="SUCCEEDED";});}
@@ -97,6 +111,46 @@ class PublishedMaterialServiceTest {
     @Test void unrelatedRemoteChangesCannotBeOverwritten(){var s=begin("delete");remote.put("qc-plan",detail("qc-plan","old","keep","external"));var result=service.process(s);assertEquals("FAILED",result.materialEdit.status);assertEquals(2,result.materials.size());verify(ads,never()).deleteMaterials(any(),any(),any());assertNull(lock);}
     @Test void imageDeletionKeepsOtherImagesAndOtherProducts()throws Exception{var groups=json.readTree("[{\"product_id\":123,\"image_material\":[{\"image_mode\":\"SQUARE\",\"image_ids\":[\"old-image\",\"keep-image\"]}]},{\"product_id\":456,\"video_material\":[{\"video_id\":\"other\"}]}]");var result=PublishedMaterialService.without(groups,"123",Set.of("IMAGE:old-image"));assertEquals(Set.of("IMAGE:keep-image"),PublishedMaterialService.objects(result.get(0)));assertEquals(groups.get(1),result.get(1));assertEquals(2,groups.get(0).path("image_material").get(0).path("image_ids").size());}
     @Test void carouselReplacementAndReadbackKeepNativeCarousels()throws Exception{var groups=json.readTree("[{\"product_id\":123,\"carousel_material\":[{\"carousel_id\":101},{\"aweme_carousel_id\":102}]}]");var single=json.readTree("{\"product_id\":123,\"carousel_material\":[{\"carousel_id\":103}]}");var added=PublishedMaterialService.with(groups,single);assertEquals(3,PublishedMaterialService.objects(added.get(0)).size());var removed=PublishedMaterialService.without(added,"123",Set.of("CAROUSEL:101"));assertEquals(Set.of("CAROUSEL:102","CAROUSEL:103"),PublishedMaterialService.objects(removed.get(0)));assertEquals(2,PublishedMaterialService.objects(groups.get(0)).size());}
+    @Test void planScopedReportWithOnlyMaterialIdLetsTheSelectedCarouselRegenerate(){
+        useCarousels("carousel_id");
+        var selected=carouselReport(ORIGINAL_CAROUSEL);
+        // The platform can serialize this long ID as a JSON number or a string.
+        ((ObjectNode) selected.path("material_info").path("carousel_material")).put("material_id",new java.math.BigInteger(ORIGINAL_CAROUSEL));
+        when(ads.materialReport(eq(credential),eq("qc-plan"),any(),any(),eq("CAROUSEL")))
+            .thenReturn(List.of(carouselReport(OTHER_CAROUSEL),selected));
+        var started=begin("regenerate");
+        assertEquals(List.of(ORIGINAL_CAROUSEL),started.materialEdit.members.getFirst().removeIds);
+        assertEquals("GENERATING",started.materialEdit.status);
+        assertEquals(List.of("old","keep"),read().activeMaterials().stream().map(m->m.id).toList());
+        verify(ads,never()).automaticContent(any(),any(),any(),any());
+        verify(ads,never()).deleteMaterials(any(),any(),any());
+    }
+    @Test void explicitCarouselIdCanStillMapToADifferentReportMaterialId(){
+        useCarousels("carousel_id");
+        var selected=carouselReport("601").put("ad_id","qc-plan");
+        ((ObjectNode) selected.path("material_info").path("carousel_material")).put("carousel_id",ORIGINAL_CAROUSEL);
+        when(ads.materialReport(eq(credential),eq("qc-plan"),any(),any(),eq("CAROUSEL"))).thenReturn(List.of(selected));
+        assertEquals(List.of("601"),begin("regenerate").materialEdit.members.getFirst().removeIds);
+    }
+    @ParameterizedTest
+    @ValueSource(strings={"other-plan","other-product","missing-product","multiple-products","other-material","explicit-other-carousel","deleted","aweme-only"})
+    void fallbackRejectsMissingOrConflictingBindingBeforeRegeneration(String mismatch){
+        useCarousels(mismatch.equals("aweme-only") ? "aweme_carousel_id" : "carousel_id");
+        var row=carouselReport(mismatch.equals("other-material")?OTHER_CAROUSEL:ORIGINAL_CAROUSEL);
+        switch(mismatch){
+            case "other-plan"->row.put("ad_id","qc-cost");
+            case "other-product"->row.putArray("product_info").addObject().put("product_id","456");
+            case "missing-product"->row.remove("product_info");
+            case "multiple-products"->row.putArray("product_id_list").add(456);
+            case "explicit-other-carousel"->((ObjectNode)row.path("material_info").path("carousel_material")).put("carousel_id",OTHER_CAROUSEL);
+            case "deleted"->row.put("is_delete",true);
+        }
+        when(ads.materialReport(eq(credential),eq("qc-plan"),any(),any(),eq("CAROUSEL"))).thenReturn(List.of(row));
+        assertEquals(mismatch.equals("other-plan")?1404:1406,assertThrows(BizException.class,()->begin("regenerate")).code());
+        assertNull(read().materialEdit);
+        verify(ads,never()).automaticContent(any(),any(),any(),any());
+        verify(ads,never()).deleteMaterials(any(),any(),any());
+    }
     @Test void ambiguousProductReportCannotDeleteAnotherProductsCreative(){var report=report("old","501");report.withArray("product_info").addObject().put("product_id","456");when(ads.materialReport(any(),any(),any(),any(),any())).thenReturn(List.of(report));assertThrows(BizException.class,()->begin("delete"));verify(ads,never()).deleteMaterials(any(),any(),any());assertNull(read().materialEdit);}
     @Test void anotherTenantsPublishedPlanCannotBeEdited(){assertThrows(BizException.class,()->service.requireEditor(new TenantId("other"),"plan",read()));verifyNoInteractions(ads);}
     @Test void planListAndMaterialMetadataRefreshOnlyAfterBothPlansConfirm(){linked=true;var result=service.process(begin("delete"));assertEquals("SUCCEEDED",result.materialEdit.status);for(String id:List.of("plan","cost"))verify(metadata).verifiedContent(eq(tenant),eq(id),argThat(detail->!PublishedMaterialService.objects(detail.path("multi_product_creative_list").get(0)).contains("VIDEO:old")),any());}

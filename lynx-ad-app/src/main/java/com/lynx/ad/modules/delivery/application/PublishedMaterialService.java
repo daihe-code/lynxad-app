@@ -62,13 +62,7 @@ public class PublishedMaterialService {
             if("delete".equals(action)&&objects(product).size()<=keys.size())throw new BizException(1503,"请至少保留该商品的一条投放素材");
             var today=LocalDate.now(ZoneId.of("Asia/Shanghai"));var matched=new LinkedHashMap<String,String>();
             for(var row:ads.materialReport(c,m.qcPlanId,today,today,source.type)) {
-                if(row.hasNonNull("ad_id")&&!m.qcPlanId.equals(row.path("ad_id").asText()))throw new BizException(1404,"平台素材的计划归属不一致");
-                if(row.path("is_delete").asBoolean())continue;
-                var products=new HashSet<String>();for(var info:row.path("product_info"))products.add(info.path("product_id").asText());for(var productId:row.path("product_id_list"))products.add(productId.asText());
-                if(!products.equals(Set.of(source.productId)))continue;
-                var v=row.path("material_info").path(source.type.toLowerCase(Locale.ROOT)+"_material");
-                String key=object(source.type,v),material=v.path("material_id").asText();
-                if(keys.contains(key)) {LiveAdManagementAdapter.numericId(material);String existing=matched.putIfAbsent(key,material);if(existing!=null&&!existing.equals(material))throw new BizException(1404,"平台素材绑定重复，请核查");}
+                matchReportRow(m.qcPlanId,product,keys,source.type,row,matched);
             }
             if(!matched.keySet().containsAll(keys))throw new BizException(1406,"平台尚未返回原素材绑定，请刷新素材后再操作");
             m.removeIds.addAll(new LinkedHashSet<>(matched.values()));edit.members.add(m);
@@ -91,6 +85,29 @@ public class PublishedMaterialService {
     }
     private static String object(String type,JsonNode v) {
         return type+":"+switch(type){case "VIDEO"->v.path(v.hasNonNull("video_id")?"video_id":"aweme_item_id").asText();case "IMAGE"->v.path("image_id").asText();default->v.path(v.hasNonNull("carousel_id")?"carousel_id":"aweme_carousel_id").asText();};
+    }
+    /** The report query is scoped to one plan; an explicit plan ID must also agree. */
+    static void matchReportRow(String qcPlanId,JsonNode boundProduct,Set<String> keys,String type,JsonNode row,Map<String,String> matched) {
+        if(row.hasNonNull("ad_id")&&!qcPlanId.equals(row.path("ad_id").asText()))throw new BizException(1404,"平台素材的计划归属不一致");
+        if(row.path("is_delete").asBoolean())return;
+        var products=new HashSet<String>();
+        row.path("product_info").forEach(info->products.add(info.path("product_id").asText()));
+        row.path("product_id_list").forEach(id->products.add(id.asText()));
+        if(!products.equals(Set.of(boundProduct.path("product_id").asText())))return;
+
+        var visual=row.path("material_info").path(type.toLowerCase(Locale.ROOT)+"_material");
+        String key=object(type,visual), materialId=visual.path("material_id").asText();
+        if("CAROUSEL".equals(type)&&!materialId.isBlank()&&!visual.hasNonNull("carousel_id")&&!visual.hasNonNull("aweme_carousel_id")){
+            // Some carousel reports omit the object ID. Match against this product's native
+            // carousel_id in the verified plan detail, never against an aweme_carousel_id.
+            for(var carousel:boundProduct.path("carousel_material"))if(materialId.equals(carousel.path("carousel_id").asText())){
+                key="CAROUSEL:"+materialId;break;
+            }
+        }
+        if(!keys.contains(key))return;
+        LiveAdManagementAdapter.numericId(materialId);
+        String existing=matched.putIfAbsent(key,materialId);
+        if(existing!=null&&!existing.equals(materialId))throw new BizException(1404,"平台素材绑定重复，请核查");
     }
     static JsonNode without(JsonNode groups,String product,Set<String> keys) {
         JsonNode copy=groups.deepCopy();var g=product(copy,product);

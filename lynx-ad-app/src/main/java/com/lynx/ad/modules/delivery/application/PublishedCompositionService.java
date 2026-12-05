@@ -238,13 +238,12 @@ public class PublishedCompositionService {
         if(!PublishedMaterialService.same(cursor,delta.finalGroups()))throw new IllegalStateException("Content operation chain mismatch");
     }
     private List<String> materialIds(Credential c,String qcId,String product,Set<String> keys,JsonNode groups){
+        var boundProduct=find(groups,product);
+        if(!PublishedMaterialService.objects(boundProduct).containsAll(keys))throw new BizException(1404,"待移除素材不在当前商品绑定中，请先核查");
         for(var group:groups)if(!product.equals(group.path("product_id").asText())&&!Collections.disjoint(PublishedMaterialService.objects(group),keys))throw new BizException(1404,"待移除素材同时绑定其他商品，请先核查");
         var matched=new LinkedHashMap<String,String>();var today=LocalDate.now(ZoneId.of("Asia/Shanghai"));
         for(String type:List.of("VIDEO","IMAGE","CAROUSEL"))if(keys.stream().anyMatch(k->k.startsWith(type+":")))for(var row:ads.materialReport(c,qcId,today,today,type)){
-            if(row.hasNonNull("ad_id")&&!qcId.equals(row.path("ad_id").asText()))throw new BizException(1404,"平台素材计划归属不一致");if(row.path("is_delete").asBoolean())continue;
-            var products=new HashSet<String>();row.path("product_info").forEach(p->products.add(p.path("product_id").asText()));row.path("product_id_list").forEach(p->products.add(p.asText()));if(!products.equals(Set.of(product)))continue;
-            var visual=row.path("material_info").path(type.toLowerCase(Locale.ROOT)+"_material");String key=type+":"+visual.path(switch(type){case "VIDEO"->visual.hasNonNull("video_id")?"video_id":"aweme_item_id";case "IMAGE"->"image_id";default->visual.hasNonNull("carousel_id")?"carousel_id":"aweme_carousel_id";}).asText();
-            if(keys.contains(key)){String id=visual.path("material_id").asText();LiveAdManagementAdapter.numericId(id);var prior=matched.putIfAbsent(key,id);if(prior!=null&&!prior.equals(id))throw new BizException(1404,"平台素材绑定重复");}
+            PublishedMaterialService.matchReportRow(qcId,boundProduct,keys,type,row,matched);
         }
         if(!matched.keySet().containsAll(keys))throw new BizException(1406,"千川尚未返回待移除素材的完整绑定，本次未提交，请稍后核查");return new ArrayList<>(new LinkedHashSet<>(matched.values()));
     }

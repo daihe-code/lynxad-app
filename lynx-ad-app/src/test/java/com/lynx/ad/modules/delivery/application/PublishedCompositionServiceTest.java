@@ -186,6 +186,32 @@ class PublishedCompositionServiceTest {
         doAnswer(i->{remote.put("1001",wrap("1001",PublishedMaterialService.without(remote.get("1001").path("multi_product_creative_list"),"123",Set.of("VIDEO:video-123"))));return null;}).when(ads).deleteMaterials(credential,"1001",List.of("501"));
         assertEquals("SUCCEEDED",service.save(tenant,work.planId,work.revision).publishedEdit.status);assertEquals(List.of("second"),read("plan").materials.stream().map(m->m.id).toList());verify(ads).deleteMaterials(credential,"1001",List.of("501"));verify(ads,never()).deleteProduct(any(),any(),any());
     }
+    @Test void publishedDraftRemovalResolvesCarouselMaterialIdAgainstTheSameProductAndPlan(){
+        final String carouselId="1883658282056779123";
+        var source=store.mutate("tenant","plan",null,s->{var card=material("123");card.id="carousel";card.type="CAROUSEL";s.materials.add(card);});
+        java.util.function.Function<CreationState,ArrayNode> media=s->{
+            var videoState=json.convertValue(s,CreationState.class);
+            videoState.materials.removeIf(m->"CAROUSEL".equals(m.type));
+            var group=creatives(videoState);var first=(ObjectNode)group.get(0);
+            if(s.materials.stream().anyMatch(m->"carousel".equals(m.id))){
+                first.putArray("carousel_material").addObject().put("carousel_id",new java.math.BigInteger(carouselId));
+            }
+            return group;
+        };
+        doAnswer(call->media.apply(call.getArgument(0))).when(payloads).creatives(any());
+        remote.put("1001",wrap("1001",media.apply(source)));
+        var work=service.begin(tenant,"plan");work=store.mutate("tenant",work.planId,null,s->{s.materials.removeIf(m->"carousel".equals(m.id));s.mediaChanged();});
+        var row=json.createObjectNode().put("ad_id",1001);row.putArray("product_id_list").add(123);
+        row.putObject("material_info").putObject("carousel_material").put("material_id",carouselId);
+        when(ads.materialReport(eq(credential),eq("1001"),any(),any(),eq("CAROUSEL"))).thenReturn(List.of(row));
+        doAnswer(call->{var before=remote.get("1001").path("multi_product_creative_list");
+            remote.put("1001",wrap("1001",PublishedMaterialService.without(before,"123",Set.of("CAROUSEL:"+carouselId))));return null;})
+            .when(ads).deleteMaterials(credential,"1001",List.of(carouselId));
+        assertEquals("SUCCEEDED",service.save(tenant,work.planId,work.revision).publishedEdit.status);
+        assertEquals(List.of("material-123"),read("plan").activeMaterials().stream().map(m->m.id).toList());
+        verify(ads).deleteMaterials(credential,"1001",List.of(carouselId));
+        verify(ads,never()).deleteProduct(any(),any(),any());
+    }
     @Test void wrongTenantCannotResumeOrSaveOriginalPlan(){var work=service.begin(tenant,"plan");assertThrows(BizException.class,()->service.save(new TenantId("other"),work.planId,work.revision));verify(ads,never()).automaticContent(any(),any(),any(),any());}
     @Test void editedAndDeletedTitlesReplaceOnlyKnownCopiesAndKeepExternalTitles(){
         var old=creatives(read("plan"));var before=old.deepCopy();((ObjectNode)before.get(0)).withArray("title_material").addObject().put("title","平台另外添加的标题").put("title_type","CUSTOM");
