@@ -83,6 +83,7 @@ import { useCreationActionNotices } from '@/features/delivery/useCreationActionN
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { canRebasePlan, rebasePlanInputs, type PlanEditInputs } from '@/features/delivery/planEditConflict';
 import { readPlanEditStep, rememberPlanEditStep, resolvePlanWorkspaceStep, type PlanWorkspaceStep } from '@/features/delivery/planEditStep';
+import { resumePublishedEdit } from '@/features/delivery/resumePublishedEdit';
 import { conflictingSettings, savePlanSettingsWithRecovery, type SettingsField } from '@/features/delivery/planSettingsSave';
 import { requestFailure, type ApiRequestError } from '@/api/apiErrors';
 import RequestFailureNotice from '@/components/RequestFailureNotice.vue';
@@ -132,6 +133,7 @@ const route = useRoute(), router = useRouter(), user = useUserStore();
 const contentTitleEditing=ref(false), contentTitleProduct=ref('');
 const contentMaterialTab=ref<'VIDEO'|'IMAGE'|'CAROUSEL'|'TITLE'>('TITLE');
 const contentDraftId=ref(''), adjustProductsOnOpen=ref(false);
+const resumedContentStep=ref<1 | 3>();
 let contentEditor: {savePublished:()=>Promise<boolean>} | undefined;
 function rememberContentEditor(value:unknown){if(value)contentEditor=value as NonNullable<typeof contentEditor>;}
 async function startContentEdit(){if(!plan.value||!productAdjustmentAvailable.value||settingsBlocked.value||selectionLocked.value||saving.value||materialBusy.value)return;saving.value=true;try{const result=await beginContentEdit(plan.value.planId);adjustProductsOnOpen.value=true;contentDraftId.value=result.planId;}catch(error){mediaFailure.value=requestFailure(error,{method:'POST'});}finally{saving.value=false;}}
@@ -263,7 +265,7 @@ const editStepScope = computed(() => {
 });
 const step = computed(() => resolvePlanWorkspaceStep({ requested: route.query.step, mode: props.mode,
   published: !!plan.value?.qcPlanId, archived: archivedPlan.value,
-  lastEdited: editStepScope.value && readPlanEditStep(editStepScope.value), viewDefault: initialViewStep.value }));
+  lastEdited: editStepScope.value && readPlanEditStep(editStepScope.value), unfinishedEdit: resumedContentStep.value, viewDefault: initialViewStep.value }));
 watch([() => !loading.value && !loadError.value ? editStepScope.value : undefined, step], ([scope, currentStep]) => {
   if (scope) rememberPlanEditStep(scope, currentStep);
 }, { immediate: true, flush: 'post' });
@@ -350,6 +352,7 @@ function resetForm() {
 }
 async function load() {
   clearTimeout(materialTimer);contentEditor=undefined;pendingUploadDraft=undefined;materialAction.value=undefined;materialBusy.value=false;contentTitleEditing.value=false;contentDraftId.value='';adjustProductsOnOpen.value=false;
+  resumedContentStep.value=undefined;
   transferResult.value = undefined;
   const request = ++loadNumber, id = String(route.params.id || ''); clearSettingsRecovery(); loading.value = true; loadError.value = ''; loadFailure.value = undefined; mediaFailure.value = undefined; contextFailure.value = undefined;
   const results = await Promise.allSettled([getPlan(id), listAccounts(), creationGet(id), transferring.value ? getPlanTransfer(id) : Promise.resolve(undefined)]);
@@ -373,6 +376,25 @@ async function load() {
     if (transferring.value && t.status === 'rejected') settingsFailure.value = requestFailure(t.reason,{method:'GET'});
     if (c.status === 'rejected' && ![1403, 1405].includes(Number(c.reason?.code))) mediaFailure.value = requestFailure(c.reason,{method:'GET'});
     resetForm();
+    const original = creation.value;
+    if (editing.value && canEdit.value && !archivedPlan.value && current.qcPlanId && original?.contentEditDraftId) {
+      try {
+        const draft = await creationGet(original.contentEditDraftId);
+        if (request !== loadNumber) return;
+        const scope = editStepScope.value;
+        const resume = resumePublishedEdit(id, original, draft, scope && readPlanEditStep(scope));
+        if (resume) { resumedContentStep.value=resume.step;contentDraftId.value=resume.draftId; }
+        else if (draft.contentEdit?.targetPlanId === id && draft.contentEdit.status === 'SUCCEEDED') {
+          // The receipt completed between reading the published plan and reading its working copy.
+          const refreshed=await creationGet(id);
+          if(request!==loadNumber)return;
+          creation.value=refreshed;
+        }
+      } catch(error) {
+        if(request!==loadNumber)return;
+        if(![1403,1405].includes(Number((error as ApiRequestError)?.code)))mediaFailure.value=requestFailure(error,{method:'GET'});
+      }
+    }
   }
   loading.value = false;
   scheduleMaterialPoll();
@@ -443,7 +465,7 @@ async function save() {
   if (!editing.value || transferring.value || !canEdit.value || !p || saving.value) return;
   if ((!dirty.value && !contentDraftId.value) || settingsBlocked.value || nameError.value || budgetError.value || roiError.value || dateError.value) return;
   if (contentDraftId.value) {
-    if (!contentEditor) return;
+    if (!contentEditor) { navigate(3); return; }
     let ready=false;saving.value=true;try{ready=await contentEditor.savePublished();}finally{saving.value=false;}
     if(!ready)navigate(3);return;
   }
@@ -490,11 +512,12 @@ function showSettingsConflicts(latest:PlanVo,fields:SettingsField[]) {
 }
 async function finishContentSave() {
   const before=plan.value;if(!before)return;
+  const savedStep=step.value;
   const hadSettings=dirty.value;saving.value=true;
   try {
     const latest=await refreshPlanSettings(before.planId);
     creation.value=await creationGet(before.planId);
-    contentDraftId.value='';contentEditor=undefined;contentTitleEditing.value=false;adjustProductsOnOpen.value=false;
+    contentDraftId.value='';contentEditor=undefined;contentTitleEditing.value=false;adjustProductsOnOpen.value=false;resumedContentStep.value=undefined;
     if(hadSettings) {
       if(!canRebasePlan(before,latest))throw new Error('计划状态已变化，请重新进入修改。');
       const inputs=settingsInputs(),conflicts=conflictingSettings(before,latest,inputs);
@@ -503,10 +526,10 @@ async function finishContentSave() {
     }
     plan.value=latest;
     if(hadSettings)await saveSettings();
-    else {resetForm();ElMessage.success('计划修改已保存');await router.replace({path:`/campaigns/${before.planId}/edit`,query:{step:String(step.value)}});}
+    else {resetForm();ElMessage.success('计划修改已保存');await router.replace({path:`/campaigns/${before.planId}/edit`,query:{step:String(savedStep)}});}
   } catch(error) {
     settingsFailure.value=requestFailure(error,{method:'GET'});
-    contentDraftId.value='';contentEditor=undefined;
+    contentDraftId.value='';contentEditor=undefined;resumedContentStep.value=undefined;
   } finally{saving.value=false;}
 }
 async function verifySettingsResult(acceptCurrent=false) {

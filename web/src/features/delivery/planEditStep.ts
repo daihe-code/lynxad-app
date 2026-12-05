@@ -30,10 +30,10 @@ export function rememberPlanEditStep(scope: PlanEditStepScope, step: PlanWorkspa
 }
 
 export function resolvePlanWorkspaceStep(options: { requested: unknown; mode: WorkspaceMode; published: boolean;
-  archived: boolean; lastEdited?: PlanWorkspaceStep; viewDefault: PlanWorkspaceStep }): PlanWorkspaceStep {
+  archived: boolean; lastEdited?: PlanWorkspaceStep; unfinishedEdit?: 1 | 3; viewDefault: PlanWorkspaceStep }): PlanWorkspaceStep {
   const explicit = parsePlanWorkspaceStep(options.requested);
   if (explicit) return explicit;
   if (options.mode === 'transfer' || (options.mode === 'edit' && options.archived)) return 2;
-  if (options.mode === 'edit' && options.published) return options.lastEdited ?? 4;
+  if (options.mode === 'edit' && options.published) return options.unfinishedEdit ?? options.lastEdited ?? 4;
   return options.viewDefault;
 }

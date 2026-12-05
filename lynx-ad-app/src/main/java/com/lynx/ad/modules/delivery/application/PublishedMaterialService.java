@@ -118,7 +118,12 @@ public class PublishedMaterialService {
         if(n.isIntegralNumber())return com.fasterxml.jackson.databind.node.BigIntegerNode.valueOf(n.bigIntegerValue());
         if(n.isNumber())return com.fasterxml.jackson.databind.node.DecimalNode.valueOf(n.decimalValue().stripTrailingZeros());
         if(n.isArray()){var rows=new ArrayList<JsonNode>();n.forEach(v->rows.add(normalized(v)));rows.sort(Comparator.comparing(JsonNode::toString));var result=new ObjectMapper().createArrayNode();rows.forEach(result::add);return result;}
-        if(n.isObject()){var result=new ObjectMapper().createObjectNode();n.fields().forEachRemaining(e->{if(!e.getValue().isArray()||!e.getValue().isEmpty())result.set(e.getKey(),normalized(e.getValue()));});return result;}
+        if(n.isObject()){
+            var fields=new TreeMap<String,JsonNode>();
+            n.fields().forEachRemaining(e->{if(!e.getValue().isArray()||!e.getValue().isEmpty())fields.put(e.getKey(),normalized(e.getValue()));});
+            // Arrays are sorted by serialized content; order object keys first to make that sort stable.
+            var result=new ObjectMapper().createObjectNode();fields.forEach(result::set);return result;
+        }
         return n;
     }
     public CreationState process(CreationState input) {

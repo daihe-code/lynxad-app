@@ -120,6 +120,41 @@ class PublishedCompositionServiceTest {
     @Test void replacementAddsNewBeforeRemovingLastOldProduct(){var w=adjust(service.begin(tenant,"plan"),"456");assertEquals("SUCCEEDED",service.save(tenant,w.planId,w.revision).publishedEdit.status);var order=inOrder(ads);order.verify(ads).automaticContent(eq(credential),eq("1001"),eq("MATERIAL_ADD"),any());order.verify(ads).deleteProduct(credential,"1001","123");assertEquals("456",read("plan").materials.getFirst().productId);}
     @Test void deletionDoesNotGenerateOrRemoveOtherProductsMedia(){var source=store.mutate("tenant","plan",null,s->{s.products.add(product("456"));s.materials.add(material("456"));});remote.put("1001",wrap("1001",creatives(source)));var w=adjust(service.begin(tenant,"plan"),"456");assertEquals("SUCCEEDED",service.save(tenant,w.planId,w.revision).publishedEdit.status);verify(ads).deleteProduct(credential,"1001","123");verify(ads,never()).automaticContent(any(),any(),any(),any());assertEquals("video-456",read("plan").materials.getFirst().videoAssetId);}
     @Test void timeoutNeverReplaysWriteAndReadbackCompletesOriginalPlan(){var w=adjust(service.begin(tenant,"plan"),"123","456");doThrow(new BizException(1406,"timeout")).when(ads).automaticContent(any(),any(),any(),any());var pending=service.save(tenant,w.planId,w.revision);assertEquals("UNCERTAIN",pending.publishedEdit.status);assertEquals(1,read("plan").products.size());store.mutate("tenant",w.planId,null,s->s.publishedEdit.nextCheckAt=0);service.verify(tenant,w.planId);verify(ads,times(1)).automaticContent(any(),any(),any(),any());remote.put("1001",wrap("1001",pending.publishedEdit.members.getFirst().after));store.mutate("tenant",w.planId,null,s->s.publishedEdit.nextCheckAt=0);assertEquals("SUCCEEDED",service.verify(tenant,w.planId).publishedEdit.status);verify(ads,times(1)).automaticContent(any(),any(),any(),any());}
+    @Test void verifiesExistingVideoReceiptDespiteJsonKeyOrderWithoutAnotherSubmission() {
+        var work=service.begin(tenant,"plan");
+        work=store.mutate("tenant",work.planId,work.revision,s->{var video=material("123");video.id="new";video.videoAssetId="uploaded-new";s.materials.add(video);});
+        doThrow(new BizException(1406,"timeout")).when(ads).automaticContent(any(),any(),any(),any());
+        var pending=service.save(tenant,work.planId,work.revision);
+        assertEquals("UNCERTAIN",pending.publishedEdit.status);
+        var receiptGroup=(ObjectNode)pending.publishedEdit.members.getFirst().after.deepCopy().get(0);
+        var videos=(ArrayNode)receiptGroup.get("video_material");
+        var original=videos.get(0).deepCopy();
+        videos.set(0,json.createObjectNode().put("image_mode",original.path("image_mode").asText())
+                .put("video_cover_id",original.path("video_cover_id").asText()).put("video_id",original.path("video_id").asText()));
+        var receipt=wrap("1001",json.createArrayNode().add(receiptGroup));
+        // A detail projection orders object fields consistently. Reorder only one expected persisted row to model the old mixed encoding.
+        store.mutate("tenant",work.planId,null,s->{
+            s.publishedEdit.nextCheckAt=0;
+            for(var groups:List.of(s.publishedEdit.members.getFirst().after,s.publishedEdit.operations.getFirst().after))
+                ((ArrayNode)groups.get(0).get("video_material")).set(0,videos.get(0).deepCopy());
+        });
+        remote.put("1001",receipt);
+        assertEquals("SUCCEEDED",service.verify(tenant,work.planId).publishedEdit.status);
+        assertEquals(List.of("material-123","new"),read("plan").materials.stream().map(m->m.id).toList());
+        verify(ads,times(1)).automaticContent(any(),any(),any(),any());
+        verify(ads,never()).deleteMaterials(any(),any(),any());
+    }
+    @Test void receiptStillRequiresMatchingVideoAndCoverIds() throws Exception {
+        var expected=json.readTree("""
+            [{"video_material":[{"video_id":"1","video_cover_id":"9"},{"video_cover_id":"8","video_id":"2"}]}]
+            """);
+        var readback=json.readTree("""
+            [{"video_material":[{"video_id":"2","video_cover_id":"8"},{"video_id":"1","video_cover_id":"9"}]}]
+            """);
+        assertTrue(PublishedMaterialService.same(expected,readback));
+        ((ObjectNode)readback.get(0).get("video_material").get(0)).put("video_cover_id","7");
+        assertFalse(PublishedMaterialService.same(expected,readback));
+    }
     @Test void externalChangesOrStaleRevisionAreRejectedBeforeAnyWrite(){var w=adjust(service.begin(tenant,"plan"),"123","456");assertThrows(BizException.class,()->service.save(tenant,w.planId,w.revision-1));remote.put("1001",wrap("1001",json.createArrayNode().add(creatives(w).get(0)).add(creatives(adjust(w,"789")).get(0))));assertThrows(BizException.class,()->service.save(tenant,w.planId,read(w.planId).revision));verify(ads,never()).automaticContent(any(),any(),any(),any());assertNull(lock);}
     @Test void linkedPlansBothConfirmBeforeSharedLocalStateChanges(){linked=true;var w=adjust(service.begin(tenant,"plan"),"123","456");assertEquals("SUCCEEDED",service.save(tenant,w.planId,w.revision).publishedEdit.status);for(String id:List.of("1001","1002"))verify(ads).automaticContent(eq(credential),eq(id),eq("MATERIAL_ADD"),any());for(String id:List.of("plan","cost"))verify(metadata).verifiedContent(eq(tenant),eq(id),any(),any());assertNull(lock);}
     @Test void discardDropsOnlyWorkingPreviewAndRetainsPublishedAssets(){var w=adjust(service.begin(tenant,"plan"),"456");service.discard(tenant,w.planId);assertThrows(BizException.class,()->read(w.planId));assertEquals("123",read("plan").materials.getFirst().productId);assertNull(read("plan").publishedEditDraftId);verify(ads,never()).deleteProduct(any(),any(),any());}
