@@ -53,6 +53,44 @@ class PublishedMaterialPreviewTest {
         preview.project(tenant,"transferred",state,files);
         assertEquals(Boolean.FALSE,state.publishedMaterialsCurrent);assertEquals(2,state.materials.size());
     }
+    @Test void savedTitlePositionsSurvivePlatformReorderingWithoutChangingAnyBindings() {
+        var saved=new CreationState.TitlePool();
+        saved.customTitles.addAll(List.of("新标题一","新标题二","原标题三","新标题四","原标题五","原标题六"));
+        saved.customGeneratedTitles.add("新标题四");
+        saved.cardTitles.addAll(List.of("商品卡一","商品卡二"));
+        state.titlePools.put("123",saved);
+        var rows=((ObjectNode)live.path("multi_product_creative_list").get(0)).putArray("title_material");
+        rows.addObject().put("title","商品卡二").put("title_type","COMMODITY_CARD");
+        for(var i:List.of(5,4,2,3,1,0))rows.addObject().put("title",saved.customTitles.get(i)).put("title_type","CUSTOM");
+        rows.addObject().put("title","商品卡一").put("title_type","COMMODITY_CARD");
+        var platform=live.deepCopy();
+
+        preview.project(tenant,"transferred",state,files);
+        var shown=state.titlePools.get("123");
+        assertEquals(saved.customTitles,shown.customTitles);
+        assertEquals(List.of("新标题一","新标题二","新标题四"),List.of(shown.customTitles.get(0),shown.customTitles.get(1),shown.customTitles.get(3)));
+        assertEquals(saved.cardTitles,shown.cardTitles);
+        assertEquals(List.of("新标题四"),shown.customGeneratedTitles);
+        assertEquals(saved.customTitles,state.activeMaterials().getFirst().titles);
+        assertEquals(platform,live);
+        verify(gateway).detail(tenant,"account","111","2002");verifyNoMoreInteractions(gateway);
+    }
+    @Test void displayDoesNotRestoreTitlesRemovedOnPlatformAndKeepsNewOnesInPlatformOrder() {
+        var saved=new CreationState.TitlePool();saved.customTitles.addAll(List.of("保留一","平台已移除","保留二"));
+        saved.cardTitles.add("同文案");saved.cardGeneratedTitles.add("同文案");
+        state.titlePools.put("123",saved);
+        var rows=((ObjectNode)live.path("multi_product_creative_list").get(0)).putArray("title_material");
+        for(var title:List.of("平台新增二","保留二","同文案","保留一","平台新增一"))
+            rows.addObject().put("title",title).put("title_type","CUSTOM");
+        rows.addObject().put("title","同文案").put("title_type","COMMODITY_CARD");
+
+        preview.project(tenant,"transferred",state,files);
+        var shown=state.titlePools.get("123");
+        assertEquals(List.of("保留一","保留二","平台新增二","同文案","平台新增一"),shown.customTitles);
+        assertEquals(List.of("同文案"),shown.cardTitles);
+        assertEquals(List.of("同文案"),shown.cardGeneratedTitles);
+        assertTrue(shown.customGeneratedTitles.isEmpty());
+    }
     @Test void failedOrWrongPlanReadCannotLabelHistoricalMediaCurrent() {
         live.put("ad_id","wrong");preview.project(tenant,"transferred",state,files);assertEquals(Boolean.FALSE,state.publishedMaterialsCurrent);
         when(gateway.detail(tenant,"account","111","2002")).thenThrow(new BizException(1406,"unavailable"));

@@ -7,7 +7,10 @@ import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.creative.application.AssetUploadService;
 import com.lynx.ad.modules.delivery.domain.model.*;
 import com.lynx.ad.modules.delivery.domain.port.*;
+import com.lynx.ad.modules.delivery.infrastructure.adapter.QianchuanCreativeBindings;
 import com.lynx.ad.modules.delivery.infrastructure.adapter.QianchuanPlanMapping;
+import com.lynx.ad.modules.delivery.infrastructure.persistence.CreationStore;
+import com.lynx.ad.modules.delivery.infrastructure.persistence.PlanTransferStore;
 import com.lynx.ad.modules.identity.application.QianchuanCredentialFacade;
 import com.lynx.ad.modules.identity.domain.model.*;
 import com.lynx.ad.modules.identity.domain.port.OauthAccountRepository;
@@ -39,12 +42,16 @@ public class PlanMaterialsService {
     private final QianchuanCredentialFacade credentials;
     private final AdManagementPort port;
     private final AssetUploadService assets;
+    private final CreationStore creations;
+    private final PlanTransferStore transfers;
     @org.springframework.beans.factory.annotation.Autowired
     private TransferMaterialConfig transferMaterials;
     private com.lynx.ad.modules.delivery.infrastructure.persistence.PlanMaterialPresentationStore labels;
     @org.springframework.beans.factory.annotation.Autowired public void presentationStore(com.lynx.ad.modules.delivery.infrastructure.persistence.PlanMaterialPresentationStore value) {labels=value;}
-    public PlanMaterialsService(AdPlanRepository plans,OauthAccountRepository accounts,QianchuanCredentialFacade credentials,AdManagementPort port,AssetUploadService assets) {
+    public PlanMaterialsService(AdPlanRepository plans,OauthAccountRepository accounts,QianchuanCredentialFacade credentials,
+                                AdManagementPort port,AssetUploadService assets,CreationStore creations,PlanTransferStore transfers) {
         this.plans=plans;this.accounts=accounts;this.credentials=credentials;this.port=port;this.assets=assets;
+        this.creations=creations;this.transfers=transfers;
     }
     public Result materials(TenantId tenant,PlanId id,PlanStatisticsRange range,String type) {
         return materials(tenant,id,range,type,false);
@@ -52,8 +59,11 @@ public class PlanMaterialsService {
     public Result materials(TenantId tenant,PlanId id,PlanStatisticsRange range,String type,boolean currentOnly) {
         if(!TYPES.contains(type))throw new BizException(1402,"素材分类不正确");
         var plan=plans.findById(tenant,id).filter(p->p.status()!=PlanStatus.DELETED).orElseThrow(()->new BizException(1405,"计划不存在"));
-        if(plan.transferArchived() && transferMaterials!=null)
-            return configuredMaterials(tenant,plan.accountId(),transferMaterials.archivedMaterials(plan),type);
+        if(plan.transferArchived() && transferMaterials!=null) {
+            var archived=transferMaterials.archivedMaterials(plan);
+            if("TITLE".equals(type))return configuredTitles(tenant,id,plan,archived,true);
+            return configuredMaterials(tenant,plan.accountId(),archived,type);
+        }
         if(plan.qcPlanId().isEmpty())throw new BizException(1403,"草稿尚未发布，暂无千川素材统计");
         var account=accounts.findById(tenant,plan.accountId()).orElseThrow(()->new BizException(1201,"授权账户不存在"));
         if(account.platform()!=Platform.QIANCHUAN || !"ACTIVE".equals(account.status()))throw new BizException(1201,"广告账户授权已失效，请重新授权");
@@ -62,16 +72,10 @@ public class PlanMaterialsService {
         if(currentOnly) {
             current=port.detail(credential,qcId);
             if(current==null||!qcId.equals(QianchuanPlanMapping.id(current)))throw new BizException(1406,"素材配置的计划ID不匹配");
-            com.lynx.ad.modules.delivery.infrastructure.adapter.QianchuanCreativeBindings.groups(current);
+            if("TITLE".equals(type))return configuredTitles(tenant,id,plan,current,false);
+            QianchuanCreativeBindings.groups(current);
         }
         List<Material> result=new ArrayList<>();List<String> warnings=new ArrayList<>();
-        if(currentOnly&&"TITLE".equals(type)) {
-            for(var group:current.path("multi_product_creative_list"))for(var title:group.path("title_material")) {
-                String product=group.path("product_id").asText(),text=title.path("title").asText();
-                result.add(new Material(product+":"+result.size(),"TITLE",text,text,null,null,List.of(),null,List.of(new Product(product,"商品 "+product,null)),null,null,false,null,List.of(),null,List.of(),Map.of(),List.of(text)));
-            }
-            return new Result(List.copyOf(result),Instant.now(),null);
-        }
         var nativeTypes="AIGC".equals(type)?List.of("VIDEO","IMAGE","CAROUSEL"):List.of("OTHER".equals(type)?"LIVE_ROOM":type);
         for(String nativeType:nativeTypes) {
             List<JsonNode> rows;
@@ -157,9 +161,44 @@ public class PlanMaterialsService {
         return new Result(List.copyOf(result),Instant.now(),warnings.isEmpty()?null:String.join("；",new LinkedHashSet<>(warnings)));
     }
 
+    private Result configuredTitles(TenantId tenant,PlanId id,AdPlan plan,JsonNode detail,boolean archived) {
+        QianchuanCreativeBindings.groups(detail);
+        var saved=savedTitlePools(tenant,id,plan);
+        var result=new ArrayList<Material>();
+        for(var group:detail.path("multi_product_creative_list")) {
+            String product=group.path("product_id").asText();
+            var productInfo=List.of(new Product(product,archived?first(text(group,"product_name"),"商品 "+product):"商品 "+product,null));
+            for(var title:PublishedTitleOrder.from(group.path("title_material"),saved.get(product))) {
+                String name=archived?text(title,"title"):title.path("title").asText();
+                if(name==null)continue;
+                if(archived)result.add(configured(result.size(),"TITLE",name,null,null,List.of(),productInfo,List.of(name)));
+                else result.add(new Material(product+":"+result.size(),"TITLE",name,name,null,null,List.of(),null,productInfo,
+                        null,null,false,null,List.of(),null,List.of(),Map.of(),List.of(name)));
+            }
+        }
+        return new Result(List.copyOf(result),Instant.now(),null);
+    }
+
+    private Map<String,CreationState.TitlePool> savedTitlePools(TenantId tenant,PlanId id,AdPlan plan) {
+        try {
+            var pair=transfers.group(tenant,id);
+            if(pair!=null&&!id.value().equals(pair.target(plan.setting().bidType())))return Map.of();
+            var source=pair==null?id.value():pair.root();
+            var snapshot=creations.get(tenant.value(),source);
+            if(snapshot==null||snapshot.publishedEdit!=null||!"CREATED".equals(snapshot.publishStatus)
+                    ||!source.equals(snapshot.planId)||!tenant.value().equals(snapshot.tenantId)
+                    ||!plan.accountId().value().equals(snapshot.accountId)||!plan.awemeId().value().equals(snapshot.awemeId))return Map.of();
+            return snapshot.titlePools;
+        } catch(BizException ex) {
+            // Imported plans may not have a local publication; still show the authorized platform rows.
+            if(Set.of(403,1403,1405).contains(ex.code()))return Map.of();
+            throw ex;
+        }
+    }
+
     private Result configuredMaterials(TenantId tenant,AccountId account,JsonNode detail,String type) {
         List<Material> result=new ArrayList<>();
-        com.lynx.ad.modules.delivery.infrastructure.adapter.QianchuanCreativeBindings.groups(detail);
+        QianchuanCreativeBindings.groups(detail);
         for(var group:detail.path("multi_product_creative_list")) {
             String id=group.path("product_id").asText();
             var product=List.of(new Product(id,first(text(group,"product_name"),"商品 "+id),null));
@@ -191,7 +230,6 @@ public class PlanMaterialsService {
                         result.add(configured(result.size(),type,first(text(item,"title"),"图文素材"),null,cover,images,product,titles));
                     }
                 }
-                case "TITLE" -> titles.forEach(title->result.add(configured(result.size(),type,title,null,null,List.of(),product,List.of(title))));
                 default -> { }
             }
         }

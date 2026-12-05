@@ -52,9 +52,9 @@ public class PublishedMaterialPreview {
                 keys.put(product,PublishedMaterialService.objects(group));
                 var pool=new CreationState.TitlePool();
                 var old=state.titlePools.get(product);
-                for(var title:group.path("title_material")) {
+                for(var title:PublishedTitleOrder.from(group.path("title_material"),old)) {
                     String text=title.path("title").asText();
-                    boolean card="COMMODITY_CARD".equals(title.path("title_type").asText());
+                    boolean card=PublishedTitleOrder.isCard(title);
                     (card?pool.cardTitles:pool.customTitles).add(text);
                     if(old!=null&&(card?old.cardGeneratedTitles:old.customGeneratedTitles).contains(text))
                         (card?pool.cardGeneratedTitles:pool.customGeneratedTitles).add(text);

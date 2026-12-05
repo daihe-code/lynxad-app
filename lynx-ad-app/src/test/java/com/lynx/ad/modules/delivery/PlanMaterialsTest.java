@@ -9,6 +9,8 @@ import com.lynx.ad.modules.creative.application.AssetUploadService;
 import com.lynx.ad.modules.delivery.application.PlanMaterialsService;
 import com.lynx.ad.modules.delivery.domain.model.*;
 import com.lynx.ad.modules.delivery.domain.port.*;
+import com.lynx.ad.modules.delivery.infrastructure.persistence.CreationStore;
+import com.lynx.ad.modules.delivery.infrastructure.persistence.PlanTransferStore;
 import com.lynx.ad.modules.identity.application.QianchuanCredentialFacade;
 import com.lynx.ad.modules.identity.domain.model.*;
 import com.lynx.ad.modules.identity.domain.port.OauthAccountRepository;
@@ -24,13 +26,16 @@ class PlanMaterialsTest {
     final String qc="1878659667855539",material="7694973799313178650",product="3841021345144111165";
     final ObjectMapper json=new ObjectMapper();final AdPlanRepository plans=mock(AdPlanRepository.class);final AdPlan plan=mock(AdPlan.class);
     final OauthAccountRepository accounts=mock(OauthAccountRepository.class);final QianchuanCredentialFacade credentials=mock(QianchuanCredentialFacade.class);final AdManagementPort port=mock(AdManagementPort.class);
+    final CreationStore creations=mock(CreationStore.class);final PlanTransferStore transfers=mock(PlanTransferStore.class);
     final Credential credential=new Credential("fixture",new AdvertiserId("123"));final LocalDate today=LocalDate.now(ZoneId.of("Asia/Shanghai"));final PlanStatisticsRange range=new PlanStatisticsRange(today.minusDays(1),today);
     PlanMaterialsService service;final AssetUploadService assets=mock(AssetUploadService.class);
     @BeforeEach void setup() {
         when(plans.findById(tenant,id)).thenReturn(Optional.of(plan));when(plan.status()).thenReturn(PlanStatus.PAUSED);when(plan.accountId()).thenReturn(account);when(plan.qcPlanId()).thenReturn(Optional.of(new QcPlanId(qc)));
         when(accounts.findById(tenant,account)).thenReturn(Optional.of(new OauthAccount(account,tenant,Platform.QIANCHUAN,new AdvertiserId("123"),"账户",null,null,Instant.now().plusSeconds(3600),null,"ACTIVE",List.of())));
         when(credentials.getUsableCredential(tenant,account)).thenReturn(credential);when(port.materialReport(any(),anyString(),any(),any(),anyString())).thenReturn(List.of());
-        when(port.materialMetadata(any(),anyString(),anyList())).thenReturn(List.of());when(port.materialAttributes(any(),anyList())).thenReturn(List.of());service=new PlanMaterialsService(plans,accounts,credentials,port,assets);
+        when(port.materialMetadata(any(),anyString(),anyList())).thenReturn(List.of());when(port.materialAttributes(any(),anyList())).thenReturn(List.of());
+        when(plan.awemeId()).thenReturn(new AwemeId("111"));
+        service=new PlanMaterialsService(plans,accounts,credentials,port,assets,creations,transfers);
     }
     com.fasterxml.jackson.databind.node.ObjectNode row(String type) {
         var row=json.createObjectNode().put("material_status","DELIVERY_OK").put("audit_status","AUDIT_PASS");var info=row.putObject("material_info").put("material_type",type);
@@ -69,6 +74,38 @@ class PlanMaterialsTest {
         var titles=service.materials(tenant,id,range,"TITLE",true);
         assertEquals(List.of("当前标题"),titles.records().stream().map(PlanMaterialsService.Material::text).toList());
         verify(port,never()).materialReport(eq(credential),eq(qc),any(),any(),eq("TITLE"));
+    }
+    @Test void platformOnlyPreviewOrdersTitlesByTheSavedPlanAndProductWithoutAddingStaleRows() {
+        var live=json.createObjectNode().put("ad_id",qc);
+        var groups=live.putArray("multi_product_creative_list");
+        var main=groups.addObject().put("product_id",product).putArray("title_material");
+        main.addObject().put("title","同文案").put("title_type","CUSTOM");
+        main.addObject().put("title","商品卡二").put("title_type","COMMODITY_CARD");
+        main.addObject().put("title","平台新标题").put("title_type","CUSTOM");
+        main.addObject().put("title","普通标题一").put("title_type","CUSTOM");
+        main.addObject().put("title","同文案").put("title_type","COMMODITY_CARD");
+        groups.addObject().put("product_id","234").putArray("title_material")
+                .addObject().put("title","同文案").put("title_type","CUSTOM");
+        when(port.detail(credential,qc)).thenReturn(live);
+        var snapshot=new CreationState();snapshot.planId=id.value();snapshot.tenantId=tenant.value();
+        snapshot.accountId=account.value();snapshot.awemeId="111";snapshot.publishStatus="CREATED";
+        var pool=new CreationState.TitlePool();
+        pool.customTitles.addAll(List.of("普通标题一","已移除","同文案"));
+        pool.cardTitles.addAll(List.of("同文案","商品卡二"));
+        snapshot.titlePools.put(product,pool);
+        when(creations.get(tenant.value(),id.value())).thenReturn(snapshot);
+
+        var result=service.materials(tenant,id,range,"TITLE",true);
+        assertEquals(List.of("普通标题一","同文案","同文案","平台新标题","商品卡二","同文案"),
+                result.records().stream().map(PlanMaterialsService.Material::text).toList());
+        assertEquals("234",result.records().getLast().products().getFirst().id());
+        assertEquals(List.of("普通标题一","已移除","同文案"),pool.customTitles);
+        verify(port).detail(credential,qc);verifyNoMoreInteractions(port);
+
+        snapshot.accountId="different-account";
+        var nativeOnly=service.materials(tenant,id,range,"TITLE",true);
+        assertEquals(List.of("同文案","商品卡二","平台新标题","普通标题一","同文案","同文案"),
+                nativeOnly.records().stream().map(PlanMaterialsService.Material::text).toList());
     }
     @Test void currentPreviewRequiresCompleteLiveBindingsRatherThanFallingBackToHistoricalStatistics() {
         report("VIDEO",row("VIDEO"));when(port.detail(credential,qc)).thenReturn(json.createObjectNode().put("ad_id",qc));
