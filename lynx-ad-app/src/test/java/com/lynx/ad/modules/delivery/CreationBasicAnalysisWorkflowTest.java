@@ -646,7 +646,7 @@ class CreationBasicAnalysisWorkflowTest {
         assertTrue(request.counts().automaticTitles());
         var charges=mock(GenerationCharges.class);
         service.generationCharges(charges);
-        var reserve=Map.of(WorkspacePricing.IMAGE_UNIT,2,"title",29);
+        var reserve=Map.of(WorkspacePricing.IMAGE_UNIT,2,"title",30);
         when(charges.hold(eq("tenant"),anyString(),eq("account"),eq("user"),eq(reserve))).thenReturn(true);
         when(charges.quote(eq("tenant"),anyString())).thenReturn(new GenerationCharges.Quote(null,reserve,Map.of("title",BigDecimal.ONE)));
         var queued=service.generate(tenant,id,request);
@@ -679,6 +679,45 @@ class CreationBasicAnalysisWorkflowTest {
         assertTrue(saved.get().generationIssues.isEmpty());
         assertEquals(generated,saved.get().generationImportedTitles.getOrDefault("123",0));
         verify(charges).finish(eq("tenant"),anyString(),argThat(usage->Integer.valueOf(generated).equals(usage.get("title"))));
+    }
+
+    @ParameterizedTest @ValueSource(booleans={false,true})
+    void automaticBatchImportsMuseCardTitlesToTheirOwnPool(boolean manualCardTitle) throws Exception {
+        var existing=new CreationState.TitlePool();
+        if(manualCardTitle) {
+            existing.cardTextAssetId="manual-card-asset";
+            existing.cardTitles.add("训练篮球的已有手写商品卡标题");
+            saved.get().titlePools.put("123",existing);
+        }
+        var queued=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),CreationState.VideoStyle.AUTO,
+                new CreationState.BatchGenerationCounts(0,1,0,null)));
+        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
+        when(engine.post(eq(JOB_ROUTE),any())).thenReturn(json.createObjectNode().put("job_id","job"));
+        service.process(queued);
+        var card=new CreationState.Material();card.id="card";card.productId="123";card.engineJobId="job";card.type="IMAGE";
+        card.status="READY";card.titles.add("图片附带的商品名称当作标题");saved.get().materials.add(card);
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree("""
+                {"job_id":"job","status":"succeeded","groups":[{"group_id":"group-1",
+                 "expected":{"videos":0,"product_cards":1,"image_texts":0,"titles":0},
+                 "materials":[{"material_id":"card","version":"v1","status":"succeeded","material_type":"product_card"}],
+                 "titles":["训练篮球先从场上传接球开始","挑训练篮球先看手掌能否握稳"],
+                 "card_titles":["挑训练篮球先看手掌能否握稳","室内外球场训练用篮球","室内外球场训练用篮球","短",1]}]}
+                """));
+        when(importer.ingestGeneratedBatchTitles(eq(tenant),eq(new UserId("user")),contains(":batch-titles:"),anyString())).thenReturn("custom-asset");
+        when(importer.ingestGeneratedBatchTitles(eq(tenant),eq(new UserId("user")),contains(":batch-card-titles:"),anyString())).thenReturn("pure-card-asset");
+        when(importer.ingest(eq(tenant),eq(new UserId("user")),contains(":batch-card-titles:"),anyString(),eq("TEXT"),isNull(),eq(false))).thenReturn("mixed-card-asset");
+        service.process(copy(saved.get()));
+        service.process(copy(saved.get()));
+        var pool=saved.get().titlePools.get("123");
+        assertEquals(List.of("训练篮球先从场上传接球开始"),pool.customTitles);
+        assertEquals(List.of("挑训练篮球先看手掌能否握稳","室内外球场训练用篮球"),pool.cardGeneratedTitles);
+        assertEquals(manualCardTitle?List.of("训练篮球的已有手写商品卡标题","挑训练篮球先看手掌能否握稳","室内外球场训练用篮球")
+                :pool.cardGeneratedTitles,pool.cardTitles);
+        assertEquals("custom-asset",pool.customTextAssetId);
+        assertEquals(manualCardTitle?"mixed-card-asset":"pure-card-asset",pool.cardTextAssetId);
+        assertEquals(3,saved.get().generationImportedTitles.get("123"));
+        assertEquals("SUCCEEDED",saved.get().generationStatus);
+        verify(importer,times(1)).ingestGeneratedBatchTitles(eq(tenant),eq(new UserId("user")),contains(":batch-titles:"),anyString());
     }
 
     @Test void pureNewTitleBatchUsesScopedGeneratedTitleReviewAndNeverTheUploadedTextPath() throws Exception {

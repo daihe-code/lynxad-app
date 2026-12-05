@@ -25,7 +25,7 @@ record PlannedGenerationBudget(String id, Map<String,Integer> requested, Map<Str
             if(!state.generationProductIds.contains(state.generationGroupProducts.get(groupId))||!seenGroups.add(groupId))throw invalid();
             var titles=group.path("titles");
             if(!titles.isIntegralNumber()||!titles.canConvertToInt()||titles.intValue()<0||titles.intValue()>counts.fixedTitles())throw invalid();
-            int titleReservation=counts.automaticTitles()?ProductTitlePool.availableCustomSlots(
+            int titleReservation=counts.automaticTitles()?ProductTitlePool.availableBatchSlots(
                     ProductTitlePool.of(state,state.generationGroupProducts.get(groupId))):titles.intValue();
             if(titleReservation>0)requested.merge("title",titleReservation,Integer::sum);
             var slots=group.path("slots");
