@@ -82,6 +82,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useCreationActionNotices } from '@/features/delivery/useCreationActionNotices';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { canRebasePlan, rebasePlanInputs, type PlanEditInputs } from '@/features/delivery/planEditConflict';
+import { readPlanEditStep, rememberPlanEditStep, resolvePlanWorkspaceStep, type PlanWorkspaceStep } from '@/features/delivery/planEditStep';
 import { conflictingSettings, savePlanSettingsWithRecovery, type SettingsField } from '@/features/delivery/planSettingsSave';
 import { requestFailure, type ApiRequestError } from '@/api/apiErrors';
 import RequestFailureNotice from '@/components/RequestFailureNotice.vue';
@@ -252,9 +253,20 @@ const transferNotice = computed(() => {
   }
   return message || (transferPending.value ? '转投结果待核查，请稍后查询。' : '');
 });
-const initialViewStep = ref(1);
+const initialViewStep = ref<PlanWorkspaceStep>(1);
 const archivedPlan = computed(() => plan.value?.status === 'PAUSED' && plan.value.qcStatus === 'TRANSFER_ARCHIVED');
-const step = computed(() => { const value = Number(route.query.step); return Number.isInteger(value) && value >= 1 && value <= 4 ? value : transferring.value || editing.value && (plan.value?.qcPlanId || archivedPlan.value) ? 2 : initialViewStep.value; });
+const editStepScope = computed(() => {
+  const current = plan.value, owner = user.me;
+  if (props.mode !== 'edit' || archivedPlan.value || !current?.qcPlanId || current.planId !== route.params.id
+      || !owner?.tenantId || !owner.userId) return;
+  return { tenantId: owner.tenantId, userId: owner.userId, planId: current.planId };
+});
+const step = computed(() => resolvePlanWorkspaceStep({ requested: route.query.step, mode: props.mode,
+  published: !!plan.value?.qcPlanId, archived: archivedPlan.value,
+  lastEdited: editStepScope.value && readPlanEditStep(editStepScope.value), viewDefault: initialViewStep.value }));
+watch([() => !loading.value && !loadError.value ? editStepScope.value : undefined, step], ([scope, currentStep]) => {
+  if (scope) rememberPlanEditStep(scope, currentStep);
+}, { immediate: true, flush: 'post' });
 const workspaceContent = ref<HTMLElement>();
 watch(step, () => { if (!editing.value && workspaceContent.value) workspaceContent.value.scrollTop = 0; }, { flush: 'post' });
 const draftInitialStep = computed(() => route.query.step == null ? undefined : step.value);
