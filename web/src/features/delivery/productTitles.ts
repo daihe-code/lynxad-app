@@ -1,7 +1,13 @@
-import type { CreationMaterial, ProductTitlesPool } from './creationApi';
+import type { CreationMaterial, ProductTitlesPool, TitleGeneration, TitleRewriteTarget } from './creationApi';
 import { titlesInputError, deliveryInputRules } from './inputValidation.ts';
 
 export type TitleKind='CUSTOM'|'CARD';
+export function activeTitleRewrite(generation?:TitleGeneration):TitleRewriteTarget|undefined {
+  if(generation?.addition || !generation?.productId || !generation.kind || !generation.original || !['SENDING','PROCESSING'].includes(generation.status))return;
+  return {productId:generation.productId,kind:generation.kind,original:generation.original};
+}
+export const isTitleRewriteRow = (target:TitleRewriteTarget|undefined,productId:string,kind:TitleKind,text:string) =>
+  !!target && target.productId===productId && target.kind===kind && target.original===text;
 export const titleLimit=(kind:TitleKind)=>kind==='CARD'?30:55;
 export function productTitleValues(materials:CreationMaterial[],pool:ProductTitlesPool|undefined,kind:TitleKind) {
   if(pool)return kind==='CARD'?pool.cardTitles:pool.customTitles;

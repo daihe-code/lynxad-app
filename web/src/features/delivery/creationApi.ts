@@ -170,7 +170,8 @@ export const creationDiscard = (id: string) => apiDelete(`${root}/${id}`);
 export const creationTitles = (s: CreationState, id: string, titles: string[]) => apiPut<CreationState>(`${root}/${s.planId}/materials/${id}/titles`, { revision: s.revision, titles }, slow);
 export const creationProductTitles = (s: CreationState, product: string, kind: 'CUSTOM'|'CARD', titles: string[], quiet=false) => apiPut<CreationState>(`${root}/${s.planId}/products/${encodeURIComponent(product)}/titles`, { revision:s.revision,kind,titles }, quiet?{...slow,headers:{'X-Quiet-Request':'true'}}:slow);
 export interface ProductTitlesPool {customTitles:string[];cardTitles:string[];customGeneratedTitles?:string[];cardGeneratedTitles?:string[]}
-export interface TitleGeneration {status:string;message?:string;requestId?:string;productId?:string;kind?:'CUSTOM'|'CARD';addition?:boolean}
+export interface TitleRewriteTarget {productId:string;kind:'CUSTOM'|'CARD';original:string}
+export interface TitleGeneration {status:string;message?:string;requestId?:string;productId?:string;kind?:'CUSTOM'|'CARD';addition?:boolean;original?:string|null}
 export const creationRegenerateTitle = (s: CreationState, product: string, kind: 'CUSTOM'|'CARD', index:number, original:string) => apiPost<CreationState>(`${root}/${s.planId}/products/${encodeURIComponent(product)}/titles/regenerate`, {revision:s.revision,kind,index,original},slow);
 export const creationGenerateTitle = (s: CreationState, product: string, kind: 'CUSTOM'|'CARD', requestId: string) => apiPost<CreationState>(`${root}/${s.planId}/products/${encodeURIComponent(product)}/titles/generate`, {revision:s.revision,kind,requestId},{...slow,headers:{'X-Quiet-Request':'true'}});
 export const creationRecheck = (s: CreationState, id: string) => apiPost<CreationState>(`${root}/${s.planId}/materials/${id}/recheck`, { revision: s.revision });

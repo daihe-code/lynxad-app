@@ -33,7 +33,7 @@
           @mode="changeTransferMode" @retry-estimate="transferQuoteVersion++"
         />
         <template v-else-if="step === 3">
-          <CreateMaterialsStep v-if="materialState" v-model:plan-name="name" :state="materialState" :busy="saving || materialBusy" :account="account" :account-chips="accountChips" read-only :addition-actions="productAdjustmentAvailable && !settingsBlocked && !selectionLocked" @add="addPublishedMaterial" @add-uploads="addPublishedUploads" @upload-batch-finished="finishPublishedUploads" @generate-addition="generatePublishedAddition" :material-actions="editing && !transferring && !archivedPlan && canEdit" :title-actions="productAdjustmentAvailable && !settingsBlocked && !selectionLocked" @product-titles="saveProductTitles" @add-title="addPublishedTitle" @regenerate-title="regenerateProductTitle" embedded @action="openMaterialAction" @resolve-version="resolveMaterialVersion" @retry-sync="retryVersionSync" :version-error="mediaFailure?.message" />
+          <CreateMaterialsStep v-if="materialState" v-model:plan-name="name" :state="materialState" :busy="saving || materialBusy" :account="account" :account-chips="accountChips" read-only :addition-actions="productAdjustmentAvailable && !settingsBlocked && !selectionLocked" @add="addPublishedMaterial" @add-uploads="addPublishedUploads" @upload-batch-finished="finishPublishedUploads" @generate-addition="generatePublishedAddition" :material-actions="editing && !transferring && !archivedPlan && canEdit" :title-actions="productAdjustmentAvailable && (titleRewriteStart != null || !settingsBlocked && !selectionLocked)" @product-titles="saveProductTitles" @add-title="addPublishedTitle" :title-rewrite-start="titleRewriteStart" @regenerate-title="regenerateProductTitle" embedded @action="openMaterialAction" @resolve-version="resolveMaterialVersion" @retry-sync="retryVersionSync" :version-error="mediaFailure?.message" />
           <PublishedPlanMaterials v-else-if="plan.qcPlanId || archivedPlan" :key="plan.planId" :plan="plan" :products="products" :account="account" />
           <main v-else class="ad-main"><div class="container-page"><section class="panel"><div class="panel__pad"><h2 class="panel__title">投放素材</h2><p class="workspace-empty">当前计划暂无已保存的素材。</p></div></section></div></main>
           <main class="ad-main workspace-plan-settings"><div class="container-page"><section class="panel"><div class="panel__pad"><label for="workspace-plan-name">{{ transferring ? '转投计划名称' : '投放计划名称' }}</label><input id="workspace-plan-name" v-model="name" maxlength="30" :disabled="saving || !editing || !canEdit" aria-label="计划名称" /><p v-if="nameError || settingsFieldErrors.name" class="workspace-error" role="alert">{{ nameError || settingsFieldErrors.name }}</p></div></section></div></main>
@@ -133,6 +133,7 @@ const route = useRoute(), router = useRouter(), user = useUserStore();
 const contentTitleEditing=ref(false), contentTitleProduct=ref('');
 const contentMaterialTab=ref<'VIDEO'|'IMAGE'|'CAROUSEL'|'TITLE'>('TITLE');
 const contentDraftId=ref(''), adjustProductsOnOpen=ref(false);
+const titleRewriteStart=ref<import('@/features/delivery/creationApi').TitleRewriteTarget>();
 const resumedContentStep=ref<1 | 3>();
 let contentEditor: {savePublished:()=>Promise<boolean>} | undefined;
 function rememberContentEditor(value:unknown){if(value)contentEditor=value as NonNullable<typeof contentEditor>;}
@@ -177,8 +178,16 @@ async function addPublishedTitle(body:TitleAddition,receipt:TitleAdditionReceipt
   }catch(error){receipt.done(requestFailure(error,{method:'POST'}).message);}
   finally{materialBusy.value=false;}
 }
-function saveProductTitles(product:string,kind:'CUSTOM'|'CARD',titles:string[]){return editProductCopy(product,async s=>{const next=await creationProductTitles(s,product,kind,titles);notices.titlesEdited(s,next,product,kind);return next;});}
-function regenerateProductTitle(product:string,kind:'CUSTOM'|'CARD',index:number,original:string){return editProductCopy(product,async s=>{const next=await creationRegenerateTitle(s,product,kind,index,original);notices.titleGenerated(next);return next;});}
+function saveProductTitles(product:string,kind:'CUSTOM'|'CARD',titles:string[]){
+  if(titleRewriteStart.value){ElMessage.info('正在打开编辑草稿，请稍后保存这条编辑。');return;}
+  return editProductCopy(product,async s=>{const next=await creationProductTitles(s,product,kind,titles);notices.titlesEdited(s,next,product,kind);return next;});
+}
+async function regenerateProductTitle(product:string,kind:'CUSTOM'|'CARD',index:number,original:string){
+  if(titleRewriteStart.value)return;
+  titleRewriteStart.value={productId:product,kind,original};
+  try {await editProductCopy(product,async s=>{const next=await creationRegenerateTitle(s,product,kind,index,original);notices.titleGenerated(next);return next;});}
+  finally {titleRewriteStart.value=undefined;}
+}
 const plan = ref<PlanVo>(), creation = ref<CreationState>(), accounts = ref<AccountVo[]>([]);
 const notices=useCreationActionNotices(creation);
 const auditResult = computed(() => hasPlanAuditResult(plan.value));

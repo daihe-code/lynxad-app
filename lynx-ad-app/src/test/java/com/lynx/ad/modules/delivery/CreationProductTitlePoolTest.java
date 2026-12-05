@@ -63,6 +63,18 @@ class CreationProductTitlePoolTest {
         service.regenerateTitle(new TenantId("tenant"),"plan","123",new CreationWorkflowService.RegenerateTitle(7,"CUSTOM",0,"原商品视频标题"));
         verify(generator).submit(s,"123","CUSTOM",0,"原商品视频标题");
     }
+    @Test void busyRegenerationOnlyProtectsItsOriginalAndAllowsOtherTitleEdits(){
+        s.titleGeneration=new CreationState.TitleGeneration();s.titleGeneration.productId="123";s.titleGeneration.kind="CUSTOM";
+        s.titleGeneration.original="原商品视频标题";s.titleGeneration.status="PROCESSING";
+        var tenant=new TenantId("tenant");
+        assertThrows(BizException.class,()->service.productTitles(tenant,"plan","123",new CreationWorkflowService.ProductTitles(7,"CUSTOM",List.of("想把正在生成的标题改掉","其他商品视频标题"))));
+        verifyNoInteractions(importer);
+        service.productTitles(tenant,"plan","123",new CreationWorkflowService.ProductTitles(7,"CUSTOM",List.of("原商品视频标题","同时修改另一条标题")));
+        service.productTitles(tenant,"plan","123",new CreationWorkflowService.ProductTitles(s.revision,"CARD",List.of("另一组商品卡标题")));
+        assertEquals(List.of("原商品视频标题","同时修改另一条标题"),s.titlePools.get("123").customTitles);
+        assertEquals(List.of("另一组商品卡标题"),s.titlePools.get("123").cardTitles);
+        assertEquals("PROCESSING",s.titleGeneration.status);
+    }
     @Test void generationAdditionChecksPermissionsAndReplaysTheSameRequestWithoutAnotherGeneration(){
         var generator=mock(com.lynx.ad.modules.delivery.application.CreationTitleRegeneration.class);service.titleRegeneration(generator);
         assertThrows(BizException.class,()->service.generateTitle(new TenantId("tenant"),"plan","123",new CreationWorkflowService.GenerateTitle(6,"CUSTOM","new-title")));

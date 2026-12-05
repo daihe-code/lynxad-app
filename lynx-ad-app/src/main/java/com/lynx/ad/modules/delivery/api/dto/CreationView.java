@@ -47,7 +47,7 @@ public record CreationView(
                 com.lynx.ad.modules.delivery.domain.service.CreationProductSelection.locked(s),
                 s.materials.stream().filter(CreationState.Material::pendingVersion).map(m->new MaterialVersionView(m.reviewSourceId,MaterialView.of(m,names.get(m.id),s),m.versionDecision)).toList(),
                 s.regeneration==null?null:new RevisionView(s.regeneration.requestId,s.regeneration.sourceId,s.regeneration.resultMaterialId,s.regeneration.status),
-                s.titleGeneration==null?null:new TitleGenerationView(s.titleGeneration.status,s.titleGeneration.message,s.titleGeneration.requestId,s.titleGeneration.productId,s.titleGeneration.kind,s.titleGeneration.addition),outcome(s),s.publishedMaterialsCurrent,s.generationVideoStyle,s.generationRequestedCounts);
+                s.titleGeneration==null?null:new TitleGenerationView(s.titleGeneration.status,s.titleGeneration.message,s.titleGeneration.requestId,s.titleGeneration.productId,s.titleGeneration.kind,s.titleGeneration.addition,s.titleGeneration.addition?null:s.titleGeneration.original),outcome(s),s.publishedMaterialsCurrent,s.generationVideoStyle,s.generationRequestedCounts);
     }
     private static boolean systemIssue(CreationState s,String id){return id!=null&&s.materials.stream().anyMatch(m->id.equals(m.id)&&CreationSyncRecovery.systemIssue(m));}
     private static String customerMessage(CreationState s){return s.materials.stream().anyMatch(CreationSyncRecovery::systemIssue)?s.needsMaterialRecovery()?"素材处理中":"部分素材暂未完成":s.generationMessage;}
@@ -63,7 +63,7 @@ public record CreationView(
     public record ContentEditView(String targetPlanId,String status,String message,String planStatus) {}
     public record MaterialEditView(String status,String message) {}
     public record TitlePoolView(List<String> customTitles,List<String> cardTitles,List<String> customGeneratedTitles,List<String> cardGeneratedTitles) {}
-    public record TitleGenerationView(String status,String message,String requestId,String productId,String kind,boolean addition) {}
+    public record TitleGenerationView(String status,String message,String requestId,String productId,String kind,boolean addition,String original) {}
     private static java.util.Map<String,TitlePoolView> titlePools(CreationState s) {
         var result=new java.util.LinkedHashMap<String,TitlePoolView>();
         for(var product:s.products){var pool=com.lynx.ad.modules.delivery.domain.service.ProductTitlePool.of(s,product.qcProductId());result.put(product.qcProductId(),new TitlePoolView(List.copyOf(pool.customTitles),List.copyOf(pool.cardTitles),List.copyOf(pool.customGeneratedTitles),List.copyOf(pool.cardGeneratedTitles)));}

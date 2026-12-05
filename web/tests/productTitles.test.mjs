@@ -1,7 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { productTitleValues,isGeneratedTitle,productTitleError,titleLimit,titleAdditionError } from '../src/features/delivery/productTitles.ts';
+import { activeTitleRewrite,isTitleRewriteRow,productTitleValues,isGeneratedTitle,productTitleError,titleLimit,titleAdditionError } from '../src/features/delivery/productTitles.ts';
 const materials=[{type:'VIDEO',engineMaterialId:'engine',titles:['通勤出行，看看这款双肩包']},{type:'VIDEO',titles:['手写的商品投放标题']},{type:'IMAGE',engineMaterialId:'card',titles:['多功能户外双肩包']}];
+
+test('仅锁同一商品、标题类型和原标题，标题列表移动不改变锁的归属',()=>{
+  const generation={status:'PROCESSING',requestId:'request',productId:'p1',kind:'CUSTOM',original:materials[0].titles[0]};
+  const active=activeTitleRewrite(generation);
+  assert.equal(isTitleRewriteRow(active,'p1','CUSTOM',generation.original),true);
+  assert.equal(isTitleRewriteRow(active,'p1','CUSTOM',materials[1].titles[0]),false);
+  assert.equal(isTitleRewriteRow(active,'p2','CUSTOM',generation.original),false);
+  assert.equal(isTitleRewriteRow(active,'p1','CARD',generation.original),false);
+  for(const status of ['SUCCEEDED','FAILED'])assert.equal(activeTitleRewrite({...generation,status}),undefined);
+  assert.equal(activeTitleRewrite({...generation,addition:true}),undefined);
+});
 
 test('标题与商品卡标题分别读取，删除后的空集合不会从素材中复活',()=>{
   assert.deepEqual(productTitleValues(materials,undefined,'CARD'),['多功能户外双肩包']);

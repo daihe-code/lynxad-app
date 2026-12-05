@@ -8,6 +8,7 @@ import com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
 import com.lynx.ad.modules.delivery.domain.service.ProductTitlePool;
 import com.lynx.ad.modules.delivery.infrastructure.persistence.CreationStore;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.springframework.stereotype.Service;
 
@@ -65,6 +66,8 @@ public class CreationTitleRegeneration {
         return s;
     }
     private CreationState apply(CreationState s,String request,JsonNode result) {
+        s=store.get(s.tenantId,s.planId);
+        if(!owns(s,request))return s;
         var r=s.titleGeneration;
         if(!request.equals(result.path("request_id").asText()))return finish(s,request,"FAILED","标题回执不匹配，原标题已保留。");
         String status=result.path("status").asText();
@@ -73,22 +76,30 @@ public class CreationTitleRegeneration {
         String title=result.path("title").asText().strip();boolean card="CARD".equals(r.kind);
         if(!r.productId.equals(result.path("product_id").asText())||!r.kind.equals(result.path("kind").asText())||!r.original.equals(result.path("original").asText())||r.before.contains(title)||r.original.equals(title))
             return finish(s,request,"FAILED","生成标题重复或归属不匹配，原标题已保留。");
-        var titles=new ArrayList<>(r.before);if(r.addition)titles.add(title);else titles.set(r.index,title);
+        var poolBefore=ProductTitlePool.of(s,r.productId);
+        var titles=new ArrayList<>(ProductTitlePool.values(poolBefore,card));
+        int index=titles.indexOf(r.original);
+        if((r.addition?!titles.equals(r.before):index<0)||titles.contains(title)||!Set.of("NONE","FAILED").contains(s.publishStatus)
+                ||s.publishedEdit!=null&&!"DRAFT".equals(s.publishedEdit.status))
+            return finish(s,request,"FAILED","标题或计划已变化，生成结果未覆盖当前内容。");
+        if(r.addition)titles.add(title);else titles.set(index,title);
         try{ProductTitlePool.validate(titles,card);}catch(BizException invalid){return finish(s,request,"FAILED",invalid.getMessage()+"，原标题已保留。");}
-        var poolBefore=ProductTitlePool.of(s,r.productId);var all=new HashSet<>(card?poolBefore.customTitles:poolBefore.cardTitles);all.addAll(titles);
+        var all=new HashSet<>(card?poolBefore.customTitles:poolBefore.cardTitles);all.addAll(titles);
         if(all.size()>30)return finish(s,request,"FAILED","每个商品最多使用30条不同标题，已有标题已保留。");
         // This registers only a TEXT review asset; there is no visual upload or engine media job.
-        String text=importer.ingest(new TenantId(s.tenantId),new UserId(s.userId),s.planId+":title:"+request,String.join("\n",titles),"TEXT",null,false);
-        return store.mutate(s.tenantId,s.planId,null,current->{
+        String content=String.join("\n",titles);
+        String snapshot=UUID.nameUUIDFromBytes(content.getBytes(StandardCharsets.UTF_8)).toString();
+        String text=importer.ingest(new TenantId(s.tenantId),new UserId(s.userId),s.planId+":title:"+request+":"+snapshot,content,"TEXT",null,false);
+        try{return store.mutate(s.tenantId,s.planId,s.revision,current->{
             if(!owns(current,request))return;
             var pool=ProductTitlePool.of(current,r.productId);
-            if(!ProductTitlePool.values(pool,card).equals(r.before)||!Set.of("NONE","FAILED").contains(current.publishStatus)||current.publishedEdit!=null&&!"DRAFT".equals(current.publishedEdit.status)) {
-                charge(current,request,false);current.titleGeneration.status="FAILED";current.titleGeneration.message="标题或计划已变化，生成结果未覆盖当前内容。";current.changed();return;
-            }
             var generated=ProductTitlePool.generated(pool,card);generated.retainAll(titles);generated.add(title);
             if(card){pool.cardTitles=titles;pool.cardTextAssetId=text;}else{pool.customTitles=titles;pool.customTextAssetId=text;}
             charge(current,request,true);current.titlePools.put(r.productId,pool);current.titleGeneration.status="SUCCEEDED";current.titleGeneration.message=r.addition?"标题已新增":"标题已重新生成";current.mediaChanged();
-        });
+        });}catch(BizException conflict){
+            if(conflict.code()!=1404)throw conflict;
+            return store.get(s.tenantId,s.planId); // Next status read merges the same receipt against the newer draft.
+        }
     }
     private static boolean owns(CreationState s,String request){return s.titleGenerationPending()&&request.equals(s.titleGeneration.requestId);}
     private CreationState finish(CreationState s,String request,String status,String message){return store.mutate(s.tenantId,s.planId,null,current->{if(owns(current,request)){if("FAILED".equals(status))charge(current,request,false);current.titleGeneration.status=status;current.titleGeneration.message=current.titleGeneration.addition?message.replace("原标题","已有标题"):message;current.changed();}});}

@@ -46,6 +46,20 @@ class CreationTitleRegenerationTest {
         service.refresh(s);service.refresh(s);
         assertEquals("SUCCEEDED",s.titleGeneration.status);verify(engine,times(1)).post(anyString(),any());verify(engine,times(1)).find(contains("store_id=tenant"));
     }
+    @Test void receiptReplacesTheOriginalAtItsCurrentPositionWithoutRevertingOtherEdits(){
+        var original="户外出行展示收纳细节";
+        when(engine.post(anyString(),any())).thenThrow(new BizException(8003,"timeout"));
+        service.submit(s,"p1","CUSTOM",1,original);
+        assertEquals(original,CreationView.of(s).titleGeneration().original());
+        var pool=ProductTitlePool.of(s,"p1");pool.customTitles=new ArrayList<>(List.of(original,"同时编辑了另一条标题"));
+        s.titlePools.put("p1",pool);s.mediaChanged();
+        when(engine.find(anyString())).thenAnswer(call->json.valueToTree(Map.of("request_id",s.titleGeneration.requestId,"status","SUCCEEDED","product_id","p1","kind","CUSTOM","original",original,"title","看看双肩包的户外收纳细节")));
+        service.refresh(s);
+        assertEquals(List.of("看看双肩包的户外收纳细节","同时编辑了另一条标题"),pool.customTitles);
+        assertEquals("SUCCEEDED",s.titleGeneration.status);
+        verify(importer).ingest(any(),any(),any(),eq("看看双肩包的户外收纳细节\n同时编辑了另一条标题"),eq("TEXT"),isNull(),eq(false));
+        verify(engine,times(1)).post(anyString(),any());
+    }
     @Test void invalidRepeatedAndWrongReceiptKeepOriginalAndNeverImport(){
         for(String title:List.of("短","通勤出行看看双肩包","中".repeat(56))){
             when(engine.post(anyString(),any())).thenAnswer(call->json.valueToTree(Map.of("request_id",s.titleGeneration.requestId,"status","SUCCEEDED","product_id","p1","kind","CUSTOM","original",s.titleGeneration.original,"title",title)));

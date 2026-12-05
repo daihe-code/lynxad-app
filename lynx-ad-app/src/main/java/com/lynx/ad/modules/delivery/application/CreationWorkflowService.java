@@ -840,12 +840,13 @@ public class CreationWorkflowService {
     /** Ad copy belongs to a product pool; editing it never reuploads or regenerates visual files. */
     public CreationState productTitles(TenantId tenant,String requestedId,String product,ProductTitles request) {
         String id=sharedId(tenant,requestedId,true);writable(tenant,WriteAction.SAVE_PLAN);
-        var s=store.get(tenant.value(),id);editable(s);
+        var s=store.get(tenant.value(),id);
         if(s.revision!=request.revision)throw new BizException(1404,"草稿版本已变化，请刷新后修改标题");
         if(s.products.stream().noneMatch(p->p.qcProductId().equals(product)))throw new BizException(1503,"商品不属于当前草稿");
         if(!Set.of("CUSTOM","CARD").contains(Objects.toString(request.kind,"")))throw new BizException(1503,"标题类型不合法");
         var titles=request.titles==null?List.<String>of():request.titles.stream().map(DeliveryInputPolicy::text).toList();
         boolean card="CARD".equals(request.kind);
+        editableTitlePool(s,product,request.kind,titles);
         com.lynx.ad.modules.delivery.domain.service.ProductTitlePool.validate(titles,card);
         var pool=com.lynx.ad.modules.delivery.domain.service.ProductTitlePool.of(s,product);
         if((card?pool.cardTitles:pool.customTitles).equals(titles))return s;
@@ -854,7 +855,7 @@ public class CreationWorkflowService {
         String text=importer.ingest(tenant,new UserId(s.userId),id+":"+product+":"+request.kind+":titles:"+hash(String.join("\n",titles)),String.join("\n",titles),"TEXT",null,false);
         var updated=pool;
         return store.mutate(tenant.value(),id,request.revision,state->{
-            editable(state);
+            editableTitlePool(state,product,request.kind,titles);
             com.lynx.ad.modules.delivery.domain.service.ProductTitlePool.generated(updated,card).retainAll(titles);
             if(card){updated.cardTitles=new ArrayList<>(titles);updated.cardTextAssetId=text;}
             else{updated.customTitles=new ArrayList<>(titles);updated.customTextAssetId=text;}
@@ -1709,13 +1710,26 @@ public class CreationWorkflowService {
     private static CreationState.Material find(CreationState s,String id){return s.materials.stream().filter(m->m.id.equals(id)).findFirst().orElseThrow(()->new BizException(1503,"素材不属于该计划"));}
     private static void editable(CreationState s){
         appendable(s);
+        noActiveMaterialGeneration(s);
+    }
+    private static void noActiveMaterialGeneration(CreationState s){
         if(Set.of("QUEUED","SUBMITTING","REVISING","RUNNING","IMPORTING","UNCERTAIN").contains(s.generationStatus))throw new BizException(1403,"任务正在执行，请等待完成后修改");
     }
     private static void appendable(CreationState s){
-        if(TITLE_RECHECK.equals(s.generationStatus))throw new BizException(1403,"标题正在核验，请等待本次结果后修改");
         if(s.titleGenerationPending())throw new BizException(1403,"标题正在生成，请等待本次结果后修改");
+        writableDraft(s);
+    }
+    private static void writableDraft(CreationState s){
+        if(TITLE_RECHECK.equals(s.generationStatus))throw new BizException(1403,"标题正在核验，请等待本次结果后修改");
         if(s.publishedEdit!=null&&!"DRAFT".equals(s.publishedEdit.status))throw new BizException(1403,"保存结果待核查或已完成，请先核查原计划");
         if(!Set.of("NONE","FAILED").contains(s.publishStatus))throw new BizException(1403,"计划正在发布或已发布，不可修改草稿");
+    }
+    private static void editableTitlePool(CreationState s,String product,String kind,List<String> titles){
+        writableDraft(s);
+        noActiveMaterialGeneration(s);
+        var generation=s.titleGeneration;
+        if(s.titleGenerationPending()&&(generation.addition||product.equals(generation.productId)&&kind.equals(generation.kind)&&!titles.contains(generation.original)))
+            throw new BizException(1403,"这条标题正在生成，请等待结果后再修改");
     }
     private static void selectionEditable(CreationState s){
         com.lynx.ad.modules.delivery.domain.service.CreationProductSelection.assertEditable(s);
