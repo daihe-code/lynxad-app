@@ -538,11 +538,16 @@ class VideoRemakeServiceTest {
         var gallery = new java.util.ArrayList<>(List.of(photos.getFirst(), "http://example.com/invalid.png"));
         gallery.addAll(photos);
         var product = new Product("p", "123", "水杯", null, null, photos.getFirst(),
-                "家居>水杯", null, List.of(), List.of(), null, null, null, null, gallery);
+                "家居>水杯", null, List.of(), List.of(),
+                new com.lynx.ad.modules.catalog.domain.model.PlatformProductPrice(new BigDecimal("39.90"),
+                        new BigDecimal("49.90"), null, "QIANCHUAN_AVAILABLE", Instant.EPOCH, false),
+                null, null, null, gallery);
         when(catalog.restorable(new TenantId("tenant"), "binding", "douyin", List.of("123")))
                 .thenReturn(List.of(product));
         when(store.ownsAsset("tenant", "actor", "binding", reference, "video")).thenReturn(true);
-        when(engine.remake("GET", "/capabilities", null)).thenReturn(json.createObjectNode().put("source_matching_available", true));
+        when(engine.remake("GET", "/capabilities", null)).thenReturn(json.createObjectNode()
+                .put("model_profile", "muse_all_v1").put("source_matching_available", true)
+                .put("template_single_chat_available", true));
         assertThrows(BizException.class, () -> service.create("tenant", "actor", request));
         verify(store, never()).create(anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
 
@@ -556,11 +561,16 @@ class VideoRemakeServiceTest {
         assertTrue(engineInput.at("/kling_portrait/rights_confirmed").asBoolean());
         assertTrue(engineInput.at("/kling_portrait/adult_confirmed").asBoolean());
         assertTrue(engineInput.path("require_plan_confirmation").asBoolean());
+        assertTrue(engineInput.path("template_single_chat").booleanValue());
+        assertTrue(engineInput.path("template_driven").booleanValue());
+        assertTrue(engineInput.path("_template_auto_confirm").booleanValue());
+        assertFalse(engineInput.has("max_shots"));
         assertTrue(engineInput.path("follow_source").asBoolean());
         assertEquals("source", engineInput.path("orientation").asText());
         assertFalse(engineInput.has("duration_seconds"));
         assertFalse(engineInput.has("portrait"));
         assertEquals("家居>水杯", engineInput.at("/product/category").asText());
+        assertEquals("39.9–49.9", engineInput.at("/product/price_yuan").asText());
         assertEquals(json.valueToTree(photos.subList(0, 6)), engineInput.at("/product/image_urls"));
         assertEquals(json.valueToTree(List.of("水杯")), engineInput.at("/product/facts"));
         assertFalse(engineInput.path("product").has("image_asset_ids"));
@@ -631,8 +641,8 @@ class VideoRemakeServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"auto,false", "none,false", "auto,true", "none,true"})
-    void productPeopleModesUseTheCatalogGalleryAndNeedNoPortrait(String mode, boolean templateAvailable) throws Exception {
+    @CsvSource({"auto", "none"})
+    void productPeopleModesUseSingleChatAndNeedNoPortrait(String mode) throws Exception {
         var reference = "rpa_" + "1".repeat(32);
         var gallery = List.of("https://example.com/model.jpg", "https://example.com/product.jpg");
         var product = new Product("p", "123", "商品", null, null, gallery.getFirst(),
@@ -640,13 +650,16 @@ class VideoRemakeServiceTest {
         when(catalog.restorable(new TenantId("tenant"), "binding", "douyin", List.of("123"))).thenReturn(List.of(product));
         when(store.ownsAsset("tenant", "actor", "binding", reference, "video")).thenReturn(true);
         var capability = json.createObjectNode().put("source_matching_available", true)
-                .put("template_driven_available", templateAvailable);
+                .put("model_profile", "muse_all_v1");
         when(engine.remake("GET", "/capabilities", null)).thenReturn(capability);
         var request = new VideoRemakeService.Start(ID, "binding", "douyin", "123", reference,
                 null, null, true, "auto".equals(mode), 0, null, true, false, mode);
 
         assertThrows(BizException.class, () -> service.create("tenant", "actor", request));
         capability.put("product_people_supported", true);
+        assertThrows(BizException.class, () -> service.create("tenant", "actor", request));
+        verify(store, never()).create(anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
+        capability.put("template_single_chat_available", true);
         when(store.find("tenant", ID, false)).thenReturn(Optional.empty(), Optional.empty(), Optional.of(row("CREATING")));
         service.create("tenant", "actor", request);
 
@@ -656,8 +669,11 @@ class VideoRemakeServiceTest {
         assertEquals(mode, payload.path("product_people_mode").asText());
         assertEquals(json.valueToTree(gallery), payload.at("/product/image_urls"));
         assertTrue(payload.path("require_plan_confirmation").asBoolean());
-        assertEquals(templateAvailable, payload.path("template_driven").asBoolean());
-        assertEquals(templateAvailable, payload.path("_template_auto_confirm").booleanValue());
+        assertTrue(payload.path("template_driven").asBoolean());
+        assertTrue(payload.path("template_single_chat").booleanValue());
+        assertTrue(payload.path("_template_auto_confirm").booleanValue());
+        assertFalse(payload.has("max_shots"));
+        assertFalse(payload.path("product").has("price_yuan"));
         assertFalse(payload.has("portrait") || payload.has("kling_portrait") || payload.has("preserve_source_people"));
         verify(store, never()).ownsAsset(anyString(), anyString(), anyString(), anyString(), eq("image"));
     }

@@ -271,11 +271,24 @@ public class VideoRemakeService {
             if (productPeopleMode != null && !capability.path("product_people_supported").asBoolean()) {
                 throw input("当前复刻服务暂时需要替换人物");
             }
-            if (request.followSource() && productPeopleMode != null
-                    && capability.path("template_driven_available").asBoolean(false)) {
+            boolean muse = capability.path("muse_available").asBoolean()
+                    || "muse_all_v1".equals(capability.path("model_profile").asText())
+                    || capability.path("template_single_chat_available").asBoolean();
+            if (request.followSource() && muse) {
+                if (!capability.path("template_single_chat_available").asBoolean()) {
+                    throw input("Muse 复刻服务暂不可用，请稍后重试");
+                }
                 payload.remove("max_shots");
                 payload.put("template_driven", true).put("model_profile", "muse_all_v1")
+                        .put("template_single_chat", true)
                         .put(TEMPLATE_AUTO_CONFIRM, true);
+                var price = product.priceInfo();
+                if (price != null && !price.stale() && price.minPrice() != null && price.maxPrice() != null
+                        && price.minPrice().signum() > 0 && price.minPrice().compareTo(price.maxPrice()) <= 0) {
+                    String low = price.minPrice().stripTrailingZeros().toPlainString();
+                    String high = price.maxPrice().stripTrailingZeros().toPlainString();
+                    target.put("price_yuan", low.equals(high) ? low : low + "–" + high);
+                }
             }
         }
         if (request.followSource()) {
