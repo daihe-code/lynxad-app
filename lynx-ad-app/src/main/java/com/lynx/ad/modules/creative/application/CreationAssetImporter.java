@@ -64,4 +64,8 @@ public class CreationAssetImporter {
         String request="ordinary-titles:"+UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
         return assets.storeGeneratedBatchTitles(tenant,user,request,value);
     }
+    public String storePublishedTitleEdit(TenantId tenant,UserId user,String key,String value) {
+        String request="published-title-edit:"+UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
+        return assets.storePublishedTitleEdit(tenant,user,request,value);
+    }
 }

@@ -7,6 +7,7 @@ import com.lynx.ad.modules.creative.application.CreationAssetImporter;
 import com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
 import com.lynx.ad.modules.delivery.domain.service.ProductTitlePool;
+import com.lynx.ad.modules.delivery.domain.service.PublishedEditTitles;
 import com.lynx.ad.modules.delivery.infrastructure.persistence.CreationStore;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -82,14 +83,19 @@ public class CreationTitleRegeneration {
         if((r.addition?!titles.equals(r.before):index<0)||titles.contains(title)||!Set.of("NONE","FAILED").contains(s.publishStatus)
                 ||s.publishedEdit!=null&&!"DRAFT".equals(s.publishedEdit.status))
             return finish(s,request,"FAILED","标题或计划已变化，生成结果未覆盖当前内容。");
+        var before=List.copyOf(titles);
         if(r.addition)titles.add(title);else titles.set(index,title);
-        try{ProductTitlePool.validate(titles,card);}catch(BizException invalid){return finish(s,request,"FAILED",invalid.getMessage()+"，原标题已保留。");}
+        try{
+            if(s.publishedEdit==null)ProductTitlePool.validate(titles,card);
+            else PublishedEditTitles.requireValid(PublishedEditTitles.rows(r.productId,card,before,titles));
+        }catch(BizException invalid){return finish(s,request,"FAILED",invalid.getMessage()+"，原标题已保留。");}
         var all=new HashSet<>(card?poolBefore.customTitles:poolBefore.cardTitles);all.addAll(titles);
-        if(all.size()>30)return finish(s,request,"FAILED","每个商品最多使用30条不同标题，已有标题已保留。");
-        // This registers only a TEXT review asset; there is no visual upload or engine media job.
+        if(all.size()>30&&(s.publishedEdit==null||all.size()>PublishedEditTitles.unique(poolBefore)))return finish(s,request,"FAILED","每个商品最多使用30条不同标题，已有标题已保留。");
+        // The published-edit receipt preserves the title only, with no evidence review or visual upload.
         String content=String.join("\n",titles);
         String snapshot=UUID.nameUUIDFromBytes(content.getBytes(StandardCharsets.UTF_8)).toString();
-        String text=importer.ingest(new TenantId(s.tenantId),new UserId(s.userId),s.planId+":title:"+request+":"+snapshot,content,"TEXT",null,false);
+        var tenant=new TenantId(s.tenantId);var user=new UserId(s.userId);String key=s.planId+":title:"+request+":"+snapshot;
+        String text=s.publishedEdit==null?importer.ingest(tenant,user,key,content,"TEXT",null,false):importer.storePublishedTitleEdit(tenant,user,key,content);
         try{return store.mutate(s.tenantId,s.planId,s.revision,current->{
             if(!owns(current,request))return;
             var pool=ProductTitlePool.of(current,r.productId);

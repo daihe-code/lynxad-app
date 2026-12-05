@@ -8,9 +8,12 @@ import com.lynx.ad.common.domain.Ids.*;
 import com.lynx.ad.common.domain.Money;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.application.BillingTrialService;
+import com.lynx.ad.modules.creative.application.CreationAssetImporter;
+import com.lynx.ad.modules.delivery.api.dto.CreationView;
 import com.lynx.ad.modules.delivery.domain.model.*;
 import com.lynx.ad.modules.delivery.domain.port.*;
 import com.lynx.ad.modules.delivery.domain.service.CreationProductSelection;
+import com.lynx.ad.modules.delivery.domain.service.PublishedEditTitles;
 import com.lynx.ad.modules.delivery.infrastructure.adapter.*;
 import com.lynx.ad.modules.delivery.infrastructure.persistence.*;
 import com.lynx.ad.modules.identity.domain.model.Credential;
@@ -27,6 +30,7 @@ class PublishedCompositionServiceTest {
     final AdPlanRepository plans=mock(AdPlanRepository.class);final PlanTransferStore transfers=mock(PlanTransferStore.class);
     final CreationQianchuanGateway gateway=mock(CreationQianchuanGateway.class);final AdManagementPort ads=mock(AdManagementPort.class);
     final CreationPayloadBuilder payloads=mock(CreationPayloadBuilder.class);final PlanRemoteStore metadata=mock(PlanRemoteStore.class);
+    final CreationAssetImporter importer=mock(CreationAssetImporter.class);
     final AdPlanCreativeBindingStore bindings=mock(AdPlanCreativeBindingStore.class);final BillingTrialService billing=mock(BillingTrialService.class);
     final Credential credential=new Credential("fake",new AdvertiserId("999"),"account");
     final Map<String,JsonNode> remote=new ConcurrentHashMap<>();String lock;boolean linked;
@@ -34,7 +38,7 @@ class PublishedCompositionServiceTest {
     @BeforeEach void setup()throws Exception{
         var ds=new DriverManagerDataSource("jdbc:h2:mem:composition_"+UUID.randomUUID()+";MODE=PostgreSQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000","sa","");var manager=new DataSourceTransactionManager(ds);
         try(var c=ds.getConnection()){ScriptUtils.executeSqlScript(c,new ClassPathResource("db/migration/V18__creation_workflow.sql"));}
-        store=new CreationStore(new JdbcTemplate(ds),json,manager);service=new PublishedCompositionService(store,plans,transfers,gateway,ads,payloads,bindings,metadata,billing,json,manager);
+        store=new CreationStore(new JdbcTemplate(ds),json,manager);service=new PublishedCompositionService(store,plans,transfers,gateway,ads,payloads,bindings,metadata,billing,importer,json,manager);
         var source=new CreationState();source.tenantId="tenant";source.userId="user";source.planId="plan";source.accountId="account";source.awemeId="111";source.name="计划";source.publishStatus="CREATED";source.qcPlanId="1001";source.generationStatus="SUCCEEDED";source.enginePlanId="original-engine-task";source.budget=java.math.BigDecimal.valueOf(300);
         source.products.add(product("123"));source.materials.add(material("123"));store.insert(source);
         when(gateway.credential(tenant,"account","111")).thenReturn(credential);
@@ -43,7 +47,8 @@ class PublishedCompositionServiceTest {
         when(transfers.group(eq(tenant),any())).thenAnswer(i->group());
         when(transfers.lockForProductChange(any(),any())).thenAnswer(i->{String key=i.getArgument(1);if(lock!=null&&!key.equals(lock))throw new BizException(1523,"locked");String prior=lock;lock=key;org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization(){public void afterCompletion(int status){if(status!=STATUS_COMMITTED)lock=prior;}});return group();});
         doAnswer(i->{assertEquals(lock,i.getArgument(2));lock=null;return null;}).when(transfers).finishProductChange(any(),any(),any());
-        when(payloads.creatives(any())).thenAnswer(i->creatives(i.getArgument(0)));
+        when(payloads.editCreatives(any(),anySet())).thenAnswer(i->creatives(i.getArgument(0)));
+        when(importer.storePublishedTitleEdit(any(),any(),anyString(),anyString())).thenReturn("format-only-title-snapshot");
         remote.put("1001",wrap("1001",creatives(source)));remote.put("1002",wrap("1002",creatives(source)));
         when(ads.detail(eq(credential),anyString())).thenAnswer(i->remote.get(i.getArgument(1)).deepCopy());
         doAnswer(i->{String id=i.getArgument(1);JsonNode groups=((JsonNode)i.getArgument(3)).path("creatives");assertTrue(groups.size()<=10);assertFalse(groups.isEmpty());remote.put(id,wrap(id,groups));return null;}).when(ads).automaticContent(eq(credential),any(),eq("MATERIAL_ADD"),any());
@@ -56,6 +61,44 @@ class PublishedCompositionServiceTest {
     ArrayNode creatives(CreationState s){var groups=json.createArrayNode();for(var p:s.products){var g=groups.addObject().put("product_id",Long.parseLong(p.qcProductId())).put("hide_in_aweme",true);g.putArray("title_material").addObject().put("title","标题").put("title_type","CUSTOM");g.putObject("creative_card").put("promotion_card_image_id","cover");for(var m:s.materials)if(m.productId.equals(p.qcProductId()))g.withArray("video_material").addObject().put("video_id",m.videoAssetId).put("video_cover_id","cover").put("image_mode","VIDEO_VERTICAL");}return groups;}
     ObjectNode wrap(String id,JsonNode groups){var d=json.createObjectNode().put("ad_id",id);d.set("multi_product_creative_list",groups.deepCopy());return d;}
     CreationState read(String id){return store.get("tenant",id);}
+    @Test void titleOnlySaveKeepsLegacyAndPlatformCopyAndDoesNotInspectExistingMedia() {
+        String old="温感变色润唇膏，原来的标题",latest="温感变色润唇膏，三十多块的随身润色选择";
+        var keep=store.mutate("tenant","plan",null,s->{var pool=new CreationState.TitlePool();pool.customTitles.addAll(List.of("旧",old,"本地未投放的历史标题"));pool.customTextAssetId="pending-review";s.titlePools.put("123",pool);});
+        var published=creatives(keep);var group=(ObjectNode)published.get(0);var titles=group.putArray("title_material");
+        titles.addObject().put("title","旧").put("title_type","CUSTOM").putArray("dynamic_words").add("旧词");
+        titles.addObject().put("title",old).put("title_type","CUSTOM");
+        titles.addObject().put("title","平台已有的额外标题").put("title_type","CUSTOM").putArray("dynamic_words").add("外部词");
+        group.withArray("video_material").addObject().put("video_id","platform-only-video").put("video_cover_id","original-cover");
+        remote.put("1001",wrap("1001",published));
+        var draft=service.begin(tenant,"plan");draft=store.mutate("tenant",draft.planId,draft.revision,s->s.titlePools.get("123").customTitles.set(1,latest));
+        assertEquals(Set.of("material-123"),CreationView.of(draft).contentEdit().retainedMaterialIds());assertTrue(CreationView.of(draft).contentEdit().titleIssues().isEmpty());
+        assertEquals("SUCCEEDED",service.save(tenant,draft.planId,draft.revision).publishedEdit.status);
+        var result=remote.get("1001").path("multi_product_creative_list").get(0);
+        assertEquals(group.path("video_material"),result.path("video_material"));
+        assertEquals(group.path("creative_card"),result.path("creative_card"));
+        assertEquals(titles.get(0),result.path("title_material").get(0));
+        assertEquals(latest,result.path("title_material").get(1).path("title").asText());
+        assertEquals(titles.get(2),result.path("title_material").get(2));
+        assertEquals(3,result.path("title_material").size());
+        assertEquals("format-only-title-snapshot",read("plan").titlePools.get("123").customTextAssetId);
+        verifyNoInteractions(payloads);verify(ads,never()).deleteMaterials(any(),any(),any());verify(plans,never()).save(any());
+    }
+    @Test void onlyInvalidChangedTitleIsReportedAtItsRowBeforeDispatch() {
+        store.mutate("tenant","plan",null,s->{var pool=new CreationState.TitlePool();pool.customTitles.addAll(List.of("旧", "有历史商品信息的标题"));pool.customTextAssetId="pending";s.titlePools.put("123",pool);});
+        var draft=service.begin(tenant,"plan");var edited=store.mutate("tenant",draft.planId,draft.revision,s->s.titlePools.get("123").customTitles.set(1,"短"));
+        var issues=CreationView.of(edited).contentEdit().titleIssues();assertEquals(1,issues.size());assertEquals(1,issues.getFirst().index());
+        assertEquals("CUSTOM",issues.getFirst().kind());assertTrue(issues.getFirst().message().contains("10–110"));
+        assertThrows(BizException.class,()->service.save(tenant,edited.planId,edited.revision));
+        verify(ads,never()).automaticContent(any(),any(),any(),any());verifyNoInteractions(importer,payloads);
+        assertEquals("DRAFT",read(edited.planId).publishedEdit.status);
+    }
+    @Test void copyingALaterTitleMarksTheChangedRowAndMovingHistoryDoesNotRecheckIt() {
+        var old=List.of("日常随身携带的润唇膏", "老", "温感变色润唇膏三十多块");
+        var moved=List.of(old.get(2),old.get(0),old.get(1));
+        assertTrue(PublishedEditTitles.rows("123",false,old,moved).isEmpty());
+        var copied=List.of(old.get(2),old.get(1),old.get(2));
+        assertEquals(List.of(new PublishedEditTitles.Issue("123","CUSTOM",0,"当前类型已存在相同标题")),PublishedEditTitles.rows("123",false,old,copied));
+    }
     @Test void addingVideoToPausedPlanDoesNotRecheckItsExistingProductAsANewPlan() {
         doThrow(new BizException(1302,"商品正在使用商品全域推广，暂不支持创建"))
                 .when(gateway).selected(tenant,"account","111",List.of("123"));
@@ -198,7 +241,7 @@ class PublishedCompositionServiceTest {
             }
             return group;
         };
-        doAnswer(call->media.apply(call.getArgument(0))).when(payloads).creatives(any());
+        doAnswer(call->media.apply(call.getArgument(0))).when(payloads).editCreatives(any(),anySet());
         remote.put("1001",wrap("1001",media.apply(source)));
         var work=service.begin(tenant,"plan");work=store.mutate("tenant",work.planId,null,s->{s.materials.removeIf(m->"carousel".equals(m.id));s.mediaChanged();});
         var row=json.createObjectNode().put("ad_id",1001);row.putArray("product_id_list").add(123);

@@ -111,6 +111,25 @@ public class AssetUploadService {
         return asset.id();
     }
 
+    String storePublishedTitleEdit(TenantId tenant,UserId user,String request,String text) {
+        var spec=AssetFilePolicy.spec("titles.txt");var bytes=text.getBytes(StandardCharsets.UTF_8);
+        AssetFilePolicy.size(spec,bytes.length);
+        String md5;
+        try {md5=HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(bytes));}
+        catch(NoSuchAlgorithmException unavailable){throw new IllegalStateException(unavailable);}
+        var key="TEXT:PUBLISHED_TITLE_EDIT:"+md5;
+        var now=Instant.now();var asset=new Asset(UUID.randomUUID().toString(),tenant.value(),user.value(),request,
+                "TEXT","titles.txt",spec.contentType(),bytes.length,null,"STORED",properties.getStorage().getAssetMode(),
+                null,null,md5,false,null,null,text,null,null,now,now);
+        var existing=repository.request(tenant.value(),request).or(()->repository.content(tenant.value(),key));
+        if(existing.isEmpty())try {repository.insertPublishedTitleEdit(asset,key);return asset.id();}
+        catch(DuplicateKeyException concurrent){existing=repository.request(tenant.value(),request).or(()->repository.content(tenant.value(),key));if(existing.isEmpty())throw concurrent;}
+        var match=existing.orElseThrow();var meta=repository.storageMetadata(tenant.value(),match.id());
+        if(!"STORED".equals(match.storageStatus())||!"TEXT".equals(match.kind())||!text.equals(match.textContent())||meta==null||!"PUBLISHED_TITLE_EDIT".equals(meta.origin()))
+            throw new BizException(1520,"标题快照标识已用于其他文案");
+        return match.id();
+    }
+
     public void queueUnassigned() {for(var asset:repository.unassigned())queueDefaultTarget(asset);}
     private void queueDefaultTarget(Asset asset) {
         if("TEXT".equals(asset.kind())||repository.isCarouselComponent(asset.tenantId(),asset.id())||!repository.syncs(asset.tenantId(),asset.id()).isEmpty())return;

@@ -89,6 +89,29 @@ public class CreationPayloadBuilder {
     }
     /** Build creative bindings independently of creation-only budget and future-date validation. */
     public ArrayNode creatives(CreationState s) {
+        return creatives(s,null);
+    }
+    /** A published edit verifies new media, while retained receipts are used for identity only. */
+    ArrayNode editCreatives(CreationState s,Set<String> retainedMedia) {return creatives(s,retainedMedia);}
+    private Sync binding(CreationState s,String id,String kind,boolean retained) {
+        if(!retained)return uploaded(s,id,kind);
+        if(id==null)throw new BizException(1503,"原投放素材缺少平台绑定，请先同步计划");
+        var a=assets.detail(new TenantId(s.tenantId),id);
+        if(!kind.equals(a.kind()))throw new BizException(1503,"原投放素材的类型与绑定不一致");
+        return a.syncs().stream().filter(row->s.accountId.equals(row.accountId())&&"UPLOADED".equals(row.status())&&row.objectId()!=null&&!row.objectId().isBlank())
+                .findFirst().orElseThrow(()->new BizException(1503,"原投放素材缺少平台绑定，请先同步计划"));
+    }
+    private String carouselBinding(CreationState s,CreationState.Material m,boolean retained) {
+        var tenant=new TenantId(s.tenantId);
+        if(m.carouselId==null)throw new BizException(1503,"图文尚未组装");
+        if(!retained)return carousels.ensure(tenant,m.carouselId,s.accountId);
+        var receipt=carousels.receipt(tenant,m.carouselId,s.accountId);
+        if(receipt==null||!"SUCCEEDED".equals(receipt.status())||receipt.objectId()==null||receipt.objectId().isBlank())
+            throw new BizException(1503,"原图文缺少平台绑定，请先同步计划");
+        return receipt.objectId();
+    }
+    private ArrayNode creatives(CreationState s,Set<String> retainedMedia) {
+        boolean edit=retainedMedia!=null;
         var list=json.createArrayNode();
         var tenant=new TenantId(s.tenantId);
         for(var product:s.products) {
@@ -99,26 +122,29 @@ public class CreationPayloadBuilder {
             var pool=s.titlePools.get(product.qcProductId());
             if(pool!=null){titles.addAll(pool.customTitles);titles.addAll(pool.cardTitles);if(!pool.cardTitles.isEmpty())cardTitle=pool.cardTitles.getFirst();}
             for(var m:materials) {
-                materialReady(s,m);if(pool==null||("IMAGE".equals(m.type)?pool.cardTitles:pool.customTitles).isEmpty())m.titles.stream().map(DeliveryInputPolicy::text).forEach(titles::add);
+                boolean retained=edit&&retainedMedia.contains(m.id);
+                if(!edit)materialReady(s,m);
+                if(pool==null||("IMAGE".equals(m.type)?pool.cardTitles:pool.customTitles).isEmpty())m.titles.stream().map(DeliveryInputPolicy::text).forEach(titles::add);
                 if("VIDEO".equals(m.type)) {
                     var v=creative.has("video_material")?(ArrayNode)creative.get("video_material"):creative.putArray("video_material");
-                    v.addObject().put("image_mode",m.imageMode==null?"VIDEO_VERTICAL":m.imageMode).put("video_id",uploaded(s,m.videoAssetId,"VIDEO").objectId()).put("video_cover_id",uploaded(s,m.coverAssetId,"IMAGE").objectId());
+                    v.addObject().put("image_mode",m.imageMode==null?"VIDEO_VERTICAL":m.imageMode).put("video_id",binding(s,m.videoAssetId,"VIDEO",retained).objectId()).put("video_cover_id",binding(s,m.coverAssetId,"IMAGE",retained).objectId());
                 }else if("IMAGE".equals(m.type)) {
                     var images=creative.has("image_material")?(ArrayNode)creative.get("image_material"):creative.putArray("image_material");
-                    if(m.imageMode!=null&&!"SQUARE".equals(m.imageMode))throw new BizException(1503,"商品卡图片仅支持 SQUARE 方图");
+                    if(!retained&&(m.imageAssetIds.isEmpty()||m.imageMode!=null&&!"SQUARE".equals(m.imageMode)))throw new BizException(1503,"商品卡图片仅支持 SQUARE 方图");
                     for(String id:m.imageAssetIds) {
-                        String imageId=uploaded(s,id,"IMAGE").objectId();
+                        if(edit&&!retained)cardImage(approved(s,id,"IMAGE"));
+                        String imageId=binding(s,id,"IMAGE",retained).objectId();
                         images.addObject().put("image_mode","SQUARE").putArray("image_ids").add(imageId);
                         if(cardImageId==null){cardImageId=imageId;if(cardTitle==null)cardTitle=DeliveryInputPolicy.text(m.titles.getFirst());}
                     }
-                }else {
+                }else if("CAROUSEL".equals(m.type)) {
                     var cards=creative.has("carousel_material")?(ArrayNode)creative.get("carousel_material"):creative.putArray("carousel_material");
-                    cards.addObject().put("carousel_id",CreationQianchuanGateway.numericId(carousels.ensure(tenant,m.carouselId,s.accountId)));
-                }
+                    cards.addObject().put("carousel_id",CreationQianchuanGateway.numericId(carouselBinding(s,m,retained)));
+                }else throw new BizException(1503,"不支持的投放素材类型");
             }
             // Product-card images require their own title regardless of the aweme relationship type.
             boolean commodityTitle=creative.has("image_material")||gateway.commodityCardTitle(tenant,s.accountId,s.awemeId);
-            if(titles.isEmpty()||titles.size()>30)throw new BizException(1503,"每个商品最多使用 30 条不同的标题（包含商品卡标题）");
+            if(titles.isEmpty()||(!edit&&titles.size()>30))throw new BizException(1503,"每个商品最多使用 30 条不同的标题（包含商品卡标题）");
             var titleList=creative.putArray("title_material");
             String commodityCopy=commodityTitle?(cardTitle==null?titles.iterator().next():cardTitle):null;
             if(commodityTitle)titleList.addObject().put("title",commodityCopy).put("title_type","COMMODITY_CARD");
@@ -127,11 +153,11 @@ public class CreationPayloadBuilder {
             // Every bound-aweme product needs a promotion card. Reuse an image already synced to this account.
             if(cardImageId==null) {
                 var video=materials.stream().filter(m->"VIDEO".equals(m.type)).findFirst();
-                if(video.isPresent())cardImageId=uploaded(s,video.get().coverAssetId,"IMAGE").objectId();
+                if(video.isPresent())cardImageId=binding(s,video.get().coverAssetId,"IMAGE",edit&&retainedMedia.contains(video.get().id)).objectId();
                 else {
-                    var image=materials.stream().flatMap(m->m.imageAssetIds.stream()).findFirst()
+                    var image=materials.stream().filter(m->!m.imageAssetIds.isEmpty()).findFirst()
                             .orElseThrow(()->new BizException(1503,"商品缺少已同步千川的投放卡片配图："+product.name()));
-                    cardImageId=uploaded(s,image,"IMAGE").objectId();
+                    cardImageId=binding(s,image.imageAssetIds.getFirst(),"IMAGE",edit&&retainedMedia.contains(image.id)).objectId();
                 }
             }
             var card=creative.putObject("creative_card");card.put("promotion_card_image_id",cardImageId);

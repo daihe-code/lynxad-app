@@ -18,6 +18,7 @@ export function isGeneratedTitle(materials:CreationMaterial[],pool:ProductTitles
   return provenance ? provenance.includes(text) : materials.some(m=>!!m.engineMaterialId&&(kind==='CARD'?m.type==='IMAGE':m.type!=='IMAGE')&&m.titles.includes(text));
 }
 export function productTitleError(kind:TitleKind,text:string) {
+  if(/[\x00-\x1f\x7f-\x9f]/.test(text.trim()))return '标题不能包含换行或控制字符';
   return kind==='CARD'&&text.trim().length>30?'商品卡标题最多30字':titlesInputError([text]);
 }
 export function titleAdditionError(materials:CreationMaterial[],pool:ProductTitlesPool|undefined,kind:TitleKind,text?:string) {

@@ -27,9 +27,9 @@
         <div class="tabs" role="tablist" aria-label="素材类型"><button v-for="(label, key) in tabs" :key="key" class="tabs__item" type="button" role="tab" :aria-selected="tab === key" @click="tab = key">{{ label }}<span class="tabs__count">{{ key === 'TITLE' ? titleCount : materials.filter(m => m.type === key).length }}</span><span v-if="productHasFailure(state, productId, key, videoAudits)" class="material-failure-badge" role="img" :aria-label="`${label}有失败项`" :title="`${label}有异常项`">!</span></button></div>
         <div class="work" :class="{'work--titles':tab==='TITLE'}"><div class="work__main">
           <template v-if="tab === 'TITLE'">
-            <p v-if="materials.some(titleAwaitingReview)" class="material-processing-message" role="status">标题文案待复核</p>
+            <p v-if="!state.contentEdit?.retainedMaterialIds && materials.some(titleAwaitingReview)" class="material-processing-message" role="status">标题文案待复核</p>
             <p v-if="batchTitleIssue" class="product-generation-failure" role="status">{{ batchTitleIssue.message }}</p>
-            <MaterialTitleList :key="productId" :product-id="productId" :rewrite="titleRewrite" :materials="materials" :pool="state.titlePools?.[productId]" :busy="(busy && !titleRewriteStart) || running || (titlePending && !titleRewrite) || materialEditPending" :generation="state.titleGeneration" :generation-allowed="canGenerate" :read-only="readOnly && !titleActions" @save="(kind, values) => emit('productTitles', productId, kind, values)" @regenerate="(kind,index,text) => emit('regenerateTitle',productId,kind,index,text)" @add="(kind,source,text,receipt) => emit('addTitle',{productId,kind,source,text},receipt)" />
+            <MaterialTitleList ref="titleEditor" :key="productId" :product-id="productId" :rewrite="titleRewrite" :materials="materials" :pool="state.titlePools?.[productId]" :issues="state.contentEdit?.titleIssues" :busy="(busy && !titleRewriteStart) || running || (titlePending && !titleRewrite) || materialEditPending" :generation="state.titleGeneration" :generation-allowed="canGenerate" :read-only="readOnly && !titleActions" @save="(kind, values) => emit('productTitles', productId, kind, values)" @regenerate="(kind,index,text) => emit('regenerateTitle',productId,kind,index,text)" @add="(kind,source,text,receipt) => emit('addTitle',{productId,kind,source,text},receipt)" />
           </template>
           <template v-else>
             <div class="matlist" role="list">
@@ -71,7 +71,7 @@
       </div>
       </template>
     </div></section><section v-if="!embedded && !batchRunning" class="panel plan"><div class="plan__pad"><div class="plan__row"><p class="plan__label"><label for="material-plan-name">投放计划名称</label></p><div class="plan__body"><input id="material-plan-name" v-model="planName" class="plan__input" maxlength="30" :disabled="readOnly || contentEditing || busy || running" /><p class="plan__hint">{{ contentEditing ? '本次调整商品与素材，沿用原计划名称和投放目标；保存修改后更新原计划。' : '自动生成，用于后续跟踪查看，可修改。发布前会核对当前商品、标题与素材版本。' }}</p></div></div></div></section></div></main>
-    <CreationFooter :show-draft-save="contentEditing" :plan-status="planStatus" :save-label="contentEditing ? '暂存修改' : '保存草稿'" v-if="!embedded && !readOnly" :plan-name="planName" :busy="busy" :save-disabled="draftSaveDisabled" @back="emit('cancel')" @save="emit('saveDraft')"><template #previous><button v-if="!batchRunning" class="btn-prev" :disabled="busy" @click="emit('prev')">上一步</button></template><button v-if="!batchRunning" class="btn-next-primary" :disabled="busy || running || !ready" @click="emit('publish')">{{ contentEditing ? '保存修改' : '发布投放' }}</button></CreationFooter>
+    <CreationFooter :show-draft-save="contentEditing" :plan-status="planStatus" :save-label="contentEditing ? '暂存修改' : '保存草稿'" v-if="!embedded && !readOnly" :plan-name="planName" :busy="busy" :save-disabled="draftSaveDisabled" @back="emit('cancel')" @save="emit('saveDraft')"><template #previous><button v-if="!batchRunning" class="btn-prev" :disabled="busy" @click="emit('prev')">上一步</button></template><button v-if="!batchRunning" class="btn-next-primary" :disabled="busy || running || !ready" @click="saveComposition">{{ contentEditing ? '保存修改' : '发布投放' }}</button></CreationFooter>
     <ReferenceModal v-if="!readOnly && canGenerate && generationOpen" class="generation-dialog" title="选择需要生成素材的商品" :width="1104" :busy="busy || generationSubmitting" @close="deferGeneration">
       <p class="generation-intro">我会为勾选的商品生成投放素材。不需智能生成的商品，可取消勾选后从素材库选择或本地上传。</p>
       <div class="generation-products" role="group" aria-label="选择需要智能生成素材的商品">
@@ -144,7 +144,7 @@ import { creationGenerationPreview, creationVideoAudits, type GenerationPreview,
 import type { BatchGenerationCounts, CreationState, CreationMaterial, CreationAdditionBody, GenerationIssue, GenerationVideoStyle, creationAdd } from '@/features/delivery/creationApi';
 import { isGeneratedMaterial, materialSourceLabel } from '@/features/delivery/materialSelection';
 import { regenerationWait } from '@/features/delivery/regenerationPolicy';
-import { canPreviewWhileSyncing, materialDisplayIsReady, materialIsReady, materialHasPreview, materialProcessingLabel } from '@/features/delivery/materialProcessing';
+import { canPreviewWhileSyncing, compositionMediaIsReady, materialDisplayIsReady, materialIsReady, materialHasPreview, materialProcessingLabel } from '@/features/delivery/materialProcessing';
 import { activeGenerationIssues, generationFailureRows, materialFailed, materialFailureReason, onlyTitleAwaitingReview, productHasFailure, systemSyncIssue, titleAwaitingReview, videoDoesNotMeetRules } from '@/features/delivery/materialFailures';
 import { hasVideoMetadata, videoMetadataLabel, readVideoMetadata } from '@/features/delivery/videoMetadata';
 import { batchGenerationRunning, generationPromptProductIds, hasGenerationDecision, materialRevisionProgress, shouldPromptGeneration, selectedGenerationProducts } from '@/features/delivery/generationSelection';
@@ -254,8 +254,16 @@ function metadataLabel(m: CreationMaterial) {
   if (m.type === 'IMAGE') return data ? `${data.width} × ${data.height} · 商品卡图片` : '商品卡图片';
   return videoMetadataLabel(m,data,metadataUnavailable.value[m.id]===m.previewUrl || !m.previewUrl);
 }
-const missing = computed(() => props.state.products.filter(p => !props.state.materials.some(m => m.productId === p.qcProductId && materialIsReady(m))));
-const ready = computed(() => !titlePending.value && !!props.state.materials.length && !missing.value.length && props.state.materials.every(materialIsReady));
+const ready = computed(() => !titlePending.value && compositionMediaIsReady(props.state));
+const titleEditor=ref<InstanceType<typeof MaterialTitleList>>();
+async function saveComposition() {
+  if(titleEditor.value?.blocksPlanSave())return;
+  const issue=props.state.contentEdit?.titleIssues?.[0];
+  if(!issue){emit('publish');return;}
+  productId.value=issue.productId;tab.value='TITLE';
+  await nextTick();
+  document.querySelector<HTMLInputElement>(`#edit-title-${issue.kind}-${issue.index}`)?.focus();
+}
 const running = computed(() => ['QUEUED','SUBMITTING','RUNNING','IMPORTING','REVISING','UNCERTAIN'].includes(props.state.generationStatus));
 const batchRunning = computed(() => batchGenerationRunning(props.state));
 const showStatusNotice=computed(()=>props.reconnecting || typographyPendingCount.value>0 || props.state.publishStatus === 'FAILED');

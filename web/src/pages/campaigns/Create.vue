@@ -56,7 +56,7 @@ import { planSubmissionPhase, planSubmissionSummary } from '@/features/delivery/
 import { planPublishFailure, showPublishFailureResult, publishFailureTarget, publishFailureStep, type PublishFailureTarget } from '@/features/delivery/planPublishFailure';
 import { creationScheduleDefaults, canRefreshCreationSchedule, resumeDraftDates } from '@/features/delivery/creationSchedule';
 import { canContinueProductAnalysis, isCurrentCreationPoll, productAnalysisInput } from '@/features/delivery/productAnalysisReadiness';
-import { materialIsReady } from '@/features/delivery/materialProcessing';
+import { compositionMediaIsReady } from '@/features/delivery/materialProcessing';
 import { DRAFT_INPUT_FIELDS, recalledDraftAccount, type DraftInputs, type DraftScope } from '@/features/delivery/creationDraftCache';
 import { draftGoalFields, serverDraftInputs, useCreationDraftAutosave } from '@/features/delivery/useCreationDraftAutosave';
 import { changedDraftFields } from '@/features/delivery/creationDraftCache';
@@ -644,7 +644,7 @@ watch(()=>props.initialStep,value=>{if(props.publishedWorkspace && contentEditin
 async function savePublished() {
   const s=state.value;if(!s)return false;
   if(busy.value || contentLocked.value || working.value || s.titleGeneration && ['SENDING','PROCESSING'].includes(s.titleGeneration.status)
-    || !s.materials.length || !s.materials.every(materialIsReady) || s.products.some(p=>!s.materials.some(m=>m.productId===p.qcProductId&&materialIsReady(m)))) {
+    || !compositionMediaIsReady(s) || s.contentEdit?.titleIssues?.length) {
     return false;
   }
   await publish();return true;

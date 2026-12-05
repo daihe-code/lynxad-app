@@ -75,6 +75,19 @@ public class AssetUploadRepository {
         return jdbc.queryForObject("SELECT COUNT(*) FROM creative_asset WHERE tenant_id=? AND id=? AND kind='TEXT' AND origin='AI_BATCH_TITLES'",
                 Integer.class,tenant,id)>0;
     }
+    /** Only used for format-validated copy saved in a published plan's private edit. */
+    @org.springframework.transaction.annotation.Transactional
+    public void insertPublishedTitleEdit(Asset asset,String contentKey) {
+        jdbc.update("""
+                INSERT INTO creative_asset(id,tenant_id,user_id,request_id,kind,filename,content_type,size_bytes,
+                    storage_status,storage_mode,is_aigc,content_key,md5,text_content,path_version,origin,created_at,updated_at)
+                VALUES(?,?,?,?,'TEXT',?,?,?,'STORED',?,FALSE,?,?,?,'DB','PUBLISHED_TITLE_EDIT',?,?)
+                """,asset.id(),asset.tenantId(),asset.userId(),asset.requestId(),asset.filename(),asset.contentType(),asset.sizeBytes(),asset.storageMode(),
+                contentKey,asset.md5(),asset.textContent(),Timestamp.from(asset.createdAt()),Timestamp.from(asset.updatedAt()));
+        var now=Timestamp.from(asset.createdAt());
+        jdbc.update("INSERT INTO creative_asset_review(asset_id,tenant_id,status,summary,next_attempt_at,created_at,updated_at) VALUES(?,?,'APPROVED',?,?,?,?)",
+                asset.id(),asset.tenantId(),"已通过标题格式检查，未进行商品依据复核",now,now,now);
+    }
     public record StorageMetadata(String bucket,String endpoint,String pathVersion,String origin,Long durationMs,String etag,String previewAssetId,String objectKey) {
         public StorageMetadata(String bucket,String endpoint,String pathVersion,String origin,Long durationMs,String etag,String previewAssetId){this(bucket,endpoint,pathVersion,origin,durationMs,etag,previewAssetId,null);}
     }

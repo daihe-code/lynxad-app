@@ -7,6 +7,20 @@ export function processingLabel(status?: string): string {
 export function materialIsReady(material: CreationMaterial): boolean {
   return material.status === 'READY' && (!material.processing || material.processing.stage === 'READY');
 }
+export function compositionMediaIsReady(state:CreationState):boolean {
+  const retained=state.contentEdit?.retainedMaterialIds;
+  const ready=(m:CreationMaterial)=>{
+    if(!retained)return materialIsReady(m);
+    if(retained.includes(m.id)||materialIsReady(m))return true;
+    const p=m.processing;
+    if(m.status!=='READY'||m.error||p?.stage!=='REVIEW'||p.storageStatus!=='SUCCEEDED'||p.syncStatus!=='SUCCEEDED'
+      ||!p.components.some(c=>c.component==='TEXT'))return false;
+    const visual=p.components.filter(c=>c.component!=='TEXT');
+    return visual.length>0&&visual.every(c=>['SUCCEEDED','NOT_REQUIRED'].includes(c.reviewStatus));
+  };
+  return state.materials.length>0 && state.materials.every(ready)
+    &&state.products.every(p=>state.materials.some(m=>m.productId===p.qcProductId&&ready(m)));
+}
 export function materialDisplayIsReady(material:CreationMaterial,audit?:PublishedVideoAudit):boolean {
   return !videoDoesNotMeetRules(material,audit) && (materialIsReady(material)||onlyTitleAwaitingReview(material));
 }

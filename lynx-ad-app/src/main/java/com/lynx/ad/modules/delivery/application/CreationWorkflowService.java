@@ -15,6 +15,7 @@ import com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient;
 import com.lynx.ad.modules.delivery.domain.model.*;
 import com.lynx.ad.modules.delivery.domain.service.ProductBasicAnalysisService;
 import com.lynx.ad.modules.delivery.domain.service.ProductTitlePool;
+import com.lynx.ad.modules.delivery.domain.service.PublishedEditTitles;
 import com.lynx.ad.modules.delivery.domain.service.CreationRecommendationPolicy;
 import com.lynx.ad.modules.delivery.domain.service.CreationDraftSchedule;
 import com.lynx.ad.modules.delivery.domain.service.CreationSyncRecovery;
@@ -852,12 +853,18 @@ public class CreationWorkflowService {
         var titles=request.titles==null?List.<String>of():request.titles.stream().map(DeliveryInputPolicy::text).toList();
         boolean card="CARD".equals(request.kind);
         editableTitlePool(s,product,request.kind,titles);
-        com.lynx.ad.modules.delivery.domain.service.ProductTitlePool.validate(titles,card);
-        var pool=com.lynx.ad.modules.delivery.domain.service.ProductTitlePool.of(s,product);
-        if((card?pool.cardTitles:pool.customTitles).equals(titles))return s;
+        var pool=ProductTitlePool.of(s,product);var previous=ProductTitlePool.values(pool,card);
+        if(previous.equals(titles))return s;
+        if(s.publishedEdit==null)ProductTitlePool.validate(titles,card);
+        else {
+            if(titles.isEmpty())throw new BizException(1503,"当前类型至少保留一条投放标题");
+            PublishedEditTitles.requireValid(PublishedEditTitles.rows(product,card,previous,titles));
+        }
         var all=new HashSet<>(card?pool.customTitles:pool.cardTitles);all.addAll(titles);
-        if(all.size()>30)throw new BizException(1503,"每个商品最多使用30条不同标题");
-        String text=importer.ingest(tenant,new UserId(s.userId),id+":"+product+":"+request.kind+":titles:"+hash(String.join("\n",titles)),String.join("\n",titles),"TEXT",null,false);
+        if(all.size()>30&&(s.publishedEdit==null||all.size()>PublishedEditTitles.unique(pool)))throw new BizException(1503,"每个商品最多使用30条不同标题");
+        String content=String.join("\n",titles),key=id+":"+product+":"+request.kind+":titles:"+hash(content);
+        var user=new UserId(s.userId);
+        String text=s.publishedEdit==null?importer.ingest(tenant,user,key,content,"TEXT",null,false):importer.storePublishedTitleEdit(tenant,user,key,content);
         var updated=pool;
         return store.mutate(tenant.value(),id,request.revision,state->{
             editableTitlePool(state,product,request.kind,titles);

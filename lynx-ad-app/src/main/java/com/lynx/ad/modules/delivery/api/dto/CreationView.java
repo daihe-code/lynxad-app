@@ -7,6 +7,7 @@ import com.lynx.ad.modules.delivery.domain.model.ProductAnalysisOutcome;
 import com.lynx.ad.modules.delivery.domain.service.ProductBasicAnalysisService;
 import com.lynx.ad.modules.delivery.domain.model.MaterialProcessing;
 import com.lynx.ad.modules.delivery.domain.service.CreationSyncRecovery;
+import com.lynx.ad.modules.delivery.domain.service.PublishedEditTitles;
 import java.math.BigDecimal;
 import java.util.List;
 
@@ -43,7 +44,7 @@ public record CreationView(
                 s.generationAdditions.stream().map(r->AdditionView.of(r,systemIssue(s,r.materialId))).toList(),
                 ProductBasicAnalysisService.analyze(s.products), s.analysisStartedAt, MaterialProcessing.generationResult(s),s.regenerationRetryAt,titlePools(s),s.publishRecovery,s.groupingDecision,s.materialEdit==null?null:new MaterialEditView(s.materialEdit.status,s.materialEdit.message),
                 s.generationSelection==null?null:List.copyOf(s.generationSelection),s.reachedStep(),List.copyOf(s.generationPendingProductIds),s.selectionChange,
-                s.publishedEdit==null?null:new ContentEditView(s.publishedEdit.targetPlanId,s.publishedEdit.status,s.publishedEdit.message,s.publishedEdit.planStatus),s.publishedEditDraftId,
+                contentEdit(s),s.publishedEditDraftId,
                 com.lynx.ad.modules.delivery.domain.service.CreationProductSelection.locked(s),
                 s.materials.stream().filter(CreationState.Material::pendingVersion).map(m->new MaterialVersionView(m.reviewSourceId,MaterialView.of(m,names.get(m.id),s),m.versionDecision)).toList(),
                 s.regeneration==null?null:new RevisionView(s.regeneration.requestId,s.regeneration.sourceId,s.regeneration.resultMaterialId,s.regeneration.status),
@@ -60,7 +61,14 @@ public record CreationView(
     }
     public record MaterialVersionView(String sourceId,MaterialView material,String decision) {}
     public record RevisionView(String requestId,String sourceId,String materialId,String status) {}
-    public record ContentEditView(String targetPlanId,String status,String message,String planStatus) {}
+    public record ContentEditView(String targetPlanId,String status,String message,String planStatus,
+                                  java.util.Set<String> retainedMaterialIds,List<PublishedEditTitles.Issue> titleIssues) {}
+    private static ContentEditView contentEdit(CreationState s) {
+        var e=s.publishedEdit;if(e==null)return null;
+        var original=PublishedEditTitles.original(s);
+        return new ContentEditView(e.targetPlanId,e.status,e.message,e.planStatus,
+                PublishedEditTitles.retainedMedia(original,s),PublishedEditTitles.issues(original,s));
+    }
     public record MaterialEditView(String status,String message) {}
     public record TitlePoolView(List<String> customTitles,List<String> cardTitles,List<String> customGeneratedTitles,List<String> cardGeneratedTitles) {}
     public record TitleGenerationView(String status,String message,String requestId,String productId,String kind,boolean addition,String original) {}

@@ -118,7 +118,7 @@ export interface CreationState {
   generationCounts?: { type: 'VIDEO' | 'IMAGE' | 'CAROUSEL' | 'TITLE'; completed: number; total: number | null; failed?: number }[];
   generationIssues?: { productId: string; productName: string; message: string; type?: 'VIDEO' | 'IMAGE' | 'CAROUSEL' | 'TITLE' | null; materialId?: string | null; title?: string | null; slotId?: string | null; previewOnly?: boolean }[];
   productSelectionLocked?:boolean;
-  contentEdit?: {targetPlanId:string;status:string;message?:string;planStatus?:string}; contentEditDraftId?:string;
+  contentEdit?: {targetPlanId:string;status:string;message?:string;planStatus?:string;retainedMaterialIds?:string[];titleIssues?:PublishedTitleIssue[]}; contentEditDraftId?:string;
   materials: CreationMaterial[]; publishStatus: string; publishKey?: string; qcPlanId?: string; publishError?: string;
   generationAdditions?: { id: string; productId: string; type: string; description: string; status: string; createdAt: string; materialId?: string; error?: string }[];
 }
@@ -139,6 +139,7 @@ export const creationProductSuggestions = (accountId: string, awemeId: string, p
 });
 export const creationGet = (id: string, signal?: AbortSignal) => apiGet<CreationState>(`${root}/${id}`, {...quiet,signal});
 export type PublishedVideoAudit = 'PASS' | 'REJECT' | 'IN_PROGRESS';
+export type PublishedTitleIssue = {productId:string;kind:'CUSTOM'|'CARD';index:number;message:string};
 export const creationVideoAudits = (id: string, signal: AbortSignal) =>
   apiGet<Record<string,PublishedVideoAudit>>(`${root}/${encodeURIComponent(id)}/video-audits`, {...quiet,signal,readRetry:false});
 export const creationGenerationPreview = (id: string, material: string, signal?: AbortSignal) =>

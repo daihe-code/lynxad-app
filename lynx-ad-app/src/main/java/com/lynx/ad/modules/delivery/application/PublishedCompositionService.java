@@ -6,8 +6,12 @@ import com.lynx.ad.common.domain.Ids.*;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.application.BillingTrialService;
 import com.lynx.ad.modules.billing.domain.model.WriteAction;
+import com.lynx.ad.modules.creative.application.CreationAssetImporter;
 import com.lynx.ad.modules.delivery.domain.model.*;
 import com.lynx.ad.modules.delivery.domain.port.*;
+import com.lynx.ad.modules.delivery.domain.service.DeliveryInputPolicy;
+import com.lynx.ad.modules.delivery.domain.service.ProductTitlePool;
+import com.lynx.ad.modules.delivery.domain.service.PublishedEditTitles;
 import com.lynx.ad.modules.delivery.infrastructure.adapter.*;
 import com.lynx.ad.modules.delivery.infrastructure.persistence.*;
 import com.lynx.ad.modules.identity.domain.model.Credential;
@@ -29,14 +33,15 @@ public class PublishedCompositionService {
     private final AdPlanCreativeBindingStore bindings;
     private final PlanRemoteStore remote;
     private final BillingTrialService billing;
+    private final CreationAssetImporter importer;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
     public PublishedCompositionService(CreationStore store,AdPlanRepository plans,PlanTransferStore transfers,
             CreationQianchuanGateway gateway,AdManagementPort ads,CreationPayloadBuilder payloads,
-            AdPlanCreativeBindingStore bindings,PlanRemoteStore remote,BillingTrialService billing,
+            AdPlanCreativeBindingStore bindings,PlanRemoteStore remote,BillingTrialService billing,CreationAssetImporter importer,
             ObjectMapper json,PlatformTransactionManager manager) {
         this.store=store;this.plans=plans;this.transfers=transfers;this.gateway=gateway;this.ads=ads;
-        this.payloads=payloads;this.bindings=bindings;this.remote=remote;this.billing=billing;this.json=json;tx=new TransactionTemplate(manager);
+        this.payloads=payloads;this.bindings=bindings;this.remote=remote;this.billing=billing;this.importer=importer;this.json=json;tx=new TransactionTemplate(manager);
     }
     private AdPlan access(TenantId tenant,String id) {
         var p=plans.findById(tenant,new PlanId(id)).orElseThrow(()->new BizException(1403,"投放计划不存在"));
@@ -103,8 +108,11 @@ public class PublishedCompositionService {
         // Catalog gray reasons include "already in a full-domain plan": creation eligibility
         // applies to new products, while retained bindings are checked against live ad detail below.
         if(!added.isEmpty())gateway.selected(tenant,current.accountId,current.awemeId,added);
-        // Validate title reviews and platform asset synchronization before any write.
-        var wanted=payloads.creatives(current);var old=payloads.creatives(original);
+        // Published copy is checked only when it changed; existing media is not submitted as a new file.
+        PublishedEditTitles.requireValid(PublishedEditTitles.issues(original,current));
+        boolean retainComposition=PublishedEditTitles.sameMediaAndProducts(original,current);
+        var wanted=retainComposition?null:payloads.editCreatives(current,PublishedEditTitles.retainedMedia(original,current));
+        var old=retainComposition?null:payloads.editCreatives(original,PublishedEditTitles.retainedMedia(original,original));
         var c=gateway.credential(tenant,current.accountId,current.awemeId);
         tx.executeWithoutResult(status->store.mutate(tenant.value(),edit.sourcePlanId,edit.sourceRevision,source->{
             if(!workId.equals(source.publishedEditDraftId))throw new BizException(1404,"原计划的修改版本已变化");
@@ -113,7 +121,9 @@ public class PublishedCompositionService {
             store.mutate(tenant.value(),workId,revision,s->{
                 var e=required(s);e.operations.clear();
                 for(var m:e.members){var p=member(tenant,m.planId,s);if(!m.qcPlanId.equals(p.qcPlanId().orElseThrow().value())||!PublishedMaterialService.same(m.before,QianchuanCreativeBindings.groups(detail(c,m.qcPlanId))))throw new BizException(1404,"千川商品或素材已变化，本次未提交；请返回详情核对");
-                    var delta=merge(m.before,old,wanted);m.after=delta.finalGroups();prepareOperations(s,c,m,delta);}
+                    var delta=retainComposition?copyAndVisibility(m.before,original,s):merge(m.before,old,wanted);
+                    m.after=delta.finalGroups();prepareOperations(s,c,m,delta);}
+                storeChangedTitleSnapshots(tenant,original,s);
                 e.status="SAVING";e.message="正在将商品与素材修改保存到原投放计划";s.changed();
             });
         }));
@@ -182,6 +192,63 @@ public class PublishedCompositionService {
         }));
     }
     record Delta(JsonNode additions,JsonNode finalGroups,Map<String,Set<String>> removals,List<String> removedProducts){}
+    private void storeChangedTitleSnapshots(TenantId tenant,CreationState before,CreationState current) {
+        var user=new UserId(current.userId);
+        for(var p:current.products) {
+            var id=p.qcProductId();var old=ProductTitlePool.of(before,id);var pool=ProductTitlePool.of(current,id);
+            for(boolean card:List.of(false,true)) {
+                var next=ProductTitlePool.values(pool,card);
+                if(next.isEmpty()||next.equals(ProductTitlePool.values(old,card)))continue;
+                var text=String.join("\n",next);var snapshot=UUID.nameUUIDFromBytes(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                var ref=importer.storePublishedTitleEdit(tenant,user,current.planId+":content-save:"+id+":"+card+":"+snapshot,text);
+                if(card)pool.cardTextAssetId=ref;else pool.customTextAssetId=ref;
+                current.titlePools.put(id,pool);
+            }
+        }
+    }
+    /** Preserve the member's actual visual/card bindings and patch copy or visibility in place. */
+    static Delta copyAndVisibility(JsonNode platform,CreationState original,CreationState current) {
+        var wanted=(ArrayNode)platform.deepCopy();
+        for(var g:wanted) {
+            var id=g.path("product_id").asText();
+            var live=g.path("title_material");
+            boolean commodity=streamTitles(live).values().stream().anyMatch(t->"COMMODITY_CARD".equals(t.path("title_type").asText()));
+            mergeTitleRows((ObjectNode)g,localTitleRows(original,id,commodity),localTitleRows(current,id,commodity));
+            if(original.hideInAweme!=current.hideInAweme)((ObjectNode)g).put("hide_in_aweme",current.hideInAweme);
+        }
+        return new Delta(wanted,wanted.deepCopy(),Map.of(),List.of());
+    }
+    private static ArrayNode localTitleRows(CreationState state,String product,boolean commodity) {
+        var pool=ProductTitlePool.of(state,product);
+        var titles=new LinkedHashSet<>(pool.customTitles);titles.addAll(pool.cardTitles);
+        var rows=new ObjectMapper().createArrayNode();
+        String card=commodity&&!titles.isEmpty()?(pool.cardTitles.isEmpty()?titles.iterator().next():pool.cardTitles.getFirst()):null;
+        if(card!=null)rows.addObject().put("title",card).put("title_type","COMMODITY_CARD");
+        for(String t:titles)if(!Objects.equals(card,t))rows.addObject().put("title",t).put("title_type","CUSTOM");
+        return rows;
+    }
+    private static Map<String,JsonNode> streamTitles(JsonNode list) {
+        var result=new LinkedHashMap<String,JsonNode>();list.forEach(t->result.putIfAbsent(DeliveryInputPolicy.text(t.path("title").asText()),t));return result;
+    }
+    static void mergeTitleRows(ObjectNode live,JsonNode original,JsonNode wanted) {
+        var old=streamTitles(original);var next=streamTitles(wanted);var current=live.path("title_material");
+        var changed=new LinkedHashSet<String>();
+        old.forEach((title,row)->{if(!next.containsKey(title)||!sameTitleType(row,next.get(title)))changed.add(title);});
+        next.forEach((title,row)->{if(!old.containsKey(title)||!sameTitleType(row,old.get(title)))changed.add(title);});
+        if(changed.isEmpty())return;
+        var result=new ObjectMapper().createArrayNode();var existing=new HashSet<String>();int insertion=-1;
+        for(var row:current) {
+            var title=DeliveryInputPolicy.text(row.path("title").asText());
+            if(!changed.contains(title)||(next.containsKey(title)&&sameTitleType(row,next.get(title)))){result.add(row.deepCopy());existing.add(title);}
+            else if(insertion<0)insertion=result.size();
+        }
+        if(insertion<0)insertion=result.size();
+        for(var entry:next.entrySet())if(changed.contains(entry.getKey())&&existing.add(entry.getKey()))result.insert(insertion++,entry.getValue().deepCopy());
+        if(result.isEmpty())throw new BizException(1503,"原投放商品至少保留一条标题");
+        if(result.size()>30&&result.size()>current.size())throw new BizException(1503,"保留千川已有标题后超过30条，请先核对原计划标题");
+        live.set("title_material",result);
+    }
+    private static boolean sameTitleType(JsonNode a,JsonNode b){return a.path("title_type").asText("CUSTOM").equals(b.path("title_type").asText("CUSTOM"));}
     /** Keep unknown platform visuals and untouched product groups; change only confirmed local bindings. */
     static Delta merge(JsonNode before,JsonNode original,JsonNode wanted){
         var added=(ArrayNode)before.deepCopy();var removed=new LinkedHashMap<String,Set<String>>();var desiredIds=productIds(wanted);var oldIds=productIds(original);
@@ -205,13 +272,7 @@ public class PublishedCompositionService {
                 }
                 else if(!PublishedMaterialService.objects(live).containsAll(keys))throw new BizException(1404,"素材图片组绑定重叠，请先核查原素材");
             }
-            if(!PublishedMaterialService.same(saved.path("title_material"),next.path("title_material"))){
-                var known=new HashSet<String>();saved.path("title_material").forEach(t->known.add(t.path("title").asText()));
-                var titles=new ObjectMapper().createArrayNode();var text=new HashSet<String>();
-                for(var t:next.path("title_material"))if(text.add(t.path("title").asText()))titles.add(t.deepCopy());
-                for(var t:live.path("title_material"))if(!known.contains(t.path("title").asText())&&text.add(t.path("title").asText()))titles.add(t.deepCopy());
-                if(titles.size()>30)throw new BizException(1503,"保留千川已有标题后超过30条，请先核对原计划标题");live.set("title_material",titles);
-            }
+            mergeTitleRows(live,saved.path("title_material"),next.path("title_material"));
             if(!gone.isEmpty())live.set("creative_card",next.path("creative_card").deepCopy());
             if(!PublishedMaterialService.same(saved.path("hide_in_aweme"),next.path("hide_in_aweme")))live.set("hide_in_aweme",next.path("hide_in_aweme").deepCopy());
         }
