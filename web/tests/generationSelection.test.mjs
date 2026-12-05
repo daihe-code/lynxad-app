@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { activeGenerationAddition, batchGenerationRunning, hasGenerationDecision, shouldPromptGeneration, selectedGenerationProducts, generationPromptProductIds, productSelectionLocked } from '../src/features/delivery/generationSelection.ts';
+import { activeGenerationAddition, batchGenerationRunning, hasGenerationDecision, materialRevisionProgress, shouldPromptGeneration, selectedGenerationProducts, generationPromptProductIds, productSelectionLocked } from '../src/features/delivery/generationSelection.ts';
 
 const draft = () => ({ products: [{ qcProductId: '123' }, { qcProductId: '456' }], generationStatus: 'NONE', generationProductIds: [], materials: [] });
 
@@ -30,6 +30,50 @@ test('新增素材进入生成页，已有素材的版本修订继续使用原�
   assert.equal(batchGenerationRunning({...existing,generationStatus:'REVISING'}),false);
   assert.equal(batchGenerationRunning({...existing,generationCounts:[{}]}),false);
 });
+test('单条重生成在引擎完成、导入和重新打开时均不使用历史整批计数', () => {
+  const generationCounts = [{type:'VIDEO',completed:2,total:2},{type:'IMAGE',completed:4,total:4},{type:'CAROUSEL',completed:2,total:2}];
+  const materials = [{id:'video-1',type:'VIDEO',status:'READY'}, {id:'card-1',type:'IMAGE',status:'READY'}, {id:'carousel-1',type:'CAROUSEL',status:'READY'}];
+  for (const {id:sourceId,type} of materials) {
+    const state = {...draft(),materials,generationCounts:[{type,completed:0,total:1}],generationStatus:'REVISING',materialRevision:{requestId:'r1',sourceId,status:'CONFIRMED'}};
+    assert.equal(batchGenerationRunning(state),false);
+    assert.deepEqual(materialRevisionProgress(state),{sourceId,label:'正在重新生成'});
+    for (const generationStatus of ['RUNNING','IMPORTING']) {
+      const imported = JSON.parse(JSON.stringify({...state,generationStatus,generationCounts,
+        materialRevision:{...state.materialRevision,status:'SUCCEEDED',materialId:'revised'}}));
+      assert.equal(batchGenerationRunning(imported),false);
+      assert.equal(productSelectionLocked(imported),true);
+      assert.deepEqual(materialRevisionProgress(imported),{sourceId,label:'正在准备新版本'});
+    }
+  }
+});
+
+test('回执待确认不切换页面，完成的修订不干扰新批次、追加或版本处理', () => {
+  const base = {...draft(),generationCounts:[{},{},{}],materials:[{id:'original',status:'READY'}],
+    materialRevision:{requestId:'r',sourceId:'original',status:'UNCERTAIN'}};
+  const uncertain = {...base,generationStatus:'UNCERTAIN'};
+  assert.equal(batchGenerationRunning(uncertain),false);
+  assert.deepEqual(materialRevisionProgress(uncertain),{sourceId:'original',label:'本次生成结果待确认'});
+  const done={...base,generationStatus:'SUCCEEDED',materialRevision:{...base.materialRevision,status:'SUCCEEDED'}};
+  assert.equal(materialRevisionProgress(done),undefined);
+  assert.equal(batchGenerationRunning(done),false);
+  assert.equal(batchGenerationRunning({...done,generationStatus:'QUEUED',materialRevision:null}),true);
+  assert.equal(batchGenerationRunning({...done,generationStatus:'IMPORTING',materialRevision:null}),true);
+  const adding={...done,generationStatus:'IMPORTING',generationAdditions:[{type:'VIDEO',status:'IMPORTING'}]};
+  assert.equal(materialRevisionProgress(adding),undefined);
+  assert.equal(batchGenerationRunning(adding),true);
+  const newBatch={...done,generationStatus:'RUNNING',materialRevision:{...done.materialRevision,status:'FAILED'}};
+  assert.equal(materialRevisionProgress(newBatch),undefined);
+  assert.equal(batchGenerationRunning(newBatch),true);
+});
+
+test('进度绑定原素材行，版本对比仍由对应素材入口打开', () => {
+  const step=readFileSync(new URL('../src/pages/campaigns/create/CreateMaterialsStep.vue',import.meta.url),'utf8');
+  assert.match(step, /v-if="revisionProgress\?\.sourceId === m\.id"[^>]+role="status"[^<]+revisionProgress\.label/);
+  assert.match(step, /v-else-if="pendingVersion\(m\.id\) && \(!readOnly \|\| materialActions\)"[^>]+@click="reviewSourceId = m.id"/);
+  assert.doesNotMatch(step, /watch\(\(\) => props\.state\.materialRevision\?\.requestId/);
+  assert.match(step, /const batchRunning = computed\(\(\) => batchGenerationRunning\(props\.state\)\)/);
+});
+
 test('余额预检拒绝时草稿仍在素材选择；服务器确认排队后才进入生成进度', () => {
   const before=draft();
   assert.equal(batchGenerationRunning(before),false);

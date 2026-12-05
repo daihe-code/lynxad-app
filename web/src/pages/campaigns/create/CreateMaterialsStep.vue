@@ -40,7 +40,8 @@
                 <p v-if="materialFailed(m) || activeGenerationIssues(state).some(issue => issue.materialId === m.id)" class="material-failure-reason" role="alert"><span class="material-failure-badge" aria-hidden="true">!</span><span>失败原因：{{ materialFailureReason(m, state) }}</span></p>
                 <div class="material-actions">
                 <button v-if="canPreviewWhileSyncing(m) && (!materialIsReady(m) || (m.type === 'VIDEO' ? !m.previewUrl : !m.imageUrls?.length))" class="sync-retry" type="button" @click="openSyncPreview(m)">预览素材</button>
-                <button v-if="(pendingVersion(m.id) || state.materialRevision?.sourceId === m.id && running) && (!readOnly || materialActions)" class="sync-retry" type="button" :disabled="busy" @click="reviewSourceId = m.id">{{ pendingVersion(m.id)?.material.status === 'READY' ? '新版本待处理' : pendingVersion(m.id) ? '查看新版本' : '查看生成进度' }}</button>
+                <span v-if="revisionProgress?.sourceId === m.id" class="material-revision-progress" role="status">{{ revisionProgress.label }}</span>
+                <button v-else-if="pendingVersion(m.id) && (!readOnly || materialActions)" class="sync-retry" type="button" :disabled="busy" @click="reviewSourceId = m.id">{{ pendingVersion(m.id)?.material.status === 'READY' ? '新版本待处理' : '查看新版本' }}</button>
                 <span v-if="!readOnly || materialActions" class="matrow__ops">
                   <template v-if="!readOnly">
                   <button v-if="materialIsReady(m) && !materialHasPreview(m)" class="sync-retry" type="button" :disabled="busy" @click="emit('refreshStatus')">刷新预览</button>
@@ -145,7 +146,7 @@ import { regenerationWait } from '@/features/delivery/regenerationPolicy';
 import { canPreviewWhileSyncing, materialIsReady, materialHasPreview, materialProcessingLabel } from '@/features/delivery/materialProcessing';
 import { activeGenerationIssues, generationFailureRows, materialFailed, materialFailureReason, productHasFailure, systemSyncIssue } from '@/features/delivery/materialFailures';
 import { hasVideoMetadata, videoMetadataLabel, readVideoMetadata } from '@/features/delivery/videoMetadata';
-import { batchGenerationRunning, generationPromptProductIds, hasGenerationDecision, shouldPromptGeneration, selectedGenerationProducts } from '@/features/delivery/generationSelection';
+import { batchGenerationRunning, generationPromptProductIds, hasGenerationDecision, materialRevisionProgress, shouldPromptGeneration, selectedGenerationProducts } from '@/features/delivery/generationSelection';
 const props = withDefaults(defineProps<{ state: CreationState; busy: boolean; visibilityValue?:boolean; visibilityError?:string; visibilityDisabled?:boolean; versionError?: string; account?: { key?: string; awemeName: string; awemeId: string; avatar?: string }; accounts?: { key: string; awemeName: string; awemeId: string }[]; accountChips: string[]; readOnly?: boolean; contentEditing?:boolean; planStatus?:string; materialActions?: boolean; additionActions?:boolean; titleActions?:boolean; initialProductId?:string; initialTab?:'VIDEO'|'IMAGE'|'CAROUSEL'|'TITLE'; embedded?: boolean; reconnecting?: boolean; maxStep?: number; reachedStep?: number; draftSaveDisabled?: boolean }>(), { visibilityValue: undefined, visibilityDisabled: undefined });
 const titlePending=computed(()=>!!props.state.titleGeneration && ['SENDING','PROCESSING'].includes(props.state.titleGeneration.status));
 const materialEditPending = computed(() => !!props.state.materialEdit && !['SUCCEEDED','FAILED'].includes(props.state.materialEdit.status));
@@ -161,8 +162,11 @@ const titleOnlyBatch = computed(() => {
   const counts = props.state.generationRequestedCounts;
   return !!counts && (counts.titles ?? 0) > 0 && counts.videos + counts.productCards + counts.carousels === 0;
 });
-const productId = ref(props.initialProductId || props.state.products[0]?.qcProductId || ''),
-  tab = ref<keyof typeof tabs>(props.initialTab || (titleOnlyBatch.value ? 'TITLE' : 'VIDEO')), selectedId = ref('');
+const revisionProgress = computed(() => materialRevisionProgress(props.state));
+const initialRevisionSource = props.state.materials.find(m => m.id === revisionProgress.value?.sourceId
+  && (!props.initialProductId || props.initialProductId === m.productId));
+const productId = ref(props.initialProductId || initialRevisionSource?.productId || props.state.products[0]?.qcProductId || ''),
+  tab = ref<keyof typeof tabs>(props.initialTab || initialRevisionSource?.type || (titleOnlyBatch.value ? 'TITLE' : 'VIDEO')), selectedId = ref('');
 function focusNotice(target: NonNullable<ReturnType<typeof generationNoticeTarget>>) {
   if (target.productId && props.state.products.some(p => p.qcProductId === target.productId)) productId.value = target.productId;
   if (target.type && target.type in tabs) tab.value = target.type as keyof typeof tabs;
@@ -172,7 +176,6 @@ const reviewSourceId = ref('');
 useGenerationNoticeFocus(() => props.state, focusNotice);
 const pendingVersion = (id: string) => props.state.materialVersions?.find(v => v.sourceId === id);
 const reviewSource = computed(() => props.state.materials.find(m => m.id === reviewSourceId.value));
-watch(() => props.state.materialRevision?.requestId, (id, previous) => { if (id && id !== previous && (!props.readOnly || props.materialActions)) reviewSourceId.value = props.state.materialRevision?.sourceId || ''; });
 watch(() => [props.state.materialVersions?.map(v => v.material.id).join(','), props.busy], () => { if (!props.busy && reviewSourceId.value && !pendingVersion(reviewSourceId.value) && !running.value) reviewSourceId.value = ''; });
 const materials = computed(() => props.state.materials.filter(m => m.productId === productId.value));
 const visible = computed(() => materials.value.filter(m => m.type === tab.value));
@@ -467,6 +470,7 @@ watch(productId, () => { selectedId.value = ''; const first = materials.value[0]
 .material-outcome { margin: 12px 0 20px; color: #8588a5; font-size: 13px; line-height: 1.7; }
 .material-status { display: block; margin-top: 5px; color: #8588a5; font-size: 11px; line-height: 1.5; }
 .material-status--error { color: #e6535c; }
+.material-revision-progress { color: var(--primary); font-size: 12px; line-height: 1.5; }
 .matrow button:focus-visible { outline: 2px solid #575cf6; outline-offset: 3px; }
 .empty { padding: 32px 12px; text-align: center; color: #8588a5; font-size: 13px; }
 .addrow:not(:disabled) { color: #575cf6; border-color: #d5d1ff; }

@@ -13,6 +13,7 @@ interface SelectionState {
   generationStatus: string;
   materials: { status: string }[];
   generationAdditions?: { status: string }[];
+  materialRevision?: { requestId: string; sourceId: string; status: string } | null;
   materialEdit?: { status: string } | null;
   generationCounts?: unknown[];
 }
@@ -20,9 +21,20 @@ const activeGeneration = new Set(['QUEUED','SUBMITTING','SENDING','RUNNING','IMP
 export function activeGenerationAddition<T extends { status: string }>(state: { generationAdditions?: T[] }): T | undefined {
   return state.generationAdditions?.slice().reverse().find(addition => activeGeneration.has(addition.status));
 }
+export function materialRevisionProgress(state: Pick<SelectionState, 'generationStatus' | 'generationAdditions' | 'materialRevision'>) {
+  const revision = state.materialRevision;
+  if (!revision?.requestId || !revision.sourceId || activeGenerationAddition(state)) return;
+  const { sourceId, status } = revision;
+  const phase = state.generationStatus;
+  // The engine's revision can finish before the app imports the new version.
+  // During import the counters can describe the original batch, not this revision.
+  if (status === 'SUCCEEDED' && (phase === 'RUNNING' || phase === 'IMPORTING')) return { sourceId, label: '正在准备新版本' };
+  if (status === 'UNCERTAIN' && (phase === 'REVISING' || phase === 'UNCERTAIN')) return { sourceId, label: '本次生成结果待确认' };
+  if (phase === 'REVISING' && ['RESERVED', 'SENDING', 'CONFIRMED'].includes(status)) return { sourceId, label: '正在重新生成' };
+}
 export function batchGenerationRunning(state: SelectionState): boolean {
   // Clicking Generate can still fail preflight. Only accepted server state is progress.
-  return !!activeGenerationAddition(state) || activeGeneration.has(state.generationStatus) && state.generationStatus !== 'REVISING'
+  return !!activeGenerationAddition(state) || !materialRevisionProgress(state) && activeGeneration.has(state.generationStatus) && state.generationStatus !== 'REVISING'
     && !(state.generationCounts?.length === 1 && state.materials.length > 0);
 }
 export function productSelectionLocked(state?: SelectionState): boolean {
