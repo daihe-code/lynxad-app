@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planMaterialRange, visiblePlanMaterials, planMaterialPreview, planMaterialProduct, planMaterialName } from '../src/features/delivery/planMaterialPreview.ts';
+import { planMaterialRange, visiblePlanMaterials, planMaterialPreview, planMaterialProduct, planMaterialName, publishedMaterialPreviewReasons } from '../src/features/delivery/planMaterialPreview.ts';
+import { auditRejectionIssues } from '../src/features/delivery/planAuditRejection.ts';
 
 const material = (overrides={}) => ({id:'9007199254740995123',type:'VIDEO',name:'历史投放视频',text:'投放文案',previewUrl:'https://media.example/video.mp4',posterUrl:'https://media.example/cover.jpg',imageUrls:[],products:[{id:'p1',name:'商品一'}],deleted:false,tags:[],reasons:[],metrics:{},...overrides});
 
@@ -36,6 +37,19 @@ test('平台素材转换仅用于预览，保留视频与图文配音且不伪�
   assert.equal(carousel.previewUrl,'https://media.example/music.mp3');assert.deepEqual(carousel.imageUrls,['https://media.example/1.jpg']);
   assert.equal(planMaterialPreview(material({type:'TITLE'})),undefined);
   assert.equal(planMaterialPreview(undefined),undefined);
+});
+
+test('已投放视频的拒审说明不出现在预览列表，仍保留在审核详情',()=>{
+  for (const auditStatus of ['REJECT','AUDIT_REJECT','AUDIT_FAIL']) {
+    const video=material({auditStatus,reasons:['平台审核意见']});
+    assert.deepEqual(visiblePlanMaterials([video]),[video]);
+    assert.equal(planMaterialPreview(video).previewUrl,video.previewUrl);
+    assert.deepEqual(publishedMaterialPreviewReasons(video),[]);
+    assert.equal(video.auditStatus,auditStatus);
+    assert.deepEqual(auditRejectionIssues({},[video])[0].reasons,['平台审核意见']);
+  }
+  assert.deepEqual(publishedMaterialPreviewReasons(material({auditStatus:'PASS',reasons:['计划已暂停']})),['计划已暂停']);
+  assert.deepEqual(publishedMaterialPreviewReasons(material({type:'IMAGE',auditStatus:'REJECT',reasons:['图片审核意见']})),['图片审核意见']);
 });
 
 test('预览只使用对应商品价格，未知关联不回退到第一个商品',()=>{

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { canPreviewWhileSyncing, compositionMediaIsReady, materialProcessingLabel, materialDisplayIsReady, materialIsReady, materialHasPreview, generationResultLabel, processingSummary, componentLabel } from '../src/features/delivery/materialProcessing.ts';
 import { materialFailed, titleAwaitingReview, productHasFailure } from '../src/features/delivery/materialFailures.ts';
@@ -45,23 +46,31 @@ test('Muse 视频和图文可在同步完成前预览，不会变成可投放',(
     assert.equal(canPreviewWhileSyncing({...m,type:'IMAGE'}),false);
   }
 });
-test('已发布视频按各自平台回执显示，标题待复核单独归属标题且不改变发布门槛',()=>{
+test('已投放列表不把平台拒审标为生成失败，仍保留真实处理故障和标题复核',()=>{
   const shared=material('SUCCEEDED','REVIEW');shared.status='READY';shared.type='VIDEO';shared.productId='lip';
   shared.processing.reviewStatus='REJECTED';
   shared.processing.components=[{component:'VIDEO',reviewStatus:'SUCCEEDED'},{component:'COVER',reviewStatus:'SUCCEEDED'},{component:'TEXT',reviewStatus:'MANUAL_REVIEW'}];
   const videos=['one','two','three'].map(id=>({...shared,id}));
-  const audits={one:'PASS',two:'PASS',three:'REJECT'};
-  assert.deepEqual(videos.map(m=>materialDisplayIsReady(m,audits[m.id])),[true,true,false]);
-  assert.deepEqual(videos.map(m=>materialProcessingLabel(m,audits[m.id])),['已就绪','已就绪','视频不符合规则']);
-  assert.deepEqual(videos.map(m=>materialFailed(m,audits[m.id])),[false,false,true]);
+  const [pass,pending,rejected]=videos;
+  pass.auditStatus='PASS';pending.auditStatus='IN_PROGRESS';rejected.auditStatus='REJECT';
+  assert.deepEqual(videos.map(m=>materialDisplayIsReady(m)),[true,true,true]);
+  assert.deepEqual(videos.map(m=>materialFailed(m)),[false,false,false]);
   assert.equal(videos.some(titleAwaitingReview),true);
-  assert.equal(productHasFailure({materials:videos},'lip','VIDEO',audits),true);
-  assert.equal(productHasFailure({materials:videos},'lip','TITLE',audits),false);
+  assert.equal(productHasFailure({materials:videos},'lip','VIDEO'),false);
+  assert.equal(productHasFailure({materials:videos},'lip'),false);
+  assert.equal(productHasFailure({materials:videos},'lip','TITLE'),false);
   assert.equal(materialIsReady(videos[0]),false);
-  assert.equal(materialFailed(videos[2]),false);
   const badCover={...shared,processing:{...shared.processing,components:[shared.processing.components[0],{component:'COVER',reviewStatus:'REJECTED'},shared.processing.components[2]]}};
-  assert.equal(materialDisplayIsReady(badCover,'PASS'),false);
-  assert.equal(materialProcessingLabel(badCover,'PASS'),'已生成 · 质检未通过');
+  assert.equal(materialDisplayIsReady(badCover),false);
+  assert.equal(materialProcessingLabel(badCover),'已生成 · 质检未通过');
+  assert.equal(productHasFailure({materials:[...videos,badCover]},'lip','VIDEO'),true);
+});
+test('投放素材页没有单独加载视频审核结果，仍保留素材失败提示和预览',()=>{
+  const list=readFileSync(new URL('../src/pages/campaigns/create/CreateMaterialsStep.vue',import.meta.url),'utf8');
+  assert.doesNotMatch(list,/videoAudits|creationVideoAudits|视频不符合规则/);
+  assert.match(list,/productHasFailure\(state, productId, key\)/);
+  assert.match(list,/失败原因：\{\{ materialFailureReason\(m, state\) \}\}/);
+  assert.match(list,/<MaterialPreview :material="active"/);
 });
 test('已投放编辑保存复用的素材不被历史质检拦住，新素材仍需要实际就绪',()=>{
   const existing={...material('SUCCEEDED','REVIEW'),id:'existing',productId:'lip',status:'READY'};

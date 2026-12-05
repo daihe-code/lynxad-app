@@ -1,7 +1,4 @@
-import type { CreationMaterial, CreationState, PublishedVideoAudit } from './creationApi';
-
-export const videoDoesNotMeetRules = (material:CreationMaterial, audit?:PublishedVideoAudit) =>
-  material.type==='VIDEO' && audit==='REJECT';
+import type { CreationMaterial, CreationState } from './creationApi';
 
 export function titleAwaitingReview(material:CreationMaterial):boolean {
   return !!material.processing?.components?.some(c=>c.component==='TEXT' && c.reviewStatus==='MANUAL_REVIEW');
@@ -23,8 +20,7 @@ export function systemSyncIssue(material: CreationMaterial): boolean {
     || p.components?.some(c=>['FAILED','UNCERTAIN','WAITING_AUTH','PAUSED','REJECTED'].includes(c.syncStatus)))
     || !!material.error && /千川|1511/.test(material.error);
 }
-export function materialFailed(material: CreationMaterial, audit?:PublishedVideoAudit): boolean {
-  if(videoDoesNotMeetRules(material,audit))return true;
+export function materialFailed(material: CreationMaterial): boolean {
   if(onlyTitleAwaitingReview(material))return false;
   if (systemSyncIssue(material)) return false;
   if (material.status === 'READY' && (!material.processing || material.processing.stage === 'READY')) return false;
@@ -38,9 +34,9 @@ export function materialFailureReason(material: CreationMaterial, state: Creatio
   return material.error || issue?.message || material.processing?.message || (materialFailed(material) ? '素材处理未完成，暂未返回具体原因，可核查处理记录。' : '');
 }
 
-export function productHasFailure(state: CreationState, productId: string, type?: string, audits:Record<string,PublishedVideoAudit>={}): boolean {
+export function productHasFailure(state: CreationState, productId: string, type?: string): boolean {
   return activeGenerationIssues(state).some(i => !i.previewOnly && i.productId === productId && (!type || i.type === type))
-    || state.materials.some(m => m.productId === productId && (!type || m.type === type) && materialFailed(m,audits[m.id]));
+    || state.materials.some(m => m.productId === productId && (!type || m.type === type) && materialFailed(m));
 }
 
 export function generationFailureRows(state: CreationState, productId: string, type: string) {

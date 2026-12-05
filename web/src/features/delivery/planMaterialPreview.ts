@@ -2,6 +2,7 @@ import type { CreationMaterial, CreationProduct } from './creationApi';
 import type { PlanVo } from './deliveryApi';
 import type { PlanMaterial } from './planInsightsApi';
 import type { StatisticsRange } from './statisticsRange';
+import { isRejectedMaterialAudit } from './planAuditRejection.ts';
 import { shanghaiToday, shiftDay } from './statisticsRange.ts';
 
 const date = (value?: string | null): value is string => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -24,6 +25,11 @@ export function visiblePlanMaterials(materials: readonly PlanMaterial[], product
     unique.set(`${material.type}:${material.id}`,material);
   }
   return [...unique.values()];
+}
+
+/** Video rejection details belong in the audit view, not in the published preview list. */
+export function publishedMaterialPreviewReasons(material: Pick<PlanMaterial,'type'|'auditStatus'|'reasons'>): readonly string[] {
+  return material.type === 'VIDEO' && isRejectedMaterialAudit(material.auditStatus) ? [] : material.reasons;
 }
 
 /** A preview projection only: no engine IDs, generation receipts or editable creation state. */

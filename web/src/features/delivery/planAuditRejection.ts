@@ -23,12 +23,12 @@ function category(reason: string, material = false): AuditIssueCategory {
   return 'PLATFORM';
 }
 const cleanReasons = (values?: readonly string[] | null) => [...new Set((Array.isArray(values) ? values : []).filter(v => typeof v === 'string').map(v => v.trim()).filter(Boolean))];
-const rejected = (status?: string | null) => ['REJECT', 'REJECTED', 'AUDIT_REJECT', 'AUDIT_REJECTED', 'AUDIT_FAIL'].includes(status?.toUpperCase() || '');
+export const isRejectedMaterialAudit = (status?: string | null) => ['REJECT', 'REJECTED', 'AUDIT_REJECT', 'AUDIT_REJECTED', 'AUDIT_FAIL'].includes(status?.toUpperCase() || '');
 
 export function auditRejectionIssues(plan: { rejectReason?: string | null }, materials: readonly AuditMaterialReason[] = []): AuditRejectionIssue[] {
   const unique = new Map<string, AuditMaterialReason>();
   for (const material of materials) {
-    if (!material || typeof material.id !== 'string' || !material.id.trim() || material.deleted || !rejected(material.auditStatus)) continue;
+    if (!material || typeof material.id !== 'string' || !material.id.trim() || material.deleted || !isRejectedMaterialAudit(material.auditStatus)) continue;
     const key = `${material.type}:${material.id}`, previous = unique.get(key);
     unique.set(key, { ...material, reasons: cleanReasons([...cleanReasons(previous?.reasons), ...cleanReasons(material.reasons)]) });
   }
