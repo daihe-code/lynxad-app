@@ -24,7 +24,7 @@ public class AccountClosurePreviewService {
     public record ServiceImpact(String tenantId, String name, Kind kind, String tenantStatus, String role, String membershipStatus,
                                 int ownBindings, Integer activeColleagues, boolean requiresOwnerDisposition, PersonalBilling personalBilling) {}
     public record Preview(String maskedPhone, List<ServiceImpact> services, int detachedBindings,
-                          boolean automaticallyPausesAds, String scopeRevision) {}
+                          boolean automaticallyPausesAds, String scopeRevision, Instant recentSmsLoginUntil) {}
 
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public Preview preview() {
@@ -66,7 +66,7 @@ public class AccountClosurePreviewService {
                   AND NOT EXISTS (SELECT 1 FROM tenant_member m WHERE m.tenant_id=b.tenant_id AND m.user_id=b.bound_user_id AND m.status IN ('ACTIVE','DISABLED'))
                 """,Integer.class,user);
         return new Preview(AuthCommandService.maskPhone(phone),List.copyOf(result),detached,false,
-                AccountClosureService.scopeRevision(jdbc,user));
+                AccountClosureService.scopeRevision(jdbc,user),AccountClosureService.availableSmsLoginUntil(jdbc,principal,now));
     }
 
     private PersonalBilling personalBilling(String tenant,Instant now) {

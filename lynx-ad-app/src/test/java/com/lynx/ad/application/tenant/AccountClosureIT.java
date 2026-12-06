@@ -16,9 +16,11 @@ import com.lynx.ad.common.security.SysRole;
 import com.lynx.ad.modules.tenant.domain.model.PasswordHasher;
 import com.lynx.ad.modules.tenant.domain.port.OtpStore;
 import com.lynx.ad.modules.tenant.domain.port.SmsGateway;
+import com.lynx.ad.modules.tenant.domain.port.UserRepository;
 import com.lynx.ad.starter.LynxAdApplication;
 import com.lynx.ad.support.AbstractContainerIT;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -45,7 +47,99 @@ class AccountClosureIT extends AbstractContainerIT {
     @Autowired ObjectMapper json;
     @Autowired OtpStore loginOtp;
     @Autowired PasswordHasher hashes;
+    @Autowired UserRepository users;
     @MockitoBean SmsGateway sms;
+
+    @Test void recentSmsLoginLetsTheSameSessionConfirmWithoutSendingAnotherSms() throws Exception {
+        String phone="13900009061";
+        var applicant=user(phone);
+        var personal=tenant();
+        member(applicant,personal,MemberRole.OWNER);
+        String token=smsLogin(phone);
+        var scope=data(call(get(ROOT+"-preview"),token,null));
+        assertTrue(Instant.parse(scope.path("recentSmsLoginUntil").asText()).isAfter(Instant.now()));
+        var receipt=data(call(post(ROOT+"/start"),token,Map.of("scopeRevision",scope.path("scopeRevision").asText())));
+        assertTrue(receipt.path("recentSmsLoginBound").asBoolean());
+        String id=receipt.path("progress").path("id").asText();
+        String key=receipt.path("receipt").asText();
+        assertEquals(id,data(call(post(ROOT+"/start"),token,Map.of("scopeRevision",scope.path("scopeRevision").asText())))
+                .path("progress").path("id").asText());
+        assertEquals(400,submitRecent(token,id,false).path("code").asInt());
+        // Even a recent password session of the same authenticated account cannot use the SMS proof.
+        jdbc.update("UPDATE sys_user SET password_hash=? WHERE id=?",hashes.hash("TestingPass2026"),applicant.value());
+        String passwordToken=data(call(post("/api/v1/tenant/auth/password/login"),null,
+                Map.of("phone",phone,"password","TestingPass2026"))).path("token").asText();
+        assertEquals(409,submitRecent(passwordToken,id,true).path("code").asInt());
+        assertEquals("ACTIVE",userStatus(applicant));
+        // Replacing credentials invalidates the original session rather than refreshing its proof.
+        assertEquals(401,submitRecent(token,id,true).path("code").asInt());
+        assertEquals("STARTED",data(progress(id,key)).path("status").asText());
+        verify(sms,times(1)).send(eq(new PhoneNumber(phone)),anyString());
+    }
+
+    @Test void confirmedRecentSmsSessionClosesPersonalAccountAndRejectedTeamCaseCannotReuseVerification() throws Exception {
+        String personalPhone="13900009071", teamPhone="13900009072";
+        var applicant=user(personalPhone);
+        var personal=tenant();
+        member(applicant,personal,MemberRole.OWNER);
+        String token=smsLogin(personalPhone);
+        String loginCode=sent(personalPhone);
+        assertEquals(1101,call(post("/api/v1/tenant/auth/sms/login"),null,
+                Map.of("phone",personalPhone,"code",loginCode)).path("code").asInt());
+        var receipt=data(call(post(ROOT+"/start"),token,Map.of("scopeRevision",preview(token))));
+        String id=receipt.path("progress").path("id").asText();
+        assertEquals(400,submit(token,id,loginCode,true).path("code").asInt());
+        assertEquals("COMPLETED",data(submitRecent(token,id,true)).path("status").asText());
+        assertEquals("DELETED",userStatus(applicant));
+        assertEquals(401,call(get(ROOT+"-preview"),token,null).path("code").asInt());
+        assertEquals("COMPLETED",data(progress(id,receipt.path("receipt").asText())).path("status").asText());
+        verify(sms,times(1)).send(eq(new PhoneNumber(personalPhone)),anyString());
+
+        var team=tenant();
+        var member=user(teamPhone);
+        var owner=user("13900009073");
+        member(member,team,MemberRole.MEMBER);
+        member(owner,team,MemberRole.OWNER);
+        String teamToken=smsLogin(teamPhone), scope=preview(teamToken);
+        var teamReceipt=data(call(post(ROOT+"/start"),teamToken,Map.of("scopeRevision",scope)));
+        String teamCase=teamReceipt.path("progress").path("id").asText();
+        assertEquals("PENDING_APPROVAL",data(submitRecent(teamToken,teamCase,true)).path("status").asText());
+        data(decide(token(owner,team,MemberRole.OWNER),teamCase,false));
+        assertEquals("REJECTED",data(progress(teamCase,teamReceipt.path("receipt").asText())).path("status").asText());
+        assertEquals(409,call(post(ROOT+"/start"),teamToken,Map.of("scopeRevision",scope)).path("code").asInt());
+        assertEquals("ACTIVE",userStatus(member));
+        assertEquals(1,noticeCount(teamCase));
+        verify(sms,times(1)).send(eq(new PhoneNumber(teamPhone)),anyString());
+    }
+
+    @Test void expiredProofWrongSessionAndOwnerGuardCannotUseTheNoSmsPath() throws Exception {
+        String phone="13900009081";
+        var applicant=user(phone);
+        var personal=tenant();
+        member(applicant,personal,MemberRole.OWNER);
+        String ordinary=token(applicant,personal,MemberRole.OWNER);
+        String revision=preview(ordinary);
+        var person=users.findById(applicant).orElseThrow();
+        String expired=jwt.issueForSmsLogin(person,Optional.of(personal),MemberRole.OWNER,Instant.now().minusSeconds(301));
+        assertFalse(data(call(get(ROOT+"-preview"),expired,null)).hasNonNull("recentSmsLoginUntil"));
+        assertEquals(409,call(post(ROOT+"/start"),expired,Map.of("scopeRevision",revision)).path("code").asInt());
+        assertEquals(409,call(post(ROOT+"/start"),ordinary,Map.of("scopeRevision",revision)).path("code").asInt());
+        var smsToken=smsLogin(phone);
+        var receipt=data(call(post(ROOT+"/start"),smsToken,Map.of("scopeRevision",revision)));
+        String id=receipt.path("progress").path("id").asText();
+        assertEquals(409,submitRecent(expired,id,true).path("code").asInt());
+        // A different fresh SMS-authenticated session for the same user cannot submit this case.
+        String different=jwt.issueForSmsLogin(person,Optional.of(personal),MemberRole.OWNER,Instant.now());
+        assertEquals(409,submitRecent(different,id,true).path("code").asInt());
+        String switched=data(call(post("/api/v1/tenant/workspaces/"+personal.value()+"/switch"),smsToken,null)).path("token").asText();
+        assertEquals(409,submitRecent(switched,id,true).path("code").asInt());
+        var teammate=user("13900009082");
+        member(teammate,personal,MemberRole.MEMBER);
+        assertEquals(409,call(post(ROOT+"/start"),smsToken,Map.of("scopeRevision",preview(smsToken))).path("code").asInt());
+        assertEquals("STALE",data(submitRecent(smsToken,id,true)).path("status").asText());
+        assertEquals("ACTIVE",userStatus(applicant));
+        verify(sms,times(1)).send(eq(new PhoneNumber(phone)),anyString());
+    }
 
     @Test void personalAccountNeedsItsOwnCodeAndConfirmationAndKeepsAReadOnlyReceiptAfterRevocation() throws Exception {
         var applicant = user("13900009011");
@@ -235,6 +329,14 @@ class AccountClosureIT extends AbstractContainerIT {
     private JsonNode started(String token,String revision) throws Exception { return data(call(post(ROOT+"/send"),token,Map.of("scopeRevision",revision))); }
     private JsonNode submit(String token,String id,String code,boolean confirmed) throws Exception {
         return call(post(ROOT+"/"+id+"/submit"),token,Map.of("code",code,"confirmed",confirmed));
+    }
+    private JsonNode submitRecent(String token,String id,boolean confirmed) throws Exception {
+        return call(post(ROOT+"/"+id+"/submit"),token,Map.of("confirmed",confirmed));
+    }
+    private String smsLogin(String phone) throws Exception {
+        data(call(post("/api/v1/tenant/auth/sms/send"),null,Map.of("phone",phone)));
+        return data(call(post("/api/v1/tenant/auth/sms/login"),null,Map.of("phone",phone,"code",sent(phone))))
+                .path("token").asText();
     }
     private JsonNode decide(String token,String id,boolean approve) throws Exception {
         return call(post(ROOT+"/"+id+"/decision"),token,Map.of("approve",approve));

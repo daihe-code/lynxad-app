@@ -4,6 +4,7 @@ export interface ClosureScope {
   maskedPhone: string;
   detachedBindings: number;
   scopeRevision: string;
+  recentSmsLoginUntil?: string | null;
   services: Array<{
     tenantId: string; name: string; kind: 'PERSONAL' | 'TEAM_OWNER' | 'JOINED_TEAM';
     role: string; ownBindings: number; requiresOwnerDisposition: boolean;
@@ -14,7 +15,7 @@ export interface ClosureProgress {
   id: string; status: 'STARTED' | 'PENDING_APPROVAL' | 'COMPLETED' | 'REJECTED' | 'STALE' | 'CANCELLED' | 'EXPIRED';
   approved: number; required: number; updatedAt: string;
 }
-export interface ClosureReceipt { progress: ClosureProgress; receipt: string; codeExpiresAt: string | null }
+export interface ClosureReceipt { progress: ClosureProgress; receipt: string; codeExpiresAt: string | null; recentSmsLoginBound: boolean }
 export interface ClosureApproval { requestId: string; maskedPhone: string; submittedAt: string }
 
 const account = '/api/v1/tenant/account';
@@ -23,8 +24,9 @@ const path = (id: string) => root + '/' + encodeURIComponent(id);
 const quiet = { headers: { 'X-Quiet-Request': 'true' } };
 export const closureScope = () => apiGet<ClosureScope>(account + '/closure-preview', quiet);
 export const currentClosure = () => apiGet<ClosureReceipt | null>(root + '/current', { ...quiet, readRetry: false });
+export const startClosureFromLogin = (scopeRevision: string) => apiPost<ClosureReceipt>(root + '/start', { scopeRevision }, quiet);
 export const sendClosureCode = (scopeRevision: string) => apiPost<ClosureReceipt>(root + '/send', { scopeRevision }, quiet);
-export const submitClosure = (id: string, code: string, confirmed: boolean) =>
+export const submitClosure = (id: string, code: string | null, confirmed: boolean) =>
   apiPost<ClosureProgress>(path(id) + '/submit', { code, confirmed }, quiet);
 export const cancelClosure = (id: string) => apiPost<void>(path(id) + '/cancel', {}, quiet);
 export const closureApprovals = () => apiGet<ClosureApproval[]>(root + '/approvals', quiet);

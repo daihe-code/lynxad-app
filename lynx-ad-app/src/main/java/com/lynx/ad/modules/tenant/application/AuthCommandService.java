@@ -118,6 +118,7 @@ public class AuthCommandService {
         if (!otpStore.verifyAndConsume(phone, code)) {
             throw new BizException(1101, "验证码不正确或已过期");
         }
+        Instant verifiedAt = Instant.now();
         phoneAccess.lockAllowed(phone);
         User user = userRepository.findByPhone(phone).orElseGet(() -> {
             User created = User.register(phone);
@@ -125,7 +126,7 @@ public class AuthCommandService {
             return created;
         });
         passwordGuard.clear(phone.value());
-        return issue(user);
+        return issue(user,verifiedAt);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -147,7 +148,7 @@ public class AuthCommandService {
             throw new BizException(1101, "账号或密码错误");
         }
         passwordGuard.clear(phone.value());
-        return issue(current);
+        return issue(current,null);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -182,13 +183,13 @@ public class AuthCommandService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public LoginResponse initializeAccount(UserId userId) {
         User user = userRepository.findById(userId).orElseThrow(() -> new BizException(401, "未登录"));
-        return session(user, initialization.initialize(userId));
+        return session(user, initialization.initialize(userId),null);
     }
 
-    private LoginResponse issue(User user) {
+    private LoginResponse issue(User user, Instant smsVerifiedAt) {
         requireActive(user);
         Tenant tenant = initialization.initialize(user.id());
-        LoginResponse response = session(user, tenant);
+        LoginResponse response = session(user, tenant,smsVerifiedAt);
         recordLogin(user, tenant, response.token());
         return response;
     }
@@ -197,9 +198,10 @@ public class AuthCommandService {
         if (!user.isActive()) throw new BizException(1121, "该手机号已被限制注册或登录");
     }
 
-    private LoginResponse session(User user, Tenant tenant) {
+    private LoginResponse session(User user, Tenant tenant, Instant smsVerifiedAt) {
         MemberRole role = tenant.memberOf(user.id()).orElseThrow(() -> new BizException(403, "非本公司成员")).role();
-        String token = jwtService.issueForUser(user, Optional.of(tenant.id()), role);
+        String token = smsVerifiedAt == null ? jwtService.issueForUser(user, Optional.of(tenant.id()), role)
+                : jwtService.issueForSmsLogin(user, Optional.of(tenant.id()), role, smsVerifiedAt);
         return new LoginResponse(token, properties.getJwt().getTtlSec(), false, properties.isDemoMode());
     }
 

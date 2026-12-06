@@ -42,15 +42,20 @@ public class JwtService {
 
     public String issue(UserId userId, Optional<TenantId> tenantId, MemberRole memberRole, SysRole sysRole) {
         return issue(userId, tenantId, memberRole, sysRole,
-                sysRole == SysRole.USER ? credentialVersion(userId) : null);
+                sysRole == SysRole.USER ? credentialVersion(userId) : null, null);
     }
 
     public String issueForUser(User user, Optional<TenantId> tenantId, MemberRole memberRole) {
         // Bind login to the exact credential that was authenticated, even if a reset races with issuance.
-        return issue(user.id(), tenantId, memberRole, SysRole.USER, credentialVersion(user));
+        return issue(user.id(), tenantId, memberRole, SysRole.USER, credentialVersion(user), null);
     }
 
-    private String issue(UserId userId, Optional<TenantId> tenantId, MemberRole memberRole, SysRole sysRole, String version) {
+    /** Only the SMS login command calls this after consuming the login challenge. */
+    public String issueForSmsLogin(User user, Optional<TenantId> tenantId, MemberRole memberRole, Instant smsVerifiedAt) {
+        return issue(user.id(), tenantId, memberRole, SysRole.USER, credentialVersion(user), smsVerifiedAt);
+    }
+
+    private String issue(UserId userId, Optional<TenantId> tenantId, MemberRole memberRole, SysRole sysRole, String version, Instant smsVerifiedAt) {
         Instant now = Instant.now();
         var builder = Jwts.builder()
                 .id(UUID.randomUUID().toString())
@@ -65,6 +70,7 @@ public class JwtService {
         }
         if (sysRole == SysRole.USER) {
             builder.claim("cv", version);
+            if (smsVerifiedAt != null) builder.claim("sms_login_at", smsVerifiedAt.getEpochSecond());
             if (memberships != null) tenantId.ifPresent(id -> builder.claim("mid", memberships.sessionMembership(id.value(), userId.value()).id()));
         }
         return builder.compact();
@@ -81,6 +87,7 @@ public class JwtService {
             Optional<TenantId> tenantId = Optional.ofNullable(claims.get("tid", String.class)).map(TenantId::new);
             Optional<MemberRole> memberRole = Optional.ofNullable(claims.get("mrole", String.class)).map(MemberRole::valueOf);
             SysRole sysRole = SysRole.valueOf(Optional.ofNullable(claims.get("srole", String.class)).orElse(SysRole.USER.name()));
+            Optional<TenantPrincipal.SmsLoginVerification> smsLogin = Optional.empty();
             if (sysRole == SysRole.USER) {
                 String version = claims.get("cv", String.class);
                 if (version == null || !MessageDigest.isEqual(version.getBytes(StandardCharsets.UTF_8),
@@ -93,12 +100,22 @@ public class JwtService {
                     if (issuedMembership != null ? !issuedMembership.equals(membership.id()) : membership.previouslyLeft())
                         throw new BizException(401, "工作空间会话已失效，请重新登录");
                 }
+                var verified = claims.get("sms_login_at", Long.class);
+                if (verified != null) smsLogin = Optional.of(new TenantPrincipal.SmsLoginVerification(Instant.ofEpochSecond(verified),version));
             }
             Optional<String> sessionId = Optional.ofNullable(claims.getId());
-            return new TenantPrincipal(userId, tenantId, memberRole, sysRole, sessionId);
+            return new TenantPrincipal(userId, tenantId, memberRole, sysRole, sessionId, smsLogin);
         } catch (Exception ex) {
             throw new BizException(401, "未登录");
         }
+    }
+
+    /** Recheck the signed proof while the caller holds the account lock. */
+    public boolean matchesCurrentSmsLogin(TenantPrincipal actor, Instant now) {
+        if (actor.recentSmsLoginUntil(now).isEmpty()) return false;
+        String signed = actor.smsLoginVerification().orElseThrow().credentialVersion();
+        return MessageDigest.isEqual(signed.getBytes(StandardCharsets.UTF_8),
+                credentialVersion(actor.userId()).getBytes(StandardCharsets.UTF_8));
     }
 
     private String credentialVersion(UserId userId) {

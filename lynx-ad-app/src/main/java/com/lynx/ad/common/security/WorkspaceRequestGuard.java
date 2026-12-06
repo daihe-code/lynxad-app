@@ -27,7 +27,7 @@ public class WorkspaceRequestGuard implements HandlerInterceptor,WebMvcConfigure
         String path=org.springframework.web.util.UrlPathHelper.defaultInstance.getPathWithinApplication(request);
         if(path.startsWith("/api/v1/tenant/workspaces")||path.equals("/api/v1/tenant/auth/logout"))return true;
         var member=access.current();
-        TenantContext.set(new TenantPrincipal(principal.userId(),principal.tenantId(),java.util.Optional.of(member.role()),principal.sysRole(),principal.sessionId()));
+        TenantContext.set(principal.withMemberRole(member.role()));
         if (entitlements!=null && requiresPaid(request.getMethod(),path)) entitlements.requirePaid(TenantContext.requireTenantId());
         if(path.startsWith("/api/v1/billing")) {
             if ("GET".equals(request.getMethod()) && path.equals("/api/v1/billing/points/generation-access")
@@ -45,7 +45,7 @@ public class WorkspaceRequestGuard implements HandlerInterceptor,WebMvcConfigure
                     ||path.equals("/api/v1/identity/oauth/accounts")||path.equals("/oauth/accounts"));
             boolean accountRead=path.equals("/api/v1/identity/oauth/accounts")||path.equals("/oauth/accounts");
             if(planRead && (member.roles().contains(MemberRole.VIEWER) || (member.role()==MemberRole.ADMIN && !accountRead))) {
-                TenantContext.set(new TenantPrincipal(principal.userId(),principal.tenantId(),java.util.Optional.of(MemberRole.VIEWER),principal.sysRole(),principal.sessionId()));
+                TenantContext.set(principal.withMemberRole(MemberRole.VIEWER));
                 return true;
             }
             if(member.role()!=MemberRole.MEMBER&&member.role()!=MemberRole.OPERATOR&&member.role()!=MemberRole.ADMIN)throw new BizException(403,"当前成员没有业务资源权限");

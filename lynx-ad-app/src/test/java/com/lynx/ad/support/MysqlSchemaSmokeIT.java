@@ -58,7 +58,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers(disabledWithoutDocker = true)
 class MysqlSchemaSmokeIT {
 
-    private static final String LATEST_VERSION = "68";
+    private static final String LATEST_VERSION = "69";
 
     @SuppressWarnings("resource")
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0")
@@ -97,6 +97,7 @@ class MysqlSchemaSmokeIT {
 
     @Autowired private PasswordHasher closureHashes;
     @Autowired private LynxAdProperties properties;
+    @Autowired private com.lynx.ad.common.security.JwtService closureJwt;
 
     @Test
     void selfClosureVerifiesAndCompletesOnlyAfterTeamApprovalOnMysql() {
@@ -111,7 +112,7 @@ class MysqlSchemaSmokeIT {
                 tenant.value(),applicant.value(),UUID.randomUUID().toString(),tenant.value(),reviewer.value(),UUID.randomUUID().toString());
         var sandboxSms=new java.util.concurrent.atomic.AtomicReference<String>();
         var service=new AccountClosureService(jdbc,(phone,otp) -> sandboxSms.set(otp),closureHashes,properties,
-                new AccountClosureInbox(jdbc),transactionManager);
+                new AccountClosureInbox(jdbc),closureJwt,transactionManager);
         TenantContext.set(new TenantPrincipal(applicant,Optional.of(tenant),Optional.of(MemberRole.MEMBER),SysRole.USER));
         try {
             var receipt=service.send(closurePreview.preview().scopeRevision());

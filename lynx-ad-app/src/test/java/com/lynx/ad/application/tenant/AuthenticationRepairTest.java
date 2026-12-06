@@ -42,6 +42,7 @@ class AuthenticationRepairTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.registerBean(LynxAdProperties.class);
             context.registerBean(UserRepository.class, () -> users);
+            context.registerBean(WorkspaceAccess.class, () -> mock(WorkspaceAccess.class));
             context.register(JwtService.class);
             context.refresh();
             var jwt = context.getBean(JwtService.class);

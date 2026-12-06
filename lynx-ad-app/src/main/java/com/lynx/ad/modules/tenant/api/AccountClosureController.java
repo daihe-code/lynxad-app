@@ -17,8 +17,13 @@ public class AccountClosureController {
     @GetMapping("/current")
     public ResponseEntity<ApiResponse<AccountClosureService.Receipt>> current() { return noStore(service.current()); }
 
+    @PostMapping("/start")
+    public ResponseEntity<ApiResponse<AccountClosureService.Receipt>> start(@RequestBody ScopeConfirmation body) {
+        return noStore(service.startWithRecentLogin(body.scopeRevision()));
+    }
+
     @PostMapping("/send")
-    public ResponseEntity<ApiResponse<AccountClosureService.Receipt>> send(@RequestBody Send body) {
+    public ResponseEntity<ApiResponse<AccountClosureService.Receipt>> send(@RequestBody ScopeConfirmation body) {
         return noStore(service.send(body.scopeRevision()));
     }
 
@@ -50,7 +55,7 @@ public class AccountClosureController {
         return noStore(null);
     }
 
-    public record Send(String scopeRevision) {}
+    public record ScopeConfirmation(String scopeRevision) {}
     public record Submit(String code,Boolean confirmed) {
         @Override public String toString() { return "AccountClosureSubmit[confirmed=" + confirmed + "]"; }
     }
