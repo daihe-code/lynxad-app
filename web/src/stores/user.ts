@@ -73,6 +73,10 @@ export const useUserStore = defineStore("user", () => {
 
   async function logout() {
     try { if (token.value) await logoutApi(); } catch { /* Local sign-out still completes when the service is unavailable. */ }
+    clearLocalSession();
+  }
+
+  function clearLocalSession() {
     welcomeAcknowledged.value = null;
     token.value = "";
     me.value = null;
@@ -94,5 +98,6 @@ export const useUserStore = defineStore("user", () => {
     loginByPassword,
     loadMe,
     logout,
+    clearLocalSession,
   };
 });

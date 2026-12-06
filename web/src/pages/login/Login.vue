@@ -256,6 +256,7 @@
             <button class="auth-forgot" type="button" :disabled="loading" @click="switchTab('password', true)">返回密码登录</button>
           </form>
 
+          <router-link v-if="hasClosureReceipt" class="auth-forgot" to="/account-closure-progress">查看账号注销进度</router-link>
         </div>
       </div>
 
@@ -271,8 +272,10 @@ import { resetPasswordError } from "./loginRecovery";
 import { requestFailure } from "@/api/apiErrors";
 import { useUserStore } from "@/stores/user";
 import { isCnMobile } from "@/utils/phone";
+import { savedClosure } from "@/features/tenant/accountClosureApi";
 
 const route = useRoute(), router = useRouter(), user = useUserStore();
+const hasClosureReceipt = Boolean(savedClosure());
 const invitation = new URLSearchParams(route.hash.slice(1)).get('invite') || undefined;
 type LoginTab = "sms" | "password";
 type FieldKey = "smsPhone" | "code" | "pwdPhone" | "password" | "newPassword" | "confirmPassword";

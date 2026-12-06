@@ -20,6 +20,10 @@ import com.lynx.ad.modules.billing.application.PointWalletService;
 import com.lynx.ad.modules.dataops.infrastructure.persistence.MetricSnapshotMapper;
 import com.lynx.ad.modules.dataops.infrastructure.persistence.MetricSnapshotPo;
 import com.lynx.ad.modules.tenant.application.AccountClosurePreviewService;
+import com.lynx.ad.modules.tenant.application.AccountClosureService;
+import com.lynx.ad.modules.tenant.application.AccountClosureInbox;
+import com.lynx.ad.modules.tenant.domain.model.PasswordHasher;
+import com.lynx.ad.common.config.LynxAdProperties;
 import com.lynx.ad.starter.LynxAdApplication;
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -54,7 +58,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers(disabledWithoutDocker = true)
 class MysqlSchemaSmokeIT {
 
-    private static final String LATEST_VERSION = "67";
+    private static final String LATEST_VERSION = "68";
 
     @SuppressWarnings("resource")
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0")
@@ -90,6 +94,39 @@ class MysqlSchemaSmokeIT {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Autowired private PasswordHasher closureHashes;
+    @Autowired private LynxAdProperties properties;
+
+    @Test
+    void selfClosureVerifiesAndCompletesOnlyAfterTeamApprovalOnMysql() {
+        var tenant=new TenantId(UUID.randomUUID().toString());
+        var applicant=new UserId(UUID.randomUUID().toString());
+        var reviewer=new UserId(UUID.randomUUID().toString());
+        var jdbc=jdbc();
+        jdbc.update("INSERT INTO sys_tenant(id,name) VALUES(?,?)",tenant.value(),"注销审批测试团队");
+        jdbc.update("INSERT INTO sys_user(id,phone,status) VALUES(?,?,'ACTIVE'),(?,?,'ACTIVE')",
+                applicant.value(),"13900009971",reviewer.value(),"13900009972");
+        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'MEMBER',?),(?,?,'OWNER',?)",
+                tenant.value(),applicant.value(),UUID.randomUUID().toString(),tenant.value(),reviewer.value(),UUID.randomUUID().toString());
+        var sandboxSms=new java.util.concurrent.atomic.AtomicReference<String>();
+        var service=new AccountClosureService(jdbc,(phone,otp) -> sandboxSms.set(otp),closureHashes,properties,
+                new AccountClosureInbox(jdbc),transactionManager);
+        TenantContext.set(new TenantPrincipal(applicant,Optional.of(tenant),Optional.of(MemberRole.MEMBER),SysRole.USER));
+        try {
+            var receipt=service.send(closurePreview.preview().scopeRevision());
+            assertEquals("PENDING_APPROVAL",service.submit(receipt.progress().id(),sandboxSms.get(),true).status());
+            assertEquals("ACTIVE",jdbc.queryForObject("SELECT status FROM sys_user WHERE id=?",String.class,applicant.value()));
+            TenantContext.set(new TenantPrincipal(reviewer,Optional.of(tenant),Optional.of(MemberRole.OWNER),SysRole.USER));
+            assertEquals(1,service.approvals().size());
+            service.decide(receipt.progress().id(),true);
+            assertEquals(0,service.approvals().size());
+            TenantContext.clear();
+            assertEquals("COMPLETED",service.readReceipt(receipt.progress().id(),receipt.receipt()).status());
+            assertEquals("DELETED",jdbc.queryForObject("SELECT status FROM sys_user WHERE id=?",String.class,applicant.value()));
+            assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM account_closure_notice WHERE request_id=?",Integer.class,receipt.progress().id()));
+        } finally { TenantContext.clear(); }
+    }
 
     @Test
     void closurePreviewIsReadOnlyOnMysqlWithoutCreatingBillingOrWalletRows() {

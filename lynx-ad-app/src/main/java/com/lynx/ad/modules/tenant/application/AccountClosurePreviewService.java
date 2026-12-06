@@ -23,7 +23,8 @@ public class AccountClosurePreviewService {
     public record PersonalBilling(String planCode, Instant periodEnd, boolean effective, BigDecimal availablePoints, BigDecimal frozenPoints) {}
     public record ServiceImpact(String tenantId, String name, Kind kind, String tenantStatus, String role, String membershipStatus,
                                 int ownBindings, Integer activeColleagues, boolean requiresOwnerDisposition, PersonalBilling personalBilling) {}
-    public record Preview(String maskedPhone, List<ServiceImpact> services, int detachedBindings, boolean automaticallyPausesAds) {}
+    public record Preview(String maskedPhone, List<ServiceImpact> services, int detachedBindings,
+                          boolean automaticallyPausesAds, String scopeRevision) {}
 
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public Preview preview() {
@@ -64,7 +65,8 @@ public class AccountClosurePreviewService {
                 SELECT COUNT(*) FROM ad_account_binding b WHERE b.bound_user_id=? AND b.status<>'RELEASED'
                   AND NOT EXISTS (SELECT 1 FROM tenant_member m WHERE m.tenant_id=b.tenant_id AND m.user_id=b.bound_user_id AND m.status IN ('ACTIVE','DISABLED'))
                 """,Integer.class,user);
-        return new Preview(AuthCommandService.maskPhone(phone),List.copyOf(result),detached,false);
+        return new Preview(AuthCommandService.maskPhone(phone),List.copyOf(result),detached,false,
+                AccountClosureService.scopeRevision(jdbc,user));
     }
 
     private PersonalBilling personalBilling(String tenant,Instant now) {

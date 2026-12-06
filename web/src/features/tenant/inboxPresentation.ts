@@ -37,6 +37,7 @@ export function inboxPresentation(item: InboxMessage, pointsAccess: PointsAccess
   if (type.startsWith('OPTIMIZATION_')) return { category: '盯盘优化', tone: 'warning', action: item.bizId ? '查看盯盘' : '查看投放计划', destination: 'optimization' as const };
   if (type.startsWith('CREATIVE_')) return { category: '素材', tone: 'material', action: '查看素材', destination: 'creative' as const };
   if (type === 'TOKEN_EXPIRED') return { category: '授权', tone: 'authorization', action: '重新授权', destination: 'authorization' as const };
+  if (type === 'ACCOUNT_CLOSURE') return { category: '团队管理', tone: '', action: '查看团队', destination: 'workspaceTeam' as const };
   if (type === 'DAILY_REPORT' || type === 'INSIGHT_REPORT' || type === 'PLAN_DAILY_REPORT') return { category: '日报', tone: '', action: '查看日报', destination: 'report' as const };
   if (WATCHER_TYPES.includes(type as (typeof WATCHER_TYPES)[number])) return { category: '盯盘提醒', tone: 'warning', action: '查看计划', destination: 'plan' as const };
   if (['AUDIT_PASS', 'AUDIT_REJECT', 'PLAN_PUBLISHED'].includes(type)) return { category: '投放计划', tone: '', action: '查看计划', destination: 'plan' as const };

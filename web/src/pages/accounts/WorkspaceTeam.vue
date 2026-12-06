@@ -29,6 +29,15 @@
       </el-table-column>
     </el-table>
     <p v-if="actionError" class="action-error" role="alert">{{ actionError }}</p>
+    <section v-if="closureQueue.length || closureQueueError" class="mt-5" aria-label="账号注销审批">
+      <h2 class="text-base font-semibold">账号注销审批</h2>
+      <p v-if="closureQueueError" role="alert">{{ closureQueueError }} <el-button text type="primary" @click="loadClosures">重试</el-button></p>
+      <div v-for="item in closureQueue" :key="item.requestId" class="mt-2 flex flex-wrap items-center gap-2">
+        <span>成员 {{ item.maskedPhone }} 申请注销本人账号</span>
+        <el-button text type="primary" :disabled="!!closingId" @click="reviewClosure(item,true)">同意</el-button>
+        <el-button text type="danger" :disabled="!!closingId" @click="reviewClosure(item,false)">拒绝</el-button>
+      </div>
+    </section>
     <el-dialog v-if="ledgerAccount?.userId" :model-value="true" :title="`积分明细 · ${ledgerAccount.phone}`"
       width="min(1050px, 96vw)" append-to-body @close="ledgerAccount = undefined">
       <PointLedgerTable :key="ledgerAccount.userId" :fetch-page="workspacePointHistory"
@@ -83,10 +92,30 @@ import PointLedgerTable from '@/components/PointLedgerTable.vue';
 import { formatLedgerPoints } from '@/features/billing/pointLedger';
 import { isCnMobile } from '@/utils/phone';
 import { useUserStore } from '@/stores/user';
+import { closureApprovals,decideClosure,type ClosureApproval } from '@/features/tenant/accountClosureApi';
 import { workspacePointHistory, workspaceTeam, changeChild, removeChild, sendTeamJoinCode, joinTeam, cancelTeamJoinCode, sendOwnershipCode, confirmOwnership, cancelOwnership,
   workspaceRoles, childRoleDescriptions, type ChildRole, type FixedTeamRole, type WorkspaceChild, type WorkspaceTeam } from '@/features/tenant/workspaceApi';
 
 const user = useUserStore();
+const closureQueue = ref<ClosureApproval[]>([]), closureQueueError = ref(''), closingId = ref('');
+async function loadClosures() {
+  if (!['OWNER','ADMIN'].includes(user.me?.memberRole || '')) return;
+  closureQueueError.value = '';
+  try { closureQueue.value = await closureApprovals(); }
+  catch (error) { closureQueue.value = []; closureQueueError.value = requestFailure(error).message; }
+}
+async function reviewClosure(item: ClosureApproval, approve: boolean) {
+  try {
+    await ElMessageBox.confirm(approve
+      ? '同意该成员的注销申请？所有相关团队审批通过后，将撤销成员权限，已有投放不会暂停。'
+      : '拒绝该成员的注销申请？此操作不会撤销成员的现有权限。', '账号注销审批', { type: 'warning' });
+  } catch { return; }
+  if (closingId.value) return;
+  closingId.value = item.requestId;
+  try { await decideClosure(item.requestId,approve); await load(); }
+  catch (error) { ElMessage.error(requestFailure(error).message); }
+  finally { await loadClosures(); closingId.value = ''; }
+}
 const transferring = ref(false);
 async function transfer(row: WorkspaceChild) {
   try {
@@ -216,6 +245,7 @@ async function runAction(action: () => Promise<unknown>) {
   finally { busy.value = false; }
 }
 onMounted(load);
+onMounted(loadClosures);
 onBeforeUnmount(clearForm);
 </script>
 

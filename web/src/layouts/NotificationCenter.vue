@@ -95,6 +95,7 @@ async function visit(item: InboxMessage) {
   const generation = generationNoticeRoute(item);
   if (generation) { open.value = false; await router.push(generation); return; }
   const target = inboxPresentation(item, pointsAccess.value).destination;
+  if (target === 'workspaceTeam') { open.value = false; await router.push('/accounts?tab=team'); return; }
   if (target === 'pointRecharge' || target === 'pointWorkspace') {
     open.value = false;
     await router.push(target === 'pointRecharge' ? pointRechargePath : '/accounts?tab=workspace');

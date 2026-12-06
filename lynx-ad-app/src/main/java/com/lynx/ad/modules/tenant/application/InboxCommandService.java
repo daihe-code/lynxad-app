@@ -5,6 +5,7 @@ import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.common.domain.Ids.UserId;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.common.security.RequestMeta;
+import com.lynx.ad.common.security.TenantContext;
 import com.lynx.ad.modules.audit.application.AuditRecorder;
 import com.lynx.ad.modules.audit.application.SuccessAuditCommand;
 import com.lynx.ad.modules.audit.domain.model.AuditActionType;
@@ -23,6 +24,8 @@ public class InboxCommandService {
     private final AuditRecorder auditRecorder;
     private InboxDeliveryJob deliveries;
     @org.springframework.beans.factory.annotation.Autowired public void deliveryJob(InboxDeliveryJob value){deliveries=value;}
+    private AccountClosureInbox closureInbox;
+    @org.springframework.beans.factory.annotation.Autowired public void closureInbox(AccountClosureInbox value){closureInbox=value;}
 
     public InboxCommandService(InboxMessageRepository repository, AuditRecorder auditRecorder) {
         this.repository = repository;
@@ -47,6 +50,11 @@ public class InboxCommandService {
     }
 
     public void markRead(TenantId tenantId, NotificationId id, UserId reader) {
+        if (id.value().startsWith("closure:")) {
+            if (closureInbox==null || closureInbox.markRead(tenantId.value(),reader.value(),id.value().substring(8))==0)
+                throw new BizException(1001,"通知不存在");
+            return;
+        }
         InboxMessage msg = repository.findById(tenantId, id).orElseThrow(() -> new BizException(1001, "通知不存在"));
         msg.markRead();
         repository.save(msg);
@@ -54,7 +62,7 @@ public class InboxCommandService {
 
     public List<InboxMessageVo> list(TenantId tenantId) {
         if(deliveries!=null)deliveries.recover(tenantId);
-        return repository.listByTenant(tenantId).stream()
+        var messages = repository.listByTenant(tenantId).stream()
                 .filter(m -> !isCollectionNotice(m))
                 .map(m -> new InboxMessageVo(
                         m.id().value(),
@@ -66,6 +74,10 @@ public class InboxCommandService {
                         m.sentAt(),
                         m.ref() == null ? null : m.ref().result()))
                 .toList();
+        if (closureInbox==null || TenantContext.current().isEmpty()) return messages;
+        return java.util.stream.Stream.concat(closureInbox.list(tenantId.value(),
+                        TenantContext.userId().value()).stream(),messages.stream())
+                .sorted(java.util.Comparator.comparing(InboxMessageVo::sentAt).reversed()).toList();
     }
 
     private static boolean isCollectionNotice(InboxMessage message) {
@@ -78,6 +90,10 @@ public class InboxCommandService {
 
     public int markAllRead(TenantId tenantId, Instant before) {
         Instant now = Instant.now();
-        return repository.markAllRead(tenantId, before == null || before.isAfter(now) ? now : before);
+        Instant boundary = before == null || before.isAfter(now) ? now : before;
+        int count = repository.markAllRead(tenantId,boundary);
+        if (closureInbox!=null && TenantContext.current().isPresent())
+            count += closureInbox.markAllRead(tenantId.value(),TenantContext.userId().value(),boundary);
+        return count;
     }
 }
