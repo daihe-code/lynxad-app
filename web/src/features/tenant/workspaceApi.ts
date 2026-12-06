@@ -5,7 +5,7 @@ import type { SendSmsResult } from './authApi';
 export interface Workspace { tenantId: string; name: string; membershipId: string; role: string }
 export interface ClientSpace { id: string; name: string; is_default: boolean }
 export interface Wallet { available: number; frozen: number; consumed: number }
-export interface WorkspaceOverview extends Workspace { accountLimit: number; accountsUsed: number; clientSpaces: ClientSpace[]; wallet?: Wallet }
+export interface WorkspaceOverview extends Workspace { isTeam?: boolean; accountLimit: number; accountsUsed: number; clientSpaces: ClientSpace[]; wallet?: Wallet }
 export interface AccountBinding { id: string; bound_user_id: string; client_space_id: string; status: string; advertiser_id: string; account_name: string; authorization_status: string; authorization_paths: number; handoff_membership_id?: string; reusable_at?: string }
 const base = '/api/v1/tenant/workspaces';
 const teamPath = `${base}/current/team`;

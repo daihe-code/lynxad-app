@@ -34,7 +34,9 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             String header = request.getHeader("Authorization");
             if (header != null && header.startsWith("Bearer ")) {
                 try {
-                    TenantPrincipal principal = jwtService.parse(header.substring(7).trim());
+                    String value=header.substring(7).trim();
+                    TenantPrincipal principal = WorkspaceAftercareRoutes.allows(request)
+                            ? jwtService.parseForWorkspaceAftercare(value,WorkspaceAftercareRoutes.selfClosure(request)) : jwtService.parse(value);
                     TenantContext.set(principal);
                 } catch (BizException ignored) {
                     // expired/invalid JWT must not 500 public login

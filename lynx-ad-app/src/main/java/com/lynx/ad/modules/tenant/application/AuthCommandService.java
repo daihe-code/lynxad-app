@@ -36,6 +36,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AuthCommandService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private WorkspaceTerminationService termination;
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -127,6 +129,18 @@ public class AuthCommandService {
         });
         passwordGuard.clear(phone.value());
         return issue(user,verifiedAt);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public LoginResponse smsAftercare(PhoneNumber phone,String code,String caseId,String receipt) {
+        var caseOwner=termination.aftercareOwner(caseId,receipt,phone.value());
+        phoneAccess.requireAllowed(phone);
+        if(!otpStore.verifyAndConsume(phone,code))throw new BizException(1101,"验证码不正确或已过期");
+        Instant verifiedAt=Instant.now();
+        phoneAccess.lockAllowed(phone);
+        User user=userRepository.findByIdForUpdate(caseOwner.user()).filter(u->u.isActive()&&u.phone().equals(phone))
+                .orElseThrow(()->new BizException(401,"账号身份不可用"));
+        return new LoginResponse(jwtService.issueForWorkspaceAftercare(user,caseOwner.tenant(),verifiedAt),300,false,properties.isDemoMode());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

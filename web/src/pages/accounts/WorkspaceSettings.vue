@@ -14,6 +14,7 @@
             <strong>{{ overview.accountsUsed }} / {{ overview.accountLimit }}</strong>
           </div>
           <el-button v-if="!isOwner" text type="danger" :disabled="teamBusy" @click="leave">退出团队</el-button>
+          <el-button v-else-if="overview.isTeam" text type="danger" @click="terminateOpen=true">终止团队</el-button>
         </header>
         <div v-if="ownership" class="group-actions">
           <span>{{ ownership.canAccept ? '你收到了团队所有权转让请求' : '所有权转让待接收人确认' }}</span>
@@ -110,6 +111,7 @@
       </section>
     </template>
     <el-button v-else-if="!loading" @click="load">重新加载</el-button>
+    <WorkspaceTerminationModal v-if="terminateOpen && overview" :tenant="overview.tenantId" @close="terminateOpen=false" />
     <el-dialog v-model="clientDialog" :title="editing ? '重命名分组' : '新增分组'" width="min(420px, calc(100vw - 32px))">
       <el-input v-model="clientName" maxlength="128" placeholder="分组名称" aria-label="分组名称" />
       <p v-if="clientError" class="field-error" role="alert">{{ clientError }}</p>
@@ -131,6 +133,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import WorkspaceTerminationModal from './WorkspaceTerminationModal.vue';
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useUserStore } from '@/stores/user';
@@ -144,6 +147,7 @@ import { workspaceOverview, workspaceAccounts, workspacePointHistory, saveClient
   pendingOwnership, acceptOwnership, cancelOwnership, leaveTeam, handoffRecipients, requestHandoff,
   type PendingOwnership, type HandoffRecipient, type WorkspaceOverview, type AccountBinding, type ClientSpace } from '@/features/tenant/workspaceApi';
 const user = useUserStore(), overview = ref<WorkspaceOverview>(), accounts = ref<AccountBinding[]>([]), loading = ref(true);
+const terminateOpen = ref(false);
 const ledgerRefresh = ref(0);
 const isOwner = computed(() => overview.value?.role === 'OWNER');
 const roleLabel = computed(() => workspaceAccountLabel(overview.value?.role));

@@ -22,6 +22,8 @@ import org.springframework.stereotype.Service;
 /** Generation is a recoverable saga. Advertising writes always use the existing write/readback journal. */
 @Service
 public class OptimizationCreativeService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lynx.ad.modules.tenant.application.WorkspaceFoundation workspaceLifecycle;
     private final OptimizationStore policies;
     private final OptimizationAutomationStore journal;
     private final OptimizationCreativeStore jobs;
@@ -89,6 +91,7 @@ public class OptimizationCreativeService {
         String chargeKey="optimization:"+job.id();
         // First reconcile an already submitted publication, even if a user has since revoked authorization.
         if(Set.of("PUBLISHING","REMOVING").contains(job.status())){reconcile(job,body);return;}
+        if(stopping(job.tenant())) {drainStoppingJob(job,chargeKey,body);return;}
         AdPlan p;OptimizationStore.State state;
         try{p=gateway.plan(job.tenant(),job.planId());state=active(p,job.version());}
         catch(BizException ex){
@@ -135,6 +138,10 @@ public class OptimizationCreativeService {
                     body.put("error",denied.getMessage());jobs.update(job,"FAILED",body);return;
                 }
                 // Engine's durable request ID is reused with exactly the same saved payload, including after a restart.
+                if(stopping(job.tenant())) {
+                    if("QUEUED".equals(job.status()))drainStoppingJob(job,chargeKey,body);
+                    return;
+                }
                 jobs.update(job,"GENERATING",body);job=jobs.get(job.tenant(),job.id()).orElseThrow();
                 try{receipt=ticket==null?monitoring.creative(job.tenant(),"",body.path("request")):monitoring.creative(job.tenant(),"",body.path("request"),ticket);}
                 catch(BizException ex){
@@ -175,6 +182,40 @@ public class OptimizationCreativeService {
             var action=json.createObjectNode().put("kind","MATERIAL_ADD").put("cause","NEW_MATERIAL_TRIAL").put("generation_id",job.id()).put("product_id",job.productId());
             if(!readyToEnqueue(p,state,job,action,report,body)){jobs.update(job,"SYNCING",body);return;}
             jobs.update(job,"SYNCING",body);job=jobs.get(job.tenant(),job.id()).orElseThrow();jobs.enqueue(job,action,report);
+        }
+    }
+    private boolean stopping(String tenant) {return workspaceLifecycle!=null&&workspaceLifecycle.isStopping(tenant);}
+
+    private void drainStoppingJob(Job job,String chargeKey,ObjectNode body) {
+        switch(job.status()) {
+            case "QUEUED" -> {
+                settle(job,chargeKey,null);
+                body.put("error",com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.STOPPED);
+                jobs.update(job,"CANCELLED",body);
+            }
+            case "GENERATING","UNKNOWN" -> {
+                var receipt=monitoring.creative(job.tenant(),"/"+CreationEngineClient.query(job.id()),null);
+                if(receipt==null||!job.id().equals(receipt.path("request_id").asText()))return;
+                String engineId=receipt.path("job_id").asText();
+                if(engineId.isBlank())return;
+                var result=engine.get("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(engineId)+"?store_id="+CreationEngineClient.query(job.tenant()));
+                if(!engineId.equals(result.path("job_id").asText())||!terminal(result))return;
+                var delivered=parse(result,job.productId(),body.path("strategy").path("target").asText(),engineId);
+                settle(job,chargeKey,delivered);
+                body.put("engine_job_id",engineId);
+                if(delivered!=null)body.set("material",json.valueToTree(delivered));
+                body.put("error","已核对原生成任务，团队已停止，不再自动发布");
+                jobs.update(job,delivered==null?"FAILED":"REVIEW",body);
+            }
+            case "SYNCING","PLATFORM_REVIEW","TRIAL" -> {
+                if("SYNCING".equals(job.status())) {
+                    var saved=body.path("material");
+                    settle(job,chargeKey,"READY".equals(saved.path("status").asText())?material(body):null);
+                }
+                body.put("error","团队服务已停止，保留已有素材，不启动试投或自动移除");
+                jobs.update(job,"REVIEW",body);
+            }
+            default -> { }
         }
     }
     private static boolean terminal(JsonNode result){

@@ -37,6 +37,7 @@ public class WorkspaceQueryService {
         var result=new LinkedHashMap<String,Object>();
         result.put("tenantId",tenant);result.put("membershipId",member.id());result.put("role",member.role());
         result.put("name",jdbc.queryForObject("SELECT name FROM sys_tenant WHERE id=?",String.class,tenant));
+        result.put("isTeam",jdbc.queryForObject("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND member_role<>'OWNER'",Integer.class,tenant)>0);
         result.put("accountLimit",entitlements.adAccountLimit(new TenantId(tenant)));
         result.put("accountsUsed",bindingRegistry==null?jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED','RELEASING','HANDOFF_PENDING')",Integer.class,tenant):bindingRegistry.releaseAndCount(tenant));
         result.put("clientSpaces",jdbc.queryForList("SELECT id,name,is_default FROM client_space WHERE tenant_id=? ORDER BY is_default DESC,name",tenant));

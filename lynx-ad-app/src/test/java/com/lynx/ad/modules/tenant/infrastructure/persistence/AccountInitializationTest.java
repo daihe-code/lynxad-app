@@ -121,6 +121,8 @@ class AccountInitializationTest {
         context.registerBean(JdbcTemplate.class, () -> jdbc);
         context.registerBean(WorkspaceFoundation.class, () -> new WorkspaceFoundation(jdbc));
         context.registerBean(WorkspaceAccess.class);
+        context.registerBean(com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.class,
+                () -> mock(com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.class));
         context.registerBean(PhoneAccess.class);
         context.registerBean(AdminAuthService.class, () -> mock(AdminAuthService.class));
         context.registerBean(AdminAccountStore.class, () -> mock(AdminAccountStore.class));

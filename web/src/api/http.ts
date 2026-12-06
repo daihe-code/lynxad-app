@@ -8,12 +8,12 @@ export interface ApiEnvelope<T> { code: number; message: string; data: T; reason
 export interface ApiRequestConfig extends AxiosRequestConfig { readRetry?: boolean }
 const http = axios.create({ baseURL: import.meta.env.VITE_API_BASE || '/lynx-ad', timeout:20000 });
 const publicAuth = (url: string) => /\/tenant\/auth\/(sms|password)\//.test(url)
-  || /^\/api\/v1\/tenant\/account\/closure\/[0-9a-f-]{36}\/progress$/.test(url);
+  || /^\/api\/v1\/tenant\/(?:account\/closure|team-termination)\/[0-9a-f-]{36}\/progress$/.test(url);
 function sessionIdentity(): string { try { return localStorage.getItem('lynx.token') || ''; } catch { return ''; } }
 
 http.interceptors.request.use(config => {
   const token = sessionIdentity();
-  if (token && !publicAuth(config.url || '')) config.headers.Authorization = `Bearer ${token}`;
+  if (token && !publicAuth(config.url || '') && !config.headers.has('Authorization')) config.headers.Authorization = `Bearer ${token}`;
   const review = monitoringReviewHeader(location.pathname, location.search, config.method || 'GET', config.url || '');
   if (review) config.headers['X-Monitoring-Review'] = review;
   const idem = config.headers['Idempotency-Key'] || config.headers.idempotencyKey;
@@ -52,7 +52,7 @@ async function perform<T>(method: string, url: string, data?: unknown, config?: 
   } catch (error) {
     if (identity !== sessionIdentity()) throw new ApiRequestError('请求已取消',{kind:'CANCELLED',action:'NONE',method});
     const failure = requestFailure(error,{method,url});
-    if (failure.kind === 'LOGIN' && !publicAuth(url) && identity === sessionIdentity()) {
+    if (failure.kind === 'LOGIN' && !publicAuth(url) && !AxiosHeaders.from(config?.headers as AxiosHeaders | undefined).has('Authorization') && identity === sessionIdentity()) {
       try { localStorage.removeItem('lynx.token'); } catch { /* Browser storage may be disabled. */ }
       if (!location.pathname.startsWith('/login')) location.href = '/login';
     }

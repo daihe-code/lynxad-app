@@ -42,27 +42,31 @@ public class JwtService {
 
     public String issue(UserId userId, Optional<TenantId> tenantId, MemberRole memberRole, SysRole sysRole) {
         return issue(userId, tenantId, memberRole, sysRole,
-                sysRole == SysRole.USER ? credentialVersion(userId) : null, null);
+                sysRole == SysRole.USER ? credentialVersion(userId) : null, null,false);
     }
 
     public String issueForUser(User user, Optional<TenantId> tenantId, MemberRole memberRole) {
         // Bind login to the exact credential that was authenticated, even if a reset races with issuance.
-        return issue(user.id(), tenantId, memberRole, SysRole.USER, credentialVersion(user), null);
+        return issue(user.id(), tenantId, memberRole, SysRole.USER, credentialVersion(user), null,false);
     }
 
     /** Only the SMS login command calls this after consuming the login challenge. */
     public String issueForSmsLogin(User user, Optional<TenantId> tenantId, MemberRole memberRole, Instant smsVerifiedAt) {
-        return issue(user.id(), tenantId, memberRole, SysRole.USER, credentialVersion(user), smsVerifiedAt);
+        return issue(user.id(), tenantId, memberRole, SysRole.USER, credentialVersion(user), smsVerifiedAt,false);
     }
 
-    private String issue(UserId userId, Optional<TenantId> tenantId, MemberRole memberRole, SysRole sysRole, String version, Instant smsVerifiedAt) {
+    public String issueForWorkspaceAftercare(User user,TenantId tenant,Instant smsVerifiedAt) {
+        return issue(user.id(),Optional.of(tenant),MemberRole.OWNER,SysRole.USER,credentialVersion(user),smsVerifiedAt,true);
+    }
+
+    private String issue(UserId userId, Optional<TenantId> tenantId, MemberRole memberRole, SysRole sysRole, String version, Instant smsVerifiedAt,boolean aftercare) {
         Instant now = Instant.now();
         var builder = Jwts.builder()
                 .id(UUID.randomUUID().toString())
                 .subject(userId.value())
                 .claim("srole", sysRole.name())
                 .issuedAt(Date.from(now))
-                .expiration(Date.from(now.plusSeconds(properties.getJwt().getTtlSec())))
+                .expiration(Date.from(now.plusSeconds(aftercare?300:properties.getJwt().getTtlSec())))
                 .signWith(key());
         tenantId.ifPresent(id -> builder.claim("tid", id.value()));
         if (memberRole != null) {
@@ -71,12 +75,21 @@ public class JwtService {
         if (sysRole == SysRole.USER) {
             builder.claim("cv", version);
             if (smsVerifiedAt != null) builder.claim("sms_login_at", smsVerifiedAt.getEpochSecond());
-            if (memberships != null) tenantId.ifPresent(id -> builder.claim("mid", memberships.sessionMembership(id.value(), userId.value()).id()));
+            if(aftercare)builder.claim("workspace_aftercare",true);
+            if (memberships != null) tenantId.ifPresent(id -> builder.claim("mid", aftercare
+                    ? memberships.sessionMembershipForAftercare(id.value(),userId.value()).id()
+                    : memberships.sessionMembership(id.value(),userId.value()).id()));
         }
         return builder.compact();
     }
 
     public TenantPrincipal parse(String token) {
+        return parse(token,false,false);
+    }
+
+    TenantPrincipal parseForWorkspaceAftercare(String token,boolean selfClosure) {return parse(token,true,selfClosure);}
+
+    private TenantPrincipal parse(String token,boolean aftercare,boolean selfClosure) {
         try {
             Claims claims = Jwts.parser()
                     .verifyWith(key())
@@ -89,13 +102,16 @@ public class JwtService {
             SysRole sysRole = SysRole.valueOf(Optional.ofNullable(claims.get("srole", String.class)).orElse(SysRole.USER.name()));
             Optional<TenantPrincipal.SmsLoginVerification> smsLogin = Optional.empty();
             if (sysRole == SysRole.USER) {
+                if(Boolean.TRUE.equals(claims.get("workspace_aftercare",Boolean.class))&&!selfClosure)throw new BizException(401,"该会话仅可用于注销后续处理");
                 String version = claims.get("cv", String.class);
                 if (version == null || !MessageDigest.isEqual(version.getBytes(StandardCharsets.UTF_8),
                         credentialVersion(userId).getBytes(StandardCharsets.UTF_8))) {
                     throw new BizException(401, "未登录");
                 }
                 if (memberships != null && tenantId.isPresent()) {
-                    var membership = memberships.sessionMembership(tenantId.get().value(), userId.value());
+                    var membership = aftercare
+                            ? memberships.sessionMembershipForAftercare(tenantId.get().value(),userId.value())
+                            : memberships.sessionMembership(tenantId.get().value(), userId.value());
                     String issuedMembership = claims.get("mid", String.class);
                     if (issuedMembership != null ? !issuedMembership.equals(membership.id()) : membership.previouslyLeft())
                         throw new BizException(401, "工作空间会话已失效，请重新登录");

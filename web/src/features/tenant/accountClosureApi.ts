@@ -7,7 +7,7 @@ export interface ClosureScope {
   recentSmsLoginUntil?: string | null;
   services: Array<{
     tenantId: string; name: string; kind: 'PERSONAL' | 'TEAM_OWNER' | 'JOINED_TEAM';
-    role: string; ownBindings: number; requiresOwnerDisposition: boolean;
+    role: string; tenantStatus?: string; ownBindings: number; requiresOwnerDisposition: boolean;
     personalBilling?: { planCode: string | null; periodEnd: string | null; availablePoints: number | null } | null;
   }>;
 }
@@ -22,13 +22,14 @@ const account = '/api/v1/tenant/account';
 const root = account + '/closure';
 const path = (id: string) => root + '/' + encodeURIComponent(id);
 const quiet = { headers: { 'X-Quiet-Request': 'true' } };
-export const closureScope = () => apiGet<ClosureScope>(account + '/closure-preview', quiet);
-export const currentClosure = () => apiGet<ClosureReceipt | null>(root + '/current', { ...quiet, readRetry: false });
-export const startClosureFromLogin = (scopeRevision: string) => apiPost<ClosureReceipt>(root + '/start', { scopeRevision }, quiet);
-export const sendClosureCode = (scopeRevision: string) => apiPost<ClosureReceipt>(root + '/send', { scopeRevision }, quiet);
-export const submitClosure = (id: string, code: string | null, confirmed: boolean) =>
-  apiPost<ClosureProgress>(path(id) + '/submit', { code, confirmed }, quiet);
-export const cancelClosure = (id: string) => apiPost<void>(path(id) + '/cancel', {}, quiet);
+const own = (aftercare?: string) => aftercare ? { ...quiet, headers: {...quiet.headers, Authorization: `Bearer ${aftercare}` } } : quiet;
+export const closureScope = (aftercare?: string) => apiGet<ClosureScope>(account + '/closure-preview', own(aftercare));
+export const currentClosure = (aftercare?: string) => apiGet<ClosureReceipt | null>(root + '/current', { ...own(aftercare), readRetry: false });
+export const startClosureFromLogin = (scopeRevision: string,aftercare?: string) => apiPost<ClosureReceipt>(root + '/start', { scopeRevision }, own(aftercare));
+export const sendClosureCode = (scopeRevision: string,aftercare?: string) => apiPost<ClosureReceipt>(root + '/send', { scopeRevision }, own(aftercare));
+export const submitClosure = (id: string, code: string | null, confirmed: boolean,aftercare?: string) =>
+  apiPost<ClosureProgress>(path(id) + '/submit', { code, confirmed }, own(aftercare));
+export const cancelClosure = (id: string,aftercare?: string) => apiPost<void>(path(id) + '/cancel', {}, own(aftercare));
 export const closureApprovals = () => apiGet<ClosureApproval[]>(root + '/approvals', quiet);
 export const decideClosure = (id: string, approve: boolean) => apiPost<void>(path(id) + '/decision', { approve }, quiet);
 

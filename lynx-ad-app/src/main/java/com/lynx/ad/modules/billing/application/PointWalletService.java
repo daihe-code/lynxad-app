@@ -50,6 +50,10 @@ public class PointWalletService {
         // MySQL transactions may have opened a snapshot before acquiring the workspace lock.
         return readBalance(tenant, true);
     }
+    private Wallet lockForExistingWork(String tenant) {
+        foundation.lockForSettlement(tenant);
+        return readBalance(tenant,true);
+    }
     private BigDecimal amount(BigDecimal value,boolean zero) {
         if(value==null||value.scale()>4||value.precision()-value.scale()>16||(zero?value.signum()<0:value.signum()<=0)) throw new BizException(1901,"积分数量无效");
         return value.setScale(4);
@@ -70,7 +74,7 @@ public class PointWalletService {
     }
     /** Called inside the generation charge transaction before examining settlement state. */
     Optional<Reservation> lockWalletAndReservation(String tenant,String task) {
-        lock(tenant);
+        lockForExistingWork(tenant);
         return reservationForUpdate(tenant,task);
     }
     private Optional<Reservation> readReservation(String tenant, String task, boolean forUpdate) {
@@ -156,7 +160,7 @@ public class PointWalletService {
 
     @Transactional
     public void releasePlannedAdmission(String tenant,String admissionKey) {
-        key(admissionKey,128);lock(tenant);
+        key(admissionKey,128);lockForExistingWork(tenant);
         jdbc.update("DELETE FROM workspace_generation_admission WHERE tenant_id=? AND admission_key=?",tenant,admissionKey);
     }
 
@@ -219,7 +223,7 @@ public class PointWalletService {
     }
 
     private Reservation settle(String tenant,String task,BigDecimal actual,boolean allowOverage) {
-        actual=amount(actual,true);var before=lock(tenant);
+        actual=amount(actual,true);var before=lockForExistingWork(tenant);
         var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
         if(!allowOverage&&actual.compareTo(r.amount())>0)throw new BizException(1901,"结算积分不能超过已确认的预占额度");
         if(!"HELD".equals(r.status())) {
@@ -253,7 +257,7 @@ public class PointWalletService {
     }
     @Transactional
     public Reservation release(String tenant,String task) {
-        var before=lock(tenant);var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
+        var before=lockForExistingWork(tenant);var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
         if("RELEASED".equals(r.status()))return r;
         if(!"HELD".equals(r.status()))throw new BizException(1902,"已结算任务须走退款流程");
         if(r.funded().signum()>0)updateWallet(tenant,before.available().add(r.funded()),r.funded().negate(),BigDecimal.ZERO);
@@ -263,7 +267,7 @@ public class PointWalletService {
     }
     @Transactional
     public Reservation refund(String tenant,String task) {
-        var before=lock(tenant);var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
+        var before=lockForExistingWork(tenant);var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
         if("REFUNDED".equals(r.status()))return r;
         if(!"SETTLED".equals(r.status()))throw new BizException(1902,"仅已结算任务可以退款");
         updateWallet(tenant,before.available().add(r.settled()),BigDecimal.ZERO,r.settled().negate());

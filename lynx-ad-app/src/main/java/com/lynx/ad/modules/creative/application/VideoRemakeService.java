@@ -41,6 +41,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class VideoRemakeService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lynx.ad.modules.tenant.application.WorkspaceFoundation teamLifecycle;
     private static final Logger LOG = LoggerFactory.getLogger(VideoRemakeService.class);
     private static final String TEMPLATE_AUTO_CONFIRM = "_template_auto_confirm";
     public static final int CHUNK_BYTES = 1024 * 1024;
@@ -595,6 +597,12 @@ public class VideoRemakeService {
     }
 
     private void advance(Task task, String token) {
+        boolean stopping=teamLifecycle!=null&&teamLifecycle.isStopping(task.tenant());
+        if(stopping&&Set.of("CREATING","PLANNING","REVIEW","CONFIRMING").contains(task.phase())) {
+            complete(task,token,"FAILED",com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.STOPPED,
+                    "CONFIRMING".equals(task.phase()),false);
+            return;
+        }
         if ("CREATING".equals(task.phase())) {
             var payload = (ObjectNode) parse(task.request());
             payload.remove("_charge_by_second");
@@ -614,13 +622,17 @@ public class VideoRemakeService {
             store.update(task, token, "SENDING", task.engine(), null, 0);
             return;
         }
-        if ("SENDING".equals(task.phase()) && continuationPayload(task) != null) {
+        if (!stopping&&"SENDING".equals(task.phase()) && continuationPayload(task) != null) {
             dispatch(task, token);
             return;
         }
         var current = detail(task);
         String remote = current.path("status").asText();
         if ("awaiting_confirmation".equals(remote) && "SENDING".equals(task.phase())) {
+            if(stopping) {
+                store.update(task,token,task.phase(),task.engine(),"原请求待核对，团队终止后不再提交",60);
+                return;
+            }
             dispatch(task, token);
             return;
         }

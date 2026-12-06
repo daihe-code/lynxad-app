@@ -64,6 +64,7 @@ import { closureScope,currentClosure,sendClosureCode,startClosureFromLogin,submi
 import AccountModal from './AccountModal.vue';
 
 const emit = defineEmits<{ close: [] }>();
+const props = defineProps<{ aftercareUserId?: string; aftercareToken?: string }>();
 const router = useRouter(), user = useUserStore(), formId = useId();
 const scope = ref<ClosureScope>(), receipt = ref<ClosureReceipt | null>(null);
 const error = ref(''), loading = ref(false), busy = ref(false), code = ref(''), confirmed = ref(false);
@@ -79,17 +80,19 @@ const cooldown = computed(() => {
   return !expires ? 0 : Math.max(0,Math.ceil((Date.parse(expires)-240_000-clock.value)/1000));
 });
 function label(item: ClosureScope['services'][number]) {
+  if(item.kind==='JOINED_TEAM'&&item.tenantStatus&&item.tenantStatus!=='ACTIVE')return '加入的团队 · 服务已停止';
   return item.kind === 'PERSONAL' ? '个人服务' : item.kind === 'TEAM_OWNER' ? '自有团队'
     : item.role === 'ADMIN' ? '加入的团队 · 管理员，需所有者审批' : '加入的团队 · 需管理员审批';
 }
 function keep(value: ClosureReceipt) {
   receipt.value = value; clock.value = Date.now();
-  if (user.me?.userId) rememberClosure({ id: value.progress.id, receipt: value.receipt, userId: user.me.userId });
+  const owner = user.me?.userId || props.aftercareUserId;
+  if (owner) rememberClosure({ id: value.progress.id, receipt: value.receipt, userId: owner });
 }
 async function load() {
   loading.value = true; error.value = '';
   try {
-    const [range,current] = await Promise.all([closureScope(),currentClosure()]);
+    const [range,current] = await Promise.all([closureScope(props.aftercareToken),currentClosure(props.aftercareToken)]);
     scope.value = range;
     if (current) keep(current); else receipt.value = null;
   } catch (err) { scope.value = undefined; error.value = requestFailure(err).message; }
@@ -101,7 +104,7 @@ async function prepare(fromLogin: boolean) {
   if (!scope.value || blocked.value || busy.value) return;
   busy.value = true; error.value = '';
   try {
-    keep(await (fromLogin ? startClosureFromLogin : sendClosureCode)(scope.value.scopeRevision));
+    keep(await (fromLogin ? startClosureFromLogin : sendClosureCode)(scope.value.scopeRevision,props.aftercareToken));
     code.value = ''; confirmed.value = false;
   } catch (err) {
     const message = requestFailure(err).message;
@@ -115,12 +118,12 @@ async function submit() {
   busy.value = true; error.value = '';
   try {
     let next;
-    try { next = await submitClosure(current.progress.id,usesRecentLogin.value ? null : code.value,confirmed.value); }
+    try { next = await submitClosure(current.progress.id,usesRecentLogin.value ? null : code.value,confirmed.value,props.aftercareToken); }
     catch (err) {
       // A lost response is checked using the original receipt; never resubmit automatically.
       const progress = await getClosureProgress({ id: current.progress.id, receipt: current.receipt }).catch(() => null);
       if (!progress || progress.status === 'STARTED') {
-        if (usesRecentLogin.value) scope.value = await closureScope().catch(() => scope.value);
+        if (usesRecentLogin.value) scope.value = await closureScope(props.aftercareToken).catch(() => scope.value);
         throw err;
       }
       next = progress;
@@ -128,14 +131,14 @@ async function submit() {
     keep({ ...current, progress: next });
     code.value = ''; confirmed.value = false;
     if (next.status === 'COMPLETED' || next.status === 'PENDING_APPROVAL') await viewProgress();
-    else scope.value = await closureScope();
+    else scope.value = await closureScope(props.aftercareToken);
   } catch (err) { error.value = requestFailure(err).message; }
   finally { busy.value = false; }
 }
 async function cancel() {
   if (!receipt.value || busy.value) return;
   busy.value = true; error.value = '';
-  try { await cancelClosure(receipt.value.progress.id); emit('close'); }
+  try { await cancelClosure(receipt.value.progress.id,props.aftercareToken); emit('close'); }
   catch (err) { error.value = requestFailure(err).message; }
   finally { busy.value = false; }
 }

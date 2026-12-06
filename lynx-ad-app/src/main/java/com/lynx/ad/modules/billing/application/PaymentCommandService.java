@@ -52,6 +52,7 @@ public class PaymentCommandService {
     @org.springframework.beans.factory.annotation.Autowired private WorkspacePointOrders pointOrders;
     @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.modules.tenant.application.WorkspaceFoundation foundation;
     @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.modules.tenant.application.WorkspaceAccess workspaceAccess;
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.jdbc.core.JdbcTemplate billingJdbc;
 
     public PaymentCommandService(
             OrderRepository orderRepository,
@@ -261,7 +262,7 @@ public class PaymentCommandService {
         BillingPayment payment = paymentRepository.findByIdOnly(trade.paymentId())
                 .filter(candidate -> candidate.channel() == PayChannel.ALIPAY)
                 .orElseThrow(() -> new BizException(1604, "支付单不存在"));
-        lockWorkspace(payment.tenantId());
+        if(foundation!=null)foundation.lockForSettlement(payment.tenantId().value());
         BillingOrder order = orderRepository.findByIdForUpdate(payment.tenantId(), payment.orderId())
                 .orElseThrow(() -> new BizException(1604, "订单不存在"));
         // The locking read sees the committed order even if a concurrent query settled it first.
@@ -347,7 +348,7 @@ public class PaymentCommandService {
                 .findByIdOnly(notify.paymentId())
                 .filter(candidate -> candidate.channel() == PayChannel.WECHAT)
                 .orElseThrow(() -> new BizException(1604, "支付单不存在"));
-        if (foundation != null) foundation.ensure(payment.tenantId().value());
+        if (foundation != null) foundation.lockForSettlement(payment.tenantId().value());
         BillingOrder order = orderRepository
                 .findByIdForUpdate(payment.tenantId(), payment.orderId())
                 .orElseThrow(() -> new BizException(1604, "订单不存在"));
@@ -380,6 +381,14 @@ public class PaymentCommandService {
         order.markPaid(now);
         paymentRepository.save(payment);
         orderRepository.save(order);
+        if(foundation!=null&&foundation.isStopping(order.tenantId().value())) {
+            // The verified payment is a fact; do not reactivate service, grant points, or send a refund.
+            billingJdbc.update("""
+                    INSERT INTO workspace_termination_payment(order_id,tenant_id,payment_id,amount_fen,received_at) VALUES(?,?,?,?,?)
+                    """,order.id(),order.tenantId().value(),payment.id(),payment.amountFen(),java.sql.Timestamp.from(now));
+            billingJdbc.update("UPDATE workspace_termination SET reviewed_at=NULL,review_reference=NULL WHERE tenant_id=?",order.tenantId().value());
+            return;
+        }
         if (order.type() == OrderType.POINT_RECHARGE) {
             pointOrders.settle(order);
             return;

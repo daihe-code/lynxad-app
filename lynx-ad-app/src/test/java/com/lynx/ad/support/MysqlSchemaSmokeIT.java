@@ -58,7 +58,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers(disabledWithoutDocker = true)
 class MysqlSchemaSmokeIT {
 
-    private static final String LATEST_VERSION = "69";
+    private static final String LATEST_VERSION = "70";
 
     @SuppressWarnings("resource")
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0")
@@ -98,6 +98,35 @@ class MysqlSchemaSmokeIT {
     @Autowired private PasswordHasher closureHashes;
     @Autowired private LynxAdProperties properties;
     @Autowired private com.lynx.ad.common.security.JwtService closureJwt;
+    @Autowired private com.lynx.ad.modules.tenant.application.WorkspaceTerminationService workspaceTermination;
+    @Autowired private com.lynx.ad.modules.tenant.domain.port.UserRepository closureUsers;
+
+    @Test
+    void teamTerminationConfirmsAndFinishesWithoutRewritingTheWalletOnMysql() {
+        var tenant=new TenantId(UUID.randomUUID().toString());
+        var owner=new UserId(UUID.randomUUID().toString());
+        var member=new UserId(UUID.randomUUID().toString());
+        var jdbc=jdbc();
+        jdbc.update("INSERT INTO sys_tenant(id,name) VALUES(?,?)",tenant.value(),"MySQL 终止测试");
+        jdbc.update("INSERT INTO sys_user(id,phone,status) VALUES(?,?,'ACTIVE'),(?,?,'ACTIVE')",
+                owner.value(),"13900009981",member.value(),"13900009982");
+        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'OWNER',?),(?,?,'MEMBER',?)",
+                tenant.value(),owner.value(),UUID.randomUUID().toString(),tenant.value(),member.value(),UUID.randomUUID().toString());
+        points.credit(tenant.value(),"initial-team-test-points",BigDecimal.TEN);
+        var token=closureJwt.issueForSmsLogin(closureUsers.findById(owner).orElseThrow(),Optional.of(tenant),MemberRole.OWNER,Instant.now());
+        TenantContext.set(closureJwt.parse(token));
+        try {
+            var preview=workspaceTermination.preview(tenant.value());
+            var result=workspaceTermination.confirm(tenant.value(),preview.teamName(),preview.affectedMembers(),true);
+            assertEquals("TERMINATING",result.progress().serviceStatus());
+            workspaceTermination.reconcile();
+            TenantContext.clear();
+            var progress=workspaceTermination.progress(result.progress().id(),result.receipt());
+            assertEquals("TERMINATED",progress.serviceStatus());
+            assertEquals("REVIEW_REQUIRED",progress.equityStatus());
+            assertEquals(10,points.balance(tenant.value()).available().intValueExact());
+        } finally {TenantContext.clear();}
+    }
 
     @Test
     void selfClosureVerifiesAndCompletesOnlyAfterTeamApprovalOnMysql() {

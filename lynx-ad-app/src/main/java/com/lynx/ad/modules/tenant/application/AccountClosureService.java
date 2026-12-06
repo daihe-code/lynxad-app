@@ -60,7 +60,7 @@ public class AccountClosureService {
                             String status, boolean recordedTeam) {
         boolean open() { return !List.of("TERMINATED", "DELETED").contains(tenantStatus); }
         boolean ownedTeam() { return open() && "OWNER".equals(role) && recordedTeam; }
-        boolean needsApproval() { return open() && !"OWNER".equals(role); }
+        boolean needsApproval() { return "ACTIVE".equals(tenantStatus) && !"OWNER".equals(role); }
     }
     public record Progress(String id, String status, int approved, int required, Instant updatedAt) {}
     public record Receipt(Progress progress, String receipt, Instant codeExpiresAt, boolean recentSmsLoginBound) {

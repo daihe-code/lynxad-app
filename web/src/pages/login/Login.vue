@@ -257,6 +257,7 @@
           </form>
 
           <router-link v-if="hasClosureReceipt" class="auth-forgot" to="/account-closure-progress">查看账号注销进度</router-link>
+          <router-link v-if="hasTerminationReceipt" class="auth-forgot" to="/team-termination-progress">查看团队终止进度</router-link>
         </div>
       </div>
 
@@ -273,9 +274,11 @@ import { requestFailure } from "@/api/apiErrors";
 import { useUserStore } from "@/stores/user";
 import { isCnMobile } from "@/utils/phone";
 import { savedClosure } from "@/features/tenant/accountClosureApi";
+import { savedTermination } from '@/features/tenant/workspaceTerminationApi';
 
 const route = useRoute(), router = useRouter(), user = useUserStore();
 const hasClosureReceipt = Boolean(savedClosure());
+const hasTerminationReceipt = Boolean(savedTermination());
 const invitation = new URLSearchParams(route.hash.slice(1)).get('invite') || undefined;
 type LoginTab = "sms" | "password";
 type FieldKey = "smsPhone" | "code" | "pwdPhone" | "password" | "newPassword" | "confirmPassword";

@@ -46,6 +46,8 @@ public class CreationWorkflowService {
     private boolean plannedGenerationOverageEnabled;
     private com.lynx.ad.modules.billing.application.GenerationCharges charges;
     @org.springframework.beans.factory.annotation.Autowired
+    private com.lynx.ad.modules.tenant.application.WorkspaceFoundation workspaceLifecycle;
+    @org.springframework.beans.factory.annotation.Autowired
     public void generationCharges(com.lynx.ad.modules.billing.application.GenerationCharges value) { charges=value; regeneration.generationCharges(value); }
 
     private void holdGeneration(CreationState s, String key, Map<String,Integer> counts) {
@@ -128,6 +130,8 @@ public class CreationWorkflowService {
         if(!samePlannedBatch(saved,current)||!frozen.id().equals(saved.generationBudgetId))return true;
         boolean approved=saved.generationBudgetDeniedReason==null;
         if(approved&&!chargeKey.equals(saved.generationChargeKey))return true;
+        // A reserved approval may already have reached the engine. After termination only poll its original receipt.
+        if(approved&&teamStopping(saved.tenantId))return true;
         engine.post("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(current.engineJobId)+"/render-budget",
                 Map.of("store_id",saved.tenantId,"ai_plan_task_id",saved.enginePlanId,
                         "plan_id",frozen.id(),"decision",approved?"approve":"decline"));
@@ -1062,6 +1066,12 @@ public class CreationWorkflowService {
         });
     }
     public void process(CreationState snapshot) {
+        if ("QUEUED".equals(snapshot.generationStatus)&&snapshot.pendingAdditionId==null&&teamStopping(snapshot.tenantId)) {
+            store.mutate(snapshot.tenantId,snapshot.planId,null,s->{
+                if("QUEUED".equals(s.generationStatus))cancelUnsentGeneration(s);
+            });
+            return;
+        }
         if(snapshot.publishedEditPending()&&compositions!=null){compositions.process(snapshot);return;}
         if(TITLE_RECHECK.equals(snapshot.generationStatus)){finishLegacyBatchTitleRechecks(snapshot);return;}
         if(publishedMaterials!=null&&PublishedMaterialService.pending(snapshot)
@@ -1124,7 +1134,12 @@ public class CreationWorkflowService {
                 process(registered);
                 return;
             }
-            store.mutate(snapshot.tenantId,id,null,s->{s.generationStatus="SUBMITTING";s.generationMessage="正在提交引擎任务";});
+            var dispatch=store.mutate(snapshot.tenantId,id,null,s->{
+                if(!"QUEUED".equals(s.generationStatus))return;
+                if(workspaceLifecycle!=null&&!workspaceLifecycle.lockForDispatch(s.tenantId))cancelUnsentGeneration(s);
+                else {s.generationStatus="SUBMITTING";s.generationMessage="正在提交引擎任务";}
+            });
+            if(!"SUBMITTING".equals(dispatch.generationStatus))return;
             try {
                 var groupBody=new LinkedHashMap<String,Object>();groupBody.put("ai_plan_task_id",snapshot.enginePlanId);groupBody.put("store_id",snapshot.tenantId);groupBody.put("products",engineProducts(snapshot));groupBody.put("budget",snapshot.budget);if(snapshot.roi2Goal!=null)groupBody.put("roi",snapshot.roi2Goal);
                 var groups=engine.post("/api/v1/capabilities/perception/products/recommend-groups",groupBody);
@@ -1405,6 +1420,9 @@ public class CreationWorkflowService {
     }
     private void processAddition(CreationState snapshot,CreationState.GenerationAddition request) {
         String tenant=snapshot.tenantId,id=snapshot.planId,rid=request.id;
+        if(teamStopping(tenant)&&"QUEUED".equals(request.status)) {
+            failAddition(tenant,id,rid,com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.STOPPED);return;
+        }
         if(snapshot.enginePlanId==null) {
             CreationState registered;
             try {
@@ -1422,7 +1440,14 @@ public class CreationWorkflowService {
             try {
                 var receipt=engine.find("/api/v1/capabilities/generation/materials/additions/"+CreationEngineClient.query(rid)+"?store_id="+CreationEngineClient.query(tenant));
                 if(receipt==null){
+                    if(teamStopping(tenant))return; // A lost original receipt is not proof that nothing was sent.
                     if (charges!=null) try {charges.validate(tenant,snapshot.generationChargeKey);} catch (BizException denied) {failAddition(tenant,id,rid,denied.getMessage());return;}
+                    var claimed=store.mutate(tenant,id,null,s->{
+                        var r=additionRecord(s,rid);
+                        if(workspaceLifecycle!=null&&!workspaceLifecycle.lockForDispatch(tenant))return;
+                        if(Set.of("QUEUED","SUBMITTING","UNCERTAIN").contains(r.status))r.status="SUBMITTING";
+                    });
+                    if(!"SUBMITTING".equals(additionRecord(claimed,rid).status)||teamStopping(tenant))return;
                     posted=true;receipt=engine.post("/api/v1/capabilities/generation/materials/additions",request.engineRequest);
                 }
                 if(!rid.equals(receipt.path("request_id").asText())||!request.productId.equals(receipt.path("product_id").asText())||!additionTarget(request.type).equals(receipt.path("target").asText())
@@ -1490,6 +1515,13 @@ public class CreationWorkflowService {
     private void failAddition(String tenant,String id,String rid,String error) {
         store.mutate(tenant,id,null,s->{finishGeneration(s,true);var r=additionRecord(s,rid);r.status="FAILED";r.error=error;s.generationStatus="FAILED";s.generationMessage=error;s.generationStage="finished";
             var product=s.products.stream().filter(p->p.qcProductId().equals(r.productId)).findFirst().orElse(null);s.generationIssues=new ArrayList<>(List.of(new CreationState.GenerationIssue(r.productId,product==null?r.productId:product.name(),error,r.type,r.materialId,"新增"+switch(r.type){case "VIDEO"->"视频";case "IMAGE"->"商品卡图片";default->"图文";},"addition:"+rid)));});
+    }
+    private boolean teamStopping(String tenant) {return workspaceLifecycle!=null&&workspaceLifecycle.isStopping(tenant);}
+    private void cancelUnsentGeneration(CreationState s) {
+        finishGeneration(s,true);
+        s.generationStatus="FAILED";s.generationStage="finished";
+        s.generationMessage=com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.STOPPED;
+        s.generationIssues=new ArrayList<>(GenerationIssueMapper.requested(s,s.generationMessage));
     }
     private static int engineProgress(CreationState state,JsonNode job) {
         return Math.max(state.progress,Math.max(0,Math.min(80,job.path("progress").path("percent").asInt(state.progress))));
@@ -1585,7 +1617,8 @@ public class CreationWorkflowService {
             for(var entry:m.sourceUrls.entrySet())if(!m.importedAssets.containsKey(entry.getKey())) {
                 if(entry.getValue().isBlank())throw new BizException(1503,"生成结果缺少必要素材组件");
                 String kind=entry.getKey().equals("COVER")||entry.getKey().startsWith("IMAGE_")?"IMAGE":entry.getKey();
-                String asset=importer.reference(tenant,new UserId(s.userId),s.planId+":"+m.id+":"+entry.getKey(),m.engineJobId,m.engineMaterialId,entry.getKey(),kind,"CAROUSEL".equals(m.type)?null:s.accountId,"CAROUSEL".equals(m.type));
+                String asset=importer.reference(tenant,new UserId(s.userId),s.planId+":"+m.id+":"+entry.getKey(),m.engineJobId,m.engineMaterialId,entry.getKey(),kind,
+                        teamStopping(s.tenantId)||"CAROUSEL".equals(m.type)?null:s.accountId,"CAROUSEL".equals(m.type));
                 m.importedAssets.put(entry.getKey(),asset);
                 if(!automatic)store.mutate(s.tenantId,s.planId,null,state->find(state,m.id).importedAssets.put(entry.getKey(),asset));
             }
@@ -1596,7 +1629,7 @@ public class CreationWorkflowService {
             if(m.videoAssetId!=null&&m.coverAssetId!=null)assets.attachPreview(tenant,m.videoAssetId,m.coverAssetId);
             if(!m.importedAssets.isEmpty())m.imageAssetIds=m.importedAssets.entrySet().stream().filter(e->e.getKey().startsWith("IMAGE_")).map(Map.Entry::getValue).toList();
             if (charges != null) measureGeneratedImages(s.tenantId, s.userId, s.planId, m);
-            if("CAROUSEL".equals(m.type)&&m.carouselId==null) {
+            if("CAROUSEL".equals(m.type)&&m.carouselId==null&&!teamStopping(s.tenantId)) {
                 var request=carouselRequest(s,m);
                 var user=new UserId(s.userId);
                 m.carouselId=(m.museOptionalCarouselAudio
@@ -1613,7 +1646,13 @@ public class CreationWorkflowService {
                 }
             }
             m.failureStage="VALIDATION";
-            try{payloads.materialReady(s,m);m.status="READY";m.error=null;m.failureStage=null;}
+            try{
+                if(teamStopping(s.tenantId)) {
+                    // Keep the original files. Without a deliverable, locally verified bundle, do not charge it as delivered.
+                    throw new BizException(1520,"团队已停止投放操作，产物已保留，未向千川新增素材");
+                }
+                payloads.materialReady(s,m);m.status="READY";m.error=null;m.failureStage=null;
+            }
             catch(BizException e){m.status="PROCESSING";m.error=e.getMessage();m.failureCode=e.code();
                 if(e.code()==1520)m.status="FAILED";
                 var refs=new ArrayList<>(m.imageAssetIds);if(m.videoAssetId!=null)refs.add(m.videoAssetId);if(m.coverAssetId!=null)refs.add(m.coverAssetId);if(m.audioAssetId!=null)refs.add(m.audioAssetId);

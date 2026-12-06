@@ -26,6 +26,7 @@ public class WorkspaceRequestGuard implements HandlerInterceptor,WebMvcConfigure
         if(TenantContext.tenantId().isEmpty())return true;
         String path=org.springframework.web.util.UrlPathHelper.defaultInstance.getPathWithinApplication(request);
         if(path.startsWith("/api/v1/tenant/workspaces")||path.equals("/api/v1/tenant/auth/logout"))return true;
+        if(WorkspaceAftercareRoutes.allows(request)&&access.isStoppingOwner(principal.tenantId().get().value(),principal.userId().value()))return true;
         var member=access.current();
         TenantContext.set(principal.withMemberRole(member.role()));
         if (entitlements!=null && requiresPaid(request.getMethod(),path)) entitlements.requirePaid(TenantContext.requireTenantId());

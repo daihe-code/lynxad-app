@@ -67,7 +67,9 @@ public class MpTenantRepository implements TenantRepository {
     public Optional<Tenant> findByUserId(UserId userId) {
         TenantMemberPo mp = memberMapper.selectOne(
                 new LambdaQueryWrapper<TenantMemberPo>().eq(TenantMemberPo::getUserId, userId.value())
-                        .eq(TenantMemberPo::getStatus,"ACTIVE").orderByAsc(TenantMemberPo::getCreatedAt,TenantMemberPo::getTenantId).last("limit 1"));
+                        .eq(TenantMemberPo::getStatus,"ACTIVE")
+                        .inSql(TenantMemberPo::getTenantId,"SELECT id FROM sys_tenant WHERE status='ACTIVE'")
+                        .orderByAsc(TenantMemberPo::getCreatedAt,TenantMemberPo::getTenantId).last("limit 1"));
         if (mp == null) {
             return Optional.empty();
         }

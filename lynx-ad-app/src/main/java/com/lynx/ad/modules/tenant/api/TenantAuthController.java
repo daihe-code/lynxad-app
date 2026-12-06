@@ -12,6 +12,8 @@ import com.lynx.ad.modules.tenant.api.dto.SendSmsResponse;
 import com.lynx.ad.modules.tenant.api.dto.SmsLoginRequest;
 import com.lynx.ad.modules.tenant.application.AuthCommandService;
 import com.lynx.ad.modules.tenant.application.UserLoginJournal;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -42,6 +44,15 @@ public class TenantAuthController {
     @PostMapping("/sms/login")
     public ApiResponse<LoginResponse> smsLogin(@RequestBody SmsLoginRequest req) {
         return recorded(req.phone(),"SMS",()->authCommandService.smsLogin(new PhoneNumber(req.phone()), req.code(), req.invite()));
+    }
+
+    @PostMapping("/sms/aftercare")
+    public ResponseEntity<ApiResponse<LoginResponse>> aftercare(@RequestBody Aftercare body) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(
+                authCommandService.smsAftercare(new PhoneNumber(body.phone()),body.code(),body.caseId(),body.receipt())));
+    }
+    public record Aftercare(String phone,String code,String caseId,String receipt) {
+        @Override public String toString(){return "Aftercare[caseId="+caseId+"]";}
     }
 
     @PostMapping("/password/login")

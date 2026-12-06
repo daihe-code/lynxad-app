@@ -232,7 +232,6 @@ public class GenerationCharges {
 
     private void settle(String tenant,String task,Quote quote,Map<String,Integer> delivered,boolean billActualVideo) {
         if (quote.total().signum() == 0) return;
-        foundation.ensure(tenant);
         if (wallet.lockWalletAndReservation(tenant,task).filter(r -> "HELD".equals(r.status())).isEmpty()) return;
         List<SettledItem> items = quote.requested().entrySet().stream().sorted(Map.Entry.comparingByKey())
                 .map(entry -> {

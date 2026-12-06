@@ -31,6 +31,19 @@ public class WorkspaceAccess {
                 """, (r,i) -> new SessionMembership(r.getString(1),r.getTimestamp(2)!=null),tenant,user)
                 .stream().findFirst().orElseThrow(() -> new BizException(401,"工作空间会话已失效，请重新登录"));
     }
+    public SessionMembership sessionMembershipForAftercare(String tenant,String user) {
+        if (!isStoppingOwner(tenant,user)) return sessionMembership(tenant,user);
+        return jdbc.queryForObject("SELECT membership_id,voluntarily_left_at FROM tenant_member WHERE tenant_id=? AND user_id=? AND status='ACTIVE' AND member_role='OWNER'",
+                (r,i)->new SessionMembership(r.getString(1),r.getTimestamp(2)!=null),tenant,user);
+    }
+    public boolean isStoppingOwner(String tenant,String user) {
+        return jdbc.queryForObject("""
+                SELECT COUNT(*) FROM workspace_termination c JOIN sys_tenant t ON t.id=c.tenant_id
+                JOIN tenant_member m ON m.tenant_id=c.tenant_id AND m.user_id=c.owner_user_id
+                WHERE c.tenant_id=? AND c.owner_user_id=? AND t.status IN ('TERMINATING','TERMINATED')
+                  AND m.status='ACTIVE' AND m.member_role='OWNER'
+                """,Integer.class,tenant,user)==1;
+    }
     public boolean canReadBinding(String tenant,String binding) {
         return readableBindings(tenant).map(ids -> binding!=null && ids.contains(binding)).orElse(true);
     }
