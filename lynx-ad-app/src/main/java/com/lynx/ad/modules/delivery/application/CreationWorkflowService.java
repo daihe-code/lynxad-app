@@ -8,6 +8,7 @@ import com.lynx.ad.common.domain.Money;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.common.security.TenantContext;
 import com.lynx.ad.modules.billing.application.BillingTrialService;
+import com.lynx.ad.modules.billing.application.GenerationCharges;
 import com.lynx.ad.modules.billing.application.WorkspacePricing;
 import com.lynx.ad.modules.billing.domain.model.WriteAction;
 import com.lynx.ad.modules.creative.application.*;
@@ -64,25 +65,27 @@ public class CreationWorkflowService {
         s.generationAdmissionKey=null;
     }
     private void finishGeneration(CreationState s, boolean rejected) {
+        finishGeneration(s,rejected,false);
+    }
+    private void finishGeneration(CreationState s, boolean rejected,boolean deliveryUnknown) {
         releasePlanningAdmission(s);
         if (charges==null || s.generationChargeKey==null) return;
         var delivered = new ArrayList<CreationState.Material>();
         if (!rejected) for (var m:s.materials) {
-            if (!"READY".equals(m.status) || s.generationChargeBaseline.contains(m.id)) continue;
+            if(s.generationChargeBaseline.contains(m.id))continue;
             if (s.regeneration!=null && !Objects.equals(s.regeneration.resultMaterialId,m.id)) continue;
             if (s.generationRetry==null && s.regeneration==null && !Objects.equals(s.engineJobId,m.engineJobId)) continue;
-            delivered.add(m);
+            if("READY".equals(m.status)&&!m.excludedFromDelivery)delivered.add(m);
+            else if(m.processing!=null&&"UNCERTAIN".equals(m.processing.syncStatus()))deliveryUnknown=true;
         }
         var quote = charges.quote(s.tenantId, s.generationChargeKey);
-        var usage=MaterialPointUsage.delivered(quote,delivered,s.generationRetry==null&&s.regeneration==null
-                &&s.generationVideoCeilingSeconds!=null?s.generationVideoCeilingSeconds:30);
+        var usage=MaterialPointUsage.meter(quote,delivered);
         if(!rejected&&quote!=null&&quote.requested().containsKey("title"))
-            usage.put("title",s.generationImportedTitles.values().stream().mapToInt(Integer::intValue).sum());
-        if (delivered.stream().anyMatch(m->"VIDEO".equals(m.type)&&m.actualVideoDuration))
-            charges.finishActualVideo(s.tenantId,s.generationChargeKey,usage);
-        else charges.finish(s.tenantId,s.generationChargeKey,usage);
+            usage.verified().put("title",s.generationImportedTitles.values().stream().mapToInt(Integer::intValue).sum());
+        if(deliveryUnknown)usage.missing().add(new GenerationCharges.UsageProbe("unconfirmed_delivery",null));
+        charges.finishMeasured(s.tenantId,s.generationChargeKey,usage);
         boolean batch=s.generationChargeKey.startsWith("initial:")||s.generationChargeKey.startsWith("planned:");
-        if(!usage.isEmpty()&&!rejected && ("partial_failed".equals(s.engineTerminalStatus)
+        if((!usage.verified().isEmpty()||!usage.missing().isEmpty())&&!rejected && ("partial_failed".equals(s.engineTerminalStatus)
                 ||batch&&s.generationCounts.stream().anyMatch(c->c.failed()>0)))
             charges.describePartialDelivery(s.tenantId,s.generationChargeKey);
         s.generationChargeKey=null;s.generationChargeBaseline=new ArrayList<>();
@@ -1234,8 +1237,8 @@ public class CreationWorkflowService {
                             throw new BizException(8002,"素材缺少已确认的生成积分预占");
                         if("VIDEO".equals(m.type)) {
                             var seconds=current.generationBudgetVideoSeconds.get(PlannedGenerationBudget.slotKey(groupId,item.path("detail").path("set_id").asText()));
-                            if(seconds==null||m.durationSec==null||(!m.actualVideoDuration&&Math.round(m.durationSec)>seconds))
-                                throw new BizException(8002,"视频时长不符合已确认的分镜预算");
+                            if(seconds==null)
+                                throw new BizException(8002,"视频未匹配本次生成计划");
                         }
                     }
                     m.title=item.path("content").path("title").asText();m.text=item.path("content").path("text").asText();
@@ -1520,11 +1523,16 @@ public class CreationWorkflowService {
         boolean ready=saved!=null&&"READY".equals(saved.status);
         if(terminal&&(saved==null||Set.of("READY","FAILED").contains(saved.status))) {
             if(ready)store.mutate(tenant,id,null,s->{finishGeneration(s,false);var done=additionRecord(s,rid);done.status="SUCCEEDED";done.error=null;s.generationStatus="SUCCEEDED";s.generationMessage="新增素材已就绪";s.generationStage="finished";s.progress=100;s.generationCounts=new ArrayList<>(List.of(new CreationState.GenerationCount(done.type,1,1)));});
-            else failAddition(tenant,id,rid,saved!=null&&saved.error!=null?saved.error:GenerationIssueMapper.message(job.path("error"),"本次新增素材未完成，原有素材已保留"));
+            else failAddition(tenant,id,rid,saved!=null&&saved.error!=null?saved.error:GenerationIssueMapper.message(job.path("error"),"本次新增素材未完成，原有素材已保留"),
+                    saved==null&&"succeeded".equals(job.path("status").asText())
+                    ||saved!=null&&saved.processing!=null&&"UNCERTAIN".equals(saved.processing.syncStatus()));
         }
     }
     private void failAddition(String tenant,String id,String rid,String error) {
-        store.mutate(tenant,id,null,s->{finishGeneration(s,true);var r=additionRecord(s,rid);r.status="FAILED";r.error=error;s.generationStatus="FAILED";s.generationMessage=error;s.generationStage="finished";
+        failAddition(tenant,id,rid,error,false);
+    }
+    private void failAddition(String tenant,String id,String rid,String error,boolean deliveryUnknown) {
+        store.mutate(tenant,id,null,s->{finishGeneration(s,true,deliveryUnknown);var r=additionRecord(s,rid);r.status="FAILED";r.error=error;s.generationStatus="FAILED";s.generationMessage=error;s.generationStage="finished";
             var product=s.products.stream().filter(p->p.qcProductId().equals(r.productId)).findFirst().orElse(null);s.generationIssues=new ArrayList<>(List.of(new CreationState.GenerationIssue(r.productId,product==null?r.productId:product.name(),error,r.type,r.materialId,"新增"+switch(r.type){case "VIDEO"->"视频";case "IMAGE"->"商品卡图片";default->"图文";},"addition:"+rid)));});
     }
     private boolean teamStopping(String tenant) {return workspaceLifecycle!=null&&workspaceLifecycle.isStopping(tenant);}
@@ -1606,18 +1614,23 @@ public class CreationWorkflowService {
     /** Same proven import/sync path, with an independently persisted automatic job context. */
     public CreationState.Material importOptimizationMaterial(CreationState s,CreationState.Material m){processMaterial(s,m,true);return m;}
 
-    public void measureGeneratedImages(String tenantId, String actor, String planId, CreationState.Material m) {
-        if ("VIDEO".equals(m.type) || "product_reference".equals(m.deliverySource) || m.billingImageUnits != null) return;
+    /** A review-only optimization result already delivered as a preview; register existing files without ad sync. */
+    public void registerMeteringAssets(String tenantId, String actor, String planId, CreationState.Material m) {
+        if("product_reference".equals(m.deliverySource))return;
         var tenant = new TenantId(tenantId);
-        int count = 0;
         for (var component : m.sourceUrls.keySet()) {
-            if (!component.startsWith("IMAGE_")) continue;
-            String asset = m.importedAssets.get(component);
-            if (asset == null) asset = importer.reference(tenant, new UserId(actor), planId+":"+m.id+":"+component,
-                    m.engineJobId, m.engineMaterialId, component, "IMAGE", null, "CAROUSEL".equals(m.type));
-            count += importer.imageUnits(tenant, asset);
+            if(!component.startsWith("IMAGE_")&&!(component.equals("VIDEO")&&!m.actualVideoDuration))continue;
+            if(m.importedAssets.containsKey(component))continue;
+            try {
+                var id=importer.reference(tenant,new UserId(actor),planId+":"+m.id+":"+component,
+                        m.engineJobId,m.engineMaterialId,component,component.equals("VIDEO")?"VIDEO":"IMAGE",null,
+                        "CAROUSEL".equals(m.type));
+                m.importedAssets.put(component,id);
+                if(component.equals("VIDEO"))m.videoAssetId=id;
+            }catch(RuntimeException unavailable) {
+                // Billing stays pending, but an existing preview is not discarded.
+            }
         }
-        m.billingImageUnits = count;
     }
     private void processMaterial(CreationState s,CreationState.Material m,boolean automatic) {
         var tenant=new TenantId(s.tenantId);
@@ -1639,7 +1652,6 @@ public class CreationWorkflowService {
             m.videoAssetId=m.importedAssets.getOrDefault("VIDEO",m.videoAssetId);m.coverAssetId=m.importedAssets.getOrDefault("COVER",m.coverAssetId);m.audioAssetId=m.importedAssets.getOrDefault("AUDIO",m.audioAssetId);
             if(m.videoAssetId!=null&&m.coverAssetId!=null)assets.attachPreview(tenant,m.videoAssetId,m.coverAssetId);
             if(!m.importedAssets.isEmpty())m.imageAssetIds=m.importedAssets.entrySet().stream().filter(e->e.getKey().startsWith("IMAGE_")).map(Map.Entry::getValue).toList();
-            if (charges != null) measureGeneratedImages(s.tenantId, s.userId, s.planId, m);
             if("CAROUSEL".equals(m.type)&&m.carouselId==null&&!teamStopping(s.tenantId)) {
                 var request=carouselRequest(s,m);
                 var user=new UserId(s.userId);

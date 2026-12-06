@@ -870,6 +870,12 @@ public final class DouyinLinkVideoDownloader {
      * ffprobe 不可用或校验失败时明确报错，不放行未校验的视频。
      */
     public static VideoProbe probe(Path file, String ffprobePath, ObjectMapper json) {
+        var measured=probeMedia(file,ffprobePath,json);
+        return validateSpec(measured.durationSeconds(),measured.width(),measured.height());
+    }
+
+    /** Reads actual media without imposing the reference-upload duration and resolution limits. */
+    public static VideoProbe probeMedia(Path file, String ffprobePath, ObjectMapper json) {
         String command = ffprobePath == null || ffprobePath.isBlank() ? "ffprobe" : ffprobePath.strip();
         if (file == null || !Files.isRegularFile(file)) {
             throw fail(LinkImportFailure.DOWNLOAD_FAILED, "链接视频文件缺失，请重新粘贴链接。", "file missing");
@@ -918,7 +924,7 @@ public final class DouyinLinkVideoDownloader {
         if (width <= 0 || height <= 0 || Double.isNaN(duration) || !Double.isFinite(duration)) {
             throw fail(LinkImportFailure.SPEC_FAILED, "无法读取该视频的时长与尺寸，请确认链接指向的是有效的视频文件。", "ffprobe no stream info");
         }
-        return validateSpec(duration, width, height);
+        return new VideoProbe(duration,width,height);
     }
 
     public static VideoProbe validateSpec(double durationSeconds, int width, int height) {

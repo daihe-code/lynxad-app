@@ -5,6 +5,7 @@ import com.lynx.ad.modules.billing.application.GenerationCharges;
 import com.lynx.ad.modules.billing.application.WorkspacePricing;
 import com.lynx.ad.modules.delivery.domain.model.CreationState.Material;
 import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.Map;
 
 public final class MaterialPointUsage {
@@ -40,7 +41,8 @@ public final class MaterialPointUsage {
                 .asDouble(item.path("content").path("duration_seconds").asDouble());
         if (Double.isFinite(seconds) && seconds > 0 && seconds <= Integer.MAX_VALUE) {
             material.durationSec = seconds;
-            material.actualVideoDuration = "muse_actual_v1".equals(detail.path("video_duration_policy").asText());
+            material.actualVideoDuration = detail.path("duration_seconds").isNumber()
+                    && "muse_actual_v1".equals(detail.path("video_duration_policy").asText());
         }
     }
 
@@ -48,29 +50,45 @@ public final class MaterialPointUsage {
         return width != null && height != null && (long) width * height > STANDARD_IMAGE_PIXELS ? 2 : 1;
     }
 
+    public static Integer verifiedSeconds(Double duration) {
+        return duration!=null&&Double.isFinite(duration)&&duration>0&&duration<=Integer.MAX_VALUE
+                ? (int)Math.max(1L,Math.round(duration)) : null;
+    }
+
+    /** The caller supplies only delivered items. Unknown units retain their bound asset for read-only verification. */
+    public static GenerationCharges.MeasuredUsage meter(GenerationCharges.Quote quote,Iterable<Material> materials) {
+        var totals=new HashMap<String,Integer>();
+        var probes=new ArrayList<GenerationCharges.UsageProbe>();
+        if(quote!=null)for(var material:materials) {
+            if("product_reference".equals(material.deliverySource))continue;
+            String kind=GenerationCharges.kind(material.type);
+            if(quote.requested().containsKey(kind)) {
+                // Honor previously quoted fixed-price delivery counts without inventing seconds or image sizes.
+                totals.merge(kind,1,Math::addExact);
+            } else if("VIDEO".equals(material.type)&&quote.requested().containsKey(WorkspacePricing.VIDEO_SECOND)) {
+                Integer seconds=material.actualVideoDuration?verifiedSeconds(material.durationSec):null;
+                if(seconds!=null)totals.merge(WorkspacePricing.VIDEO_SECOND,seconds,Math::addExact);
+                else probes.add(new GenerationCharges.UsageProbe(WorkspacePricing.VIDEO_SECOND,material.videoAssetId));
+            } else if(!"VIDEO".equals(material.type)&&quote.requested().containsKey(WorkspacePricing.IMAGE_UNIT)) {
+                // Each image slot must have a registered delivered object. Do not infer a missing slot from the preview.
+                var sourceFrames=material.sourceUrls.keySet().stream().filter(k->k.startsWith("IMAGE_")).sorted().toList();
+                if(!sourceFrames.isEmpty())for(var slot:sourceFrames) {
+                    probes.add(new GenerationCharges.UsageProbe(WorkspacePricing.IMAGE_UNIT,material.importedAssets.get(slot)));
+                }
+                else if(!material.imageAssetIds.isEmpty())for(var id:material.imageAssetIds) {
+                    probes.add(new GenerationCharges.UsageProbe(WorkspacePricing.IMAGE_UNIT,id));
+                }
+                else probes.add(new GenerationCharges.UsageProbe(WorkspacePricing.IMAGE_UNIT,null));
+            }
+        }
+        return new GenerationCharges.MeasuredUsage(totals,probes);
+    }
+
     public static Map<String, Integer> delivered(GenerationCharges.Quote quote, Iterable<Material> materials) {
         return delivered(quote,materials,MAX_VIDEO_SECONDS);
     }
 
     public static Map<String, Integer> delivered(GenerationCharges.Quote quote, Iterable<Material> materials,int perVideoCeiling) {
-        var totals = new HashMap<String, Integer>();
-        if (quote == null) return totals;
-        for (var material : materials) {
-            String legacyKind = GenerationCharges.kind(material.type);
-            // Previously accepted jobs retain their per-material rate and quantities.
-            if (quote.requested().containsKey(legacyKind)) {
-                totals.merge(legacyKind, 1, Integer::sum);
-            } else if ("VIDEO".equals(material.type)) {
-                int seconds = material.durationSec == null ? DEFAULT_VIDEO_SECONDS
-                        : Math.clamp(Math.round(material.durationSec), 1,
-                                material.actualVideoDuration ? Integer.MAX_VALUE : videoCeiling(perVideoCeiling));
-                totals.merge(WorkspacePricing.VIDEO_SECOND, seconds, Math::addExact);
-            } else if (!"product_reference".equals(material.deliverySource)) {
-                int units = material.billingImageUnits != null ? material.billingImageUnits
-                        : Math.max(1, material.imageAssetIds.size()) * imageUnits(material.width, material.height);
-                totals.merge(WorkspacePricing.IMAGE_UNIT, units, Integer::sum);
-            }
-        }
-        return totals;
+        return meter(quote,materials).verified();
     }
 }

@@ -11,7 +11,6 @@ import com.lynx.ad.modules.billing.application.GenerationCharges;
 import com.lynx.ad.modules.identity.application.EngineExecutionTickets;
 import com.lynx.ad.modules.delivery.application.CreationWorkflowService;
 import com.lynx.ad.modules.delivery.application.MaterialPointUsage;
-import com.lynx.ad.modules.billing.application.WorkspacePricing;
 import com.lynx.ad.modules.delivery.domain.model.*;
 import java.math.BigDecimal;
 import java.time.*;
@@ -158,7 +157,7 @@ public class OptimizationCreativeService {
             for(var direction:result.path("direction_planning"))if("group-1".equals(direction.path("group_id").asText())&&job.productId().equals(direction.path("product_id").asText())&&body.path("strategy").path("target").asText().equals(direction.path("target").asText()))body.set("directionPlan",direction);
             if(!terminal(result)){if("UNCERTAIN".equals(receipt.path("status").asText())||job.createdAt().plusSeconds(7200).isBefore(Instant.now())){body.put("error","原生成任务尚未完成或投递不明确，请核查引擎任务 "+engineId+"；不会创建重复任务，可停止本批后续发布");jobs.update(job,"UNKNOWN",body);}else jobs.update(job,"GENERATING",body);return;}
             var material=parse(result,job.productId(),body.path("strategy").path("target").asText(),engineId);
-            if(material==null){settle(job,chargeKey,null);String reason=body.path("directionPlan").path("failure_reason").asText();body.put("error",reason.isBlank()?"未生成符合当前策略的完整素材，请查看引擎任务":"素材方向规划未通过，任务已停止："+reason);jobs.update(job,"FAILED",body);return;}
+            if(material==null){settle(job,chargeKey,null,"succeeded".equals(result.path("status").asText()));String reason=body.path("directionPlan").path("failure_reason").asText();body.put("error",reason.isBlank()?"未生成符合当前策略的完整素材，请查看引擎任务":"素材方向规划未通过，任务已停止："+reason);jobs.update(job,"FAILED",body);return;}
             if(!state.policy().creativeGeneration().autoPublish())settle(job,chargeKey,material);
             body.set("material",json.valueToTree(material));jobs.update(job,state.policy().creativeGeneration().autoPublish()?"SYNCING":"REVIEW",body);
             journal.notice(job.tenant(),job.planId(),"OPTIMIZATION_EXECUTION","自动生成素材已完成",state.policy().creativeGeneration().autoPublish()?"正在同步所选账户，等待发布检查":"请到自动盯盘页面审核素材并确认发布");return;
@@ -168,7 +167,8 @@ public class OptimizationCreativeService {
             if(!state.policy().creativeGeneration().autoPublish()&&!body.path("approved").asBoolean())throw new BizException(1802,"生成素材尚未确认发布");
             var context=gateway.tactics().generationState(p,state.policy(),job.productId());
             CreationState.Material material=material(body);workflow.importOptimizationMaterial(context,material);body.set("material",json.valueToTree(material));
-            if("FAILED".equals(material.status)){settle(job,chargeKey,null);body.put("error",material.error);jobs.update(job,"FAILED",body);return;}
+            if("FAILED".equals(material.status)){settle(job,chargeKey,null,material.processing!=null
+                    &&"UNCERTAIN".equals(material.processing.syncStatus()));body.put("error",material.error);jobs.update(job,"FAILED",body);return;}
             if(!"READY".equals(material.status)){jobs.update(job,"SYNCING",body);return;}
             settle(job,chargeKey,material);
             if(creativeContexts!=null&&!body.path("approved").asBoolean()){
@@ -222,14 +222,17 @@ public class OptimizationCreativeService {
         return Set.of("succeeded","partial_failed","failed","cancelled").contains(result.path("status").asText());
     }
     private void settle(Job job, String chargeKey, CreationState.Material material) {
+        settle(job,chargeKey,material,false);
+    }
+    private void settle(Job job, String chargeKey, CreationState.Material material,boolean deliveryUnknown) {
         if (charges == null) return;
         var quote = charges.quote(job.tenant(), chargeKey);
         if (quote == null) return;
-        if (material != null && quote.requested().containsKey(WorkspacePricing.IMAGE_UNIT)) {
-            workflow.measureGeneratedImages(job.tenant(), quote.scope().actorUserId(), job.planId(), material);
-        }
-        charges.finish(job.tenant(), chargeKey, MaterialPointUsage.delivered(quote,
-                material == null ? List.of() : List.of(material)));
+        if (material != null && !"READY".equals(material.status))
+            workflow.registerMeteringAssets(job.tenant(),quote.scope().actorUserId(),job.planId(),material);
+        var usage=MaterialPointUsage.meter(quote,material==null?List.of():List.of(material));
+        if(deliveryUnknown)usage.missing().add(new GenerationCharges.UsageProbe("unconfirmed_delivery",null));
+        charges.finishMeasured(job.tenant(),chargeKey,usage);
     }
     private void reconcile(Job job,ObjectNode body){
         String field="REMOVING".equals(job.status())?"removal_event_id":"publication_event_id";var event=journal.event(job.tenant(),body.path(field).asText()).orElse(null);

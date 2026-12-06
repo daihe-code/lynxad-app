@@ -3,6 +3,7 @@ package com.lynx.ad.modules.creative.application;
 import com.lynx.ad.common.domain.Ids.*;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.creative.infrastructure.adapter.EngineAssetStorage;
+import com.lynx.ad.modules.creative.infrastructure.adapter.DouyinLinkVideoDownloader;
 import com.lynx.ad.modules.delivery.application.MaterialPointUsage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -12,11 +13,14 @@ import java.util.UUID;
 import javax.imageio.ImageIO;
 import javax.imageio.stream.MemoryCacheImageInputStream;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Value;
 
 @Component
 public class CreationAssetImporter {
     private final AssetUploadService assets;
     private final EngineAssetStorage engine;
+    @Value("${lynx.ad.remake-link.ffprobe-path:ffprobe}") private String ffprobePath="ffprobe";
+    private static final int PROBE_VIDEO_LIMIT=200*1024*1024;
     public CreationAssetImporter(AssetUploadService assets,EngineAssetStorage engine){this.assets=assets;this.engine=engine;}
 
     /** Register engine-owned OSS files and text without downloading, copying or reviewing them. */
@@ -27,24 +31,43 @@ public class CreationAssetImporter {
         return asset.id();
     }
 
-    /** Some engine results omit per-frame dimensions. Read the image header through its registered OSS reference. */
-    public int imageUnits(TenantId tenant, String id) {
-        var asset = assets.detail(tenant, id);
-        if (asset.width() != null && asset.height() != null) return MaterialPointUsage.imageUnits(asset.width(), asset.height());
+    /** Use the stored image's own header, not planned size or the dimensions of another frame. */
+    public Integer imageUnits(TenantId tenant, String id) {
         try (var file = engine.open(tenant, id);
              var header = new MemoryCacheImageInputStream(new ByteArrayInputStream(file.readNBytes(256 * 1024)))) {
             var readers = ImageIO.getImageReaders(header);
-            if (!readers.hasNext()) return 1;
+            if (!readers.hasNext()) return null;
             var reader = readers.next();
             try {
                 reader.setInput(header, true, true);
-                return MaterialPointUsage.imageUnits(reader.getWidth(0), reader.getHeight(0));
+                int width=reader.getWidth(0),height=reader.getHeight(0);
+                return width>0&&height>0?MaterialPointUsage.imageUnits(width,height):null;
             } finally {
                 reader.dispose();
             }
-        } catch (IOException | BizException unavailable) {
-            return 1;
+        } catch (IOException | RuntimeException unavailable) {
+            return null;
         }
+    }
+
+    public Integer videoSeconds(TenantId tenant,String id) {
+        Path temp=null;
+        try(var file=engine.open(tenant,id)) {
+            temp=Files.createTempFile("lynx-meter-", ".mp4");
+            try(var output=Files.newOutputStream(temp)) {
+                byte[] chunk=new byte[64*1024];
+                long copied=0;
+                for(int read;(read=file.read(chunk))!=-1;) {
+                    copied+=read;
+                    if(copied>PROBE_VIDEO_LIMIT)return null;
+                    output.write(chunk,0,read);
+                }
+            }
+            return MaterialPointUsage.verifiedSeconds(
+                    DouyinLinkVideoDownloader.probeMedia(temp,ffprobePath,new com.fasterxml.jackson.databind.ObjectMapper()).durationSeconds());
+        } catch(IOException | RuntimeException unavailable) {
+            return null;
+        } finally { AssetUploadService.remove(temp); }
     }
 
     /** User-entered titles still follow the uploaded text path, rather than gaining engine provenance. */

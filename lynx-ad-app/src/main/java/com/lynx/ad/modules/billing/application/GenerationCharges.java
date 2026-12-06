@@ -41,6 +41,8 @@ public class GenerationCharges {
     public enum BalanceStatus { SUFFICIENT, LOW, EMPTY }
     public record Access(boolean enabled, BalanceStatus balanceStatus, BigDecimal availablePoints) {}
     public record SettledItem(String unit, int quantity, String unitPoints, String points) {}
+    public record UsageProbe(String unit,String assetId) {}
+    public record MeasuredUsage(Map<String,Integer> verified,List<UsageProbe> missing) {}
 
     /** Reporting facts only; the original quote, wallet and settlement rules are unchanged. */
     public void describeTask(String tenant,String task,Instant submitted,java.util.Collection<String> types) {
@@ -232,6 +234,40 @@ public class GenerationCharges {
         finish(tenant,task,delivered,true);
     }
 
+    /** All facts are bound to the original delivered assets. An unknown unit is not a zero or a quote. */
+    @Transactional
+    public void finishMeasured(String tenant,String task,MeasuredUsage usage) {
+        var q=quote(tenant,task);
+        if(q==null)return;
+        if(usage.missing().isEmpty()) {
+            settle(tenant,task,q,usage.verified(),true);
+            return;
+        }
+        if(wallet.lockWalletAndReservation(tenant,task).filter(r->"HELD".equals(r.status())).isEmpty())return;
+        try {
+            jdbc.update("""
+                    UPDATE workspace_generation_charge SET usage_pending_json=?,usage_retry_at=?
+                    WHERE tenant_id=? AND task_key=? AND usage_pending_json IS NULL
+                    """,json.writeValueAsString(usage),java.sql.Timestamp.from(Instant.now()),tenant,task);
+        } catch(java.io.IOException ex) { throw new IllegalStateException(ex); }
+    }
+
+    @Transactional
+    public void resolveUsage(String tenant,String task,String original,MeasuredUsage usage,Instant retryAt) {
+        if(wallet.lockWalletAndReservation(tenant,task).filter(r->"HELD".equals(r.status())).isEmpty())return;
+        var current=jdbc.queryForList("SELECT usage_pending_json FROM workspace_generation_charge WHERE tenant_id=? AND task_key=? AND usage_pending_json IS NOT NULL FOR UPDATE",
+                String.class,tenant,task).stream().findFirst().orElse("");
+        if(!original.equals(current))return;
+        if(usage.missing().isEmpty()) {
+            settle(tenant,task,quote(tenant,task),usage.verified(),true);
+            return;
+        }
+        try {
+            jdbc.update("UPDATE workspace_generation_charge SET usage_pending_json=?,usage_retry_at=? WHERE tenant_id=? AND task_key=?",
+                    json.writeValueAsString(usage),java.sql.Timestamp.from(retryAt),tenant,task);
+        } catch(java.io.IOException ex) { throw new IllegalStateException(ex); }
+    }
+
     private void finish(String tenant,String task,Map<String,Integer> delivered,boolean billActualVideo) {
         if (task == null) return;
         var quote = quote(tenant,task);
@@ -239,12 +275,12 @@ public class GenerationCharges {
         settle(tenant,task,quote,delivered,billActualVideo);
     }
 
+    /** Kept for older callers; a quote alone is never a successful measurement. */
+    @Deprecated
     @Transactional
     public void finishAll(String tenant,String task) {
         if (task == null) return;
-        var quote = quote(tenant,task);
-        if (quote == null) return;
-        settle(tenant,task,quote,quote.requested(),false);
+        finishMeasured(tenant,task,new MeasuredUsage(Map.of(),List.of(new UsageProbe("unverified",null))));
     }
 
     private void settle(String tenant,String task,Quote quote,Map<String,Integer> delivered,boolean billActualVideo) {
@@ -253,12 +289,16 @@ public class GenerationCharges {
         List<SettledItem> items = quote.requested().entrySet().stream().sorted(Map.Entry.comparingByKey())
                 .map(entry -> {
                     int quantity = Math.clamp(delivered.getOrDefault(entry.getKey(), 0), 0,
-                            billActualVideo&&WorkspacePricing.VIDEO_SECOND.equals(entry.getKey()) ? Integer.MAX_VALUE : entry.getValue());
+                            billActualVideo&&measuredUnit(entry.getKey()) ? Integer.MAX_VALUE : entry.getValue());
                     BigDecimal rate = quote.rates().get(entry.getKey());
                     return new SettledItem(entry.getKey(), quantity, rate.toPlainString(),
                             rate.multiply(BigDecimal.valueOf(quantity)).toPlainString());
                 }).filter(item -> item.quantity() > 0).toList();
         if (items.isEmpty()) {
+            // A generic generation failure must not discard already-recorded delivery with unresolved usage.
+            if(jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM workspace_generation_charge WHERE tenant_id=? AND task_key=? AND usage_pending_json IS NOT NULL
+                    """,Integer.class,tenant,task)>0)return;
             wallet.release(tenant, task);
             return;
         }
@@ -267,11 +307,16 @@ public class GenerationCharges {
                 : wallet.settle(tenant,task,actual);
         if (!"SETTLED".equals(result.status())) return;
         try {
-            jdbc.update("UPDATE workspace_generation_charge SET settlement_json=? WHERE tenant_id=? AND task_key=?",
+            jdbc.update("UPDATE workspace_generation_charge SET settlement_json=?,usage_pending_json=NULL,usage_retry_at=NULL WHERE tenant_id=? AND task_key=?",
                     json.writeValueAsString(items), tenant, task);
         } catch (java.io.IOException ex) {
             throw new IllegalStateException(ex);
         }
+    }
+
+    private static boolean measuredUnit(String unit) {
+        return java.util.Set.of(WorkspacePricing.VIDEO_SECOND,WorkspacePricing.IMAGE_UNIT,
+                WorkspacePricing.REMAKE_720P_SECOND,WorkspacePricing.REMAKE_1080P_SECOND).contains(unit);
     }
 
     public Quote quote(String tenant,String task) {

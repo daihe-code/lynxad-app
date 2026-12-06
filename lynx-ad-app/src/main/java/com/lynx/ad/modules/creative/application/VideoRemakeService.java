@@ -9,6 +9,7 @@ import com.lynx.ad.common.domain.Ids.UserId;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.application.GenerationCharges;
 import com.lynx.ad.modules.billing.application.WorkspacePricing;
+import com.lynx.ad.modules.delivery.application.MaterialPointUsage;
 import com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient;
 import com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient.RemakeEngineError;
 import com.lynx.ad.modules.creative.infrastructure.adapter.DouyinLinkVideoDownloader;
@@ -488,8 +489,45 @@ public class VideoRemakeService {
                 || !Double.isFinite(duration.asDouble()) || duration.asDouble() < 3.98
                 || BigDecimal.valueOf(units.intValue()).compareTo(
                     duration.decimalValue().subtract(new BigDecimal("0.02")).setScale(0, RoundingMode.CEILING)) != 0
-                || units.intValue() > reservedSeconds || reservedSeconds > 120) return 0;
+                || units.intValue() <= 0 || reservedSeconds > 120) return 0;
         return units.intValue();
+    }
+
+    private static boolean templateDeliveryAccepted(JsonNode video) {
+        return video.path("acceptance_passed").asBoolean(false)
+                && "muse_template_v1".equals(video.path("renderer_version").asText())
+                && media720p(video) && !video.path("video_url").asText("").isBlank()
+                && !video.path("cover_url").asText("").isBlank();
+    }
+
+    private GenerationCharges.MeasuredUsage remakeUsage(Task task,JsonNode remote,GenerationCharges.Quote held) {
+        var video=remote.path("delivery");
+        String unit=List.of(WorkspacePricing.REMAKE_720P_SECOND,WorkspacePricing.REMAKE_1080P_SECOND,"video").stream()
+                .filter(held.requested()::containsKey).findFirst().orElse(null);
+        Integer seconds=null;
+        if(unit!=null&&templateDriven(task)) {
+            seconds=templateDeliveredSeconds(remote,held.requested().get(unit));
+        } else if(unit!=null&&"muse-native-local-v1".equals(video.path("renderer_version").asText())
+                &&"__final__".equals(video.path("slot_id").asText())&&video.path("duration_seconds").isNumber()) {
+            double actual=video.path("duration_seconds").doubleValue();
+            var resume=continuationPayload(task);
+            if(resume==null) seconds=MaterialPointUsage.verifiedSeconds(actual);
+            else {
+                // Only a renderer receipt bound to this exact checkpoint can exclude the reused prefix.
+                var retained=video.path("metered_resume");
+                var reused=retained.path("retained_seconds");
+                if(resume.path("checkpoint").asText().equals(retained.path("checkpoint").asText())
+                        &&resume.path("request_id").asText().equals(retained.path("request_id").asText())
+                        &&reused.isNumber()&&reused.doubleValue()>0&&reused.doubleValue()<actual) {
+                    seconds=MaterialPointUsage.verifiedSeconds(actual-reused.doubleValue());
+                }
+            }
+        }
+        if(seconds==null||seconds<=0)
+            return new GenerationCharges.MeasuredUsage(Map.of(),List.of(new GenerationCharges.UsageProbe(
+                    unit==null?WorkspacePricing.REMAKE_720P_SECOND:unit,null)));
+        // Planned boards/keyframes are not independently delivered, verified billable images.
+        return new GenerationCharges.MeasuredUsage(Map.of(unit,"video".equals(unit)?1:seconds),List.of());
     }
 
     public CheckpointQuote continuationPreview(String tenant, String actor, String id) {
@@ -647,24 +685,17 @@ public class VideoRemakeService {
                 } else autoConfirm(task, token, current);
             }
             case "succeeded" -> {
-                if (templateDriven(task)) {
-                    var held = paid ? charges.quote(task.tenant(), chargeKey(task)) : null;
-                    var unit = WorkspacePricing.REMAKE_720P_SECOND;
-                    int seconds = held == null || !held.requested().keySet().equals(Set.of(unit)) ? 0
-                            : templateDeliveredSeconds(current, held.requested().get(unit));
-                    if (seconds <= 0) throw input("模板复刻成片或实际结算时长待核对");
-                    tx.executeWithoutResult(status -> {
-                        if (store.update(task, token, "SUCCEEDED", task.engine(), null, 0)) {
-                            charges.finish(task.tenant(), chargeKey(task), Map.of(unit, seconds));
-                        }
-                    });
-                    return;
-                }
-                if (!paid || !current.path("delivery").path("typography_passed").asBoolean()
-                        || current.path("delivery").path("video_url").asText().isBlank()
-                        || current.path("delivery").path("cover_url").asText().isBlank())
+                var video=current.path("delivery");
+                boolean accepted=templateDriven(task)?templateDeliveryAccepted(video)
+                        :video.path("typography_passed").asBoolean()&&!video.path("video_url").asText().isBlank()
+                         &&!video.path("cover_url").asText().isBlank();
+                if(!paid||!accepted)
                     throw input("成片尚未通过交付核对");
-                complete(task, token, "SUCCEEDED", null, true, true);
+                tx.executeWithoutResult(status->{
+                    if(!store.update(task,token,"SUCCEEDED",task.engine(),null,0))return;
+                    var held=charges.quote(task.tenant(),chargeKey(task));
+                    if(held!=null)charges.finishMeasured(task.tenant(),chargeKey(task),remakeUsage(task,current,held));
+                });
             }
             case "failed" -> complete(task, token, "FAILED", error(current, "复刻任务执行失败"), paid, false);
             case "needs_attention" -> store.update(task, token, paid ? "NEEDS_ATTENTION" : task.phase(), task.engine(),
@@ -736,8 +767,7 @@ public class VideoRemakeService {
     private void complete(Task task, String token, String phase, String error, boolean paid, boolean delivered) {
         tx.executeWithoutResult(status -> {
             if (!store.update(task, token, phase, task.engine(), error, 0) || !paid) return;
-            if (delivered) charges.finishAll(task.tenant(), chargeKey(task));
-            else charges.finish(task.tenant(), chargeKey(task), Map.of());
+            if(!delivered)charges.finish(task.tenant(),chargeKey(task),Map.of());
         });
     }
 
