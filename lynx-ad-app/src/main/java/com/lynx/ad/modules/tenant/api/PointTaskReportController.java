@@ -4,6 +4,7 @@ import com.lynx.ad.common.api.ApiResponse;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.common.security.MemberRole;
 import com.lynx.ad.common.security.TenantContext;
+import com.lynx.ad.modules.billing.application.PointBatchQuery;
 import com.lynx.ad.modules.billing.application.PointTaskReport;
 import com.lynx.ad.modules.billing.application.PointTaskReport.*;
 import com.lynx.ad.modules.tenant.application.WorkspaceAccess;
@@ -15,13 +16,16 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/api/v1/tenant/workspaces/current/points/tasks")
+@RequestMapping("/api/v1/tenant/workspaces/current/points")
 public class PointTaskReportController {
     private final PointTaskReport report;
+    private final PointBatchQuery batches;
     private final WorkspaceAccess access;
-    public PointTaskReportController(PointTaskReport report,WorkspaceAccess access){this.report=report;this.access=access;}
+    public PointTaskReportController(PointTaskReport report,PointBatchQuery batches,WorkspaceAccess access){
+        this.report=report;this.batches=batches;this.access=access;
+    }
 
-    @GetMapping
+    @GetMapping("/tasks")
     public ResponseEntity<ApiResponse<Page>> list(@RequestParam(required=false) String binding,@RequestParam(required=false) String actor,
             @RequestParam(required=false) Type type,@RequestParam(required=false) Status status,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
@@ -33,7 +37,7 @@ public class PointTaskReportController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(result));
     }
 
-    @GetMapping("/export")
+    @GetMapping("/tasks/export")
     public ResponseEntity<ApiResponse<List<Row>>> export(@RequestParam(required=false) String binding,@RequestParam(required=false) String actor,
             @RequestParam(required=false) Type type,@RequestParam(required=false) Status status,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
@@ -42,6 +46,22 @@ public class PointTaskReportController {
         var rows=report.export(scope(member),new Filter(binding,actor,type,status,from,to));
         verify(member);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(rows));
+    }
+
+    @GetMapping("/batches")
+    public ResponseEntity<ApiResponse<PointBatchQuery.WalletBatches>> batches(){
+        var member=access.require(MemberRole.OWNER,MemberRole.FINANCE);
+        var result=batches.wallet(member.tenantId());
+        verify(member);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(result));
+    }
+
+    @GetMapping("/tasks/{id}/batches")
+    public ResponseEntity<ApiResponse<PointBatchQuery.TaskBatches>> taskBatches(@PathVariable String id){
+        var member=access.current();
+        var result=batches.task(scope(member),id);
+        verify(member);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(result));
     }
 
     private static Scope scope(WorkspaceAccess.Membership member){

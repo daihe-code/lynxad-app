@@ -104,6 +104,7 @@ class MysqlSchemaSmokeIT {
     @Autowired private com.lynx.ad.modules.billing.application.PaymentCommandService contractPayments;
     @Autowired private com.lynx.ad.modules.billing.application.PaymentBillQuery paymentBills;
     @Autowired private com.lynx.ad.modules.billing.application.PointTaskReport pointTasks;
+    @Autowired private com.lynx.ad.modules.billing.application.PointBatchQuery pointBatches;
 
     @Test
     void pointTaskDatesAndExportWorkOnMysql() {
@@ -130,6 +131,12 @@ class MysqlSchemaSmokeIT {
         assertEquals("2",page.totals().returned());
         assertEquals(submitted,page.items().getFirst().submittedAt());
         assertEquals(page.items(),pointTasks.export(scope,filter));
+        var wallet=pointBatches.wallet(tenant);
+        assertEquals("2",wallet.available());
+        assertEquals("0",wallet.batches().getFirst().held());
+        var taskBatches=pointBatches.task(scope,hold.id());
+        assertEquals("8",taskBatches.batches().getFirst().charged());
+        assertEquals("LEGACY",taskBatches.batches().getFirst().source().name());
     }
 
     @Test

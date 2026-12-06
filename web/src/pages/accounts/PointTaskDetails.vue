@@ -27,7 +27,7 @@
           <thead><tr><th scope="col">入账 / 提交时间</th><th scope="col">任务 / 类型</th><th scope="col">广告账户</th><th scope="col">使用人</th><th scope="col">状态</th><th scope="col">已使用</th><th scope="col">暂占</th><th scope="col">退回 / 冲抵</th></tr></thead>
           <tbody><tr v-for="row in data.items" :key="row.id">
             <td class="account-nowrap">{{ pointTaskTime(row.reportAt) || '—' }}<span class="btable__note">{{ pointBasis[row.basis] }}</span></td>
-            <td>{{ row.name }}<span class="btable__note">{{ pointTaskTypes(row) }}</span><span class="btable__note task-id">{{ row.taskKey }}</span></td>
+            <td><button type="button" class="link-act" :aria-label="`查看 ${row.name} 的扣分批次`" @click="selectedTask=row">{{ row.name }}</button><span class="btable__note">{{ pointTaskTypes(row) }}</span><span class="btable__note task-id">{{ row.taskKey }}</span></td>
             <td>{{ pointTaskAccount(row) }}<span v-if="row.advertiserId" class="btable__note">ID {{ row.advertiserId }}</span></td>
             <td>{{ row.actor }}</td><td>{{ pointStatuses[row.status] }}</td><td>{{ row.used }}</td><td>{{ row.held }}</td><td>{{ row.returned }}</td>
           </tr></tbody>
@@ -40,6 +40,7 @@
       </div>
     </template>
   </section>
+  <PointBatchDetails v-if="selectedTask" :key="selectedTask.id" :task="selectedTask" @close="selectedTask=undefined" />
 </template>
 
 <script setup lang="ts">
@@ -47,9 +48,10 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
-import { exportPointTasks,readPointTasks,type PointTaskChoice,type PointTaskFilters,type PointTaskPage,type PointTaskStatus,type PointTaskType } from '@/features/billing/pointTaskReportApi';
+import { exportPointTasks,readPointTasks,type PointTaskChoice,type PointTaskFilters,type PointTaskPage,type PointTaskRow,type PointTaskStatus,type PointTaskType } from '@/features/billing/pointTaskReportApi';
 import { pointBasis,pointStatuses,pointTaskAccount,pointTasksCsv,pointTaskTime,pointTaskTypes,pointTypes } from '@/features/billing/pointTaskReportFormat';
 import AccountIcon from './AccountIcon.vue';
+import PointBatchDetails from './PointBatchDetails.vue';
 import { csvDownload } from './accountFormat';
 
 const props=defineProps<{ owner: boolean; refreshKey: number }>();
@@ -57,6 +59,7 @@ const user=useUserStore();
 const empty=()=>({ binding:'',actor:'',type:'' as PointTaskType | '',status:'' as PointTaskStatus | '',from:'',to:'' });
 const form=reactive(empty()),applied=ref<PointTaskFilters>({});
 const data=ref<PointTaskPage>(),page=ref(1),loading=ref(true),exporting=ref(false),failure=ref(''),filterError=ref('');
+const selectedTask=ref<PointTaskRow>();
 const canChooseActor=computed(()=>props.owner&&!data.value?.ownOnly);
 const draft=(): PointTaskFilters=>({ binding:form.binding||undefined,actor:canChooseActor.value&&form.actor||undefined,
   type:form.type||undefined,status:form.status||undefined,from:form.from||undefined,to:form.to||undefined });
@@ -92,7 +95,7 @@ async function download(){
   } catch(error){if(!lifetime.signal.aborted&&scope===principal())ElMessage.error(requestFailure(error).message);}
   finally {exporting.value=false;}
 }
-watch(()=>props.owner,()=>{data.value=undefined;reset();});
+watch(()=>props.owner,()=>{data.value=undefined;selectedTask.value=undefined;reset();});
 watch(()=>props.refreshKey,()=>{void read(page.value);});
 onMounted(()=>{void read(1);});
 onBeforeUnmount(()=>{activeRead?.abort();lifetime.abort();});

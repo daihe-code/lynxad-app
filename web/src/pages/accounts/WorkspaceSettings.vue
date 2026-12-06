@@ -26,6 +26,7 @@
             <div class="wallet-value">
               <span><AccountIcon name="wallet" />可用积分</span>
               <strong>{{ overview.wallet ? number(overview.wallet.available) : '—' }}</strong>
+              <button v-if="overview.wallet" class="link-act" type="button" @click="batchesOpen=true">查看积分批次</button>
             </div>
             <router-link v-if="isOwner" :to="pointRechargePath" class="workspace-recharge-link">
               <AccountIcon name="plus" />积分充值
@@ -112,6 +113,7 @@
       </section>
     </template>
     <el-button v-else-if="!loading" @click="load">重新加载</el-button>
+    <PointBatchDetails v-if="batchesOpen && overview?.wallet" :key="overview.tenantId" @close="batchesOpen=false" />
     <WorkspaceTerminationModal v-if="terminateOpen && overview" :tenant="overview.tenantId" @close="terminateOpen=false" />
     <el-dialog v-model="clientDialog" :title="editing ? '重命名分组' : '新增分组'" width="min(420px, calc(100vw - 32px))">
       <el-input v-model="clientName" maxlength="128" placeholder="分组名称" aria-label="分组名称" />
@@ -140,6 +142,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { useUserStore } from '@/stores/user';
 import PointLedgerTable from '@/components/PointLedgerTable.vue';
 import PointTaskDetails from './PointTaskDetails.vue';
+import PointBatchDetails from './PointBatchDetails.vue';
 import AccountIcon from './AccountIcon.vue';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
 import { getGenerationAccess, pointsBalanceWarning } from '@/features/billing/billingApi';
@@ -150,6 +153,7 @@ import { workspaceOverview, workspaceAccounts, workspacePointHistory, saveClient
   type PendingOwnership, type HandoffRecipient, type WorkspaceOverview, type AccountBinding, type ClientSpace } from '@/features/tenant/workspaceApi';
 const user = useUserStore(), overview = ref<WorkspaceOverview>(), accounts = ref<AccountBinding[]>([]), loading = ref(true);
 const terminateOpen = ref(false);
+const batchesOpen = ref(false);
 const ledgerRefresh = ref(0);
 const isOwner = computed(() => overview.value?.role === 'OWNER');
 const roleLabel = computed(() => workspaceAccountLabel(overview.value?.role));
