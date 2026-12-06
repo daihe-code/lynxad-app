@@ -13,19 +13,10 @@
       <h2 class="acct-card__t">待支付充值订单</h2>
       <p>应付 ¥{{ number(order.payableYuan) }}</p>
       <p v-if="order.discountLabel">{{ order.discountLabel }}</p>
-      <template v-if="qr">
-        <img :src="qr" width="220" height="220" alt="微信支付二维码" />
-        <p>请使用微信扫码支付</p>
-      </template>
-      <el-button v-else-if="payment?.mockReady" :loading="busy" @click="completeMock">确认演示支付</el-button>
-      <p v-if="availability === 'PAID_SUBSCRIPTION_REQUIRED'">恢复正式套餐后可继续支付。</p>
-      <p v-else-if="availability === 'DISABLED'">积分充值暂未开放。</p>
       <div class="recharge-actions">
-        <el-button class="recharge-primary" type="primary" :disabled="busy" @click="cancel">取消订单</el-button>
-        <el-button v-if="!payment?.mockReady" class="recharge-primary" type="primary" :disabled="busy" @click="check()">查询支付结果</el-button>
-        <el-button v-if="!payment && availability === 'AVAILABLE'" class="recharge-primary" type="primary" :loading="busy" @click="checkout">继续支付</el-button>
+        <el-button class="recharge-primary" type="primary" @click="openPending(false)">继续付款</el-button>
+        <el-button @click="openPending(true)">取消订单</el-button>
       </div>
-      <p v-if="orderError" class="amount-error" role="alert">{{ orderError }}</p>
     </section>
     <section v-if="!loadError && options.length" class="acct-card" aria-labelledby="recharge-amount">
       <h2 id="recharge-amount" class="acct-card__t">充值套餐</h2>
@@ -63,7 +54,7 @@
             <p v-if="order" class="payment-note">请先处理上方的待支付订单。</p>
             <p v-else-if="availability === 'PAID_SUBSCRIPTION_REQUIRED'" class="payment-note">开通正式套餐后可充值。</p>
             <el-button class="recharge-primary" type="primary" :disabled="!selectedOption || !!order || availability !== 'AVAILABLE' || quoting"
-              :loading="busy && !quoting && !order" @click="checkout">去支付</el-button>
+              @click="openNew">去支付</el-button>
           </div>
         </div>
       </div>
@@ -75,187 +66,80 @@
       <h2 class="acct-card__t">充值记录</h2>
       <PointLedgerTable :fetch-page="workspacePointHistory" :refresh-key="ledgerRefresh" show-date-filter recharge-only />
     </section>
+    <UnifiedCheckout v-if="checkoutMode" :purchase="checkoutMode==='new'?purchase:undefined"
+      :existing-id="checkoutId" existing-title="积分充值" :cancel-only="checkoutMode==='cancel'"
+      @close="closeCheckout" @ordered="rememberOrder" @terminal="orderTerminal" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
-import { useRouter } from 'vue-router';
 import { requestFailure } from '@/api/apiErrors';
 import PointLedgerTable from '@/components/PointLedgerTable.vue';
 import { workspaceOverview, workspacePointHistory } from '@/features/tenant/workspaceApi';
-import { alipayCheckoutUrl, checkOrderPayment, closeRecharge, createPayment, createRecharge, getRechargeCatalog, mockComplete, quoteRecharge, rechargeStatus, type OrderView, type PaymentView, type RechargeCatalog, type RechargeOption } from '@/features/billing/billingApi';
-const router = useRouter();
-const options = ref<RechargeOption[]>([]), order = ref<OrderView>(), payment = ref<PaymentView>();
-const busy = ref(false), selected = ref(''), qr = ref('');
-const availability = ref<RechargeCatalog['availability']>(), balance = ref<number>();
-const loading = ref(true), loadError = ref('');
-const amount = ref(''), amountError = ref(''), customQuote = ref<RechargeOption>();
-const quoting = ref(false), ledgerRefresh = ref(0);
-const orderError = ref('');
-const paymentChecks = new AbortController();
-let paymentStatusTimer: number | undefined;
-let requestKey: string | undefined;
-let requestCode: string | undefined;
-let active = true;
-const selectedOption = computed(() => selected.value === 'custom' ? customQuote.value : options.value.find(item => item.code === selected.value));
-const number = (value: number) => value.toLocaleString('zh-CN', { maximumFractionDigits: 4 });
-const pointsPerHundred = (option: RechargeOption) => (option.points * 10_000 / option.priceFen)
-  .toLocaleString('zh-CN', { maximumFractionDigits: 0 });
-function clearQuote() {
-  customQuote.value = undefined;
-  amountError.value = '';
-}
-async function calculate() {
-  if (busy.value) return;
+import { createRecharge, getRechargeCatalog, quoteRecharge, type OrderView, type RechargeCatalog, type RechargeOption } from '@/features/billing/billingApi';
+import type { CheckoutPurchase } from '@/features/billing/checkoutApi';
+import UnifiedCheckout from '@/pages/subscription/UnifiedCheckout.vue';
+
+const options=ref<RechargeOption[]>([]),order=ref<OrderView>(),selected=ref('');
+const busy=ref(false),availability=ref<RechargeCatalog['availability']>(),balance=ref<number>();
+const loading=ref(true),loadError=ref(''),amount=ref(''),amountError=ref(''),customQuote=ref<RechargeOption>();
+const quoting=ref(false),ledgerRefresh=ref(0);
+const checkoutMode=ref<'new'|'resume'|'cancel'>(),checkoutId=ref<string>(),purchase=ref<CheckoutPurchase>();
+let requestKey:string|undefined,requestCode:string|undefined,active=true;
+const selectedOption=computed(()=>selected.value==='custom'?customQuote.value:options.value.find(item=>item.code===selected.value));
+const number=(value:number)=>value.toLocaleString('zh-CN',{maximumFractionDigits:4});
+const pointsPerHundred=(option:RechargeOption)=>(option.points*10_000/option.priceFen).toLocaleString('zh-CN',{maximumFractionDigits:0});
+function clearQuote(){customQuote.value=undefined;amountError.value='';}
+async function calculate(){
+  if(busy.value)return;
   clearQuote();
-  const match = /^(\d{1,8})(?:\.(\d{1,2}))?$/.exec(amount.value.trim());
-  const fen = match ? Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : 0;
-  if (fen < 9900 || fen > 2147483647) {
-    amountError.value = '请输入至少 ¥99 的有效金额，最多保留两位小数';
-    return;
-  }
-  quoting.value = busy.value = true;
-  try { customQuote.value = await quoteRecharge(fen); }
-  catch (error) { amountError.value = requestFailure(error).message; }
-  finally { quoting.value = busy.value = false; }
+  const match=/^(\d{1,8})(?:\.(\d{1,2}))?$/.exec(amount.value.trim());
+  const fen=match?Number(match[1])*100+Number((match[2]??'').padEnd(2,'0')):0;
+  if(fen<9900||fen>2147483647){amountError.value='请输入至少 ¥99 的有效金额，最多保留两位小数';return;}
+  quoting.value=busy.value=true;
+  try{customQuote.value=await quoteRecharge(fen);}
+  catch(error){amountError.value=requestFailure(error).message;}
+  finally{quoting.value=busy.value=false;}
 }
-function reset() {
-  payment.value = undefined;
-  qr.value = '';
+function openNew(){
+  const option=selectedOption.value;
+  if(!option||order.value||availability.value!=='AVAILABLE')return;
+  if(requestCode!==option.code)requestKey=undefined;
+  requestCode=option.code;
+  const key=requestKey??=crypto.randomUUID();
+  purchase.value={key,title:'积分充值',payableFen:option.priceFen,
+    details:[`到账 ${number(option.points)} 积分 · 12 个月有效`,'不增加套餐容量。'],
+    createOrder:()=>createRecharge(option.code,key)};
+  checkoutMode.value='new';checkoutId.value=undefined;
 }
-function clearOrder() {
-  window.clearTimeout(paymentStatusTimer);
-  order.value = undefined;
-  orderError.value = '';
-  requestKey = undefined;
-  requestCode = undefined;
-  reset();
+function openPending(cancel:boolean){
+  if(!order.value)return;
+  checkoutId.value=order.value.orderId;checkoutMode.value=cancel?'cancel':'resume';
 }
-async function checkout() {
-  const code = selectedOption.value?.code;
-  if (busy.value || availability.value !== 'AVAILABLE' || (!code && !order.value)) return;
-  busy.value = true;
+function closeCheckout(){checkoutMode.value=undefined;checkoutId.value=undefined;purchase.value=undefined;}
+function rememberOrder(updated:OrderView){if(updated.status==='PENDING_PAY')order.value=updated;}
+function orderTerminal(updated:OrderView){
+  if(order.value?.orderId===updated.orderId)order.value=undefined;
+  requestKey=undefined;requestCode=undefined;
+  if(updated.status==='PAID'){ledgerRefresh.value++;void refreshBalance();}
+}
+async function refreshBalance(){
+  try{const overview=await workspaceOverview();if(active)balance.value=overview.wallet?.available;}
+  catch{ /* Catalog can still be displayed. */ }
+}
+async function load(){
+  loading.value=true;loadError.value='';
   try {
-    if (!order.value && code) {
-      if (requestCode !== code) requestKey = undefined;
-      requestCode = code;
-      requestKey ??= crypto.randomUUID();
-      order.value = await createRecharge(code, requestKey);
-    }
-    if (!order.value || !active) return;
-    const result = await createPayment(order.value.orderId);
-    if (!active) return;
-    if (result.channel === 'ALIPAY') {
-      const checkoutUrl = alipayCheckoutUrl(result);
-      if (checkoutUrl) window.location.assign(checkoutUrl);
-      else await router.push({ name: 'payment-result', query: { order: order.value.orderId, kind: 'recharge' } });
-      return;
-    }
-    if (result.channel === 'WECHAT' && result.codeUrl?.startsWith('weixin://wxpay/')) {
-      qr.value = await (await import('qrcode')).toDataURL(result.codeUrl, { width: 256 });
-    }
-    payment.value = result;
-  } catch { /* API shows the failure. */ } finally { busy.value = false; }
+    const catalog=await getRechargeCatalog();
+    if(!active)return;
+    availability.value=catalog.availability;options.value=catalog.options;selected.value=options.value[0]?.code||'';
+    order.value=catalog.pending??undefined;
+  } catch(error){loadError.value=requestFailure(error).message;}
+  finally{loading.value=false;}
 }
-function checkAfterExpiry() {
-  if (!active || !order.value) return;
-  if (busy.value) {
-    paymentStatusTimer = window.setTimeout(checkAfterExpiry, 1_000);
-    return;
-  }
-  void check(false);
-}
-function handleStatus(updated: OrderView, showPending = true) {
-  if (updated.status === 'PAID') {
-    clearOrder();
-    ledgerRefresh.value++;
-    void refreshBalance();
-    ElMessage.success('充值成功');
-  } else if (updated.status === 'CLOSED') {
-    clearOrder();
-    ElMessage.info('订单已关闭');
-  } else {
-    order.value = updated;
-    window.clearTimeout(paymentStatusTimer);
-    const delay = Date.parse(updated.paymentExpiresAt ?? '') - Date.now();
-    if (delay > 0) paymentStatusTimer = window.setTimeout(checkAfterExpiry, delay + 1_000);
-    if (showPending) ElMessage.info('尚未收到支付结果');
-  }
-}
-async function check(showPending = true) {
-  const id = order.value?.orderId;
-  if (!id || busy.value) return;
-  if (showPending) orderError.value = '';
-  busy.value = true;
-  try {
-    const updated = await checkOrderPayment(id, paymentChecks.signal);
-    if (active) handleStatus(updated, showPending);
-  } catch (error) {
-    if (active && showPending) orderError.value = requestFailure(error).message;
-  } finally { busy.value = false; }
-}
-async function cancel() {
-  const id = order.value?.orderId;
-  if (!id || busy.value) return;
-  try {
-    await ElMessageBox.confirm('确定取消这笔积分充值订单？', '取消订单', {
-      type: 'warning', confirmButtonText: '确认取消', cancelButtonText: '返回',
-    });
-  }
-  catch { return; }
-  if (!active || busy.value || order.value?.orderId !== id) return;
-  orderError.value = '';
-  busy.value = true;
-  try {
-    const updated = await closeRecharge(id);
-    if (active) handleStatus(updated);
-  } catch (error) {
-    if (active) orderError.value = requestFailure(error).message;
-  } finally { busy.value = false; }
-}
-async function completeMock() {
-  if (!payment.value?.mockNonce || !order.value) return;
-  busy.value = true;
-  try {
-    await mockComplete(payment.value.paymentId, true, payment.value.mockNonce);
-    handleStatus(await rechargeStatus(order.value.orderId));
-  }
-  catch { /* API shows the failure. */ } finally { busy.value = false; }
-}
-async function refreshBalance() {
-  try {
-    const overview = await workspaceOverview();
-    if (active) balance.value = overview.wallet?.available;
-  } catch { /* The checkout can still show the server catalog. */ }
-}
-async function load() {
-  loading.value = true;
-  loadError.value = '';
-  try {
-    const catalog = await getRechargeCatalog();
-    if (!active) return;
-    availability.value = catalog.availability;
-    options.value = catalog.options;
-    selected.value = options.value[0]?.code || '';
-    order.value = catalog.pending ?? undefined;
-    if (order.value) void check(false);
-  } catch (error) {
-    loadError.value = requestFailure(error).message;
-  } finally {
-    loading.value = false;
-  }
-}
-onMounted(() => {
-  void load();
-  void refreshBalance();
-});
-onBeforeUnmount(() => {
-  active = false;
-  paymentChecks.abort();
-  window.clearTimeout(paymentStatusTimer);
-});
+onMounted(()=>{void load();void refreshBalance();});
+onBeforeUnmount(()=>{active=false;});
 </script>
 
 <style scoped>

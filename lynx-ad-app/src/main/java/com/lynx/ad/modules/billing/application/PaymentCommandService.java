@@ -23,6 +23,8 @@ import com.lynx.ad.modules.billing.domain.port.SubscriptionRepository;
 import com.lynx.ad.modules.billing.domain.service.PeriodPolicy;
 import com.lynx.ad.modules.billing.infrastructure.adapter.AlipayPaymentAdapter;
 import com.lynx.ad.modules.billing.infrastructure.adapter.MockPaymentAdapter;
+import com.lynx.ad.modules.billing.infrastructure.adapter.WechatPaymentAdapter;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -32,6 +34,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class PaymentCommandService {
@@ -56,6 +59,16 @@ public class PaymentCommandService {
     @org.springframework.beans.factory.annotation.Autowired private PlanContractService contracts;
     @org.springframework.beans.factory.annotation.Autowired private PaymentAfterSales afterSales;
     @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.modules.billing.infrastructure.adapter.WechatPaymentAdapter wechat;
+    private TransactionTemplate checkoutTx;
+    @org.springframework.beans.factory.annotation.Autowired
+    void checkoutTransactions(org.springframework.transaction.PlatformTransactionManager manager) {
+        checkoutTx=new TransactionTemplate(manager);
+        checkoutTx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+    public static final String CASHIER_AGREEMENT="cashier-v1";
+    private record Cashier(String payment,String mode,int amount,Instant expires,String code,Instant codeIssued) {}
+    public record CheckoutView(OrderView order,PaymentView payment,boolean confirming) {}
+    private enum ChannelProgress { NOT_FOUND, WAITING, CONFIRMING, ATTEMPT_CLOSED, TERMINAL }
 
     public PaymentCommandService(
             OrderRepository orderRepository,
@@ -87,6 +100,7 @@ public class PaymentCommandService {
                 .findById(tenantId, orderId)
                 .orElseThrow(() -> new BizException(1604, "订单不存在"));
         requireRechargeOwner(order);
+        if(cashier(order)!=null)throw new BizException(1603,"请从原订单的收银台继续支付");
         requirePayable(order);
         Optional<BillingPayment> existingAlipay = alipayPayment(order);
         if (existingAlipay.isPresent() || properties.getPayment().isAlipay()) {
@@ -148,13 +162,221 @@ public class PaymentCommandService {
         var order = orderRepository.findByIdForUpdate(tenantId, orderId)
                 .orElseThrow(() -> new BizException(1604, "订单不存在"));
         requireOrderOwner(order);
+        var cashier=cashier(order);
+        if(cashier!=null&&!"LEGACY_ALI".equals(cashier.mode))throw new BizException(1603,"请从原订单的收银台继续支付");
         requirePayable(order);
         var existing = alipayPayment(order);
-        if (existing.isEmpty() && !properties.getPayment().isAlipay()) {
-            throw new BizException(1605, "当前支付宝支付通道不可用");
+        if (existing.isEmpty()) {
+            throw new BizException(1603, "尚未签发原付款凭证，请从收银台确认协议后继续");
         }
         return issueAlipayCheckout(order, existing);
     }
+
+    public CheckoutView prepareCheckout(TenantId tenant,String id,String agreement) {
+        if(!CASHIER_AGREEMENT.equals(agreement))throw new BizException(400,"请确认当前版本的付费服务协议");
+        var initialized=checkoutTx.execute(s->initializeCheckout(tenant,id));
+        if(initialized!=null)return initialized; // A verified terminal state was committed, not rolled back as an error.
+        return checkoutTx.execute(s->issueCheckout(tenant,id));
+    }
+
+    private CheckoutView initializeCheckout(TenantId tenant,String id) {
+        var order=lockCheckoutOrder(tenant,id);
+        if(order.status()!=OrderStatus.PENDING_PAY)return checkoutView(order,null,null,false);
+        var existingCashier=cashier(order);
+        if(existingCashier!=null)return renewCheckout(order,existingCashier);
+        var attempts=paymentRepository.findByOrder(tenant,id);
+        if(attempts.size()>1)throw new BizException(1610,"原订单有多笔渠道记录，请先核对原单");
+        BillingPayment payment=attempts.isEmpty()?null:attempts.getFirst();
+        // Check the real channel under the workspace lock before offering any old payment attempt.
+        if(payment!=null&&payment.channel()==PayChannel.ALIPAY)refreshAlipay(order,payment,false);
+        if(payment!=null&&payment.channel()==PayChannel.WECHAT)refreshWechat(order,payment,false);
+        if(order.status()!=OrderStatus.PENDING_PAY)return checkoutView(order,null,null,false);
+        requirePayable(order);
+        Instant now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS),expires=null;
+        String mode;
+        if(payment==null) {
+            if(!properties.getPayment().isAlipay()&&!properties.getPayment().isLive()&&!properties.getPayment().isMock())
+                throw new BizException(1605,"当前支付通道不可用");
+            PayChannel channel=properties.getPayment().isAlipay()?PayChannel.ALIPAY
+                    :properties.getPayment().isLive()?PayChannel.WECHAT:PayChannel.MOCK;
+            var paymentId=channel==PayChannel.ALIPAY?alipayPaymentId(id):channel==PayChannel.WECHAT?id.replace("-",""):UUID.randomUUID().toString();
+            String nonce=channel==PayChannel.MOCK?mockPaymentAdapter.expectedNonce(paymentId,order.payableFen(),tenant.value()):null;
+            payment=new BillingPayment(paymentId,tenant,id,channel,PaymentStatus.CREATED,order.payableFen(),null,nonce,now,null);
+            mode="NATIVE";
+            expires=nativeExpiry(order,now);
+            paymentRepository.save(payment);
+        } else {
+            mode=switch(payment.channel()) { case ALIPAY -> "LEGACY_ALI"; case WECHAT -> "LEGACY_WX"; default -> "NATIVE"; };
+            if("LEGACY_ALI".equals(mode))expires=alipay.checkoutExpiresAt(payment);
+        }
+        if(payment.amountFen()!=order.payableFen())throw new BizException(1609,"原支付金额与确认的订单金额不一致");
+        var owner=workspaceAccess.require(MemberRole.OWNER);
+        billingJdbc.update("""
+                INSERT INTO billing_checkout(order_id,tenant_id,payment_id,actor_user_id,agreement_version,amount_fen,mode,accepted_at,expires_at)
+                VALUES(?,?,?,?,?,?,?,?,?)
+                """,id,tenant.value(),payment.id(),owner.userId(),CASHIER_AGREEMENT,order.payableFen(),mode,Timestamp.from(now),ts(expires));
+        return null; // The channel ID and agreement are durable before calling precreate.
+    }
+
+    private Instant nativeExpiry(BillingOrder order,Instant now) {
+        var expires=now.plusSeconds(1800);
+        if(contractOrder(order)) {
+            var quote=contracts.orderStatus(order.tenantId(),order.id());
+            if(quote==null||!quote.expiresAt().isAfter(now.plusSeconds(65)))
+                throw new BizException(409,"原报价即将过期，请先处理未付款订单再重新报价");
+            if(quote.expiresAt().isBefore(expires))expires=quote.expiresAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        }
+        return expires;
+    }
+
+    /** A new channel attempt is allowed only after the old one is confirmed unpayable. The business order never changes. */
+    private CheckoutView renewCheckout(BillingOrder order,Cashier cashier) {
+        var payment=cashierPayment(order,cashier);
+        var progress=inspectCheckout(order,payment,cashier);
+        if(progress==ChannelProgress.TERMINAL||progress==ChannelProgress.CONFIRMING)
+            return checkoutView(order,cashier,null,progress==ChannelProgress.CONFIRMING);
+        boolean expired=cashier.expires!=null&&!cashier.expires.isAfter(Instant.now());
+        if(!expired&&progress!=ChannelProgress.ATTEMPT_CLOSED)return null;
+        requirePayable(order); // In particular, do not extend an expired subscription quote.
+        Instant now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS),expires=nativeExpiry(order,now);
+        if(progress!=ChannelProgress.ATTEMPT_CLOSED) {
+            if(channelClose(payment))markAttemptClosed(payment);
+            else {
+                progress=inspectCheckout(order,payment,cashier);
+                if(progress==ChannelProgress.TERMINAL||progress==ChannelProgress.CONFIRMING)
+                    return checkoutView(order,cashier,null,progress==ChannelProgress.CONFIRMING);
+                if(progress!=ChannelProgress.ATTEMPT_CLOSED)
+                    throw new BizException(1610,"旧付款码尚未确认失效，请核对原单后重试");
+            }
+        }
+        String random=UUID.randomUUID().toString(),compact=random.replace("-","");
+        String newId=switch(payment.channel()){case ALIPAY->"ali_"+compact;case WECHAT->compact;case MOCK->random;};
+        String nonce=payment.channel()==PayChannel.MOCK?mockPaymentAdapter.expectedNonce(newId,order.payableFen(),order.tenantId().value()):null;
+        paymentRepository.save(new BillingPayment(newId,order.tenantId(),order.id(),payment.channel(),PaymentStatus.CREATED,
+                order.payableFen(),null,nonce,now,null));
+        if(billingJdbc.update("""
+                UPDATE billing_checkout SET payment_id=?,mode='NATIVE',expires_at=?,code_url=NULL,code_issued_at=NULL
+                WHERE tenant_id=? AND order_id=? AND payment_id=?
+                """,newId,ts(expires),order.tenantId().value(),order.id(),payment.id())!=1)
+            throw new BizException(1610,"原订单已变化，请重新核对");
+        return null;
+    }
+
+    private CheckoutView issueCheckout(TenantId tenant,String id) {
+        var order=lockCheckoutOrder(tenant,id);
+        var cashier=cashier(order);
+        if(order.status()!=OrderStatus.PENDING_PAY)return checkoutView(order,cashier,null,false);
+        var payment=cashierPayment(order,cashier);
+        var progress=inspectCheckout(order,payment,cashier);
+        if(progress==ChannelProgress.TERMINAL||progress==ChannelProgress.CONFIRMING||progress==ChannelProgress.ATTEMPT_CLOSED)
+            return checkoutView(order,cashier,null,progress==ChannelProgress.CONFIRMING);
+        if(payment.status()==PaymentStatus.FAILED&&payment.channel()!=PayChannel.MOCK)
+            throw new BizException(1610,"渠道状态与原付款凭证不一致，请先核对原单");
+        if(cashier.expires!=null&&!cashier.expires.isAfter(Instant.now()))return checkoutView(order,cashier,null,false);
+        requirePayable(order);
+        if(payment.channel()==PayChannel.MOCK)
+            return checkoutView(order,cashier,PaymentView.from(payment,null,payment.mockNonce()),false);
+        String code=cashier.code;
+        if(code==null||"LEGACY_WX".equals(cashier.mode)&&
+                (cashier.codeIssued==null||cashier.codeIssued.plusSeconds(6900).isBefore(Instant.now()))) {
+            String title=order.type()==OrderType.POINT_RECHARGE?"坤境积分充值":order.planCode().displayName();
+            code=switch(payment.channel()) {
+                case ALIPAY -> "LEGACY_ALI".equals(cashier.mode)
+                        ? alipay.checkoutUrl(payment,title,order.type()==OrderType.POINT_RECHARGE)
+                        : alipay.checkoutQr(payment,title,cashier.expires);
+                case WECHAT -> wechat.create(new PaymentPort.PaymentCreateCommand(tenant.value(),id,payment.id(),
+                        order.payableFen(),title,properties.getPayment().getWechat().getNotifyUrl()),cashier.expires).codeUrl();
+                default -> null;
+            };
+            if(code==null||code.isBlank())throw new BizException(1610,"原订单付款码暂不可用，请核对后重试");
+            billingJdbc.update("UPDATE billing_checkout SET code_url=?,code_issued_at=? WHERE tenant_id=? AND order_id=?",
+                    code,Timestamp.from(Instant.now()),tenant.value(),id);
+        }
+        return checkoutView(order,cashier,PaymentView.from(payment,code,null),false);
+    }
+
+    private CheckoutView checkoutView(BillingOrder order,Cashier cashier,PaymentView payment,boolean confirming) {
+        return new CheckoutView(OrderView.from(order,cashier==null?null:cashier.expires),payment,confirming);
+    }
+
+    private BillingOrder lockCheckoutOrder(TenantId tenant,String id) {
+        lockWorkspace(tenant);
+        var order=orderRepository.findByIdForUpdate(tenant,id).orElseThrow(()->new BizException(1604,"原订单不存在"));
+        requireOrderOwner(order);
+        return order;
+    }
+
+    private Cashier cashier(BillingOrder order) {
+        if(billingJdbc==null)return null;
+        return billingJdbc.query("""
+                SELECT payment_id,mode,amount_fen,expires_at,code_url,code_issued_at FROM billing_checkout WHERE tenant_id=? AND order_id=?
+                """,(r,i)->new Cashier(r.getString(1),r.getString(2),r.getInt(3),instant(r.getTimestamp(4)),r.getString(5),instant(r.getTimestamp(6))),
+                order.tenantId().value(),order.id()).stream().findFirst().orElse(null);
+    }
+
+    private BillingPayment cashierPayment(BillingOrder order,Cashier cashier) {
+        if(cashier==null||cashier.amount!=order.payableFen())throw new BizException(1609,"原订单付款凭证不完整");
+        return paymentRepository.findById(order.tenantId(),cashier.payment)
+                .filter(p->order.id().equals(p.orderId())&&p.amountFen()==cashier.amount)
+                .orElseThrow(()->new BizException(1609,"原订单付款凭证不匹配"));
+    }
+
+    private ChannelProgress inspectCheckout(BillingOrder order,BillingPayment payment,Cashier cashier) {
+        var progress=ChannelProgress.WAITING;
+        if(payment.channel()==PayChannel.ALIPAY) {
+            var trade=alipay.query(payment.id());
+            applyAlipayTrade(order,payment,trade);
+            if(trade.status()==AlipayPaymentAdapter.Status.NOT_FOUND)progress=ChannelProgress.NOT_FOUND;
+            if(trade.status()==AlipayPaymentAdapter.Status.CLOSED)progress=ChannelProgress.ATTEMPT_CLOSED;
+        } else if(payment.channel()==PayChannel.WECHAT) {
+            var trade=wechat.queryPayment(payment.id());
+            applyWechatTrade(order,payment,trade);
+            if(trade.state()==WechatPaymentAdapter.TradeState.CLOSED)progress=ChannelProgress.ATTEMPT_CLOSED;
+            if(trade.state()==WechatPaymentAdapter.TradeState.NOT_FOUND)progress=ChannelProgress.NOT_FOUND;
+            if(trade.state()==WechatPaymentAdapter.TradeState.USER_PAYING)progress=ChannelProgress.CONFIRMING;
+        }
+        if(progress==ChannelProgress.NOT_FOUND&&cashier.expires!=null&&!cashier.expires.isAfter(Instant.now()))progress=ChannelProgress.ATTEMPT_CLOSED;
+        if(progress==ChannelProgress.ATTEMPT_CLOSED)markAttemptClosed(payment);
+        return order.status()!=OrderStatus.PENDING_PAY?ChannelProgress.TERMINAL:progress;
+    }
+
+    private boolean channelClose(BillingPayment payment) {
+        return switch(payment.channel()) {
+            case ALIPAY -> alipay.close(payment.id());
+            case WECHAT -> wechat.closeUnpaid(payment.id());
+            case MOCK -> true;
+        };
+    }
+
+    private void markAttemptClosed(BillingPayment payment) {
+        if(payment.status()==PaymentStatus.CREATED) {
+            payment.fail(Instant.now());
+            paymentRepository.save(payment);
+        }
+    }
+
+    private OrderView closeCashier(BillingOrder order,Cashier cashier) {
+        var payment=cashierPayment(order,cashier);
+        var progress=inspectCheckout(order,payment,cashier);
+        if(progress==ChannelProgress.TERMINAL)return OrderView.from(order);
+        if(progress==ChannelProgress.CONFIRMING)throw new BizException(1610,"原订单正在确认付款，请稍后核对");
+        if(payment.channel()==PayChannel.MOCK||progress==ChannelProgress.ATTEMPT_CLOSED)closeAlipay(order,payment);
+        else {
+            if(progress==ChannelProgress.NOT_FOUND)
+                throw new BizException(1610,"渠道尚未确认原付款单状态，请稍后核对，不要重复付款");
+            if(channelClose(payment))closeAlipay(order,payment);
+            else {
+                var current=inspectCheckout(order,payment,cashier);
+                if(current==ChannelProgress.ATTEMPT_CLOSED)closeAlipay(order,payment);
+                else if(current!=ChannelProgress.TERMINAL)
+                    throw new BizException(1610,"渠道尚未确认取消结果，请稍后核对原订单");
+            }
+        }
+        return OrderView.from(order);
+    }
+
+    private static Timestamp ts(Instant value){return value==null?null:Timestamp.from(value);}
+    private static Instant instant(Timestamp value){return value==null?null:value.toInstant();}
 
     private PaymentView issueAlipayCheckout(BillingOrder order, Optional<BillingPayment> existing) {
         var payment = existing.orElseGet(() -> newAlipayPayment(order));
@@ -190,6 +412,11 @@ public class PaymentCommandService {
                 .orElseThrow(() -> new BizException(1604, "订单不存在"));
         requireRechargeOwner(order);
         if (order.status() == OrderStatus.PENDING_PAY) {
+            var cashier=cashier(order);
+            if(cashier!=null) {
+                var progress=inspectCheckout(order,cashierPayment(order,cashier),cashier);
+                return OrderView.from(order,progress==ChannelProgress.ATTEMPT_CLOSED?Instant.now():cashier.expires);
+            }
             var payment = alipayPayment(order);
             if (payment.isPresent()) {
                 refreshAlipay(order, payment.get(), false);
@@ -227,6 +454,8 @@ public class PaymentCommandService {
         }
         requireRechargeOwner(order);
         if (order.status() != OrderStatus.PENDING_PAY) return OrderView.from(order);
+        var cashier=cashier(order);
+        if(cashier!=null)return closeCashier(order,cashier);
         var payment = alipayPayment(order);
         if (payment.isPresent()) {
             refreshAlipay(order, payment.get(), true);
@@ -250,6 +479,8 @@ public class PaymentCommandService {
                 .filter(o -> o.type() != OrderType.POINT_RECHARGE)
                 .orElseThrow(() -> new BizException(1604, "套餐订单不存在"));
         if (order.status() == OrderStatus.PENDING_PAY) {
+            var cashier=cashier(order);
+            if(cashier!=null)return closeCashier(order,cashier);
             var payment = alipayPayment(order)
                     .orElseThrow(() -> new BizException(1610, "支付宝支付单无法核对，请稍后重试"));
             refreshAlipay(order, payment, true);
@@ -302,7 +533,8 @@ public class PaymentCommandService {
             }
             settleSuccess(order, payment, Instant.now(), trade.tradeNo(),trade.paidAt());
         } else if (trade.status() == AlipayPaymentAdapter.Status.CLOSED) {
-            closeAlipay(order, payment);
+            if(cashier(order)!=null)markAttemptClosed(payment);
+            else closeAlipay(order,payment);
         }
     }
 
@@ -321,6 +553,8 @@ public class PaymentCommandService {
     private void refreshWechat(BillingOrder order,BillingPayment payment,boolean close) {
         var trade=wechat.queryPayment(payment.id());
         if(applyWechatTrade(order,payment,trade)||!close||order.status()!=OrderStatus.PENDING_PAY)return;
+        if(trade.state()==WechatPaymentAdapter.TradeState.USER_PAYING||trade.state()==WechatPaymentAdapter.TradeState.NOT_FOUND)
+            throw new BizException(1610,"原订单状态仍待确认，请稍后查询");
         if(trade.state()==com.lynx.ad.modules.billing.infrastructure.adapter.WechatPaymentAdapter.TradeState.CLOSED
                 ||wechat.closeUnpaid(payment.id())) {
             closeAlipay(order,payment);

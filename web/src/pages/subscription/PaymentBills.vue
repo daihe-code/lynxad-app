@@ -30,7 +30,13 @@
             <td>{{ money(row.refundedFen) }}<span v-if="row.refundPendingFen" class="btable__note">{{ money(row.refundPendingFen) }} 退款中</span></td>
             <td>{{ paymentMethodLabel(row.method) }}</td>
             <td><span class="bstat" :class="row.status === 'PAID' ? 'bstat--paid' : 'bstat--pending'">{{ billStatuses[row.status] }}</span></td>
-            <td><router-link class="obtn" :to="{ path: '/subscription/payment-result', query: { order: row.id, detail: '1' } }">查看原单</router-link></td>
+            <td><div class="bill-actions">
+              <router-link class="obtn" :to="{ path: '/subscription/payment-result', query: { order: row.id, detail: '1' } }">查看原单</router-link>
+              <template v-if="row.status==='PENDING_PAY'">
+                <button type="button" class="obtn" @click="openCheckout(row,false)">继续付款</button>
+                <button type="button" class="obtn" @click="openCheckout(row,true)">取消订单</button>
+              </template>
+            </div></td>
           </tr></tbody>
         </table>
       </div>
@@ -41,19 +47,26 @@
         <button class="obtn" :disabled="page * result.pageSize >= result.totals.count || dirty" @click="read(page+1)">下一页</button>
       </div>
     </template>
+    <UnifiedCheckout v-if="selected" :key="selected.id" :existing-id="selected.id" :existing-title="selected.title"
+      :cancel-only="cancelOnly" @close="selected=undefined" @terminal="orderTerminal" />
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
-import { exportPaymentBills, listPaymentBills, type BillFilters, type BillPage, type BillProject, type BillStatus } from '@/features/billing/paymentBillsApi';
+import { exportPaymentBills, listPaymentBills, type BillFilters, type BillPage, type BillProject, type BillStatus, type PaymentBill } from '@/features/billing/paymentBillsApi';
+import type { OrderView } from '@/features/billing/billingApi';
 import { billProjects, billStatuses, billTime, billYuan, defaultBillDates, paymentBillCsv, paymentMethodLabel } from '@/features/billing/paymentBillFormat';
 import AccountIcon from '@/pages/accounts/AccountIcon.vue';
 import { csvDownload } from '@/pages/accounts/accountFormat';
+import UnifiedCheckout from './UnifiedCheckout.vue';
 
+const props=defineProps<{refreshKey?:number}>();
+const emit=defineEmits<{terminal:[order:OrderView]}>();
+const selected=ref<PaymentBill>(),cancelOnly=ref(false);
 const user=useUserStore();
 const defaults=() => ({ project: '' as BillProject | '', status: '' as BillStatus | '', search: '', ...defaultBillDates() });
 const form=reactive(defaults());
@@ -87,6 +100,8 @@ function search() {
   applied.value=draft();void read(1);
 }
 function reset(){Object.assign(form,defaults());search();}
+function openCheckout(row:PaymentBill,cancel:boolean){cancelOnly.value=cancel;selected.value=row;}
+function orderTerminal(order:OrderView){emit('terminal',order);}
 async function download() {
   if(dirty.value||exporting.value||!result.value?.totals.count)return;
   const filters=applied.value,scope=principal();
@@ -101,6 +116,7 @@ async function download() {
   } finally {exporting.value=false;}
 }
 onMounted(()=>{void read(1);});
+watch(()=>props.refreshKey,()=>{void read(page.value);});
 onBeforeUnmount(()=>{request?.abort();lifetime.abort();});
 </script>
 
@@ -110,4 +126,5 @@ onBeforeUnmount(()=>{request?.abort();lifetime.abort();});
 .bill-filters input,.bill-filters select {min-height:34px;padding:4px 8px;border:1px solid var(--el-border-color);border-radius:6px;background:var(--el-bg-color);color:var(--el-text-color-primary)}
 .bill-pages {justify-content:end;align-items:center}
 .bill-totals {margin:12px 0}
+.bill-actions {display:flex;flex-wrap:wrap;gap:6px}
 </style>

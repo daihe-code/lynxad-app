@@ -98,12 +98,19 @@ public class BillingSubscriptionController {
         return ApiResponse.ok(paymentCommandService.check(TenantContext.requireTenantId(), orderId));
     }
 
+    public record CheckoutAgreement(String version) {}
+    @PostMapping("/checkout/orders/{orderId}/prepare")
+    public ResponseEntity<ApiResponse<PaymentCommandService.CheckoutView>> prepareCheckout(
+            @PathVariable String orderId,@RequestBody CheckoutAgreement agreement) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(
+                ApiResponse.ok(paymentCommandService.prepareCheckout(TenantContext.requireTenantId(),orderId,agreement.version())));
+    }
+
     @PostMapping("/payments")
     public ApiResponse<PaymentView> createPayment(
             @Valid @RequestBody CreatePaymentRequest req,
             @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
-        return ApiResponse.ok(paymentCommandService.create(
-                TenantContext.requireTenantId(), req.orderId(), idem, req.deferAlipayCheckout()));
+        throw new BizException(1603,"请刷新页面并在统一收银台确认协议后付款");
     }
 
     @PostMapping("/payments/alipay/checkout")

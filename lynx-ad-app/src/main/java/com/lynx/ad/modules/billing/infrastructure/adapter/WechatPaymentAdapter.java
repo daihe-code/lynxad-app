@@ -39,6 +39,10 @@ public class WechatPaymentAdapter implements PaymentPort {
 
     @Override
     public PaymentCreateResult create(PaymentCreateCommand command) {
+        return create(command,null);
+    }
+
+    public PaymentCreateResult create(PaymentCreateCommand command,Instant expiresAt) {
         var wx = properties.getPayment().getWechat();
         if (!properties.getPayment().isLiveConfigured() || wx.getNotifyUrl().isBlank() || wx.getSerialNo().isBlank()) {
             throw new BizException(1610, "支付通道未配置");
@@ -54,6 +58,8 @@ public class WechatPaymentAdapter implements PaymentPort {
             request.setDescription(command.description());
             request.setOutTradeNo(command.paymentId());
             request.setNotifyUrl(command.notifyUrl());
+            if(expiresAt!=null)request.setTimeExpire(java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ssXXX")
+                    .format(expiresAt.atOffset(java.time.ZoneOffset.ofHours(8))));
             var response = new NativePayService.Builder().config(config()).build().prepay(request);
             return new PaymentCreateResult(PayChannel.WECHAT,null,null,response.getCodeUrl());
         } catch (RuntimeException e) {
@@ -90,7 +96,7 @@ public class WechatPaymentAdapter implements PaymentPort {
         catch(DateTimeException ignored) { return null; }
     }
 
-    public enum TradeState { PAID, OPEN, CLOSED }
+    public enum TradeState { PAID, OPEN, USER_PAYING, CLOSED, NOT_FOUND }
     public record Trade(TradeState state,String trade,Integer fen,Instant paidAt,Integer payerFen) {
         public Trade(TradeState state,String trade,Integer fen,Instant paidAt) { this(state,trade,fen,paidAt,fen); }
     }
@@ -113,10 +119,12 @@ public class WechatPaymentAdapter implements PaymentPort {
                             order.getAmount().getPayerTotal());
                 }
                 case CLOSED,REVOKED,PAYERROR -> new Trade(TradeState.CLOSED,null,null,null);
-                case NOTPAY,USERPAYING -> new Trade(TradeState.OPEN,null,null,null);
+                case NOTPAY -> new Trade(TradeState.OPEN,null,null,null);
+                case USERPAYING -> new Trade(TradeState.USER_PAYING,null,null,null);
                 default -> throw new BizException(1610,"微信支付原单需要人工核对");
             };
         } catch(ServiceException ex) {
+            if("ORDER_NOT_EXIST".equals(ex.getErrorCode()))return new Trade(TradeState.NOT_FOUND,null,null,null);
             throw new BizException(1610,"微信支付原单暂无法核对");
         }
     }
