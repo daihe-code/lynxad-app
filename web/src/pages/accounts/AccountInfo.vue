@@ -5,7 +5,7 @@
     <div class="acct-card__b subbar">
       <span class="subbar__badge">{{ user.me?.displayPlanName || '—' }}</span>
       <div class="min-w-0"><p class="subbar__n">坤境 LynxAd {{ user.me?.displayPlanName || '—' }}</p><p class="subbar__m">{{ user.me?.subscriptionPlanCode ? `计费周期：${date(user.me.periodStart)} ~ ${date(user.me.periodEnd)}` : '请先开通或续订套餐' }}</p></div>
-      <div v-if="user.paidAccess" class="subbar__r"><div><p class="subbar__v">{{ user.me?.subscriptionPlanCode ? remainingDays : user.me?.remainingTrialDays ?? 0 }}</p><p class="subbar__k">剩余天数</p></div><div><p class="subbar__v subbar__v--ok">{{ user.me?.subscriptionPlanCode ? user.me.autoRenew ? '自动续费' : '已关闭' : user.me?.trialStatusLabel || '—' }}</p><p class="subbar__k">{{ user.me?.subscriptionPlanCode ? '续费状态' : '试用状态' }}</p></div></div><router-link class="btn-modal-primary account-upgrade" :to="{ path: '/subscription', query: !user.paidAccess || user.me?.displayPlanCode === 'FLAGSHIP' ? {} : { plan: 'flagship' } }">{{ !user.paidAccess ? '查看套餐' : user.me?.displayPlanCode === 'FLAGSHIP' ? '查看套餐' : '升级到旗舰版' }}</router-link>
+      <div v-if="user.paidAccess" class="subbar__r"><div><p class="subbar__v">{{ user.me?.subscriptionPlanCode ? remainingDays : user.me?.remainingTrialDays ?? 0 }}</p><p class="subbar__k">剩余天数</p></div><div><p class="subbar__v subbar__v--ok">{{ user.me?.subscriptionPlanCode ? user.me.autoRenew ? '自动续费' : '手动续订' : user.me?.trialStatusLabel || '—' }}</p><p class="subbar__k">{{ user.me?.subscriptionPlanCode ? '续费状态' : '试用状态' }}</p></div></div><router-link class="btn-modal-primary account-upgrade" to="/subscription">查看套餐</router-link>
     </div>
   </section>
   <section class="acct-card">
@@ -104,7 +104,7 @@ function close() { if (!saving.value)
     void router.push({ query: { ...route.query, modal: undefined } }); }
 watch(modal, prepare, { immediate: true });
 watch(() => route.query.confirm, value => { if (value === 'upgrade')
-    void router.replace({ path: '/subscription', query: { plan: 'flagship' } }); }, { immediate: true });
+    void router.replace({ path: '/subscription' }); }, { immediate: true });
 async function sendCode() {
     if (sending.value || cooldown.value)
         return;

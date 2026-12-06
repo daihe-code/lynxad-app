@@ -53,6 +53,7 @@ public class PaymentCommandService {
     @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.modules.tenant.application.WorkspaceFoundation foundation;
     @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.modules.tenant.application.WorkspaceAccess workspaceAccess;
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.jdbc.core.JdbcTemplate billingJdbc;
+    @org.springframework.beans.factory.annotation.Autowired private PlanContractService contracts;
 
     public PaymentCommandService(
             OrderRepository orderRepository,
@@ -93,7 +94,7 @@ public class PaymentCommandService {
                     + "&kind=" + (order.type() == OrderType.POINT_RECHARGE ? "recharge" : "package");
             return PaymentView.from(payment, url, null);
         }
-        if (properties.getPayment().isLive() || order.type() == OrderType.POINT_RECHARGE) idempotencyKey = "order:"+orderId;
+        if (properties.getPayment().isLive() || order.type() == OrderType.POINT_RECHARGE || contractOrder(order)) idempotencyKey = "order:"+orderId;
         else if(idempotencyKey != null) idempotencyKey=orderId+":"+idempotencyKey;
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
             Optional<String> replay =
@@ -176,6 +177,7 @@ public class PaymentCommandService {
     private void requirePayable(BillingOrder order) {
         if (order.status() != OrderStatus.PENDING_PAY) throw new BizException(1603, "订单状态不允许支付");
         if (order.type() == OrderType.POINT_RECHARGE) pointOrders.requireRechargeSubscription(order.tenantId());
+        if (contractOrder(order)) contracts.verifyPaymentOrder(order);
     }
 
     @Transactional
@@ -277,7 +279,7 @@ public class PaymentCommandService {
             if (!Objects.equals(trade.amountFen(), order.payableFen())) {
                 throw new BizException(1609, "支付金额与订单应付不一致");
             }
-            if (order.status() == OrderStatus.CLOSED) throw new BizException(1603, "订单已关闭，请核对支付宝账单");
+            if (order.status() == OrderStatus.CLOSED&&!contractOrder(order)) throw new BizException(1603, "订单已关闭，请核对支付宝账单");
             settleSuccess(order, payment, Instant.now(), trade.tradeNo());
         } else if (trade.status() == AlipayPaymentAdapter.Status.CLOSED) {
             closeAlipay(order, payment);
@@ -364,7 +366,7 @@ public class PaymentCommandService {
     }
 
     private void requireRechargeOwner(BillingOrder order) {
-        if (order.type() == OrderType.POINT_RECHARGE) requireOrderOwner(order);
+        if (order.type() == OrderType.POINT_RECHARGE || contractOrder(order)) requireOrderOwner(order);
     }
 
     private void requireOrderOwner(BillingOrder order) {
@@ -374,7 +376,8 @@ public class PaymentCommandService {
 
     private void settleSuccess(BillingOrder order, BillingPayment payment, Instant now, String tradeNo) {
         if (order.status() == OrderStatus.PAID) return;
-        if (order.status() != OrderStatus.PENDING_PAY) {
+        boolean paidAfterClose=order.status()==OrderStatus.CLOSED&&contractOrder(order);
+        if (order.status() != OrderStatus.PENDING_PAY&&!paidAfterClose) {
             throw new BizException(1603, "订单已关闭，请核对支付结果");
         }
         payment.succeed(tradeNo, now);
@@ -387,6 +390,10 @@ public class PaymentCommandService {
                     INSERT INTO workspace_termination_payment(order_id,tenant_id,payment_id,amount_fen,received_at) VALUES(?,?,?,?,?)
                     """,order.id(),order.tenantId().value(),payment.id(),payment.amountFen(),java.sql.Timestamp.from(now));
             billingJdbc.update("UPDATE workspace_termination SET reviewed_at=NULL,review_reference=NULL WHERE tenant_id=?",order.tenantId().value());
+            return;
+        }
+        if(contractOrder(order)) {
+            contracts.paymentRecorded(order,paidAfterClose);  // Never let a fulfillment retry re-charge the customer.
             return;
         }
         if (order.type() == OrderType.POINT_RECHARGE) {
@@ -421,5 +428,8 @@ public class PaymentCommandService {
         sub.recordPaymentMethod(payment.channel());
         subscriptionRepository.save(sub);
         if (pointOrders != null) pointOrders.ensureCurrentGrant(order.tenantId().value());
+    }
+    private static boolean contractOrder(BillingOrder order){
+        return order.type()!=OrderType.POINT_RECHARGE&&order.planCode().contractSku();
     }
 }

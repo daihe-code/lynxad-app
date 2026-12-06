@@ -58,7 +58,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers(disabledWithoutDocker = true)
 class MysqlSchemaSmokeIT {
 
-    private static final String LATEST_VERSION = "70";
+    private static final String LATEST_VERSION = "71";
 
     @SuppressWarnings("resource")
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0")
@@ -100,6 +100,32 @@ class MysqlSchemaSmokeIT {
     @Autowired private com.lynx.ad.common.security.JwtService closureJwt;
     @Autowired private com.lynx.ad.modules.tenant.application.WorkspaceTerminationService workspaceTermination;
     @Autowired private com.lynx.ad.modules.tenant.domain.port.UserRepository closureUsers;
+    @Autowired private com.lynx.ad.modules.billing.application.PlanContractService contractService;
+    @Autowired private com.lynx.ad.modules.billing.application.PaymentCommandService contractPayments;
+
+    @Test
+    void annualContractUsesTheOriginalPriceAndOnlyOneInitialGrantOnMysql() {
+        var tenant=new TenantId(UUID.randomUUID().toString());
+        var owner=new UserId(UUID.randomUUID().toString());
+        var jdbc=jdbc();
+        jdbc.update("INSERT INTO sys_tenant(id,name) VALUES(?,?)",tenant.value(),"MySQL 套餐履约测试");
+        jdbc.update("INSERT INTO sys_user(id,phone,status) VALUES(?,?,'ACTIVE')",owner.value(),"13900009991");
+        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'OWNER',?)",
+                tenant.value(),owner.value(),UUID.randomUUID().toString());
+        TenantContext.set(new TenantPrincipal(owner,Optional.of(tenant),Optional.of(MemberRole.OWNER),SysRole.USER));
+        try {
+            var offer=contractService.quote(tenant,"E2",com.lynx.ad.modules.billing.application.ContractCatalog.Term.YEAR);
+            assertEquals(7408860,offer.amountFen());
+            var order=contractService.checkout(tenant,offer.id(),offer.sku().termsVersion());
+            var payment=contractPayments.create(tenant,order.orderId(),null,false);
+            assertTrue(payment.mockReady());
+            contractPayments.mockComplete(tenant,payment.paymentId(),true,payment.mockNonce(),null);
+            assertEquals("PAYMENT_RECORDED",contractService.orderStatus(tenant,order.orderId()).status());
+            contractService.refresh(tenant);contractService.refresh(tenant);
+            assertEquals("FULFILLED",contractService.orderStatus(tenant,order.orderId()).status());
+            assertEquals(450000,points.balance(tenant.value()).available().intValueExact());
+        } finally {TenantContext.clear();}
+    }
 
     @Test
     void teamTerminationConfirmsAndFinishesWithoutRewritingTheWalletOnMysql() {

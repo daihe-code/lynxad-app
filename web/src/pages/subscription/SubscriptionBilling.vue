@@ -4,7 +4,22 @@
   <template v-else>
     <section class="acct-card">
       <div class="acct-card__hd"><h2 class="acct-card__t">当前订阅</h2><div class="subscription-links"><router-link v-if="canManage" :to="pointRechargePath" class="acct-card__a">积分充值</router-link><button class="acct-card__a" @click="scrollPlans">变更套餐 <AccountIcon name="arrow-right" /></button></div></div>
-      <div class="acct-card__b planhero"><p class="planhero__en">CURRENT PLAN</p><p class="planhero__t">{{ sub?.planName || '—' }} {{ englishName(sub?.planCode) }}</p><p v-if="sub?.hasPaidSubscription" class="planhero__p"><span class="planhero__num">{{ money(sub?.listPriceYuan) }}</span><span class="planhero__unit">/ 月</span><span class="planhero__off">{{ sub?.discountLabel }}</span></p><div v-if="sub?.hasPaidSubscription" class="planhero__m"><div><p class="planhero__k">{{ sub?.hasPaidSubscription ? '计费周期' : '试用到期' }}</p><p class="planhero__v">{{ sub?.hasPaidSubscription ? `${date(sub.periodStart)} ~ ${date(sub.periodEnd)}` : date(user.me?.trialExpiresAt) }}</p></div><div><p class="planhero__k">剩余天数</p><p class="planhero__v">{{ sub?.remainingDays ?? 0 }} 天</p></div><div><p class="planhero__k">自动续费</p><p class="planhero__v"><span v-if="sub?.payMethod === 'ALIPAY'">手动续费</span><button v-else-if="sub?.hasPaidSubscription && canManage" class="account-renew" :disabled="renewing" @click="toggleRenew">{{ renewing ? '更新中…' : sub.autoRenew ? '已开启' : '已关闭' }} <AccountIcon name="caret" /></button><span v-else>{{ sub?.hasPaidSubscription ? (sub.autoRenew ? '已开启' : '已关闭') : '试用期不扣费' }}</span></p></div><div><p class="planhero__k">支付方式</p><p class="planhero__v">{{ payMethod(sub?.payMethod) }}</p></div></div></div>
+      <div class="acct-card__b planhero">
+        <p class="planhero__en">CURRENT PLAN</p><p class="planhero__t">{{ sub?.planName || '—' }} {{ englishName(sub?.planCode) }}</p>
+        <template v-if="sub?.hasPaidSubscription">
+          <p class="planhero__p"><span class="planhero__num">{{ money(currentDisplayPrice) }}</span><span class="planhero__unit">/ {{ agreement.current?.term==='YEAR' ? '年' : '月' }}</span><span v-if="!agreement.current" class="planhero__off">{{ sub.discountLabel }}</span></p>
+          <div class="planhero__m">
+            <div><p class="planhero__k">计费周期</p><p class="planhero__v">{{ date(sub.periodStart) }} ~ {{ date(sub.periodEnd) }}</p></div>
+            <div><p class="planhero__k">剩余天数</p><p class="planhero__v">{{ sub.remainingDays }} 天</p></div>
+            <div><p class="planhero__k">续订</p><p class="planhero__v">
+              <span v-if="agreement.current || sub.payMethod==='ALIPAY'">手动续订</span>
+              <button v-else-if="canManage" class="account-renew" :disabled="renewing" @click="toggleRenew">{{ renewing ? '更新中…' : sub.autoRenew ? '自动续费已开启' : '自动续费已关闭' }} <AccountIcon name="caret" /></button>
+              <span v-else>{{ sub.autoRenew ? '自动续费已开启' : '自动续费已关闭' }}</span>
+            </p></div>
+            <div><p class="planhero__k">支付方式</p><p class="planhero__v">{{ payMethod(sub.payMethod) }}</p></div>
+          </div>
+        </template>
+      </div>
       <div v-if="pendingOrder" class="account-pending-order">
         <p>有一笔待支付订单，应付 {{ money(pendingOrder.payableYuan) }}</p>
         <div v-if="canManage">
@@ -14,11 +29,52 @@
         </div>
       </div>
     </section>
-    <section ref="plansRef" class="acct-card"><h2 class="acct-card__t">套餐方案对比</h2><div class="acct-card__b plancards"><article v-for="p in plans" :key="p.code" class="plancard" :class="{ 'plancard--cur': p.current }"><span v-if="p.current" class="plancard__tag">当前套餐</span><h3 class="plancard__t">{{ p.name }}</h3><p class="plancard__p"><span class="plancard__num">{{ money(p.listPriceYuan) }}</span><span class="plancard__unit">/月</span></p><p class="plancard__d">{{ p.suitableFor }}</p><ul class="plancard__ul"><li v-if="p.periodPoints > 0" class="plancard__li"><AccountIcon name="check" /><span>每计费周期赠送 {{ p.periodPoints.toLocaleString('zh-CN') }} 积分</span></li><li v-if="p.childAccountLimit > 0" class="plancard__li"><AccountIcon name="check" /><span>可创建 {{ p.childAccountLimit }} 个子账户</span></li><li v-for="benefit in displayedBenefits(p)" :key="benefit" class="plancard__li"><AccountIcon name="check" /><span>{{ benefit }}</span></li></ul><button v-if="canManage || p.action === 'CURRENT'" class="planbtn" :class="p.action === 'CURRENT' ? 'planbtn--cur' : p.action === 'DOWNGRADE' ? 'planbtn--ghost' : 'planbtn--primary'" :disabled="p.action === 'CURRENT' || busy" @click="onPlan(p)">{{ actionLabel(p) }}</button></article></div><p class="acct-hint">套餐按月计费，升级差价以订单结算为准；降级于当前计费周期结束后生效。</p></section>
-    <section class="acct-card"><div class="acct-card__hd"><h2 class="acct-card__t">账单记录</h2><button class="ltool__btn" :disabled="!bills.length" @click="exportCsv"><AccountIcon name="download" /> 导出账单</button></div><div class="acct-card__b overflow-x-auto"><table class="btable"><thead><tr><th scope="col">账单日期</th><th scope="col">套餐项目</th><th scope="col">金额</th><th scope="col">支付方式</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead><tbody><tr v-for="bill in bills" :key="bill.id"><td class="account-nowrap">{{ bill.billDate }}</td><td>{{ bill.title }}</td><td><span class="btable__num" :class="{ 'btable__num--off': !!bill.amountNote }">{{ money(bill.amountYuan) }}</span><span v-if="bill.amountNote" class="btable__note">{{ bill.amountNote }}</span></td><td>{{ payMethod(bill.payMethod) }}</td><td><span class="bstat" :class="bill.status === 'PAID' ? 'bstat--paid' : 'bstat--pending'">{{ bill.status === 'PAID' ? '已支付' : '待扣款' }}</span></td><td><button v-if="bill.canDownloadInvoice" class="obtn" @click="onInvoice">下载发票</button><span v-else>—</span></td></tr></tbody></table><div v-if="!bills.length" class="nodata"><p class="nodata__t">暂无账单记录</p><p class="nodata__d">完成订阅支付后将在此展示账单</p></div></div></section>
+    <section ref="plansRef" class="acct-card">
+      <h2 class="acct-card__t">选择适合你的服务方案</h2>
+      <div v-if="agreement.current || agreement.next || agreement.outstanding" class="mt-3 space-y-1" role="status">
+        <p v-if="agreement.current">当前{{ termLabel(agreement.current.term) }} · {{ agreement.current.monthsGranted }} 个月积分已发放<span v-if="agreement.current.nextGrantAt"> · 下次发放 {{ date(agreement.current.nextGrantAt) }}</span></p>
+        <p v-if="agreement.next">已支付下期方案：{{ agreement.next.sku.name }} · {{ termLabel(agreement.next.term) }} · {{ agreement.next.status === 'BLOCKED_CAPACITY' ? '容量待调整，尚未开通' : date(agreement.next.startsAt) + ' 生效' }}</p>
+        <p v-if="agreement.outstanding && !agreement.next">{{ agreement.outstanding.status === 'PAYMENT_RECORDED' ? '已付款，正在开通' : '已付款，权益待核对' }} · 不要重复支付。
+          <button v-if="canManage" class="link-act" :disabled="busy" @click="reconcile">刷新开通状态</button>
+        </p>
+      </div>
+      <div class="my-4 flex flex-wrap items-center justify-between gap-3">
+        <el-radio-group v-model="series" aria-label="套餐系列"><el-radio-button value="PERSONAL">个人工作</el-radio-button><el-radio-button value="TEAM">团队协作</el-radio-button></el-radio-group>
+        <el-radio-group v-model="term" aria-label="订阅周期"><el-radio-button value="MONTH">包月</el-radio-button><el-radio-button value="YEAR">包年 · 省 5%</el-radio-button></el-radio-group>
+      </div>
+      <div class="acct-card__b plancards contract-cards">
+        <article v-for="p in visiblePlans" :key="p.code" class="plancard" :class="{ 'plancard--cur': p.code === agreement.current?.sku.code }">
+          <span v-if="p.code === agreement.current?.sku.code && term === agreement.current.term" class="plancard__tag">当前套餐</span>
+          <h3 class="plancard__t">{{ p.name }}</h3>
+          <p class="plancard__p"><span class="plancard__num">{{ money(term === 'YEAR' ? p.yearFen / 1200 : p.monthFen / 100) }}</span><span class="plancard__unit">{{ term === 'YEAR' ? ' /月（折合）' : ' /月' }}</span></p>
+          <p v-if="term==='YEAR'" class="plancard__d">一次支付 {{ money(p.yearFen/100) }}，积分按月发放</p>
+          <ul class="plancard__ul">
+            <li class="plancard__li"><AccountIcon name="check" />每服务月 {{ p.monthlyPoints.toLocaleString('zh-CN') }} 积分</li>
+            <li class="plancard__li"><AccountIcon name="check" />{{ p.accounts }} 个广告账户</li>
+            <li v-if="p.series==='TEAM'" class="plancard__li"><AccountIcon name="check" />{{ p.members }} 位成员（含所有者）· {{ p.spaces }} 个客户空间</li>
+            <li class="plancard__li"><AccountIcon name="check" />商品组合推荐（可跳过）</li>
+            <li v-if="p.monitoring" class="plancard__li"><AccountIcon name="check" />盯盘和优化</li>
+          </ul>
+          <button v-if="canManage" class="planbtn planbtn--primary" :disabled="busy || !!agreement.next || !!agreement.outstanding" @click="onPlan(p)">{{ actionLabel(p) }}</button>
+        </article>
+      </div>
+      <p class="acct-hint">套餐不含广告投放费用。旧合同及已购权益保持不变。</p>
+    </section>
+    <section v-if="canManage" class="acct-card"><div class="acct-card__hd"><h2 class="acct-card__t">账单记录</h2><button class="ltool__btn" :disabled="!bills.length" @click="exportCsv"><AccountIcon name="download" /> 导出账单</button></div><div class="acct-card__b overflow-x-auto"><table class="btable"><thead><tr><th scope="col">账单日期</th><th scope="col">套餐项目</th><th scope="col">金额</th><th scope="col">支付方式</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead><tbody><tr v-for="bill in bills" :key="bill.id"><td class="account-nowrap">{{ bill.billDate }}</td><td>{{ bill.title }}</td><td><span class="btable__num" :class="{ 'btable__num--off': !!bill.amountNote }">{{ money(bill.amountYuan) }}</span><span v-if="bill.amountNote" class="btable__note">{{ bill.amountNote }}</span></td><td>{{ payMethod(bill.payMethod) }}</td><td><span class="bstat" :class="bill.status === 'PAID' ? 'bstat--paid' : 'bstat--pending'">{{ bill.status === 'PAID' ? '已支付' : '待扣款' }}</span></td><td><button v-if="bill.canDownloadInvoice" class="obtn" @click="onInvoice">下载发票</button><span v-else>—</span></td></tr></tbody></table><div v-if="!bills.length" class="nodata"><p class="nodata__t">暂无账单记录</p><p class="nodata__d">完成订阅支付后将在此展示账单</p></div></div></section>
   </template>
-  <AccountModal v-if="selectedPlan && !payOpen && !cancelOpen" :title="selectedPlan.action === 'DOWNGRADE' ? `降级至${selectedPlan.name}` : `${selectedPlan.action === 'SUBSCRIBE' ? '订阅' : '升级至'}${selectedPlan.name}`" :description="selectedPlan.action === 'DOWNGRADE' ? `当前套餐可使用至 ${date(sub?.periodEnd)}，降级将在本周期结束后生效，不退还当前周期费用。请确认目标套餐的广告账户上限与权益。` : `目标套餐 ${money(selectedPlan.listPriceYuan)} / 月。提交后将生成订单，实际应付金额以订单为准；支付完成后生效。`" small :busy="busy" @close="closePlan">
-    <p v-if="error" class="account-error" role="alert">{{ error }}</p><template #footer><button class="btn-modal-ghost" :disabled="busy" @click="closePlan">取消</button><button class="btn-modal-primary" :disabled="busy" @click="confirmPlan">{{ busy ? '处理中…' : selectedPlan.action === 'DOWNGRADE' ? '确认降级' : '确认并支付' }}</button></template>
+  <AccountModal v-if="selectedPlan && !payOpen && !cancelOpen" :title="`${selectedPlan.name} · ${termLabel(term)}`" small :busy="busy" @close="closePlan">
+    <p v-if="quoting" role="status">正在核对报价…</p>
+    <template v-if="offer">
+      <p>本次应付 {{ money(offer.amountFen/100) }}。每服务月 {{ offer.sku.monthlyPoints.toLocaleString('zh-CN') }} 积分。</p>
+      <p v-if="offer.action==='UPGRADE'">即时升级补差，本月补发 {{ offer.bonusPoints.toLocaleString('zh-CN') }} 积分。已发积分和原周期不变。</p>
+      <p v-else-if="offer.action==='NEXT'">从 {{ date(offer.startsAt) }} 起生效。当前已付合同不变，不提前发放新周期积分。</p>
+      <p v-else>付款并开通后开始计期<span v-if="offer.term==='YEAR'">，积分按月发放</span>。</p>
+      <label class="mt-3 flex items-start gap-2"><input v-model="accepted" type="checkbox" :disabled="busy" />
+        <span>我已核对本次金额、周期和权益，并同意<a href="/legal/terms" class="link-act" target="_blank" rel="noopener noreferrer">服务协议</a>。</span>
+      </label>
+    </template>
+    <p v-if="error" class="account-error" role="alert">{{ error }}</p>
+    <template #footer><button class="btn-modal-ghost" :disabled="busy" @click="closePlan">取消</button><button class="btn-modal-primary" :disabled="busy || quoting || !offer || !accepted" @click="confirmPlan">{{ busy ? '处理中…' : '确认并支付' }}</button></template>
   </AccountModal>
   <AccountModal v-if="payOpen" title="确认支付" :description="payment?.mockReady ? '演示支付，不会产生真实扣款。' : undefined" small :busy="busy" @close="closePayment">
     <p class="account-payment-amount">应付 {{ money(pendingYuan) }}</p>
@@ -37,20 +93,28 @@ import { ElMessage } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
-import { alipayCheckoutUrl, checkOrderPayment, createOrder, createPayment, getSubscription, listBills, listPlans, mockComplete, patchAutoRenew, getPendingOrder, closeOrder, type OrderView, type BillItem, type PlanItem, type SubscriptionView, type PaymentView } from '@/features/billing/billingApi';
+import { alipayCheckoutUrl, checkOrderPayment, createPayment, getSubscription, listBills, mockComplete, patchAutoRenew, getPendingOrder, closeOrder, type OrderView, type BillItem, type SubscriptionView, type PaymentView } from '@/features/billing/billingApi';
+import { listContractSkus,getContracts,quoteContract,checkoutContract,refreshContracts,
+  type ContractSku,type ContractSeries,type ContractTerm,type ContractQuote,type ContractState } from '@/features/billing/contractApi';
 import AccountIcon from '@/pages/accounts/AccountIcon.vue';
 import AccountModal from '@/pages/accounts/AccountModal.vue';
 import { csvDownload, date } from '@/pages/accounts/accountFormat';
 const user = useUserStore(), route = useRoute(), router = useRouter();
-const sub = ref<SubscriptionView | null>(null), plans = ref<PlanItem[]>([]), bills = ref<BillItem[]>([]), plansRef = ref<HTMLElement>();
+const sub = ref<SubscriptionView | null>(null), plans = ref<ContractSku[]>([]), bills = ref<BillItem[]>([]), plansRef = ref<HTMLElement>();
+const series=ref<ContractSeries>('PERSONAL'),term=ref<ContractTerm>('MONTH'),agreement=ref<ContractState>({});
+const currentDisplayPrice=computed(()=>agreement.value.current
+    ? (agreement.value.current.term==='YEAR'?agreement.value.current.sku.yearFen:agreement.value.current.sku.monthFen)/100
+    : sub.value?.listPriceYuan);
+const offer=ref<ContractQuote>(),accepted=ref(false),quoting=ref(false);
 const payOpen = ref(false), busy = ref(false), renewing = ref(false), loading = ref(true), loadError = ref(''), error = ref(''), pendingYuan = ref(0), payment = ref<PaymentView>();
 const canManage = computed(() => user.me?.memberRole === 'OWNER');
 const paymentQr = ref('');
 const pendingOrder = ref<OrderView | null>(null), cancelOpen = ref(false), cancelError = ref('');
 const paymentChecks = new AbortController();
 let paymentStatusTimer: number | undefined;
-const aliases: Record<string, string> = { basic: 'BASIC', pro: 'PROFESSIONAL', flagship: 'FLAGSHIP' };
-const selectedPlan = computed(() => canManage.value ? plans.value.find(p => p.code === (aliases[String(route.query.plan)] || route.query.plan) && p.action !== 'CURRENT') : undefined);
+const aliases: Record<string, string> = { basic: 'P1', pro: 'P2', flagship: 'P3' };
+const visiblePlans=computed(()=>plans.value.filter(p=>p.series===series.value));
+const selectedPlan = computed(() => canManage.value ? plans.value.find(p => p.code === (aliases[String(route.query.plan)] || route.query.plan)) : undefined);
 const safePaymentUrl = computed(() => {
     try {
         const url = new URL(payment.value?.codeUrl || '');
@@ -65,15 +129,21 @@ function payMethod(raw?: string | null) {
     const labels: Record<string, string> = { ALIPAY: '支付宝', WECHAT: '微信支付', WX: '微信支付', MOCK: '演示支付', ADMIN: '后台调整' };
     return raw ? labels[raw] ?? raw : '—';
 }
-function actionLabel(p: PlanItem) { return p.action === 'CURRENT' ? '当前使用' : `${p.action === 'DOWNGRADE' ? '降级至' : p.action === 'UPGRADE' ? '升级至' : '订阅'}${p.name}`; }
-function displayedBenefits(plan: PlanItem) {
-    if (plan.code !== 'PROFESSIONAL' && plan.code !== 'FLAGSHIP') return plan.benefits;
-    return plan.benefits.filter(benefit => !/^\d+\s*个广告账户$/.test(benefit));
+function termLabel(value: ContractTerm){return value==='YEAR'?'包年':'包月';}
+function actionLabel(p: ContractSku) {
+    const current=agreement.value.current;
+    if(current?.sku.code===p.code&&current.term===term.value)return '预约续订';
+    if(current?.sku.series===p.series&&current.term===term.value&&current.sku.rank<p.rank)return '查看升级补差';
+    return sub.value?.hasPaidSubscription ? '查看下期报价' : '查看订阅报价';
 }
 async function reload() { loading.value = true; loadError.value = ''; try {
-    const [s, p, b, o] = await Promise.all([getSubscription(), listPlans(), listBills(), getPendingOrder()]);
+    const owner=canManage.value;
+    const [s,p,c,b,o] = await Promise.all([getSubscription(),listContractSkus(),getContracts(),
+        owner?listBills():Promise.resolve({items:[]}),owner?getPendingOrder():Promise.resolve(null)]);
     sub.value = s;
-    plans.value = p.items;
+    if(plans.value.length===0&&c.current){series.value=c.current.sku.series;term.value=c.current.term;}
+    plans.value = p;
+    agreement.value=c;
     bills.value = b.items;
     pendingOrder.value = o;
     await user.loadMe();
@@ -86,7 +156,7 @@ finally {
     loading.value = false;
 } }
 function scrollPlans() { plansRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-function onPlan(p: PlanItem) { error.value = ''; void router.push({ query: { ...route.query, plan: p.code } }); }
+function onPlan(p: ContractSku) { error.value = ''; void router.push({ query: { ...route.query, plan: p.code } }); }
 function closePlan() { if (!busy.value)
     void router.push({ query: { ...route.query, plan: undefined } }); }
 function resetPayment() {
@@ -115,28 +185,21 @@ finally {
     renewing.value = false;
 } }
 async function confirmPlan() {
-    const plan = selectedPlan.value;
-    if (!plan || busy.value) return;
+    const ready=offer.value;
+    if (!ready || !accepted.value || busy.value || ready.sku.code!==selectedPlan.value?.code) return;
     const from = route.fullPath;
     busy.value = true;
     error.value = '';
     try {
-        if (pendingOrder.value && pendingOrder.value.planCode !== plan.code) {
+        if (pendingOrder.value && pendingOrder.value.orderId !== ready.id) {
             error.value = '请先继续支付或取消已有待支付订单';
             return;
         }
-        const order = pendingOrder.value || await createOrder(plan.code);
-        if (plan.action === 'DOWNGRADE') {
-            ElMessage.success('已预约降级');
-            await reload();
-            busy.value = false;
-            closePlan();
-            return;
-        }
+        const order = pendingOrder.value || await checkoutContract(ready);
         pendingOrder.value = order;
         if (route.fullPath === from) await preparePayment(order);
-    } catch {
-        error.value = '订单或支付创建失败，请重试';
+    } catch (failure) {
+        error.value = requestFailure(failure).message;
     } finally {
         busy.value = false;
     }
@@ -144,6 +207,7 @@ async function confirmPlan() {
 async function confirmPay(success: boolean) { const pay = payment.value; if (!pay?.mockReady || !pay.mockNonce || busy.value)
     return; busy.value = true; error.value = ''; try {
     await mockComplete(pay.paymentId, success, pay.mockNonce);
+    if(success)await refreshContracts().catch(()=>{});
     await reload();
     busy.value = false;
     closePayment();
@@ -220,6 +284,7 @@ async function refreshPendingOrder() {
             pendingOrder.value = result;
             schedulePaymentCheck(result.paymentExpiresAt);
         } else {
+            if(result.status==='PAID')await refreshContracts().catch(()=>{});
             pendingOrder.value = null;
             cancelOpen.value = false;
             resetPayment();
@@ -251,6 +316,7 @@ async function checkPayment() {
     error.value = '';
     try {
     const checked = await checkOrderPayment(pendingOrder.value.orderId);
+    if(checked.status==='PAID')await refreshContracts().catch(()=>{});
     await reload();
     if (checked.status !== 'PENDING_PAY') {
         busy.value = false;
@@ -271,6 +337,21 @@ watch(() => route.query.plan, plan => {
     error.value = '';
     if (!plan && !busy.value) resetPayment();
 });
+watch([selectedPlan,term],([plan,cycle],_previous,onCleanup)=>{
+    offer.value=undefined;accepted.value=false;quoting.value=false;
+    if(!plan||pendingOrder.value)return;
+    const request=new AbortController();
+    onCleanup(()=>request.abort());
+    quoting.value=true;error.value='';
+    void quoteContract(plan.code,cycle,request.signal).then(value=>{if(!request.signal.aborted)offer.value=value;})
+        .catch(failure=>{if(!request.signal.aborted)error.value=requestFailure(failure).message;})
+        .finally(()=>{if(!request.signal.aborted)quoting.value=false;});
+});
+async function reconcile(){
+    if(busy.value)return;busy.value=true;
+    try{await refreshContracts();await reload();}catch{ElMessage.error('暂时无法核对开通状态');}
+    finally{busy.value=false;}
+}
 onMounted(reload);
 onBeforeUnmount(() => {
     paymentChecks.abort();
@@ -280,6 +361,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .subscription-links { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
+.contract-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
 .account-pending-order .el-button {
     height: 36px;
     padding-inline: 14px;

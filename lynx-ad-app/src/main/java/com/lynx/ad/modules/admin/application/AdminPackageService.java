@@ -40,6 +40,8 @@ public class AdminPackageService {
     private final AdminAuthService auth;private final AdminAccountStore admins;private final JdbcTemplate jdbc;private final ObjectMapper json;
     private final WorkspacePointOrders points;
     private final PaymentCommandService payments;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.lynx.ad.modules.billing.application.PlanContractService contracts;
     public AdminPackageService(AdminAuthService auth,AdminAccountStore admins,JdbcTemplate jdbc,ObjectMapper json,
                                WorkspacePointOrders points, PaymentCommandService payments) {
         this.auth=auth;this.admins=admins;this.jdbc=jdbc;this.json=json;this.points=points;this.payments=payments;
@@ -56,6 +58,7 @@ public class AdminPackageService {
         if(currentMembership.size()!=1||!id.equals(currentMembership.getFirst()))throw new BizException(409,"用户的坤境账户归属已更新，请刷新后重新操作");
         var existing = receipt(request.requestId(), admin.id(), hash);
         if (existing != null) return existing;
+        protectContract(id,request.planCode());
         if(jdbc.queryForObject("SELECT COUNT(*) FROM billing_order WHERE tenant_id=? AND status='PENDING_PAY'",Integer.class,id)>0)throw new BizException(1904,"用户有未完成的套餐支付订单，请处理订单后再延期");
         Instant now=Instant.now().truncatedTo(ChronoUnit.MILLIS),before,after;String code;
         if("TRIAL".equals(request.type())) {
@@ -103,6 +106,7 @@ public class AdminPackageService {
 
         var existing = receipt(request.requestId(), admin.id(), hash);
         if (existing != null) return existing;
+        protectContract(tenant,code);
 
         var current = jdbc.query("""
                 SELECT plan_code,status,period_end,updated_at,paid_fen_this_period FROM billing_subscription
@@ -193,6 +197,14 @@ public class AdminPackageService {
                     auto_renew=FALSE,pay_method='ADMIN',paid_fen_this_period=0,next_plan_code=NULL,updated_at=? WHERE tenant_id=?
                     """, code, ts(now), ts(after), ts(updatedAt), tenant);
         }
+    }
+
+    private void protectContract(String tenant,String code) {
+        if(contracts!=null&&contracts.hasOpenContract(tenant)
+                ||com.lynx.ad.modules.billing.application.ContractCatalog.items().stream().anyMatch(sku->sku.code().name().equals(code))
+                ||jdbc.queryForObject("SELECT COUNT(*) FROM billing_subscription WHERE tenant_id=? AND plan_code IN ('P0','P1','P2','P3','E1','E2','E3')",
+                Integer.class,tenant)>0)
+            throw new BizException(1904,"新版合同须通过原订单或售后处理，不能直接改套餐或重算权益");
     }
 
     private void closeUnpaidPackageOrders(String tenant) {

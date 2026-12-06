@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class WorkspacePointOrders {
+    @org.springframework.beans.factory.annotation.Autowired private PlanContractService contracts;
     private final WorkspacePricing pricing;
     private final WorkspaceAccess access;
     private final WorkspaceFoundation foundation;
@@ -128,6 +129,10 @@ public class WorkspacePointOrders {
         var sub = subscriptions.effective(id,now);
         if (sub.isPresent()) {
             var current = sub.get();
+            if(current.planCode().contractSku()) {
+                if(contracts!=null)contracts.refresh(id);
+                return;
+            }
             String tier = current.planCode().name();
             long points = pricing.points(tier);
             if (current.paidFenThisPeriod() > 0) {

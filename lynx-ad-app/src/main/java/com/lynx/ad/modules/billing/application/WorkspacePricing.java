@@ -37,8 +37,11 @@ public class WorkspacePricing {
     public void setPeriodPoints(Map<String, Long> value) { periodPoints = value; }
     public Map<String, Long> getGenerationPoints() { return generationPoints; }
     public void setGenerationPoints(Map<String, Long> value) { generationPoints = value; }
-    public int seats(String plan) { return Math.max(0, childSeats.getOrDefault(plan.toLowerCase(Locale.ROOT), 0)); }
-    public long points(String plan) { return Math.max(0, periodPoints.getOrDefault(plan.toLowerCase(Locale.ROOT), 0L)); }
+    public int seats(String plan) { var sku=contractSku(plan);return sku==null?Math.max(0,childSeats.getOrDefault(plan.toLowerCase(Locale.ROOT),0)):sku.members()-1; }
+    public long points(String plan) { var sku=contractSku(plan);return sku==null?Math.max(0,periodPoints.getOrDefault(plan.toLowerCase(Locale.ROOT),0L)):sku.monthlyPoints(); }
+    private ContractCatalog.Sku contractSku(String plan) {
+        try{return ContractCatalog.find(PlanCode.parse(plan));}catch(IllegalArgumentException ignored){return null;}
+    }
     public BigDecimal rate(String type) {
         Long rate = generationPoints.get(type);
         if (rate == null || rate <= 0) throw new IllegalStateException("Missing or invalid generation rate for " + type);
@@ -74,6 +77,7 @@ public class WorkspacePricing {
             case BASIC -> listPriceFen == 29_900 ? 3_000 : points(code.name());
             case PROFESSIONAL -> listPriceFen == 79_900 ? 9_000 : points(code.name());
             case FLAGSHIP -> listPriceFen == 299_900 ? 30_000 : points(code.name());
+            default -> throw new IllegalArgumentException("New orders use the original contract grant schedule");
         };
     }
 }

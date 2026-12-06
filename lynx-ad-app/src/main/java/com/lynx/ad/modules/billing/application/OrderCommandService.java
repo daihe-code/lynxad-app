@@ -34,6 +34,8 @@ public class OrderCommandService {
     private final IdempotencyService idempotencyService;
     private final ObjectMapper objectMapper;
     private final WorkspaceFoundation workspace;
+    @org.springframework.beans.factory.annotation.Value("${lynx.ad.billing.legacy-order-creation:false}")
+    private boolean legacyCreation;
 
     public OrderCommandService(
             PlanRepository planRepository,
@@ -55,6 +57,7 @@ public class OrderCommandService {
     @Transactional
     public OrderView create(TenantId tenantId, String planCodeRaw, String idempotencyKey) {
         workspace.ensure(tenantId.value());
+        if(!legacyCreation)throw new BizException(1607,"请通过新版套餐报价下单，旧订单仍可查询或继续处理");
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
             Optional<String> replay =
                     idempotencyService.findReplay(tenantId, new IdempotencyKey(idempotencyKey));
@@ -72,9 +75,11 @@ public class OrderCommandService {
         } catch (Exception ex) {
             throw new BizException(1601, "套餐不存在");
         }
+        if(planCode==null||planCode.contractSku())throw new BizException(1607,"新套餐必须先确认服务周期和报价");
         BillingPlan plan = planRepository.findByCode(planCode).orElseThrow(() -> new BizException(1601, "套餐不存在"));
         Instant now = Instant.now();
         Optional<Subscription> effective = subscriptionSupport.effective(tenantId, now);
+        if(effective.filter(v->v.planCode().contractSku()).isPresent())throw new BizException(1607,"请使用新版订阅变更");
         if (effective.isEmpty() || effective.get().paidFenThisPeriod() == 0) {
             orderRepository.findPendingPay(tenantId).ifPresent(o -> {
                 throw new BizException(1602, "已有待支付订单");

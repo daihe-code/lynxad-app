@@ -1,0 +1,348 @@
+package com.lynx.ad.modules.billing.application;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lynx.ad.common.domain.Ids.TenantId;
+import com.lynx.ad.common.exception.BizException;
+import com.lynx.ad.modules.billing.api.dto.OrderView;
+import com.lynx.ad.modules.billing.domain.model.*;
+import com.lynx.ad.modules.billing.domain.port.OrderRepository;
+import com.lynx.ad.modules.billing.domain.port.SubscriptionRepository;
+import com.lynx.ad.modules.tenant.application.WorkspaceFoundation;
+import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import static com.lynx.ad.modules.billing.application.ContractCatalog.*;
+
+/** New orders opt in via an immutable catalog quote; carrier payment rows and legacy contracts stay unchanged. */
+@Service
+public class PlanContractService {
+    private static final org.slf4j.Logger LOG=org.slf4j.LoggerFactory.getLogger(PlanContractService.class);
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
+    private final WorkspaceFoundation workspace;
+    private final PointWalletService wallet;
+    private final OrderRepository orders;
+    private final SubscriptionRepository subscriptions;
+    private final TransactionTemplate tx;
+
+    public PlanContractService(JdbcTemplate jdbc,ObjectMapper json,WorkspaceFoundation workspace,PointWalletService wallet,
+                               OrderRepository orders,SubscriptionRepository subscriptions,PlatformTransactionManager manager) {
+        this.jdbc=jdbc;this.json=json;this.workspace=workspace;this.wallet=wallet;this.orders=orders;this.subscriptions=subscriptions;
+        tx=new TransactionTemplate(manager);tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+
+    public enum Action { START, UPGRADE, NEXT }
+    public record Quote(String id,Sku sku,Term term,Action action,int amountFen,long bonusPoints,
+                        Instant startsAt,Instant endsAt,Instant expiresAt,String status) {}
+    public record ContractView(Sku sku,Term term,Instant startsAt,Instant endsAt,Instant nextGrantAt,
+                               int monthsGranted,String status) {}
+    public record State(ContractView current,ContractView next,Quote outstanding) {}
+    private record QuoteRow(Quote view,String tenant,String source,Integer anchor) {}
+    private record Contract(String id,String tenant,Sku sku,Term term,int annualBps,int anchor,Instant start,Instant end,
+                            String status,int granted,Instant nextGrant,long version,int cash,String method) {}
+    private record Source(Contract contract,Subscription legacy) {
+        String key() {
+            if(contract!=null)return "contract:"+contract.id+":"+contract.version;
+            if(legacy!=null)return "legacy:"+legacy.planCode()+":"+legacy.periodStart().toEpochMilli()+":"
+                    +legacy.periodEnd().toEpochMilli()+":"+legacy.paidFenThisPeriod();
+            return "NONE";
+        }
+        Instant end(){return contract!=null?contract.end:legacy==null?null:legacy.periodEnd();}
+        int anchorDay(){return contract!=null?contract.anchor:anchor(legacy.periodStart());}
+        PlanCode code(){return contract!=null?contract.sku.code():legacy==null?null:legacy.planCode();}
+    }
+
+    public Quote quote(TenantId tenant,String code,Term term) {
+        Sku sku=require(code);
+        if(term==null)throw new BizException(1601,"请选择包月或包年");
+        return tx.execute(s->{
+            workspace.ensure(tenant.value());
+            Instant now=now();
+            requireNoPaidChangePending(tenant);
+            requireCapacity(tenant.value(),sku);
+            Source source=source(tenant,now);
+            Instant start=null,end=null,expires=now.plusSeconds(600);
+            int amount=term==Term.YEAR?sku.yearFen():sku.monthFen();
+            long bonus=0;
+            Integer day=null;
+            Action action=Action.START;
+            if(source.end()!=null) {
+                Contract active=source.contract;
+                if(active!=null&&active.term==term&&canUpgrade(active.sku,sku)) {
+                    action=Action.UPGRADE;
+                    int month=monthIndex(active.start,active.anchor,term.months,now);
+                    start=monthBoundary(active.start,active.anchor,month);
+                    end=monthBoundary(active.start,active.anchor,month+1);
+                    expires=earlier(expires,end);
+                    var extra=upgrade(active.sku,sku,term,active.annualBps,start,end,now,term.months-month-1);
+                    amount=extra.amountFen();bonus=extra.bonusPoints();day=active.anchor;
+                } else {
+                    action=Action.NEXT;
+                    start=source.end();day=source.anchorDay();end=monthBoundary(start,day,term.months);
+                    expires=earlier(expires,start);
+                }
+            }
+            if(!expires.isAfter(now))throw new BizException(409,"当前周期已变化，请重新报价");
+            String id=UUID.randomUUID().toString();
+            jdbc.update("""
+                    INSERT INTO billing_contract_quote(id,tenant_id,action,sku_json,term,amount_fen,bonus_points,
+                      source_fingerprint,coverage_start,coverage_end,anchor_day,status,created_at,expires_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,'QUOTE',?,?)
+                    """,id,tenant.value(),action.name(),encode(sku),term.name(),amount,bonus,source.key(),ts(start),ts(end),day,ts(now),ts(expires));
+            return new Quote(id,sku,term,action,amount,bonus,start,end,expires,"QUOTE");
+        });
+    }
+
+    public OrderView checkout(TenantId tenant,String id,String acceptedTerms) {
+        return tx.execute(s->{
+            workspace.ensure(tenant.value());
+            QuoteRow row=quoteRow(tenant.value(),id);
+            Quote q=row.view;
+            var existing=orders.findById(tenant,id);
+            if(existing.isPresent())return OrderView.from(existing.get());
+            if(!q.sku.termsVersion().equals(acceptedTerms))throw new BizException(400,"请先同意本次报价的订阅协议");
+            var now=now();
+            requireValidCheckout(row,tenant,now);
+            requireNoPaidChangePending(tenant);
+            orders.findPendingPay(tenant).ifPresent(o->{throw new BizException(1602,"请先处理原待支付订单");});
+            requireCapacity(tenant.value(),q.sku);
+            var from=source(tenant,now).code();
+            var order=new BillingOrder(id,tenant,q.sku.code(),from,q.action==Action.UPGRADE?OrderType.UPGRADE:OrderType.FIRST_SUBSCRIBE,
+                    OrderStatus.PENDING_PAY,q.term==Term.YEAR?q.sku.yearFen():q.sku.monthFen(),q.amountFen,
+                    q.term==Term.YEAR?"包年 · 积分逐月发放":"包月",now,null);
+            orders.save(order);
+            setStatus(id,"AWAITING_PAYMENT");
+            return OrderView.from(order);
+        });
+    }
+
+    void verifyPaymentOrder(BillingOrder order) {
+        if(!order.planCode().contractSku())return;
+        var row=quoteRow(order.tenantId().value(),order.id());
+        if(order.payableFen()!=row.view.amountFen||!"AWAITING_PAYMENT".equals(row.view.status))
+            throw new BizException(1603,"支付单与套餐报价不一致");
+        requireValidCheckout(row,order.tenantId(),now());
+        requireCapacity(order.tenantId().value(),row.view.sku);
+    }
+
+    void paymentRecorded(BillingOrder order,boolean afterClose) {
+        if(jdbc.update("""
+                UPDATE billing_contract_quote SET status=? WHERE id=? AND tenant_id=? AND status='AWAITING_PAYMENT'
+                """,afterClose?"REVIEW_REQUIRED":"PAYMENT_RECORDED",order.id(),order.tenantId().value())!=1)throw new BizException(1603,"套餐报价与支付单不一致");
+    }
+
+    public State state(TenantId tenant,boolean includeOrder) {
+        Instant asOf=now();
+        var current=contractAt(tenant.value(),asOf);
+        var next=jdbc.query("""
+                SELECT * FROM billing_contract WHERE tenant_id=? AND status IN ('SCHEDULED','BLOCKED_CAPACITY') ORDER BY starts_at LIMIT 1
+                """,this::mapContract,tenant.value()).stream().findFirst().orElse(null);
+        var outstanding=includeOrder?jdbc.query("""
+                SELECT q.* FROM billing_contract_quote q JOIN billing_order o ON o.id=q.id
+                WHERE q.tenant_id=? AND o.status='PAID' AND q.status IN ('PAYMENT_RECORDED','REVIEW_REQUIRED','BLOCKED_CAPACITY')
+                ORDER BY q.created_at DESC LIMIT 1
+                """,this::mapQuote,tenant.value()).stream().findFirst().map(QuoteRow::view).orElse(null):null;
+        return new State(view(current),view(next),outstanding);
+    }
+
+    public Quote orderStatus(TenantId tenant,String id) {
+        return jdbc.query("""
+                SELECT q.* FROM billing_contract_quote q JOIN billing_order o ON o.id=q.id WHERE q.tenant_id=? AND q.id=?
+                """,this::mapQuote,tenant.value(),id).stream().findFirst().map(QuoteRow::view).orElse(null);
+    }
+
+    public Sku activeSku(TenantId tenant) {
+        var c=contractAt(tenant.value(),now());return c==null||!"ACTIVE".equals(c.status)?null:c.sku;
+    }
+
+    public boolean hasOpenContract(String tenant) {
+        return count("SELECT COUNT(*) FROM billing_contract WHERE tenant_id=? AND status IN ('ACTIVE','SCHEDULED','BLOCKED_CAPACITY') AND ends_at>?",
+                tenant,ts(now()))>0||count("SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=? AND status='PAYMENT_RECORDED'",tenant)>0;
+    }
+
+    public void refresh(TenantId tenant) {fulfill(tenant,now());}
+
+    @Scheduled(fixedDelayString="${lynx.ad.billing.contract-poll-ms:15000}")
+    public void tick() {
+        Instant asOf=now();
+        var due=jdbc.queryForList("""
+                SELECT t.id FROM sys_tenant t WHERE t.status='ACTIVE'
+                  AND (EXISTS (SELECT 1 FROM billing_contract_quote q WHERE q.tenant_id=t.id AND q.status='PAYMENT_RECORDED')
+                    OR EXISTS (SELECT 1 FROM billing_contract c WHERE c.tenant_id=t.id
+                      AND ((c.status IN ('SCHEDULED','BLOCKED_CAPACITY') AND c.starts_at<=?)
+                        OR (c.status='ACTIVE' AND (c.next_grant_at<=? OR c.ends_at<=?)))))
+                ORDER BY CASE WHEN EXISTS (SELECT 1 FROM billing_contract c WHERE c.tenant_id=t.id AND c.status='BLOCKED_CAPACITY')
+                    THEN 1 ELSE 0 END,t.id LIMIT 100
+                """,String.class,ts(asOf),ts(asOf),ts(asOf));
+        for(String tenant:due)try{fulfill(new TenantId(tenant),asOf);}
+        catch(RuntimeException e){LOG.warn("Contract fulfillment will retry for workspace {} ({})",tenant,e.getClass().getSimpleName());}
+    }
+
+    // All payment processing, grant callbacks, expiry and custom-time integration fixtures share this lock.
+    void fulfill(TenantId tenant,Instant asOf) {
+        tx.executeWithoutResult(txStatus->{
+            if(!workspace.lockForDispatch(tenant.value()))return;
+            for(QuoteRow q:jdbc.query("""
+                    SELECT q.* FROM billing_contract_quote q JOIN billing_order o ON o.id=q.id
+                    WHERE q.tenant_id=? AND q.status='PAYMENT_RECORDED' AND o.status='PAID'
+                    ORDER BY o.paid_at,q.id
+                    """,this::mapQuote,tenant.value()))applyPaid(q,tenant,asOf);
+            for(Contract ending:contracts(tenant.value(),"ACTIVE","ends_at<=?",asOf)) {
+                grantThrough(ending,ending.end.minusSeconds(1));
+                jdbc.update("UPDATE billing_contract SET status='ENDED',next_grant_at=NULL WHERE id=?",ending.id);
+            }
+            for(Contract queued:contracts(tenant.value(),"SCHEDULED','BLOCKED_CAPACITY","starts_at<=?",asOf))activate(queued,tenant,asOf);
+            for(Contract active:contracts(tenant.value(),"ACTIVE","starts_at<=?",asOf))if(asOf.isBefore(active.end))grantThrough(active,asOf);
+        });
+    }
+
+    private void applyPaid(QuoteRow row,TenantId tenant,Instant asOf) {
+        Quote q=row.view;
+        BillingOrder order=orders.findById(tenant,q.id).orElseThrow();
+        Instant paid=order.paidAt();
+        if(paid==null||!paid.isBefore(q.expiresAt)||!source(tenant,paid).key().equals(row.source)||q.amountFen!=order.payableFen()){
+            setStatus(q.id,"REVIEW_REQUIRED");return;
+        }
+        String channel=jdbc.query("""
+                SELECT channel FROM billing_payment WHERE tenant_id=? AND order_id=? AND status='SUCCEEDED'
+                ORDER BY completed_at DESC,id LIMIT 1
+                """,(r,i)->r.getString(1),tenant.value(),q.id).stream().findFirst().orElseThrow();
+        if(q.action==Action.UPGRADE) {
+            Contract active=source(tenant,paid).contract;
+            if(active==null||!"ACTIVE".equals(active.status)||!asOf.isBefore(active.end)||!fits(tenant.value(),q.sku)){
+                setStatus(q.id,"REVIEW_REQUIRED");return;
+            }
+            // Catch up the old contract through the paid service month before applying the immutable bonus.
+            grantThrough(active,paid);
+            if(q.bonusPoints>0)wallet.credit(tenant.value(),"contract-upgrade:"+q.id,BigDecimal.valueOf(q.bonusPoints));
+            jdbc.update("UPDATE billing_contract SET sku_json=?,version=version+1,paid_fen=paid_fen+?,pay_method=? WHERE id=?",
+                    encode(q.sku),q.amountFen,channel,active.id);
+            project(tenant,contract(active.id),asOf);
+            setStatus(q.id,"FULFILLED");
+            return;
+        }
+        Instant start=q.action==Action.NEXT?q.startsAt:asOf;
+        int day=row.anchor!=null?row.anchor:anchor(start);
+        Instant end=monthBoundary(start,day,q.term.months);
+        if(!end.isAfter(asOf)) {setStatus(q.id,"REVIEW_REQUIRED");return;}
+        jdbc.update("""
+                INSERT INTO billing_contract(id,tenant_id,sku_json,term,annual_bps,anchor_day,starts_at,ends_at,status,
+                    months_granted,next_grant_at,version,paid_fen,pay_method)
+                VALUES(?,?,?,?,?,?,?,?,'SCHEDULED',0,?,1,?,?)
+                """,q.id,tenant.value(),encode(q.sku),q.term.name(),q.sku.annualBps(),day,ts(start),ts(end),ts(start),q.amountFen,channel);
+        setStatus(q.id,"SCHEDULED");
+    }
+
+    private void activate(Contract contract,TenantId tenant,Instant asOf) {
+        var current=contractAt(tenant.value(),asOf);
+        if(current!=null&&"ACTIVE".equals(current.status)&&!current.id.equals(contract.id))return;
+        var legacy=subscriptions.findByTenant(tenant).filter(s->!s.planCode().contractSku()&&s.paidFenThisPeriod()>0&&s.isEffective(asOf));
+        if(legacy.isPresent())return; // A paid legacy term can never be displaced by a queued contract.
+        if(!fits(tenant.value(),contract.sku)) {
+            jdbc.update("UPDATE billing_contract SET status='BLOCKED_CAPACITY',next_grant_at=NULL WHERE id=?",contract.id);
+            setStatus(contract.id,"BLOCKED_CAPACITY");return;
+        }
+        boolean delayed="BLOCKED_CAPACITY".equals(contract.status);
+        Instant start=delayed?asOf:contract.start;
+        int anchorDay=delayed?anchor(start):contract.anchor;
+        Instant end=delayed?monthBoundary(start,anchorDay,contract.term.months):contract.end;
+        if(!asOf.isBefore(end)) {
+            jdbc.update("UPDATE billing_contract SET status='REVIEW_REQUIRED',next_grant_at=NULL WHERE id=?",contract.id);
+            setStatus(contract.id,"REVIEW_REQUIRED");return;
+        }
+        jdbc.update("UPDATE billing_contract SET status='ACTIVE',starts_at=?,ends_at=?,anchor_day=?,next_grant_at=? WHERE id=?",
+                ts(start),ts(end),anchorDay,ts(start),contract.id);
+        project(tenant,contract(contract.id),asOf);
+        setStatus(contract.id,"FULFILLED");
+    }
+
+    private void grantThrough(Contract c,Instant asOf) {
+        if(asOf.isBefore(c.start)||c.granted>=c.term.months)return;
+        int i=c.granted;
+        while(i<c.term.months&&!asOf.isBefore(monthBoundary(c.start,c.anchor,i))) {
+            wallet.credit(c.tenant,"contract-month:"+c.id+":"+(i+1),BigDecimal.valueOf(c.sku.monthlyPoints()));
+            i++;
+        }
+        if(i!=c.granted)jdbc.update("UPDATE billing_contract SET months_granted=?,next_grant_at=? WHERE id=?",i,
+                i<c.term.months?ts(monthBoundary(c.start,c.anchor,i)):null,c.id);
+    }
+
+    private void project(TenantId tenant,Contract c,Instant asOf) {
+        subscriptions.save(new Subscription(tenant,c.sku.code(),SubStatus.ACTIVE,c.start,c.end,false,c.method,c.cash,null,asOf));
+    }
+
+    private void requireValidCheckout(QuoteRow q,TenantId tenant,Instant now) {
+        if(!now.isBefore(q.view.expiresAt)||!q.source.equals(source(tenant,now).key()))
+            throw new BizException(409,"套餐报价已过期或权益已变化，请关闭未付款订单后重新报价");
+    }
+    private void requireNoPaidChangePending(TenantId tenant) {
+        if(count("""
+                SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=?
+                AND status IN ('PAYMENT_RECORDED','SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED')
+                """,tenant.value())>0)throw new BizException(409,"已有生效中的付款或下期方案，请先核对原订单");
+    }
+    private boolean fits(String tenant,Sku sku) {
+        return count("""
+                SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN
+                  ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED','RELEASING','HANDOFF_PENDING')
+                """,tenant)<=sku.accounts()&&count("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND status='ACTIVE'",tenant)<=sku.members()
+                &&count("SELECT COUNT(*) FROM client_space WHERE tenant_id=?",tenant)<=sku.spaces();
+    }
+    private void requireCapacity(String tenant,Sku sku) {
+        if(!fits(tenant,sku))throw new BizException(409,"现有广告账户、成员或客户空间超过目标套餐容量，请先调整后再确认");
+    }
+    private int count(String sql,Object... vals){return jdbc.queryForObject(sql,Integer.class,vals);}
+    private Source source(TenantId tenant,Instant time) {
+        var c=contractAt(tenant.value(),time);
+        if(c!=null)return new Source(c,null);
+        var legacy=subscriptions.findByTenant(tenant).filter(s->!s.planCode().contractSku()&&s.paidFenThisPeriod()>0
+                &&!time.isBefore(s.periodStart())&&time.isBefore(s.periodEnd())).orElse(null);
+        return new Source(null,legacy);
+    }
+    private Contract contractAt(String tenant,Instant time) {
+        return jdbc.query("""
+                SELECT * FROM billing_contract WHERE tenant_id=? AND starts_at<=? AND ends_at>?
+                  AND status IN ('ACTIVE','ENDED') ORDER BY starts_at DESC LIMIT 1
+                """,this::mapContract,tenant,ts(time),ts(time)).stream().findFirst().orElse(null);
+    }
+    private Contract contract(String id){return jdbc.queryForObject("SELECT * FROM billing_contract WHERE id=?",this::mapContract,id);}
+    private List<Contract> contracts(String tenant,String statuses,String condition,Instant time) {
+        return jdbc.query("SELECT * FROM billing_contract WHERE tenant_id=? AND status IN ('"+statuses+"') AND "+condition+" ORDER BY starts_at,id",
+                this::mapContract,tenant,ts(time));
+    }
+    private ContractView view(Contract c){return c==null?null:new ContractView(c.sku,c.term,c.start,c.end,c.nextGrant,c.granted,c.status);}
+    private QuoteRow quoteRow(String tenant,String id) {
+        return jdbc.query("SELECT * FROM billing_contract_quote WHERE id=? AND tenant_id=?",this::mapQuote,id,tenant).stream().findFirst()
+                .orElseThrow(()->new BizException(1604,"报价不存在或不属于当前工作空间"));
+    }
+    private QuoteRow mapQuote(ResultSet r,int i)throws SQLException {
+        return new QuoteRow(new Quote(r.getString("id"),decode(r.getString("sku_json")),Term.valueOf(r.getString("term")),
+                Action.valueOf(r.getString("action")),r.getInt("amount_fen"),r.getLong("bonus_points"),
+                instant(r,"coverage_start"),instant(r,"coverage_end"),instant(r,"expires_at"),r.getString("status")),
+                r.getString("tenant_id"),r.getString("source_fingerprint"),(Integer)r.getObject("anchor_day"));
+    }
+    private Contract mapContract(ResultSet r,int i)throws SQLException {
+        return new Contract(r.getString("id"),r.getString("tenant_id"),decode(r.getString("sku_json")),Term.valueOf(r.getString("term")),
+                r.getInt("annual_bps"),r.getInt("anchor_day"),instant(r,"starts_at"),instant(r,"ends_at"),r.getString("status"),
+                r.getInt("months_granted"),instant(r,"next_grant_at"),r.getLong("version"),r.getInt("paid_fen"),r.getString("pay_method"));
+    }
+    private void setStatus(String id,String status){jdbc.update("UPDATE billing_contract_quote SET status=? WHERE id=?",status,id);}
+    private String encode(Sku sku){try{return json.writeValueAsString(sku);}catch(java.io.IOException e){throw new IllegalStateException(e);}}
+    private Sku decode(String sku){try{return json.readValue(sku,Sku.class);}catch(java.io.IOException e){throw new IllegalStateException(e);}}
+    private static Timestamp ts(Instant value){return value==null?null:Timestamp.from(value);}
+    private static Instant instant(ResultSet r,String col)throws SQLException{Timestamp result=r.getTimestamp(col);return result==null?null:result.toInstant();}
+    private static Instant now(){return Instant.now().truncatedTo(ChronoUnit.MILLIS);}
+    private static Instant earlier(Instant a,Instant b){return a.isBefore(b)?a:b;}
+}

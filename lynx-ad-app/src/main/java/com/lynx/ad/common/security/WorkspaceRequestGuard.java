@@ -3,6 +3,7 @@ package com.lynx.ad.common.security;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.tenant.application.WorkspaceAccess;
 import jakarta.servlet.http.*;
+import java.util.Set;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.config.annotation.*;
@@ -31,6 +32,8 @@ public class WorkspaceRequestGuard implements HandlerInterceptor,WebMvcConfigure
         TenantContext.set(principal.withMemberRole(member.role()));
         if (entitlements!=null && requiresPaid(request.getMethod(),path)) entitlements.requirePaid(TenantContext.requireTenantId());
         if(path.startsWith("/api/v1/billing")) {
+            if("GET".equals(request.getMethod())&&Set.of("/api/v1/billing/contracts","/api/v1/billing/contracts/catalog",
+                    "/api/v1/billing/subscription").contains(path))return true;
             if ("GET".equals(request.getMethod()) && path.equals("/api/v1/billing/points/generation-access")
                     && (member.role() == MemberRole.MEMBER || member.role() == MemberRole.OPERATOR || member.role() == MemberRole.ADMIN)) return true;
             if(!member.roles().contains(MemberRole.OWNER)&&!member.roles().contains(MemberRole.FINANCE))throw new BizException(403,"没有财务权限");

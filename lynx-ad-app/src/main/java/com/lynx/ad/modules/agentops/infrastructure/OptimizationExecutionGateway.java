@@ -25,6 +25,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** Explicit tenant credentials and a small write whitelist; never uses an LLM-generated API request. */
 @Component
 public class OptimizationExecutionGateway {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.lynx.ad.modules.billing.application.EntitlementQueryService entitlements;
     private final AdPlanRepository plans;private final PlanManagementService management;private final AdManagementPort ads;
     private final AdStatusPort statuses;private final AdListPort listing;private final QianchuanCredentialFacade credentials;
     private final PlanTransferStore transfers;private final BillingTrialService billing;private final LynxAdProperties properties;
@@ -72,7 +74,11 @@ public class OptimizationExecutionGateway {
     }
     public boolean ready(){return !properties.getMock().isQianchuan();}
     public JsonNode reviewFacts(AdPlan p){var result=(com.fasterxml.jackson.databind.node.ObjectNode)facts(p);if(tactics!=null)result.set("bindings",tactics.merchantBindings(p));return result;}
-    public void writable(AdPlan p){if(!ready())throw new BizException(1801,"自动执行仅支持正式千川数据源");billing.assertWritable(p.tenantId(),Instant.now(),WriteAction.SAVE_PLAN);}
+    public void writable(AdPlan p){
+        if(!ready())throw new BizException(1801,"自动执行仅支持正式千川数据源");
+        billing.assertWritable(p.tenantId(),Instant.now(),WriteAction.SAVE_PLAN);
+        if(entitlements!=null)entitlements.requireMonitoring(p.tenantId());
+    }
     public List<String> related(AdPlan p){var g=transfers.group(p.tenantId(),p.id());if(g==null)return List.of(p.id().value());return java.util.stream.Stream.of(g.root(),g.conservative(),g.custom()).filter(Objects::nonNull).distinct().toList();}
     public boolean manualChangePending(AdPlan p){
         var group=transfers.group(p.tenantId(),p.id());

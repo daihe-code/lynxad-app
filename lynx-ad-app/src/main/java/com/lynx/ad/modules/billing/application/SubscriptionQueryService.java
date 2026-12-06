@@ -66,6 +66,7 @@ public class SubscriptionQueryService {
         PlanCode current = effective.map(Subscription::planCode).orElse(null);
         boolean paid = effective.filter(sub -> sub.paidFenThisPeriod() > 0).isPresent();
         List<PlanItemView> items = planRepository.findAll().stream()
+                .filter(p->!p.code().contractSku())
                 .sorted((a, b) -> Integer.compare(a.sortNo(), b.sortNo()))
                 .map(p -> toPlanItem(p, current, paid))
                 .toList();
@@ -81,7 +82,7 @@ public class SubscriptionQueryService {
             BillingPlan plan = planRepository.findByCode(sub.planCode()).orElseThrow();
             boolean hadPaid = orderRepository.hasPaidPlan(tenantId, sub.planCode());
             int first = pricePolicy.firstMonthPayableFen(plan.listPriceFen(), hadPaid);
-            String discount = pricePolicy.firstMonthLabel(plan.listPriceFen(), first);
+            String discount = sub.planCode().contractSku()?null:pricePolicy.firstMonthLabel(plan.listPriceFen(), first);
             return new SubscriptionView(
                     true,
                     false,
@@ -118,6 +119,7 @@ public class SubscriptionQueryService {
         Subscription sub = subscriptionSupport
                 .effective(tenantId, now)
                 .orElseThrow(() -> new BizException(1604, "当前没有有效订阅"));
+        if(sub.planCode().contractSku()&&autoRenew)throw new BizException(1603,"新版套餐只按已确认订单续订，不自动扣款");
         if (autoRenew && (properties.getPayment().isAlipay() || PayChannel.ALIPAY.name().equals(sub.payMethod()))) {
             throw new BizException(1603, "支付宝扫码订阅需手动续费");
         }
@@ -135,7 +137,7 @@ public class SubscriptionQueryService {
             items.add(toBill(order, channels.get(order.id())));
         }
         Optional<Subscription> effective = subscriptionSupport.effective(tenantId, now);
-        if (!properties.getPayment().isAlipay() && effective.isPresent() && effective.get().autoRenew()) {
+        if (!properties.getPayment().isAlipay() && effective.isPresent() && effective.get().autoRenew()&&!effective.get().planCode().contractSku()) {
             Subscription sub = effective.get();
             PlanCode next = sub.nextPlanCode() == null ? sub.planCode() : sub.nextPlanCode();
             BillingPlan plan = planRepository.findByCode(next).orElseThrow();
@@ -208,6 +210,8 @@ public class SubscriptionQueryService {
         } else if (order.type() == OrderType.UPGRADE) {
             String from = order.fromPlanCode() == null ? "" : order.fromPlanCode().displayName();
             title = from + " → " + order.planCode().displayName() + " · 差价补缴";
+        } else if(order.planCode().contractSku()) {
+            title=order.planCode().displayName()+" · "+(order.discountLabel()!=null&&order.discountLabel().startsWith("包年")?"包年":"包月");
         } else if (order.discountLabel() != null && !order.discountLabel().isBlank()) {
             title = order.planCode().displayName() + " · 月度订阅";
         } else {

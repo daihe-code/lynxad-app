@@ -3,9 +3,10 @@
     <h1 id="payment-result-title">{{ title }}</h1>
     <p v-if="order">{{ recharge ? '积分充值' : '套餐订单' }} · {{ amount }}</p>
     <p v-if="state === 'pending'" role="status">支付结果待确认，可稍后查询此订单。</p>
+    <p v-if="contractMessage" role="status">{{ contractMessage }}</p>
     <p v-if="state === 'error'" role="alert">暂时无法核对支付结果，请重试。</p>
     <div class="payment-actions">
-      <el-button v-if="state === 'pending' || state === 'error' || state === 'checking'" type="primary"
+      <el-button v-if="state === 'pending' || state === 'error' || state === 'checking' || fulfillmentPending" type="primary"
         :loading="state === 'checking'" @click="retry">查询支付结果</el-button>
       <router-link :to="returnPath">
         {{ recharge ? '返回积分充值' : '返回套餐页面' }}
@@ -18,11 +19,24 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { checkOrderPayment, isBillingOrderId, type OrderView } from '@/features/billing/billingApi';
+import { getContractOrder,refreshContracts,type ContractQuote } from '@/features/billing/contractApi';
+import { date } from '@/pages/accounts/accountFormat';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
 import { useUserStore } from '@/stores/user';
 
 const route = useRoute(), router = useRouter(), user = useUserStore();
 const order = ref<OrderView>();
+const contract=ref<ContractQuote>();
+const fulfillmentPending=computed(()=>contract.value?.status==='PAYMENT_RECORDED');
+const contractMessage=computed(()=>{
+  switch(contract.value?.status){
+    case 'PAYMENT_RECORDED':return '款项已确认，权益正在开通，请勿重复付款。';
+    case 'REVIEW_REQUIRED':return '款项已确认，原订单待核对，请勿重复付款。';
+    case 'BLOCKED_CAPACITY':return '现有资源超过目标方案容量，调整后再开通。';
+    case 'SCHEDULED':return `下期方案已预约，${date(contract.value.startsAt)}生效，当前权益不变。`;
+    default:return '';
+  }
+});
 const state = ref<'checking' | 'pending' | 'paid' | 'closed' | 'error' | 'invalid'>('checking');
 const retryToken = ref(0);
 const retry = () => retryToken.value++;
@@ -36,6 +50,7 @@ const title = computed(() => ({
 
 watch([() => route.query.order, retryToken], ([id], previous, onCleanup) => {
   if (id !== previous?.[0]) order.value = undefined;
+  if (id !== previous?.[0]) contract.value=undefined;
   if (!isBillingOrderId(id)) {
     state.value = 'invalid';
     return;
@@ -52,6 +67,13 @@ watch([() => route.query.order, retryToken], ([id], previous, onCleanup) => {
       if (signal.aborted) return;
       order.value = result;
       if (result.status === 'PAID') {
+        if(!recharge.value&&/^(?:P[0-3]|E[1-3])$/.test(result.planCode)){
+          await refreshContracts().catch(()=>{});
+          if(signal.aborted)return;
+          contract.value=await getContractOrder(orderId,signal).then(v=>v??undefined).catch(()=>undefined);
+          if(signal.aborted)return;
+          if(!contract.value||contract.value.status!=='FULFILLED'){state.value='paid';return;}
+        }
         const failure = await router.replace(returnPath.value);
         if (!failure || signal.aborted) return;
         state.value = 'paid';

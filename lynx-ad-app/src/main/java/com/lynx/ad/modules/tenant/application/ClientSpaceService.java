@@ -10,6 +10,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ClientSpaceService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.lynx.ad.modules.billing.application.EntitlementQueryService entitlements;
     private final JdbcTemplate jdbc;private final WorkspaceAccess access;private final WorkspaceFoundation foundation;private final AccountBindingRegistry bindings;
     private com.lynx.ad.modules.audit.application.AuditRecorder audit;
     @org.springframework.beans.factory.annotation.Autowired public void audit(com.lynx.ad.modules.audit.application.AuditRecorder value) {audit=value;}
@@ -22,7 +24,12 @@ public class ClientSpaceService {
         String clean=name.strip();
         if(jdbc.queryForObject("SELECT COUNT(*) FROM client_space WHERE tenant_id=? AND name=? AND id<>?",Integer.class,tenant,clean,id==null?"":id)>0)throw new BizException(1001,"分组名称已存在");
         boolean creating=id==null;
-        if(creating){id=UUID.randomUUID().toString();jdbc.update("INSERT INTO client_space(id,tenant_id,name) VALUES(?,?,?)",id,tenant,clean);}
+        if(creating){
+            var sku=entitlements==null?null:entitlements.contractSku(new com.lynx.ad.common.domain.Ids.TenantId(tenant));
+            if(sku!=null&&jdbc.queryForObject("SELECT COUNT(*) FROM client_space WHERE tenant_id=?",Integer.class,tenant)>=sku.spaces())
+                throw new BizException(1904,"已达到当前套餐的客户空间上限");
+            id=UUID.randomUUID().toString();jdbc.update("INSERT INTO client_space(id,tenant_id,name) VALUES(?,?,?)",id,tenant,clean);
+        }
         else if(jdbc.update("UPDATE client_space SET name=? WHERE id=? AND tenant_id=?",clean,id,tenant)!=1)throw new BizException(1001,"分组不存在");
         record(id,(creating?"新增客户分组：":"重命名客户分组：")+clean);
         return id;
