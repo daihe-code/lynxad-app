@@ -4,10 +4,18 @@
     <p v-if="order">{{ recharge ? '积分充值' : '套餐订单' }} · {{ amount }}</p>
     <p v-if="state === 'pending'" role="status">支付结果待确认，可稍后查询此订单。</p>
     <p v-if="contractMessage" role="status">{{ contractMessage }}</p>
+    <ul v-if="afterSales?.cases.length" class="case-list" aria-label="售后进度">
+      <li v-for="item in afterSales.cases" :key="item.paymentId">
+        <span>{{ caseKind(item.kind) }} · {{ yen(item.amountFen) }} · {{ caseStatus(item.status) }}</span>
+        <small v-if="item.refundId">退款单号：{{ item.refundId }}</small>
+        <el-button v-if="item.canRequestRefund" link type="primary" :disabled="working" @click="requestRefund(item)">申请原路退款</el-button>
+      </li>
+    </ul>
+    <p v-if="actionError" role="alert">{{ actionError }}</p>
     <p v-if="state === 'error'" role="alert">暂时无法核对支付结果，请重试。</p>
     <div class="payment-actions">
-      <el-button v-if="state === 'pending' || state === 'error' || state === 'checking' || fulfillmentPending" type="primary"
-        :loading="state === 'checking'" @click="retry">查询支付结果</el-button>
+      <el-button v-if="state !== 'invalid'" type="primary"
+        :loading="state === 'checking' || working" @click="checkOriginal">核对原订单</el-button>
       <router-link :to="returnPath">
         {{ recharge ? '返回积分充值' : '返回套餐页面' }}
       </router-link>
@@ -18,7 +26,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { checkOrderPayment, isBillingOrderId, type OrderView } from '@/features/billing/billingApi';
+import { ElMessageBox } from 'element-plus';
+import { requestFailure } from '@/api/apiErrors';
+import { checkOrderPayment, isBillingOrderId, paymentAfterSales, reconcileOriginalPayment, requestOriginalRefund,
+  type OrderView, type PaymentAfterSales, type PaymentCase } from '@/features/billing/billingApi';
 import { getContractOrder,refreshContracts,type ContractQuote } from '@/features/billing/contractApi';
 import { date } from '@/pages/accounts/accountFormat';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
@@ -26,9 +37,12 @@ import { useUserStore } from '@/stores/user';
 
 const route = useRoute(), router = useRouter(), user = useUserStore();
 const order = ref<OrderView>();
+const afterSales = ref<PaymentAfterSales>();
+const working = ref(false);
+const actionError = ref('');
 const contract=ref<ContractQuote>();
-const fulfillmentPending=computed(()=>contract.value?.status==='PAYMENT_RECORDED');
 const contractMessage=computed(()=>{
+  if (afterSales.value?.cases.length) return '';
   switch(contract.value?.status){
     case 'PAYMENT_RECORDED':return '款项已确认，权益正在开通，请勿重复付款。';
     case 'REVIEW_REQUIRED':return '款项已确认，原订单待核对，请勿重复付款。';
@@ -43,14 +57,55 @@ const retry = () => retryToken.value++;
 const recharge = computed(() => order.value ? order.value.type === 'POINT_RECHARGE' : route.query.kind === 'recharge');
 const returnPath = computed(() => recharge.value ? pointRechargePath : '/subscription');
 const amount = computed(() => order.value ? `¥${order.value.payableYuan.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}` : '');
-const title = computed(() => ({
+const title = computed(() => state.value === 'paid' && afterSales.value?.fulfillment === 'REFUNDED' ? '已原路退款' :
+  state.value === 'paid' && afterSales.value?.fulfillment.startsWith('REFUND_') ? '原订单退款中' :
+  state.value === 'paid' && ['RECORDED','REVIEW'].includes(afterSales.value?.fulfillment || '') ? '已付款，权益待处理' : ({
   checking: '正在核对支付结果…', pending: '等待支付确认', paid: recharge.value ? '充值成功' : '支付成功',
   closed: '订单已关闭', error: '支付结果待查询', invalid: '未找到要查询的订单',
 }[state.value]));
+const yen = (fen: number) => `¥${(fen / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2 })}`;
+const caseKinds: Record<string, string> = { DUPLICATE: '重复付款', LATE_CLOSED: '关单后收到付款',
+  UNFULFILLED: '付款后履约', HISTORICAL_REVIEW: '历史支付待人工核对' };
+const caseStatuses: Record<string, string> = { RECORDED: '已收款，正在补履约', REVIEW: '待核对，请勿重复付款',
+  FULFILLED: '已履约', SCHEDULED: '已预约生效', REFUND_QUEUED: '已申请，等待退款',
+  REFUND_PROCESSING: '等待渠道确认退款', REFUNDED: '已原路退款', REFUND_REVIEW: '退款待人工核对'
+};
+const caseKind = (kind: string) => caseKinds[kind] || '支付售后';
+const caseStatus = (status: string) => caseStatuses[status] || '处理中';
+
+async function checkOriginal() {
+  const id = route.query.order;
+  if (!isBillingOrderId(id) || working.value) return;
+  working.value = true;
+  actionError.value = '';
+  try {
+    const result = await reconcileOriginalPayment(id);
+    if (route.query.order === id) { afterSales.value = result; retry(); }
+  } catch (error) {
+    if (route.query.order === id) actionError.value = requestFailure(error).message;
+  } finally { working.value = false; }
+}
+
+async function requestRefund(item: PaymentCase) {
+  const id = route.query.order;
+  if (!isBillingOrderId(id) || working.value || !item.canRequestRefund) return;
+  working.value = true;
+  actionError.value = '';
+  try {
+    await ElMessageBox.confirm(`将 ${yen(item.amountFen)} 原路退回。确认后，该笔付款不再补开权益。`,
+      '申请原路退款', { confirmButtonText: '申请退款', cancelButtonText: '取消' });
+    if (route.query.order !== id) return;
+    const result = await requestOriginalRefund(id,item.paymentId);
+    if (route.query.order === id) { afterSales.value = result; retry(); }
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close' && route.query.order === id) actionError.value = requestFailure(error).message;
+  } finally { working.value = false; }
+}
 
 watch([() => route.query.order, retryToken], ([id], previous, onCleanup) => {
   if (id !== previous?.[0]) order.value = undefined;
   if (id !== previous?.[0]) contract.value=undefined;
+  if (id !== previous?.[0]) { afterSales.value=undefined; actionError.value=''; }
   if (!isBillingOrderId(id)) {
     state.value = 'invalid';
     return;
@@ -64,9 +119,18 @@ watch([() => route.query.order, retryToken], ([id], previous, onCleanup) => {
   async function refresh(orderId: string, attempts: number) {
     try {
       const result = await checkOrderPayment(orderId, signal);
+      const cases = await paymentAfterSales(orderId, signal);
       if (signal.aborted) return;
       order.value = result;
+      afterSales.value = cases;
       if (result.status === 'PAID') {
+        if (route.query.detail === '1' || cases.cases.length) {
+          state.value = 'paid';
+          if (attempts > 1 && cases.cases.some(item => ['RECORDED','REFUND_QUEUED','REFUND_PROCESSING'].includes(item.status))) {
+            timer = setTimeout(() => void refresh(orderId, attempts - 1), 4000);
+          }
+          return;
+        }
         if(!recharge.value&&/^(?:P[0-3]|E[1-3])$/.test(result.planCode)){
           await refreshContracts().catch(()=>{});
           if(signal.aborted)return;
@@ -100,4 +164,7 @@ watch([() => route.query.order, retryToken], ([id], previous, onCleanup) => {
 .payment-result p { margin: 8px 0; color: #595f79; }
 .payment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 22px; }
 .payment-actions a { color: #4f45d6; }
+.case-list { margin: 16px 0; padding-left: 18px; color: #595f79; }
+.case-list li { margin: 8px 0; }
+.case-list small { display: block; overflow-wrap: anywhere; }
 </style>

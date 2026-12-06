@@ -138,9 +138,56 @@ public class PlanContractService {
     }
 
     void paymentRecorded(BillingOrder order,boolean afterClose) {
-        if(jdbc.update("""
+        if(!recordReceipt(order,afterClose))throw new BizException(1603,"套餐报价与支付单不一致");
+    }
+
+    boolean recordReceipt(BillingOrder order,boolean afterClose) {
+        return jdbc.update("""
                 UPDATE billing_contract_quote SET status=? WHERE id=? AND tenant_id=? AND status='AWAITING_PAYMENT'
-                """,afterClose?"REVIEW_REQUIRED":"PAYMENT_RECORDED",order.id(),order.tenantId().value())!=1)throw new BizException(1603,"套餐报价与支付单不一致");
+                """,afterClose?"REVIEW_REQUIRED":"PAYMENT_RECORDED",order.id(),order.tenantId().value())==1;
+    }
+
+    boolean prepareRecovery(BillingOrder order,Instant paid) {
+        var tenant=order.tenantId();
+        var row=jdbc.query("SELECT * FROM billing_contract_quote WHERE id=? AND tenant_id=?",this::mapQuote,
+                order.id(),tenant.value()).stream().findFirst().orElse(null);
+        if(row==null||!List.of("PAYMENT_RECORDED","REVIEW_REQUIRED","BLOCKED_CAPACITY").contains(row.view.status))return false;
+        var q=row.view;
+        if(q.amountFen!=order.payableFen()||!paid.isBefore(q.expiresAt)||!row.source.equals(source(tenant,paid).key()))return false;
+        if("BLOCKED_CAPACITY".equals(q.status))return fits(tenant.value(),q.sku);
+        if(count("SELECT COUNT(*) FROM billing_contract WHERE id=?",q.id)>0)return false;
+        if(q.action==Action.UPGRADE&&(!row.source.equals(source(tenant,now()).key())||!fits(tenant.value(),q.sku)))return false;
+        if(q.action==Action.START&&source(tenant,now()).end()!=null)return false;
+        if(q.action==Action.NEXT&&!now().isBefore(q.endsAt))return false;
+        setStatus(q.id,"PAYMENT_RECORDED");
+        return true;
+    }
+
+    void holdRecovery(TenantId tenant,String id) {
+        jdbc.update("""
+                UPDATE billing_contract_quote SET status='REVIEW_REQUIRED' WHERE id=? AND tenant_id=? AND status='PAYMENT_RECORDED'
+                """,id,tenant.value());
+    }
+
+    boolean lockUnfulfilledRefund(TenantId tenant,String id) {
+        if(count("""
+                SELECT COUNT(*) FROM billing_contract WHERE tenant_id=? AND id=?
+                  AND (months_granted>0 OR status NOT IN ('SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED'))
+                """,tenant.value(),id)>0)return false;
+        if(jdbc.update("""
+                UPDATE billing_contract_quote SET status='REFUND_LOCKED' WHERE id=? AND tenant_id=?
+                  AND status IN ('PAYMENT_RECORDED','REVIEW_REQUIRED','BLOCKED_CAPACITY')
+                """,id,tenant.value())!=1)return false;
+        jdbc.update("""
+                UPDATE billing_contract SET status='REFUND_LOCKED',next_grant_at=NULL WHERE id=? AND tenant_id=?
+                  AND status IN ('SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED')
+                """,id,tenant.value());
+        return true;
+    }
+
+    void markRefunded(TenantId tenant,String id) {
+        jdbc.update("UPDATE billing_contract_quote SET status='REFUNDED' WHERE id=? AND tenant_id=? AND status='REFUND_LOCKED'",id,tenant.value());
+        jdbc.update("UPDATE billing_contract SET status='REFUNDED' WHERE id=? AND tenant_id=? AND status='REFUND_LOCKED'",id,tenant.value());
     }
 
     public State state(TenantId tenant,boolean includeOrder) {
@@ -151,7 +198,7 @@ public class PlanContractService {
                 """,this::mapContract,tenant.value()).stream().findFirst().orElse(null);
         var outstanding=includeOrder?jdbc.query("""
                 SELECT q.* FROM billing_contract_quote q JOIN billing_order o ON o.id=q.id
-                WHERE q.tenant_id=? AND o.status='PAID' AND q.status IN ('PAYMENT_RECORDED','REVIEW_REQUIRED','BLOCKED_CAPACITY')
+                WHERE q.tenant_id=? AND o.status='PAID' AND q.status IN ('PAYMENT_RECORDED','REVIEW_REQUIRED','BLOCKED_CAPACITY','REFUND_LOCKED')
                 ORDER BY q.created_at DESC LIMIT 1
                 """,this::mapQuote,tenant.value()).stream().findFirst().map(QuoteRow::view).orElse(null):null;
         return new State(view(current),view(next),outstanding);
@@ -228,9 +275,11 @@ public class PlanContractService {
             setStatus(q.id,"REVIEW_REQUIRED");return;
         }
         String channel=jdbc.query("""
+                SELECT channel FROM billing_payment_receipt WHERE tenant_id=? AND primary_order_id=?
+                """,(r,i)->r.getString(1),tenant.value(),q.id).stream().findFirst().orElseGet(()->jdbc.query("""
                 SELECT channel FROM billing_payment WHERE tenant_id=? AND order_id=? AND status='SUCCEEDED'
                 ORDER BY completed_at DESC,id LIMIT 1
-                """,(r,i)->r.getString(1),tenant.value(),q.id).stream().findFirst().orElseThrow();
+                """,(r,i)->r.getString(1),tenant.value(),q.id).stream().findFirst().orElseThrow());
         if(q.action==Action.UPGRADE) {
             Contract active=source(tenant,paid).contract;
             if(active==null||!"ACTIVE".equals(active.status)||!asOf.isBefore(active.end)||!fits(tenant.value(),q.sku)){
@@ -308,7 +357,7 @@ public class PlanContractService {
     private void requireNoPaidChangePending(TenantId tenant) {
         if(count("""
                 SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=?
-                AND status IN ('PAYMENT_RECORDED','SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED')
+                AND status IN ('PAYMENT_RECORDED','SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED','REFUND_LOCKED')
                 """,tenant.value())>0)throw new BizException(409,"已有生效中的付款或下期方案，请先核对原订单");
     }
     private boolean fits(String tenant,Sku sku) {

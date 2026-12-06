@@ -15,5 +15,7 @@ public interface PaymentRepository {
 
     Optional<BillingPayment> findByIdOnly(String paymentId);
 
+    default List<BillingPayment> findByOrder(TenantId tenantId,String orderId) {return List.of();}
+
     Map<String, PayChannel> findSucceededChannels(TenantId tenantId, List<String> orderIds);
 }

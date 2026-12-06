@@ -40,6 +40,7 @@ public class SubscriptionQueryService {
     private final LynxAdProperties properties;
     private final WorkspacePricing workspacePricing;
     private final PricePolicy pricePolicy = new PricePolicy();
+    @org.springframework.beans.factory.annotation.Autowired private PaymentAfterSales afterSales;
 
     public SubscriptionQueryService(
             PlanRepository planRepository,
@@ -133,8 +134,10 @@ public class SubscriptionQueryService {
         List<BillItemView> items = new ArrayList<>();
         List<BillingOrder> orders = orderRepository.findPaidWithAmount(tenantId);
         var channels = paymentRepository.findSucceededChannels(tenantId, orders.stream().map(BillingOrder::id).toList());
+        var receipts=afterSales==null?java.util.Map.<String,PaymentAfterSales.BillReceipt>of():afterSales.billReceipts(tenantId);
         for (BillingOrder order : orders) {
-            items.add(toBill(order, channels.get(order.id())));
+            var receipt=receipts.get(order.id());
+            items.add(toBill(order,receipt==null?channels.get(order.id()):receipt.channel(),receipt==null?null:receipt.status()));
         }
         Optional<Subscription> effective = subscriptionSupport.effective(tenantId, now);
         if (!properties.getPayment().isAlipay() && effective.isPresent() && effective.get().autoRenew()&&!effective.get().planCode().contractSku()) {
@@ -203,7 +206,7 @@ public class SubscriptionQueryService {
         return List.copyOf(result);
     }
 
-    private BillItemView toBill(BillingOrder order, PayChannel channel) {
+    private BillItemView toBill(BillingOrder order, PayChannel channel,String receiptStatus) {
         String title;
         if (order.type() == OrderType.POINT_RECHARGE) {
             title = "工作空间积分充值";
@@ -220,6 +223,8 @@ public class SubscriptionQueryService {
         String date = order.paidAt() == null
                 ? ""
                 : LocalDate.ofInstant(order.paidAt(), periods().zone()).toString();
+        String cash="REFUNDED".equals(receiptStatus)?"REFUNDED":
+                receiptStatus!=null&&receiptStatus.startsWith("REFUND_")?"REFUND_PENDING":"PAID";
         return new BillItemView(
                 order.id(),
                 date,
@@ -228,8 +233,8 @@ public class SubscriptionQueryService {
                 MoneyYuan.ofFen(order.payableFen()),
                 order.discountLabel(),
                 channel == null ? null : channel.name(),
-                "PAID",
-                true);
+                cash,
+                "PAID".equals(cash));
     }
 
     private PeriodPolicy periods() {

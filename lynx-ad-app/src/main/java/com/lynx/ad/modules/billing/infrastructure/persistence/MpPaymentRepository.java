@@ -150,6 +150,13 @@ public class MpPaymentRepository implements PaymentRepository {
     }
 
     @Override
+    public List<BillingPayment> findByOrder(TenantId tenantId,String orderId) {
+        return mapper.selectList(new LambdaQueryWrapper<BillingPaymentPo>()
+                .eq(BillingPaymentPo::getTenantId,tenantId.value()).eq(BillingPaymentPo::getOrderId,orderId)
+                .orderByAsc(BillingPaymentPo::getCreatedAt,BillingPaymentPo::getId)).stream().map(this::toDomain).toList();
+    }
+
+    @Override
     public Map<String, PayChannel> findSucceededChannels(TenantId tenantId, List<String> orderIds) {
         if (orderIds.isEmpty()) return Map.of();
         var channels = new HashMap<String, PayChannel>();
@@ -158,6 +165,7 @@ public class MpPaymentRepository implements PaymentRepository {
                 .eq(BillingPaymentPo::getTenantId, tenantId.value())
                 .in(BillingPaymentPo::getOrderId, orderIds)
                 .eq(BillingPaymentPo::getStatus, PaymentStatus.SUCCEEDED.name())
+                .notExists("SELECT 1 FROM billing_payment_receipt r WHERE r.payment_id=billing_payment.id AND r.primary_order_id IS NULL")
                 .orderByDesc(BillingPaymentPo::getCompletedAt))) {
             channels.putIfAbsent(row.getOrderId(), PayChannel.valueOf(row.getChannel()));
         }

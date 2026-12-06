@@ -4,17 +4,27 @@ import com.lynx.ad.common.config.LynxAdProperties;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.domain.model.PayChannel;
 import com.lynx.ad.modules.billing.domain.port.PaymentPort;
+import com.lynx.ad.modules.billing.domain.port.OriginalRefund;
 import com.wechat.pay.java.core.RSAAutoCertificateConfig;
+import com.wechat.pay.java.core.exception.ServiceException;
 import com.wechat.pay.java.core.notification.NotificationParser;
 import com.wechat.pay.java.core.notification.RequestParam;
 import com.wechat.pay.java.service.payments.model.Transaction;
 import com.wechat.pay.java.service.payments.nativepay.NativePayService;
 import com.wechat.pay.java.service.payments.nativepay.model.Amount;
 import com.wechat.pay.java.service.payments.nativepay.model.PrepayRequest;
+import com.wechat.pay.java.service.payments.nativepay.model.QueryOrderByOutTradeNoRequest;
+import com.wechat.pay.java.service.payments.nativepay.model.CloseOrderRequest;
+import com.wechat.pay.java.service.refund.RefundService;
+import com.wechat.pay.java.service.refund.model.AmountReq;
+import com.wechat.pay.java.service.refund.model.CreateRequest;
+import com.wechat.pay.java.service.refund.model.QueryByOutRefundNoRequest;
+import com.wechat.pay.java.service.refund.model.Refund;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Map;
+import java.util.Objects;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -78,6 +88,92 @@ public class WechatPaymentAdapter implements PaymentPort {
         if(value==null||value.isBlank())return null;
         try { return OffsetDateTime.parse(value).toInstant(); }
         catch(DateTimeException ignored) { return null; }
+    }
+
+    public enum TradeState { PAID, OPEN, CLOSED }
+    public record Trade(TradeState state,String trade,Integer fen,Instant paidAt) {}
+
+    public Trade queryPayment(String payment) {
+        requireWechat();
+        try {
+            var wx=properties.getPayment().getWechat();
+            var request=new QueryOrderByOutTradeNoRequest();
+            request.setMchid(wx.getMchId());
+            request.setOutTradeNo(payment);
+            var order=new NativePayService.Builder().config(config()).build().queryOrderByOutTradeNo(request);
+            if(!payment.equals(order.getOutTradeNo())||!wx.getMchId().equals(order.getMchid())||!wx.getAppId().equals(order.getAppid()))
+                throw new BizException(1609,"微信支付凭证与原单不一致");
+            return switch(order.getTradeState()) {
+                case SUCCESS -> {
+                    if(order.getTransactionId()==null||order.getAmount()==null||!"CNY".equals(order.getAmount().getCurrency()))
+                        throw new BizException(1609,"微信支付凭证不完整");
+                    yield new Trade(TradeState.PAID,order.getTransactionId(),order.getAmount().getTotal(),parsePaidAt(order.getSuccessTime()));
+                }
+                case CLOSED,REVOKED,PAYERROR -> new Trade(TradeState.CLOSED,null,null,null);
+                case NOTPAY,USERPAYING -> new Trade(TradeState.OPEN,null,null,null);
+                default -> throw new BizException(1610,"微信支付原单需要人工核对");
+            };
+        } catch(ServiceException ex) {
+            throw new BizException(1610,"微信支付原单暂无法核对");
+        }
+    }
+
+    public boolean closeUnpaid(String payment) {
+        requireWechat();
+        var req=new CloseOrderRequest();
+        req.setMchid(properties.getPayment().getWechat().getMchId());
+        req.setOutTradeNo(payment);
+        try {
+            new NativePayService.Builder().config(config()).build().closeOrder(req);
+            return true;
+        } catch(ServiceException ex) {
+            return false; // Caller queries the original attempt again before making any local change.
+        }
+    }
+
+    public OriginalRefund.Result queryRefund(OriginalRefund.Request request) {
+        requireWechat();
+        var query=new QueryByOutRefundNoRequest();
+        query.setOutRefundNo(request.refundId());
+        try {return refundResult(request,new RefundService.Builder().config(config()).build().queryByOutRefundNo(query));}
+        catch(ServiceException ex) {
+            if(ex.getHttpStatusCode()==404&&"RESOURCE_NOT_EXISTS".equals(ex.getErrorCode()))
+                return new OriginalRefund.Result(OriginalRefund.Status.NOT_FOUND,null);
+            throw new BizException(1610,"微信退款结果暂无法核对");
+        }
+    }
+
+    public OriginalRefund.Result submitRefund(OriginalRefund.Request request) {
+        requireWechat();
+        var create=new CreateRequest();
+        create.setTransactionId(request.tradeNo());
+        create.setOutRefundNo(request.refundId());
+        create.setReason("原订单支付异常退款");
+        var amount=new AmountReq();
+        amount.setTotal((long)request.amountFen());
+        amount.setRefund((long)request.amountFen());
+        amount.setCurrency("CNY");
+        create.setAmount(amount);
+        return refundResult(request,new RefundService.Builder().config(config()).build().create(create));
+    }
+
+    private OriginalRefund.Result refundResult(OriginalRefund.Request r,Refund result) {
+        if(!r.refundId().equals(result.getOutRefundNo())||!r.paymentId().equals(result.getOutTradeNo())
+                ||!r.tradeNo().equals(result.getTransactionId())||result.getAmount()==null
+                ||!Objects.equals((long)r.amountFen(),result.getAmount().getRefund())
+                ||!Objects.equals((long)r.amountFen(),result.getAmount().getTotal()))
+            return new OriginalRefund.Result(OriginalRefund.Status.REVIEW,null);
+        var status=switch(result.getStatus()) {
+            case SUCCESS -> result.getChannel()==com.wechat.pay.java.service.refund.model.Channel.ORIGINAL
+                    ?OriginalRefund.Status.SUCCEEDED:OriginalRefund.Status.REVIEW;
+            case PROCESSING -> OriginalRefund.Status.PROCESSING;
+            default -> OriginalRefund.Status.REVIEW;
+        };
+        return new OriginalRefund.Result(status,result.getRefundId());
+    }
+
+    private void requireWechat() {
+        if(!properties.getPayment().isLiveConfigured())throw new BizException(1610,"当前未配置原微信支付商户");
     }
 
     private synchronized RSAAutoCertificateConfig config() {

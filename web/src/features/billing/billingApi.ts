@@ -58,9 +58,28 @@ export interface BillItem {
   amountYuan: number;
   amountNote?: string | null;
   payMethod: string;
-  status: "PAID" | "PENDING_DEBIT";
+  status: "PAID" | "PENDING_DEBIT" | "REFUNDED" | "REFUND_PENDING";
   canDownloadInvoice: boolean;
 }
+
+export interface PaymentCase {
+  paymentId: string;
+  kind: string;
+  status: string;
+  channel: string;
+  amountFen: number;
+  paidAt: string;
+  refundId?: string | null;
+  canRequestRefund: boolean;
+}
+export interface PaymentAfterSales { orderId: string; fulfillment: string; cases: PaymentCase[] }
+const afterSalesPath = (id: string) => `/api/v1/billing/orders/${encodeURIComponent(id)}/after-sales`;
+export const paymentAfterSales = (id: string, signal?: AbortSignal) =>
+  apiGet<PaymentAfterSales>(afterSalesPath(id), { signal, headers: { 'X-Quiet-Request': 'true' } });
+export const reconcileOriginalPayment = (id: string) =>
+  apiPost<PaymentAfterSales>(`${afterSalesPath(id)}/reconcile`, {}, { headers: { 'X-Quiet-Request': 'true' } });
+export const requestOriginalRefund = (id: string, paymentId: string) =>
+  apiPost<PaymentAfterSales>(`${afterSalesPath(id)}/${encodeURIComponent(paymentId)}/refund`, {}, { headers: { 'X-Quiet-Request': 'true' } });
 
 export function listPlans() {
   return apiGet<{ items: PlanItem[] }>("/api/v1/billing/plans");

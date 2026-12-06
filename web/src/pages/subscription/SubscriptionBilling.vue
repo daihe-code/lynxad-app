@@ -60,7 +60,25 @@
       </div>
       <p class="acct-hint">新订阅及续订发放的积分在对应服务月内有效。旧合同及已购权益保持不变，套餐不含广告投放费用。</p>
     </section>
-    <section v-if="canManage" class="acct-card"><div class="acct-card__hd"><h2 class="acct-card__t">账单记录</h2><button class="ltool__btn" :disabled="!bills.length" @click="exportCsv"><AccountIcon name="download" /> 导出账单</button></div><div class="acct-card__b overflow-x-auto"><table class="btable"><thead><tr><th scope="col">账单日期</th><th scope="col">套餐项目</th><th scope="col">金额</th><th scope="col">支付方式</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead><tbody><tr v-for="bill in bills" :key="bill.id"><td class="account-nowrap">{{ bill.billDate }}</td><td>{{ bill.title }}</td><td><span class="btable__num" :class="{ 'btable__num--off': !!bill.amountNote }">{{ money(bill.amountYuan) }}</span><span v-if="bill.amountNote" class="btable__note">{{ bill.amountNote }}</span></td><td>{{ payMethod(bill.payMethod) }}</td><td><span class="bstat" :class="bill.status === 'PAID' ? 'bstat--paid' : 'bstat--pending'">{{ bill.status === 'PAID' ? '已支付' : '待扣款' }}</span></td><td><button v-if="bill.canDownloadInvoice" class="obtn" @click="onInvoice">下载发票</button><span v-else>—</span></td></tr></tbody></table><div v-if="!bills.length" class="nodata"><p class="nodata__t">暂无账单记录</p><p class="nodata__d">完成订阅支付后将在此展示账单</p></div></div></section>
+    <section v-if="canManage" class="acct-card">
+      <div class="acct-card__hd"><h2 class="acct-card__t">账单记录</h2><button class="ltool__btn" :disabled="!bills.length" @click="exportCsv"><AccountIcon name="download" /> 导出账单</button></div>
+      <div class="acct-card__b overflow-x-auto">
+        <table class="btable">
+          <thead><tr><th scope="col">账单日期</th><th scope="col">套餐项目</th><th scope="col">原单金额</th><th scope="col">支付方式</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+          <tbody><tr v-for="bill in bills" :key="bill.id">
+            <td class="account-nowrap">{{ bill.billDate }}</td><td>{{ bill.title }}</td>
+            <td><span class="btable__num" :class="{ 'btable__num--off': !!bill.amountNote }">{{ money(bill.amountYuan) }}</span><span v-if="bill.amountNote" class="btable__note">{{ bill.amountNote }}</span></td>
+            <td>{{ payMethod(bill.payMethod) }}</td>
+            <td><span class="bstat" :class="bill.status === 'PAID' ? 'bstat--paid' : 'bstat--pending'">{{ billState(bill.status) }}</span></td>
+            <td>
+              <router-link v-if="bill.status !== 'PENDING_DEBIT'" class="obtn" :to="{ path: '/subscription/payment-result', query: { order: bill.id, detail: '1' } }">查看原单</router-link>
+              <button v-if="bill.canDownloadInvoice" class="obtn" @click="onInvoice">下载发票</button>
+            </td>
+          </tr></tbody>
+        </table>
+        <div v-if="!bills.length" class="nodata"><p class="nodata__t">暂无账单记录</p><p class="nodata__d">完成订阅支付后将在此展示账单</p></div>
+      </div>
+    </section>
   </template>
   <AccountModal v-if="selectedPlan && !payOpen && !cancelOpen" :title="`${selectedPlan.name} · ${termLabel(term)}`" small :busy="busy" @close="closePlan">
     <p v-if="quoting" role="status">正在核对报价…</p>
@@ -332,7 +350,9 @@ finally {
     busy.value = false;
 } }
 function onInvoice() { ElMessage.info('正式发票下载接口尚未接入'); }
-function exportCsv() { csvDownload('订阅账单.csv', [['账单日期', '套餐项目', '金额（元）', '备注', '支付方式', '状态'], ...bills.value.map(b => [b.billDate, b.title, b.amountYuan, b.amountNote, payMethod(b.payMethod), b.status === 'PAID' ? '已支付' : '待扣款'])]); }
+const billStates: Record<string, string> = { PAID: '已支付', PENDING_DEBIT: '待扣款', REFUNDED: '已原路退款', REFUND_PENDING: '退款处理中' };
+const billState = (status: string) => billStates[status] || '待核对';
+function exportCsv() { csvDownload('订阅账单.csv', [['账单日期', '套餐项目', '原单金额（元）', '备注', '支付方式', '状态'], ...bills.value.map(b => [b.billDate, b.title, b.amountYuan, b.amountNote, payMethod(b.payMethod), billState(b.status)])]); }
 watch(() => route.query.plan, plan => {
     error.value = '';
     if (!plan && !busy.value) resetPayment();

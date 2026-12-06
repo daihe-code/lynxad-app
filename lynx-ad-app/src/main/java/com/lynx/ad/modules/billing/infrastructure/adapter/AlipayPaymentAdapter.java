@@ -16,6 +16,7 @@ import com.alipay.api.request.AlipayTradeQueryRequest;
 import com.lynx.ad.common.config.LynxAdProperties;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.domain.model.BillingPayment;
+import com.lynx.ad.modules.billing.domain.port.OriginalRefund;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Duration;
@@ -151,6 +152,42 @@ public class AlipayPaymentAdapter {
         request.setBizModel(model);
         var response = execute(request);
         return response.isSuccess() && paymentId.equals(response.getOutTradeNo());
+    }
+
+    public OriginalRefund.Result queryRefund(OriginalRefund.Request refund) {
+        var model=new com.alipay.api.domain.AlipayTradeFastpayRefundQueryModel();
+        model.setOutTradeNo(refund.paymentId());
+        model.setOutRequestNo(refund.refundId());
+        var req=new com.alipay.api.request.AlipayTradeFastpayRefundQueryRequest();
+        req.setBizModel(model);
+        var response=execute(req);
+        if("ACQ.REFUND_NOT_EXIST".equals(response.getSubCode())||"ACQ.TRADE_NOT_EXIST".equals(response.getSubCode()))
+            return new OriginalRefund.Result(OriginalRefund.Status.NOT_FOUND,null);
+        if(!response.isSuccess())throw new BizException(1610,"支付宝退款结果暂无法核对");
+        if(!refund.paymentId().equals(response.getOutTradeNo())||!refund.tradeNo().equals(response.getTradeNo())
+                ||!refund.refundId().equals(response.getOutRequestNo()))
+            return new OriginalRefund.Result(OriginalRefund.Status.REVIEW,null);
+        if("REFUND_SUCCESS".equals(response.getRefundStatus())) {
+            if(response.getRefundAmount()==null||new BigDecimal(response.getRefundAmount()).movePointRight(2)
+                    .compareTo(BigDecimal.valueOf(refund.amountFen()))!=0)
+                return new OriginalRefund.Result(OriginalRefund.Status.REVIEW,null);
+            return new OriginalRefund.Result(OriginalRefund.Status.SUCCEEDED,refund.refundId());
+        }
+        return new OriginalRefund.Result(OriginalRefund.Status.PROCESSING,null);
+    }
+
+    public OriginalRefund.Result submitRefund(OriginalRefund.Request refund) {
+        var model=new com.alipay.api.domain.AlipayTradeRefundModel();
+        model.setTradeNo(refund.tradeNo());
+        model.setOutRequestNo(refund.refundId());
+        model.setRefundAmount(BigDecimal.valueOf(refund.amountFen(),2).toPlainString());
+        model.setRefundReason("原订单支付异常退款");
+        var req=new com.alipay.api.request.AlipayTradeRefundRequest();
+        req.setBizModel(model);
+        var response=execute(req);
+        if(!response.isSuccess()) throw new BizException(1610,"支付宝退款申请结果暂未确认");
+        // A successful acceptance is not used to conclude the case. Verify by the original request number.
+        return new OriginalRefund.Result(OriginalRefund.Status.PROCESSING,null);
     }
 
     private <T extends AlipayResponse> T execute(AlipayRequest<T> request) {

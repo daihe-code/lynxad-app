@@ -54,6 +54,8 @@ public class PaymentCommandService {
     @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.modules.tenant.application.WorkspaceAccess workspaceAccess;
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.jdbc.core.JdbcTemplate billingJdbc;
     @org.springframework.beans.factory.annotation.Autowired private PlanContractService contracts;
+    @org.springframework.beans.factory.annotation.Autowired private PaymentAfterSales afterSales;
+    @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.modules.billing.infrastructure.adapter.WechatPaymentAdapter wechat;
 
     public PaymentCommandService(
             OrderRepository orderRepository,
@@ -176,6 +178,7 @@ public class PaymentCommandService {
 
     private void requirePayable(BillingOrder order) {
         if (order.status() != OrderStatus.PENDING_PAY) throw new BizException(1603, "订单状态不允许支付");
+        if(afterSales!=null)afterSales.guardCheckout(order);
         if (order.type() == OrderType.POINT_RECHARGE) pointOrders.requireRechargeSubscription(order.tenantId());
         if (contractOrder(order)) contracts.verifyPaymentOrder(order);
     }
@@ -193,9 +196,25 @@ public class PaymentCommandService {
                 if (order.status() == OrderStatus.PENDING_PAY) {
                     return OrderView.from(order, alipay.checkoutExpiresAt(payment.get()));
                 }
-            }
+            } else if(wechat!=null)wechatPayment(order).ifPresent(p->refreshWechat(order,p,false));
         }
         return OrderView.from(order);
+    }
+
+    /** Explicit reconciliation also checks other issued attempts, including those on a paid/closed order. */
+    @Transactional
+    public void verifyOriginal(TenantId tenant,String orderId) {
+        lockWorkspace(tenant);
+        var order=orderRepository.findByIdForUpdate(tenant,orderId).orElseThrow(()->new BizException(1604,"订单不存在"));
+        requireOrderOwner(order);
+        for(var p:paymentRepository.findByOrder(tenant,orderId)) {
+            if(p.status()==PaymentStatus.SUCCEEDED) {
+                if(afterSales!=null)afterSales.adoptOutstanding(order,p);
+                continue; // Immutable already-verified receipt.
+            }
+            if(p.channel()==PayChannel.ALIPAY)applyAlipayTrade(order,p,alipay.query(p.id()));
+            if(p.channel()==PayChannel.WECHAT)refreshWechat(order,p,false);
+        }
     }
 
     @Transactional
@@ -211,6 +230,8 @@ public class PaymentCommandService {
         var payment = alipayPayment(order);
         if (payment.isPresent()) {
             refreshAlipay(order, payment.get(), true);
+        } else if(wechat!=null&&wechatPayment(order).isPresent()) {
+            refreshWechat(order,wechatPayment(order).orElseThrow(),true);
         } else {
             if (properties.getPayment().isAlipay()
                     && paymentRepository.findById(tenantId, order.id().replace("-", "")).isPresent()) {
@@ -279,7 +300,6 @@ public class PaymentCommandService {
             if (!Objects.equals(trade.amountFen(), order.payableFen())) {
                 throw new BizException(1609, "支付金额与订单应付不一致");
             }
-            if (order.status() == OrderStatus.CLOSED&&!contractOrder(order)) throw new BizException(1603, "订单已关闭，请核对支付宝账单");
             settleSuccess(order, payment, Instant.now(), trade.tradeNo(),trade.paidAt());
         } else if (trade.status() == AlipayPaymentAdapter.Status.CLOSED) {
             closeAlipay(order, payment);
@@ -292,6 +312,31 @@ public class PaymentCommandService {
         order.close();
         paymentRepository.save(payment);
         orderRepository.save(order);
+    }
+
+    private Optional<BillingPayment> wechatPayment(BillingOrder order) {
+        return paymentRepository.findByOrder(order.tenantId(),order.id()).stream().filter(p->p.channel()==PayChannel.WECHAT).findFirst();
+    }
+
+    private void refreshWechat(BillingOrder order,BillingPayment payment,boolean close) {
+        var trade=wechat.queryPayment(payment.id());
+        if(applyWechatTrade(order,payment,trade)||!close||order.status()!=OrderStatus.PENDING_PAY)return;
+        if(trade.state()==com.lynx.ad.modules.billing.infrastructure.adapter.WechatPaymentAdapter.TradeState.CLOSED
+                ||wechat.closeUnpaid(payment.id())) {
+            closeAlipay(order,payment);
+            return;
+        }
+        if(!applyWechatTrade(order,payment,wechat.queryPayment(payment.id())))
+            throw new BizException(1610,"暂时无法取消微信支付订单，请稍后核对原单");
+    }
+
+    private boolean applyWechatTrade(BillingOrder order,BillingPayment payment,
+                    com.lynx.ad.modules.billing.infrastructure.adapter.WechatPaymentAdapter.Trade trade) {
+        if(trade.state()!=com.lynx.ad.modules.billing.infrastructure.adapter.WechatPaymentAdapter.TradeState.PAID)return false;
+        if(payment.amountFen()!=order.payableFen()||!Objects.equals(trade.fen(),payment.amountFen()))
+            throw new BizException(1609,"微信支付回执金额不一致");
+        settleSuccess(order,payment,Instant.now(),trade.trade(),trade.paidAt());
+        return true;
     }
 
     private Optional<BillingPayment> alipayPayment(BillingOrder order) {
@@ -331,10 +376,11 @@ public class PaymentCommandService {
             throw new BizException(1609, "支付金额与订单应付不一致");
         }
         requireRechargeOwner(order);
-        if (order.status() == OrderStatus.PAID) return PaymentView.from(payment, null, null);
-        if (order.type() == OrderType.POINT_RECHARGE) pointOrders.requireRechargeSubscription(tenantId);
+        if (afterSales==null&&order.status() == OrderStatus.PAID) return PaymentView.from(payment, null, null);
+        if (afterSales==null&&order.type() == OrderType.POINT_RECHARGE) pointOrders.requireRechargeSubscription(tenantId);
         Instant now = Instant.now();
         if (!success) {
+            if(payment.status()==PaymentStatus.SUCCEEDED)return PaymentView.from(payment,null,null);
             payment.fail(now);
             paymentRepository.save(payment);
             return PaymentView.from(payment, null, null);
@@ -357,7 +403,7 @@ public class PaymentCommandService {
         if (payment.amountFen() != order.payableFen() || (notify.success() && !java.util.Objects.equals(notify.amountFen(),order.payableFen()))) {
             throw new BizException(1609, "支付金额与订单应付不一致");
         }
-        if (notify.success() && order.status() != OrderStatus.PAID)
+        if (notify.success())
             settleSuccess(order,payment,Instant.now(),notify.channelTradeNo(),notify.paidAt());
         return "{\"code\":\"SUCCESS\",\"message\":\"成功\"}";
     }
@@ -376,6 +422,10 @@ public class PaymentCommandService {
     }
 
     private void settleSuccess(BillingOrder order, BillingPayment payment, Instant now, String tradeNo,Instant providerPaidAt) {
+        if(afterSales!=null){
+            afterSales.record(order,payment,tradeNo,providerPaidAt,now);
+            return;
+        }
         if (order.status() == OrderStatus.PAID) return;
         boolean paidAfterClose=order.status()==OrderStatus.CLOSED&&contractOrder(order);
         if (order.status() != OrderStatus.PENDING_PAY&&!paidAfterClose) {
