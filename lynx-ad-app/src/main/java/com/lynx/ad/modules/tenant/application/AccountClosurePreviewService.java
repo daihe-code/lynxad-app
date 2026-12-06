@@ -38,7 +38,7 @@ public class AccountClosurePreviewService {
         var services=jdbc.query("""
                 SELECT t.id,t.name,t.status AS tenant_status,m.member_role,m.status AS member_status,
                   CASE WHEN m.member_role<>'OWNER' THEN 'JOINED_TEAM'
-                       WHEN EXISTS (SELECT 1 FROM tenant_member h WHERE h.tenant_id=m.tenant_id AND h.user_id<>m.user_id AND h.member_role<>'OWNER') THEN 'TEAM_OWNER'
+                       WHEN t.workspace_kind='TEAM' OR EXISTS (SELECT 1 FROM tenant_member h WHERE h.tenant_id=m.tenant_id AND h.user_id<>m.user_id AND h.member_role<>'OWNER') THEN 'TEAM_OWNER'
                        ELSE 'PERSONAL' END AS scope_kind,
                   (SELECT COUNT(*) FROM ad_account_binding b WHERE b.tenant_id=m.tenant_id AND b.bound_user_id=m.user_id AND b.status<>'RELEASED') AS own_bindings,
                   (SELECT COUNT(*) FROM tenant_member c JOIN sys_user cu ON cu.id=c.user_id AND cu.status='ACTIVE'

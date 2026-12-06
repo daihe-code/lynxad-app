@@ -147,7 +147,8 @@ public class ApprovedOriginalRefunds {
             // Always check the same provider refund ID. An exception or unknown response never authorizes a new ID.
             result=provider.query(request);
             if(result.status()==OriginalRefund.Status.NOT_FOUND) {
-                if(job.kind==Kind.ANNUAL_TERMINATION)contracts.fulfill(new TenantId(job.tenant),asOf);
+                if(job.kind==Kind.ANNUAL_TERMINATION)
+                    contracts.fulfill(new TenantId(contracts.entitlementTenant(job.tenant,job.view.orderId)),asOf);
                 boolean safe=Boolean.TRUE.equals(tx.execute(s->canSubmit(job,asOf)));
                 if(!safe) { save(job,Status.REVIEW,null,null,"原合同、批次或回执状态需要核对"); return; }
                 if(provider.remaining(job.payment)<job.view.amountFen) {
@@ -189,10 +190,12 @@ public class ApprovedOriginalRefunds {
         try { if(!job.payment.equals(payment(a)))return false; }
         catch(BizException ex){return false;}
         if(job.kind==Kind.ANNUAL_TERMINATION) {
+            var serviceTenant=contracts.entitlementTenant(job.tenant,job.view.orderId);
+            if(!job.tenant.equals(serviceTenant))lockWorkspace(serviceTenant);
             return job.view.cutoffAt!=null && !now.isBefore(job.view.cutoffAt) && jdbc.queryForObject("""
                     SELECT COUNT(*) FROM billing_contract WHERE id=? AND tenant_id=? AND status='ENDED'
                       AND ends_at=? AND version=2 AND next_grant_at IS NULL
-                    """,Long.class,job.view.orderId,job.tenant,ts(job.view.cutoffAt))==1;
+                    """,Long.class,job.view.orderId,serviceTenant,ts(job.view.cutoffAt))==1;
         }
         return jdbc.queryForObject("""
                 SELECT COUNT(*) FROM point_ledger l JOIN point_batch b ON b.tenant_id=l.tenant_id
@@ -219,23 +222,25 @@ public class ApprovedOriginalRefunds {
     }
 
     private void scheduleContractCutoff(Approval a,RefundQuoteQuery.ContractBasis b,Instant cutoff,Instant now) {
+        var serviceTenant=contracts.entitlementTenant(a.tenant,a.order);
+        if(!a.tenant.equals(serviceTenant))lockWorkspace(serviceTenant);
         if(!cutoff.isAfter(now)||!cutoff.isBefore(b.endsAt())
                 ||jdbc.queryForObject("""
                         SELECT COUNT(*) FROM billing_order WHERE tenant_id=? AND status='PENDING_PAY' AND type<>'POINT_RECHARGE'
-                        """,Long.class,a.tenant)>0
+                        """,Long.class,serviceTenant)>0
                 ||jdbc.queryForObject("""
                         SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=? AND id<>?
                           AND status IN ('PAYMENT_RECORDED','SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED','REFUND_LOCKED')
-                        """,Long.class,a.tenant,a.order)>0)
+                        """,Long.class,serviceTenant,a.order)>0)
             throw new BizException(409,"另有待处理套餐订单或服务月已变化，请先核对后重试");
         if(jdbc.update("""
                 UPDATE billing_contract SET ends_at=?,version=version+1 WHERE id=? AND tenant_id=?
                   AND status='ACTIVE' AND version=1 AND ends_at=? AND months_granted<=?
-                """,ts(cutoff),a.order,a.tenant,ts(b.endsAt()),b.startedMonths())!=1
+                """,ts(cutoff),a.order,serviceTenant,ts(b.endsAt()),b.startedMonths())!=1
                 ||jdbc.update("""
                 UPDATE billing_subscription SET period_end=?,auto_renew=FALSE,updated_at=?
                 WHERE tenant_id=? AND status='ACTIVE' AND plan_code=? AND period_start=? AND period_end=?
-                """,ts(cutoff),ts(now),a.tenant,b.planCode(),ts(b.startsAt()),ts(b.endsAt()))!=1)
+                """,ts(cutoff),ts(now),serviceTenant,b.planCode(),ts(b.startsAt()),ts(b.endsAt()))!=1)
             throw new BizException(409,"原年付权益或开通状态已变化");
     }
 

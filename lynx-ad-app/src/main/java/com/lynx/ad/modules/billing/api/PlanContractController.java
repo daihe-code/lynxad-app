@@ -17,25 +17,26 @@ public class PlanContractController {
 
     @GetMapping("/catalog") public ApiResponse<?> catalog(){access.current();return ApiResponse.ok(ContractCatalog.items());}
     @GetMapping public ApiResponse<PlanContractService.State> state(){
-        return ApiResponse.ok(contracts.state(TenantContext.requireTenantId(),access.current().role()==MemberRole.OWNER));
+        var member=access.current();
+        return ApiResponse.ok(contracts.state(TenantContext.requireTenantId(),member.role()==MemberRole.OWNER,member.userId()));
     }
     @PostMapping("/quotes") public ApiResponse<PlanContractService.Quote> quote(@RequestBody Choice body){
-        access.require(MemberRole.OWNER);
-        return ApiResponse.ok(contracts.quote(TenantContext.requireTenantId(),body.planCode(),body.term()));
+        var member=access.require(MemberRole.OWNER);
+        return ApiResponse.ok(contracts.quoteForOwner(TenantContext.requireTenantId(),member.userId(),body.planCode(),body.term(),body.newTeamName()));
     }
     @PostMapping("/quotes/{id}/checkout") public ApiResponse<?> checkout(@PathVariable String id,@RequestBody Confirmation body){
-        access.require(MemberRole.OWNER);
-        return ApiResponse.ok(contracts.checkout(TenantContext.requireTenantId(),id,body.termsVersion()));
+        var member=access.require(MemberRole.OWNER);
+        return ApiResponse.ok(contracts.checkout(TenantContext.requireTenantId(),id,body.termsVersion(),member.userId()));
     }
     @GetMapping("/orders/{id}") public ApiResponse<PlanContractService.Quote> order(@PathVariable String id) {
         access.require(MemberRole.OWNER);
         return ApiResponse.ok(contracts.orderStatus(TenantContext.requireTenantId(),id));
     }
     @PostMapping("/refresh") public ApiResponse<PlanContractService.State> refresh() {
-        access.require(MemberRole.OWNER);
+        var member=access.require(MemberRole.OWNER);
         var tenant=TenantContext.requireTenantId();contracts.refresh(tenant);
-        return ApiResponse.ok(contracts.state(tenant,true));
+        return ApiResponse.ok(contracts.state(tenant,true,member.userId()));
     }
-    public record Choice(String planCode,ContractCatalog.Term term) {}
+    public record Choice(String planCode,ContractCatalog.Term term,String newTeamName) {}
     public record Confirmation(String termsVersion) {}
 }

@@ -8,6 +8,7 @@ import com.lynx.ad.modules.billing.domain.model.*;
 import com.lynx.ad.modules.billing.domain.port.OrderRepository;
 import com.lynx.ad.modules.billing.domain.port.SubscriptionRepository;
 import com.lynx.ad.modules.tenant.application.WorkspaceFoundation;
+import com.lynx.ad.modules.tenant.application.WorkspaceTeamIdentity;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -32,24 +33,26 @@ public class PlanContractService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final WorkspaceFoundation workspace;
+    private final WorkspaceTeamIdentity teams;
     private final PointWalletService wallet;
     private final OrderRepository orders;
     private final SubscriptionRepository subscriptions;
     private final TransactionTemplate tx;
 
-    public PlanContractService(JdbcTemplate jdbc,ObjectMapper json,WorkspaceFoundation workspace,PointWalletService wallet,
+    public PlanContractService(JdbcTemplate jdbc,ObjectMapper json,WorkspaceFoundation workspace,WorkspaceTeamIdentity teams,PointWalletService wallet,
                                OrderRepository orders,SubscriptionRepository subscriptions,PlatformTransactionManager manager) {
-        this.jdbc=jdbc;this.json=json;this.workspace=workspace;this.wallet=wallet;this.orders=orders;this.subscriptions=subscriptions;
+        this.jdbc=jdbc;this.json=json;this.workspace=workspace;this.teams=teams;this.wallet=wallet;this.orders=orders;this.subscriptions=subscriptions;
         tx=new TransactionTemplate(manager);tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     public enum Action { START, UPGRADE, NEXT }
     public record Quote(String id,Sku sku,Term term,Action action,int amountFen,long bonusPoints,
-                        Instant startsAt,Instant endsAt,Instant expiresAt,String status) {}
+                        Instant startsAt,Instant endsAt,Instant expiresAt,String status,String newTeamName,String fulfilledTeamId) {}
     public record ContractView(Sku sku,Term term,Instant startsAt,Instant endsAt,Instant nextGrantAt,
                                int monthsGranted,String status) {}
-    public record State(ContractView current,ContractView next,Quote outstanding) {}
-    private record QuoteRow(Quote view,String tenant,String source,Integer anchor,boolean monthlyBatches) {}
+    public record State(ContractView current,ContractView next,Quote outstanding,String workspaceSeries,String ownedTeamId) {}
+    private record QuoteRow(Quote view,String tenant,String source,Integer anchor,boolean monthlyBatches,String teamOwner) {}
+    private static final String NEW_TEAM_SOURCE="INDEPENDENT_TEAM";
     private record Contract(String id,String tenant,Sku sku,Term term,int annualBps,int anchor,Instant start,Instant end,
                             String status,int granted,Instant nextGrant,long version,int cash,String method,boolean monthlyBatches) {}
     private record Source(Contract contract,Subscription legacy) {
@@ -101,14 +104,49 @@ public class PlanContractService {
                       source_fingerprint,coverage_start,coverage_end,anchor_day,status,created_at,expires_at,monthly_point_batches)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?,'QUOTE',?,?,TRUE)
                     """,id,tenant.value(),action.name(),encode(sku),term.name(),amount,bonus,source.key(),ts(start),ts(end),day,ts(now),ts(expires));
-            return new Quote(id,sku,term,action,amount,bonus,start,end,expires,"QUOTE");
+            return new Quote(id,sku,term,action,amount,bonus,start,end,expires,"QUOTE",null,null);
+        });
+    }
+
+    public Quote quoteForOwner(TenantId tenant,String actor,String code,Term term,String newTeamName) {
+        var sku=require(code);
+        if(!"TEAM".equals(sku.series())||teams.isTeam(tenant.value())) {
+            if(newTeamName!=null)throw new BizException(400,"只有从个人服务开通独立团队时才需要填写团队名称");
+            return quote(tenant,code,term);
+        }
+        String name=newTeamName==null?"":newTeamName.strip();
+        if(name.isBlank()||name.length()>128||name.codePoints().anyMatch(Character::isISOControl))
+            throw new BizException(400,"请输入 1–128 字的团队名称");
+        if(term==null)throw new BizException(1601,"请选择包月或包年");
+        return tx.execute(s->{
+            if(!teams.lockActiveOwner(actor)||!workspace.lockForDispatch(tenant.value())||!teams.owns(tenant.value(),actor))
+                throw new BizException(403,"只有当前个人服务的所有者可以开通团队");
+            if(teams.isTeam(tenant.value())||teams.ownedTeam(actor,tenant.value())!=null)
+                throw new BizException(409,"你已有自有团队，请切换到该团队办理");
+            requireNoPaidChangePending(tenant);
+            var now=now();
+            var expires=now.plusSeconds(600);
+            String id=UUID.randomUUID().toString();
+            int amount=term==Term.YEAR?sku.yearFen():sku.monthFen();
+            jdbc.update("""
+                    INSERT INTO billing_contract_quote(id,tenant_id,action,sku_json,term,amount_fen,bonus_points,
+                      source_fingerprint,status,created_at,expires_at,monthly_point_batches,new_team_owner_id,new_team_name)
+                    VALUES(?,?,'START',?,?,?,0,?,'QUOTE',?,?,TRUE,?,?)
+                    """,id,tenant.value(),encode(sku),term.name(),amount,NEW_TEAM_SOURCE,ts(now),ts(expires),actor,name);
+            return new Quote(id,sku,term,Action.START,amount,0,null,null,expires,"QUOTE",name,null);
         });
     }
 
     public OrderView checkout(TenantId tenant,String id,String acceptedTerms) {
+        return checkout(tenant,id,acceptedTerms,null);
+    }
+    public OrderView checkout(TenantId tenant,String id,String acceptedTerms,String actor) {
         return tx.execute(s->{
-            workspace.ensure(tenant.value());
+            if(!workspace.lockForDispatch(tenant.value()))throw new BizException(403,"工作空间不可用");
             QuoteRow row=quoteRow(tenant.value(),id);
+            if(row.teamOwner==null)workspace.ensure(tenant.value());
+            if(row.teamOwner!=null&&!row.teamOwner.equals(actor))
+                throw new BizException(403,"请由团队开通订单的原购买人确认");
             Quote q=row.view;
             var existing=orders.findById(tenant,id);
             if(existing.isPresent())return OrderView.from(existing.get());
@@ -117,8 +155,8 @@ public class PlanContractService {
             requireValidCheckout(row,tenant,now);
             requireNoPaidChangePending(tenant);
             orders.findPendingPay(tenant).ifPresent(o->{throw new BizException(1602,"请先处理原待支付订单");});
-            requireCapacity(tenant.value(),q.sku);
-            var from=source(tenant,now).code();
+            if(row.teamOwner==null)requireCapacity(tenant.value(),q.sku);
+            var from=row.teamOwner==null?source(tenant,now).code():null;
             var order=new BillingOrder(id,tenant,q.sku.code(),from,q.action==Action.UPGRADE?OrderType.UPGRADE:OrderType.FIRST_SUBSCRIBE,
                     OrderStatus.PENDING_PAY,q.term==Term.YEAR?q.sku.yearFen():q.sku.monthFen(),q.amountFen,
                     q.term==Term.YEAR?"包年 · 积分逐月发放":"包月",now,null);
@@ -134,7 +172,7 @@ public class PlanContractService {
         if(order.payableFen()!=row.view.amountFen||!"AWAITING_PAYMENT".equals(row.view.status))
             throw new BizException(1603,"支付单与套餐报价不一致");
         requireValidCheckout(row,order.tenantId(),now());
-        requireCapacity(order.tenantId().value(),row.view.sku);
+        if(row.teamOwner==null)requireCapacity(order.tenantId().value(),row.view.sku);
     }
 
     void paymentRecorded(BillingOrder order,boolean afterClose) {
@@ -153,7 +191,13 @@ public class PlanContractService {
                 order.id(),tenant.value()).stream().findFirst().orElse(null);
         if(row==null||!List.of("PAYMENT_RECORDED","REVIEW_REQUIRED","BLOCKED_CAPACITY").contains(row.view.status))return false;
         var q=row.view;
-        if(q.amountFen!=order.payableFen()||!paid.isBefore(q.expiresAt)||!row.source.equals(source(tenant,paid).key()))return false;
+        if(q.amountFen!=order.payableFen()||!paid.isBefore(q.expiresAt))return false;
+        if(row.teamOwner!=null) {
+            if(q.fulfilledTeamId!=null||!eligibleTeamPurchase(row))return false;
+            setStatus(q.id,"PAYMENT_RECORDED");
+            return true;
+        }
+        if(!row.source.equals(source(tenant,paid).key()))return false;
         if("BLOCKED_CAPACITY".equals(q.status))return fits(tenant.value(),q.sku);
         if(count("SELECT COUNT(*) FROM billing_contract WHERE id=?",q.id)>0)return false;
         if(q.action==Action.UPGRADE&&(!row.source.equals(source(tenant,now()).key())||!fits(tenant.value(),q.sku)))return false;
@@ -170,6 +214,8 @@ public class PlanContractService {
     }
 
     boolean lockUnfulfilledRefund(TenantId tenant,String id) {
+        if(count("SELECT COUNT(*) FROM billing_contract_quote WHERE id=? AND tenant_id=? AND fulfilled_team_id IS NOT NULL",
+                id,tenant.value())>0)return false;
         if(count("""
                 SELECT COUNT(*) FROM billing_contract WHERE tenant_id=? AND id=?
                   AND (months_granted>0 OR status NOT IN ('SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED'))
@@ -191,6 +237,9 @@ public class PlanContractService {
     }
 
     public State state(TenantId tenant,boolean includeOrder) {
+        return state(tenant,includeOrder,null);
+    }
+    public State state(TenantId tenant,boolean includeOrder,String actor) {
         Instant asOf=now();
         var current=contractAt(tenant.value(),asOf);
         var next=jdbc.query("""
@@ -201,13 +250,20 @@ public class PlanContractService {
                 WHERE q.tenant_id=? AND o.status='PAID' AND q.status IN ('PAYMENT_RECORDED','REVIEW_REQUIRED','BLOCKED_CAPACITY','REFUND_LOCKED')
                 ORDER BY q.created_at DESC LIMIT 1
                 """,this::mapQuote,tenant.value()).stream().findFirst().map(QuoteRow::view).orElse(null):null;
-        return new State(view(current),view(next),outstanding);
+        return new State(view(current),view(next),outstanding,teams.isTeam(tenant.value())?"TEAM":"PERSONAL",
+                includeOrder&&actor!=null?teams.ownedTeam(actor,tenant.value()):null);
     }
 
     public Quote orderStatus(TenantId tenant,String id) {
         return jdbc.query("""
                 SELECT q.* FROM billing_contract_quote q JOIN billing_order o ON o.id=q.id WHERE q.tenant_id=? AND q.id=?
                 """,this::mapQuote,tenant.value(),id).stream().findFirst().map(QuoteRow::view).orElse(null);
+    }
+
+    String entitlementTenant(String purchaseTenant,String orderId) {
+        return jdbc.queryForList("""
+                SELECT fulfilled_team_id FROM billing_contract_quote WHERE id=? AND tenant_id=? AND fulfilled_team_id IS NOT NULL
+                """,String.class,orderId,purchaseTenant).stream().findFirst().orElse(purchaseTenant);
     }
 
     public Sku activeSku(TenantId tenant) {
@@ -219,7 +275,14 @@ public class PlanContractService {
                 tenant,ts(now()))>0||count("SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=? AND status='PAYMENT_RECORDED'",tenant)>0;
     }
 
-    public void refresh(TenantId tenant) {fulfill(tenant,now());}
+    public void refresh(TenantId tenant) {
+        var asOf=now();
+        for(String id:jdbc.queryForList("""
+                SELECT id FROM billing_contract_quote WHERE tenant_id=? AND status='PAYMENT_RECORDED'
+                    AND new_team_owner_id IS NOT NULL ORDER BY created_at,id
+                """,String.class,tenant.value()))fulfillTeam(tenant,id);
+        fulfill(tenant,asOf);
+    }
 
     @Scheduled(fixedDelayString="${lynx.ad.billing.contract-poll-ms:15000}")
     public void tick() {
@@ -233,7 +296,7 @@ public class PlanContractService {
                 ORDER BY CASE WHEN EXISTS (SELECT 1 FROM billing_contract c WHERE c.tenant_id=t.id AND c.status='BLOCKED_CAPACITY')
                     THEN 1 ELSE 0 END,t.id LIMIT 100
                 """,String.class,ts(asOf),ts(asOf),ts(asOf));
-        for(String tenant:due)try{fulfill(new TenantId(tenant),asOf);}
+        for(String tenant:due)try{refresh(new TenantId(tenant));}
         catch(RuntimeException e){LOG.warn("Contract fulfillment will retry for workspace {} ({})",tenant,e.getClass().getSimpleName());}
     }
 
@@ -254,7 +317,7 @@ public class PlanContractService {
             if(!workspace.lockForDispatch(tenant.value()))return;
             for(QuoteRow q:jdbc.query("""
                     SELECT q.* FROM billing_contract_quote q JOIN billing_order o ON o.id=q.id
-                    WHERE q.tenant_id=? AND q.status='PAYMENT_RECORDED' AND o.status='PAID'
+                    WHERE q.tenant_id=? AND q.status='PAYMENT_RECORDED' AND o.status='PAID' AND q.new_team_owner_id IS NULL
                     ORDER BY o.paid_at,q.id
                     """,this::mapQuote,tenant.value()))applyPaid(q,tenant,asOf);
             for(Contract ending:contracts(tenant.value(),"ACTIVE","ends_at<=?",asOf)) {
@@ -265,6 +328,51 @@ public class PlanContractService {
             for(Contract queued:contracts(tenant.value(),"SCHEDULED','BLOCKED_CAPACITY","starts_at<=?",asOf))activate(queued,tenant,asOf);
             for(Contract active:contracts(tenant.value(),"ACTIVE","starts_at<=?",asOf))if(asOf.isBefore(active.end))grantThrough(active,asOf,asOf);
         });
+    }
+
+    private void fulfillTeam(TenantId purchaseScope,String id) {
+        var observed=quoteRow(purchaseScope.value(),id);
+        if(observed.teamOwner==null)return;
+        tx.executeWithoutResult(s->{
+            // Ownership transfer and all purchases for this person serialize before the purchase workspace lock.
+            boolean activeOwner=teams.lockActiveOwner(observed.teamOwner);
+            if(!workspace.lockForDispatch(purchaseScope.value()))return;
+            var row=quoteRow(purchaseScope.value(),id);
+            var q=row.view;
+            if(!"PAYMENT_RECORDED".equals(q.status)||q.fulfilledTeamId!=null||!observed.teamOwner.equals(row.teamOwner))return;
+            var order=orders.findById(purchaseScope,id).orElseThrow();
+            var paid=order.paidAt();
+            var channel=jdbc.query("""
+                    SELECT r.channel FROM billing_payment_receipt r
+                    JOIN billing_payment p ON p.id=r.payment_id AND p.tenant_id=r.tenant_id AND p.order_id=r.order_id
+                    WHERE r.tenant_id=? AND r.order_id=? AND r.primary_order_id=r.order_id
+                      AND r.amount_fen=? AND r.refund_id IS NULL AND r.status IN ('RECORDED','REVIEW')
+                      AND p.status='SUCCEEDED' AND p.amount_fen=r.amount_fen AND p.channel=r.channel AND p.channel_trade_no=r.trade_no
+                    """,(r,i)->r.getString(1),purchaseScope.value(),id,q.amountFen).stream().findFirst().orElse(null);
+            if(!activeOwner||order.status()!=OrderStatus.PAID||paid==null||!paid.isBefore(q.expiresAt)||channel==null
+                    ||order.payableFen()!=q.amountFen||order.planCode()!=q.sku.code()||!eligibleTeamPurchase(row)) {
+                setStatus(id,"REVIEW_REQUIRED");
+                return;
+            }
+            Instant asOf=now();
+            String team=teams.createPaidTeam(row.teamOwner,q.newTeamName);
+            int day=anchor(asOf);
+            insertContract(row,team,asOf,monthBoundary(asOf,day,q.term.months),day,channel);
+            if(jdbc.update("""
+                    UPDATE billing_contract_quote SET fulfilled_team_id=? WHERE id=? AND tenant_id=? AND fulfilled_team_id IS NULL
+                    """,team,id,purchaseScope.value())!=1)throw new BizException(409,"团队开通结果待核对");
+            var contract=contract(id);
+            activate(contract,new TenantId(team),asOf);
+            var activated=contract(id);
+            if(!"ACTIVE".equals(activated.status))throw new BizException(409,"团队套餐尚未开通");
+            grantThrough(activated,asOf,asOf);
+        });
+    }
+
+    private boolean eligibleTeamPurchase(QuoteRow row) {
+        return NEW_TEAM_SOURCE.equals(row.source)&&row.view.action==Action.START&&"TEAM".equals(row.view.sku.series())
+                &&row.view.newTeamName!=null&&teams.owns(row.tenant,row.teamOwner)&&!teams.isTeam(row.tenant)
+                &&teams.ownedTeam(row.teamOwner,row.tenant)==null;
     }
 
     private void applyPaid(QuoteRow row,TenantId tenant,Instant asOf) {
@@ -298,12 +406,17 @@ public class PlanContractService {
         int day=row.anchor!=null?row.anchor:anchor(start);
         Instant end=monthBoundary(start,day,q.term.months);
         if(!end.isAfter(asOf)) {setStatus(q.id,"REVIEW_REQUIRED");return;}
+        insertContract(row,tenant.value(),start,end,day,channel);
+        setStatus(q.id,"SCHEDULED");
+    }
+
+    private void insertContract(QuoteRow row,String tenant,Instant start,Instant end,int day,String channel) {
+        var q=row.view;
         jdbc.update("""
                 INSERT INTO billing_contract(id,tenant_id,sku_json,term,annual_bps,anchor_day,starts_at,ends_at,status,
                     months_granted,next_grant_at,version,paid_fen,pay_method,monthly_point_batches)
                 VALUES(?,?,?,?,?,?,?,?,'SCHEDULED',0,?,1,?,?,?)
-                """,q.id,tenant.value(),encode(q.sku),q.term.name(),q.sku.annualBps(),day,ts(start),ts(end),ts(start),q.amountFen,channel,row.monthlyBatches);
-        setStatus(q.id,"SCHEDULED");
+                """,q.id,tenant,encode(q.sku),q.term.name(),q.sku.annualBps(),day,ts(start),ts(end),ts(start),q.amountFen,channel,row.monthlyBatches);
     }
 
     private void activate(Contract contract,TenantId tenant,Instant asOf) {
@@ -351,12 +464,14 @@ public class PlanContractService {
     }
 
     private void requireValidCheckout(QuoteRow q,TenantId tenant,Instant now) {
-        if(!now.isBefore(q.view.expiresAt)||!q.source.equals(source(tenant,now).key()))
+        if(!now.isBefore(q.view.expiresAt)||(q.teamOwner==null?!q.source.equals(source(tenant,now).key()):!eligibleTeamPurchase(q)))
             throw new BizException(409,"套餐报价已过期或权益已变化，请关闭未付款订单后重新报价");
     }
     private void requireNoPaidChangePending(TenantId tenant) {
         if(count("""
-                SELECT COUNT(*) FROM billing_approved_refund WHERE tenant_id=? AND kind='ANNUAL_TERMINATION' AND active_payment_id IS NOT NULL
+                SELECT COUNT(*) FROM billing_approved_refund r
+                LEFT JOIN billing_contract_quote q ON q.id=r.order_id AND q.tenant_id=r.tenant_id
+                WHERE COALESCE(q.fulfilled_team_id,r.tenant_id)=? AND r.kind='ANNUAL_TERMINATION' AND r.active_payment_id IS NOT NULL
                 """,tenant.value())>0)throw new BizException(409,"年付原订单的终止退款正在处理，请先核对原退款单");
         if(count("""
                 SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=?
@@ -400,8 +515,10 @@ public class PlanContractService {
     private QuoteRow mapQuote(ResultSet r,int i)throws SQLException {
         return new QuoteRow(new Quote(r.getString("id"),decode(r.getString("sku_json")),Term.valueOf(r.getString("term")),
                 Action.valueOf(r.getString("action")),r.getInt("amount_fen"),r.getLong("bonus_points"),
-                instant(r,"coverage_start"),instant(r,"coverage_end"),instant(r,"expires_at"),r.getString("status")),
-                r.getString("tenant_id"),r.getString("source_fingerprint"),(Integer)r.getObject("anchor_day"),r.getBoolean("monthly_point_batches"));
+                instant(r,"coverage_start"),instant(r,"coverage_end"),instant(r,"expires_at"),r.getString("status"),
+                r.getString("new_team_name"),r.getString("fulfilled_team_id")),
+                r.getString("tenant_id"),r.getString("source_fingerprint"),(Integer)r.getObject("anchor_day"),r.getBoolean("monthly_point_batches"),
+                r.getString("new_team_owner_id"));
     }
     private Contract mapContract(ResultSet r,int i)throws SQLException {
         return new Contract(r.getString("id"),r.getString("tenant_id"),decode(r.getString("sku_json")),Term.valueOf(r.getString("term")),

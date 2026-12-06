@@ -253,7 +253,10 @@ public class WorkspaceTerminationService {
     private int count(String query,Object... args) {return jdbc.queryForObject(query,Integer.class,args);}
     private int memberCount(String tenant) {return count("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND status IN ('ACTIVE','DISABLED')",tenant);}
     private boolean recordedTeam(String tenant,String owner) {
-        return count("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND user_id<>? AND member_role<>'OWNER'",tenant,owner)>0;
+        return count("""
+                SELECT COUNT(*) FROM sys_tenant t WHERE t.id=? AND (t.workspace_kind='TEAM'
+                 OR EXISTS(SELECT 1 FROM tenant_member m WHERE m.tenant_id=t.id AND m.user_id<>? AND m.member_role<>'OWNER'))
+                """,tenant,owner)>0;
     }
     private void verifyOwner(String tenant,String owner) {
         if(count("""

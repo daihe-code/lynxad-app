@@ -306,9 +306,14 @@ public class PaymentAfterSales {
     private boolean hasSuccessor(BillingOrder order) {
         // Another paid order supersedes the old purchase. An unpaid draft is not a replacement.
         return count("""
-                SELECT COUNT(*) FROM billing_order WHERE tenant_id=? AND id<>? AND created_at>? AND status='PAID'
-                  AND (CASE WHEN type='POINT_RECHARGE' THEN 1 ELSE 0 END)=?
-                """,order.tenantId().value(),order.id(),ts(order.createdAt()),order.type()==OrderType.POINT_RECHARGE?1:0)>0;
+                SELECT COUNT(*) FROM billing_order o
+                LEFT JOIN billing_contract_quote successor ON successor.id=o.id AND successor.tenant_id=o.tenant_id
+                LEFT JOIN billing_contract_quote original ON original.id=? AND original.tenant_id=o.tenant_id
+                WHERE o.tenant_id=? AND o.id<>? AND o.created_at>? AND o.status='PAID'
+                  AND (CASE WHEN o.type='POINT_RECHARGE' THEN 1 ELSE 0 END)=?
+                  AND (CASE WHEN successor.new_team_owner_id IS NULL THEN 0 ELSE 1 END)
+                    =(CASE WHEN original.new_team_owner_id IS NULL THEN 0 ELSE 1 END)
+                """,order.id(),order.tenantId().value(),order.id(),ts(order.createdAt()),order.type()==OrderType.POINT_RECHARGE?1:0)>0;
     }
 
     private String state(TenantId tenant,BillingOrder order,Receipt r) {

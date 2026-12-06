@@ -55,7 +55,7 @@
             <li class="plancard__li"><AccountIcon name="check" />商品组合推荐（可跳过）</li>
             <li v-if="p.monitoring" class="plancard__li"><AccountIcon name="check" />盯盘和优化</li>
           </ul>
-          <button v-if="canManage" class="planbtn planbtn--primary" :disabled="busy || !!agreement.next || !!agreement.outstanding" @click="onPlan(p)">{{ actionLabel(p) }}</button>
+          <button v-if="canManage" class="planbtn planbtn--primary" :disabled="busy || (redirectTeam(p) ? switchingTeam : !!agreement.next || !!agreement.outstanding)" @click="onPlan(p)">{{ actionLabel(p) }}</button>
         </article>
       </div>
       <p class="acct-hint">新订阅及续订发放的积分在对应服务月内有效。旧合同及已购权益保持不变，套餐不含广告投放费用。</p>
@@ -63,10 +63,14 @@
     <PaymentBills v-if="canManage" :key="user.me?.tenantId || ''" />
   </template>
   <AccountModal v-if="selectedPlan && !payOpen && !cancelOpen" :title="`${selectedPlan.name} · ${termLabel(term)}`" small :busy="busy" @close="closePlan">
+    <label v-if="newTeamCheckout" class="flex items-center gap-2">团队名称
+      <el-input v-model="teamName" maxlength="128" placeholder="输入新团队名称" :disabled="busy || !!pendingOrder" />
+    </label>
     <p v-if="quoting" role="status">正在核对报价…</p>
     <template v-if="offer">
       <p>本次应付 {{ money(offer.amountFen/100) }}。每服务月 {{ offer.sku.monthlyPoints.toLocaleString('zh-CN') }} 积分。</p>
-      <p v-if="offer.action==='UPGRADE'">即时升级补差，本月补发 {{ offer.bonusPoints.toLocaleString('zh-CN') }} 积分。已发积分和原周期不变。</p>
+      <p v-if="offer.newTeamName">付款后开通独立团队「{{ offer.newTeamName }}」，套餐与积分归新团队。</p>
+      <p v-else-if="offer.action==='UPGRADE'">即时升级补差，本月补发 {{ offer.bonusPoints.toLocaleString('zh-CN') }} 积分。已发积分和原周期不变。</p>
       <p v-else-if="offer.action==='NEXT'">从 {{ date(offer.startsAt) }} 起生效。当前已付合同不变，不提前发放新周期积分。</p>
       <p v-else>付款并开通后开始计期<span v-if="offer.term==='YEAR'">，积分按月发放</span>。</p>
       <label class="mt-3 flex items-start gap-2"><input v-model="accepted" type="checkbox" :disabled="busy" />
@@ -74,7 +78,7 @@
       </label>
     </template>
     <p v-if="error" class="account-error" role="alert">{{ error }}</p>
-    <template #footer><button class="btn-modal-ghost" :disabled="busy" @click="closePlan">取消</button><button class="btn-modal-primary" :disabled="busy || quoting || !offer || !accepted" @click="confirmPlan">{{ busy ? '处理中…' : '确认并支付' }}</button></template>
+    <template #footer><button class="btn-modal-ghost" :disabled="busy" @click="closePlan">取消</button><button v-if="newTeamCheckout && !offer" class="btn-modal-primary" :disabled="busy || quoting || !teamName.trim() || !!pendingOrder" @click="requestTeamQuote">{{ quoting ? '核对中…' : '查看报价' }}</button><button v-else class="btn-modal-primary" :disabled="busy || quoting || !offer || !accepted" @click="confirmPlan">{{ busy ? '处理中…' : '确认并支付' }}</button></template>
   </AccountModal>
   <AccountModal v-if="payOpen" title="确认支付" :description="payment?.mockReady ? '演示支付，不会产生真实扣款。' : undefined" small :busy="busy" @close="closePayment">
     <p class="account-payment-amount">应付 {{ money(pendingYuan) }}</p>
@@ -93,9 +97,10 @@ import { ElMessage } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
+import { switchWorkspace } from '@/features/tenant/workspaceApi';
 import { alipayCheckoutUrl, checkOrderPayment, createPayment, getSubscription, mockComplete, patchAutoRenew, getPendingOrder, closeOrder, type OrderView, type SubscriptionView, type PaymentView } from '@/features/billing/billingApi';
 import { listContractSkus,getContracts,quoteContract,checkoutContract,refreshContracts,
-  type ContractSku,type ContractSeries,type ContractTerm,type ContractQuote,type ContractState } from '@/features/billing/contractApi';
+  getContractOrder,type ContractSku,type ContractSeries,type ContractTerm,type ContractQuote,type ContractState } from '@/features/billing/contractApi';
 import AccountIcon from '@/pages/accounts/AccountIcon.vue';
 import AccountModal from '@/pages/accounts/AccountModal.vue';
 import { date } from '@/pages/accounts/accountFormat';
@@ -107,6 +112,7 @@ const currentDisplayPrice=computed(()=>agreement.value.current
     ? (agreement.value.current.term==='YEAR'?agreement.value.current.sku.yearFen:agreement.value.current.sku.monthFen)/100
     : sub.value?.listPriceYuan);
 const offer=ref<ContractQuote>(),accepted=ref(false),quoting=ref(false);
+const teamName=ref(''),switchingTeam=ref(false);
 const payOpen = ref(false), busy = ref(false), renewing = ref(false), loading = ref(true), loadError = ref(''), error = ref(''), pendingYuan = ref(0), payment = ref<PaymentView>();
 const canManage = computed(() => user.me?.memberRole === 'OWNER');
 const paymentQr = ref('');
@@ -116,6 +122,7 @@ let paymentStatusTimer: number | undefined;
 const aliases: Record<string, string> = { basic: 'P1', pro: 'P2', flagship: 'P3' };
 const visiblePlans=computed(()=>plans.value.filter(p=>p.series===series.value));
 const selectedPlan = computed(() => canManage.value ? plans.value.find(p => p.code === (aliases[String(route.query.plan)] || route.query.plan)) : undefined);
+const newTeamCheckout = computed(() => selectedPlan.value?.series==='TEAM' && agreement.value.workspaceSeries==='PERSONAL');
 const safePaymentUrl = computed(() => {
     try {
         const url = new URL(payment.value?.codeUrl || '');
@@ -131,7 +138,10 @@ function payMethod(raw?: string | null) {
     return raw ? labels[raw] ?? raw : '—';
 }
 function termLabel(value: ContractTerm){return value==='YEAR'?'包年':'包月';}
+function redirectTeam(p: ContractSku) { return p.series==='TEAM' && agreement.value.workspaceSeries==='PERSONAL' ? agreement.value.ownedTeamId : null; }
 function actionLabel(p: ContractSku) {
+    if(redirectTeam(p))return '进入已有团队';
+    if(p.series==='TEAM' && agreement.value.workspaceSeries==='PERSONAL')return '开通独立团队';
     const current=agreement.value.current;
     if(current?.sku.code===p.code&&current.term===term.value)return '预约续订';
     if(current?.sku.series===p.series&&current.term===term.value&&current.sku.rank<p.rank)return '查看升级补差';
@@ -141,7 +151,7 @@ async function reload() { loading.value = true; loadError.value = ''; try {
     const owner=canManage.value;
     const [s,p,c,o] = await Promise.all([getSubscription(),listContractSkus(),getContracts(),owner?getPendingOrder():Promise.resolve(null)]);
     sub.value = s;
-    if(plans.value.length===0&&c.current){series.value=c.current.sku.series;term.value=c.current.term;}
+    if(plans.value.length===0){series.value=c.workspaceSeries||c.current?.sku.series||'PERSONAL';if(c.current)term.value=c.current.term;}
     plans.value = p;
     agreement.value=c;
     pendingOrder.value = o;
@@ -155,7 +165,20 @@ finally {
     loading.value = false;
 } }
 function scrollPlans() { plansRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-function onPlan(p: ContractSku) { error.value = ''; void router.push({ query: { ...route.query, plan: p.code } }); }
+async function onPlan(p: ContractSku) {
+    error.value = '';
+    const team=redirectTeam(p);
+    if(!team) { teamName.value='';void router.push({ query: { ...route.query, plan: p.code } });return; }
+    switchingTeam.value=true;
+    try {
+        const session=await switchWorkspace(team);
+        localStorage.setItem('lynx.token',session.token);
+        window.location.assign('/subscription');
+    } catch(failure) {
+        ElMessage.error(requestFailure(failure).message);
+        switchingTeam.value=false;
+    }
+}
 function closePlan() { if (!busy.value)
     void router.push({ query: { ...route.query, plan: undefined } }); }
 function resetPayment() {
@@ -185,7 +208,8 @@ finally {
 } }
 async function confirmPlan() {
     const ready=offer.value;
-    if (!ready || !accepted.value || busy.value || ready.sku.code!==selectedPlan.value?.code) return;
+    if (!ready || !accepted.value || busy.value || ready.sku.code!==selectedPlan.value?.code
+            || (newTeamCheckout.value && ready.newTeamName!==teamName.value.trim())) return;
     const from = route.fullPath;
     busy.value = true;
     error.value = '';
@@ -206,6 +230,7 @@ async function confirmPlan() {
 async function confirmPay(success: boolean) { const pay = payment.value; if (!pay?.mockReady || !pay.mockNonce || busy.value)
     return; busy.value = true; error.value = ''; try {
     await mockComplete(pay.paymentId, success, pay.mockNonce);
+    if(success&&pendingOrder.value&&await showTeamPurchase(pendingOrder.value))return;
     if(success)await refreshContracts().catch(()=>{});
     await reload();
     busy.value = false;
@@ -315,6 +340,7 @@ async function checkPayment() {
     error.value = '';
     try {
     const checked = await checkOrderPayment(pendingOrder.value.orderId);
+    if(checked.status==='PAID'&&await showTeamPurchase(checked))return;
     if(checked.status==='PAID')await refreshContracts().catch(()=>{});
     await reload();
     if (checked.status !== 'PENDING_PAY') {
@@ -330,13 +356,23 @@ catch {
 finally {
     busy.value = false;
 } }
+async function showTeamPurchase(order: OrderView) {
+    if(!/^E[1-3]$/.test(order.planCode))return false;
+    const quote=await getContractOrder(order.orderId).catch(()=>null);
+    if(!quote?.newTeamName)return false;
+    resetPayment();
+    await router.push({path:'/subscription/payment-result',query:{order:order.orderId,detail:'1'}});
+    return true;
+}
 watch(() => route.query.plan, plan => {
     error.value = '';
     if (!plan && !busy.value) resetPayment();
 });
-watch([selectedPlan,term],([plan,cycle],_previous,onCleanup)=>{
+let teamQuoteRequest: AbortController | undefined;
+watch([selectedPlan,term,newTeamCheckout,teamName],([plan,cycle,isNewTeam],_previous,onCleanup)=>{
+    teamQuoteRequest?.abort();
     offer.value=undefined;accepted.value=false;quoting.value=false;
-    if(!plan||pendingOrder.value)return;
+    if(!plan||pendingOrder.value||isNewTeam)return;
     const request=new AbortController();
     onCleanup(()=>request.abort());
     quoting.value=true;error.value='';
@@ -344,6 +380,21 @@ watch([selectedPlan,term],([plan,cycle],_previous,onCleanup)=>{
         .catch(failure=>{if(!request.signal.aborted)error.value=requestFailure(failure).message;})
         .finally(()=>{if(!request.signal.aborted)quoting.value=false;});
 });
+async function requestTeamQuote() {
+    const plan=selectedPlan.value,name=teamName.value.trim();
+    if(!plan||!newTeamCheckout.value||!name||busy.value||quoting.value)return;
+    const request=new AbortController();
+    teamQuoteRequest=request;
+    quoting.value=true;error.value='';
+    try {
+        const q=await quoteContract(plan.code,term.value,request.signal,name);
+        if(!request.signal.aborted)offer.value=q;
+    } catch(failure) {
+        if(!request.signal.aborted)error.value=requestFailure(failure).message;
+    } finally {
+        if(!request.signal.aborted)quoting.value=false;
+    }
+}
 async function reconcile(){
     if(busy.value)return;busy.value=true;
     try{await refreshContracts();await reload();}catch{ElMessage.error('暂时无法核对开通状态');}
@@ -352,6 +403,7 @@ async function reconcile(){
 onMounted(reload);
 onBeforeUnmount(() => {
     paymentChecks.abort();
+    teamQuoteRequest?.abort();
     window.clearTimeout(paymentStatusTimer);
 });
 </script>

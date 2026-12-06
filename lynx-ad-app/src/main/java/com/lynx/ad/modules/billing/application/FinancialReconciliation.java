@@ -60,7 +60,7 @@ public class FinancialReconciliation {
                            String status, Instant received, String refundId, String refundReference, Instant refundedAt) {}
     private record Order(String id, String tenant, String status, String type, long payable, String action, String quoteStatus,
                          Long bonus, String quotedSku, String contractStatus, int monthsGranted, Instant starts, Instant nextGrant,
-                         boolean monthlyBatches) {}
+                         boolean monthlyBatches, String pointsTenant) {}
     private record Credit(String type, BigDecimal amount, String batchType, BigDecimal issued) {}
     private record ApprovedCash(String payment,String tenant,String order,String channel,String trade,long fen,
                                 String status,String reference,Instant refundedAt) {}
@@ -367,14 +367,15 @@ public class FinancialReconciliation {
     private Order order(String tenant, String id) {
         return jdbc.query("""
                 SELECT o.id,o.tenant_id,o.status,o.type,o.payable_fen,q.action,q.status AS quote_status,q.bonus_points,
-                       q.sku_json,c.status AS contract_status,c.months_granted,c.starts_at,c.next_grant_at,c.monthly_point_batches
+                       q.sku_json,c.status AS contract_status,c.months_granted,c.starts_at,c.next_grant_at,c.monthly_point_batches,
+                       COALESCE(q.fulfilled_team_id,o.tenant_id) AS points_tenant
                 FROM billing_order o
                 LEFT JOIN billing_contract_quote q ON q.id=o.id AND q.tenant_id=o.tenant_id
-                LEFT JOIN billing_contract c ON c.id=o.id AND c.tenant_id=o.tenant_id
+                LEFT JOIN billing_contract c ON c.id=o.id AND c.tenant_id=COALESCE(q.fulfilled_team_id,o.tenant_id)
                 WHERE o.tenant_id=? AND o.id=?
                 """, (r,i) -> new Order(id,tenant,r.getString("status"),r.getString("type"),r.getLong("payable_fen"),r.getString("action"),
                 r.getString("quote_status"),r.getObject("bonus_points",Long.class),r.getString("sku_json"),r.getString("contract_status"),
-                r.getInt("months_granted"),time(r,"starts_at"),time(r,"next_grant_at"),r.getBoolean("monthly_point_batches")),
+                r.getInt("months_granted"),time(r,"starts_at"),time(r,"next_grant_at"),r.getBoolean("monthly_point_batches"),r.getString("points_tenant")),
                 tenant,id).stream().findFirst().orElse(null);
     }
     private Credit credit(Order order, String key) {
@@ -383,7 +384,7 @@ public class FinancialReconciliation {
                 LEFT JOIN point_batch b ON b.tenant_id=l.tenant_id AND b.source_key=l.event_key
                 WHERE l.tenant_id=? AND l.event_key=?
                 """, (r,i) -> new Credit(r.getString(1),r.getBigDecimal(2),r.getString(3),r.getBigDecimal(4)),
-                order.tenant,key).stream().findFirst().orElse(null);
+                order.pointsTenant,key).stream().findFirst().orElse(null);
     }
     private BigDecimal rechargePoints(Order order) {
         return jdbc.query("SELECT points FROM workspace_point_order WHERE tenant_id=? AND order_id=?",

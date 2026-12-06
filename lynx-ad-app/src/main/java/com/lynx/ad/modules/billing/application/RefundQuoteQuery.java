@@ -49,13 +49,14 @@ public class RefundQuoteQuery {
     // Kept explicit for boundary tests; the HTTP flow always obtains its time on the server.
     Quote compute(UUID id, Instant now) {
         var order = jdbc.query("""
-                SELECT o.id,o.tenant_id,t.status AS tenant_status,o.status,o.type,o.payable_fen,
+                SELECT o.id,o.tenant_id,COALESCE(team.status,t.status) AS tenant_status,o.status,o.type,o.payable_fen,
                        q.action,q.status AS quote_status,q.term AS quote_term,q.sku_json,q.amount_fen AS quote_amount,
                        c.status AS contract_status,c.term AS contract_term,c.paid_fen AS contract_paid,c.version AS contract_version,
                        c.starts_at,c.ends_at,c.anchor_day
                 FROM billing_order o JOIN sys_tenant t ON t.id=o.tenant_id
                 LEFT JOIN billing_contract_quote q ON q.id=o.id AND q.tenant_id=o.tenant_id
-                LEFT JOIN billing_contract c ON c.id=o.id AND c.tenant_id=o.tenant_id
+                LEFT JOIN sys_tenant team ON team.id=q.fulfilled_team_id
+                LEFT JOIN billing_contract c ON c.id=o.id AND c.tenant_id=COALESCE(q.fulfilled_team_id,o.tenant_id)
                 WHERE o.id=?
                 """,(r,i)->new Order(r.getString("id"),r.getString("tenant_id"),r.getString("tenant_status"),r.getString("status"),
                 r.getString("type"),r.getInt("payable_fen"),r.getString("action"),r.getString("quote_status"),r.getString("quote_term"),

@@ -152,8 +152,10 @@ public class WorkspaceOwnerTransferService {
         // A personal workspace is not a second owned team. Legacy teams are identified by actual member history.
         if (jdbc.queryForObject("""
                 SELECT COUNT(*) FROM tenant_member m JOIN sys_tenant t ON t.id=m.tenant_id
-                WHERE m.user_id=? AND m.member_role='OWNER' AND m.status='ACTIVE' AND t.status='ACTIVE' AND m.tenant_id<>?
-                  AND EXISTS (SELECT 1 FROM tenant_member c WHERE c.tenant_id=m.tenant_id AND c.member_role<>'OWNER')
+                WHERE m.user_id=? AND m.member_role='OWNER' AND m.status='ACTIVE' AND t.status IN ('ACTIVE','TERMINATING') AND m.tenant_id<>?
+                  AND (t.workspace_kind='TEAM'
+                    OR EXISTS (SELECT 1 FROM billing_subscription s WHERE s.tenant_id=t.id AND s.plan_code IN ('E1','E2','E3'))
+                    OR EXISTS (SELECT 1 FROM tenant_member c WHERE c.tenant_id=m.tenant_id AND c.member_role<>'OWNER'))
                 """,Integer.class,recipient,tenant)>0) throw new BizException(1911,"接收人已有自有团队，请先处理原所有权");
     }
     private Transfer load(String tenant,String id) {

@@ -18,6 +18,7 @@ public class WorkspaceQueryService {
     private final UserRepository users; private final JwtService jwt; private final LynxAdProperties properties;
     private final EntitlementQueryService entitlements; private final PointWalletService points;
     @org.springframework.beans.factory.annotation.Autowired private WorkspacePointOrders pointOrders;
+    @org.springframework.beans.factory.annotation.Autowired private WorkspaceTeamIdentity teams;
     @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.modules.identity.application.AccountBindingRegistry bindingRegistry;
     public WorkspaceQueryService(JdbcTemplate jdbc,WorkspaceAccess access,WorkspaceFoundation foundation,UserRepository users,JwtService jwt,LynxAdProperties properties,EntitlementQueryService entitlements,PointWalletService points) {
         this.jdbc=jdbc;this.access=access;this.foundation=foundation;this.users=users;this.jwt=jwt;this.properties=properties;this.entitlements=entitlements;this.points=points;
@@ -37,7 +38,7 @@ public class WorkspaceQueryService {
         var result=new LinkedHashMap<String,Object>();
         result.put("tenantId",tenant);result.put("membershipId",member.id());result.put("role",member.role());
         result.put("name",jdbc.queryForObject("SELECT name FROM sys_tenant WHERE id=?",String.class,tenant));
-        result.put("isTeam",jdbc.queryForObject("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND member_role<>'OWNER'",Integer.class,tenant)>0);
+        result.put("isTeam",teams.isTeam(tenant));
         result.put("accountLimit",entitlements.adAccountLimit(new TenantId(tenant)));
         result.put("accountsUsed",bindingRegistry==null?jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED','RELEASING','HANDOFF_PENDING')",Integer.class,tenant):bindingRegistry.releaseAndCount(tenant));
         result.put("clientSpaces",jdbc.queryForList("SELECT id,name,is_default FROM client_space WHERE tenant_id=? ORDER BY is_default DESC,name",tenant));
