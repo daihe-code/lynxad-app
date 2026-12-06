@@ -55,6 +55,10 @@ public class ApprovedOriginalRefunds {
         return job==null?null:job.view;
     }
 
+    public java.util.List<PayChannel> enabledChannels() {
+        return java.util.Arrays.stream(PayChannel.values()).filter(provider::enabled).toList();
+    }
+
     public Start start(UUID id,String actor) {
         var review=approval(id,false);
         var prior=read(review.id,false);
@@ -123,14 +127,15 @@ public class ApprovedOriginalRefunds {
     @Scheduled(initialDelayString="${lynx.ad.billing.approved-refund-initial-ms:30000}",
             fixedDelayString="${lynx.ad.billing.approved-refund-poll-ms:30000}")
     public void tick() {
-        if(!provider.enabled(PayChannel.MOCK))return;
         var now=Instant.now();
-        var ids=jdbc.queryForList("""
-                SELECT review_id FROM billing_approved_refund WHERE channel='MOCK' AND due_at<=?
-                    AND status IN ('QUEUED','PROCESSING') ORDER BY due_at,review_id LIMIT 30
-                """,String.class,ts(now));
-        for(var id:ids)try{process(id,now);}
-        catch(RuntimeException ex){LOG.warn("Approved refund deferred for review {} ({})",id,ex.getClass().getSimpleName());}
+        for(var channel:enabledChannels()) {
+            var ids=jdbc.queryForList("""
+                    SELECT review_id FROM billing_approved_refund WHERE channel=? AND due_at<=?
+                        AND status IN ('QUEUED','PROCESSING') ORDER BY due_at,review_id LIMIT 30
+                    """,String.class,channel.name(),ts(now));
+            for(var id:ids)try{process(id,now);}
+            catch(RuntimeException ex){LOG.warn("Approved refund deferred for review {} ({})",id,ex.getClass().getSimpleName());}
+        }
     }
 
     void process(String id,Instant asOf) {

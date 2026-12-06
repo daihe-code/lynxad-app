@@ -60,7 +60,7 @@
           <el-descriptions-item v-if="execution.refundPoints" label="原批次锁定积分">{{ execution.refundPoints }}</el-descriptions-item>
           <el-descriptions-item v-if="execution.refundedAt" label="渠道确认时间">{{ date(execution.refundedAt) }}</el-descriptions-item>
         </el-descriptions>
-        <p v-if="review.status === 'APPROVED' && review.quote.basis.channel !== 'MOCK' && !execution" class="muted">暂未开放该通道的执行，需先独立核对渠道可退金额。</p>
+        <p v-if="review.status === 'APPROVED' && executionLoaded && !channelEnabled && !execution" class="muted">该商户未开启渠道可退金额核验。</p>
         <el-form-item v-if="canDecide" class="space" label="审批备注">
           <el-input v-model="decisionNote" type="textarea" maxlength="300" show-word-limit />
         </el-form-item>
@@ -71,7 +71,7 @@
         <el-button @click="review = undefined">关闭</el-button>
         <el-button v-if="canDecide" :disabled="deciding || decisionNote.trim().length < 2" @click="decide('REJECT')">驳回</el-button>
         <el-button v-if="canDecide" type="primary" :loading="deciding" :disabled="decisionNote.trim().length < 2" @click="decide('APPROVE')">通过报价（不退款）</el-button>
-        <el-button v-if="review?.status === 'APPROVED' && !execution && review.quote.basis.channel === 'MOCK'" type="danger" :loading="executionBusy" :disabled="!executionLoaded" @click="sendRefund">单独发起原路退款</el-button>
+        <el-button v-if="review?.status === 'APPROVED' && !execution && channelEnabled" type="danger" :loading="executionBusy" :disabled="!executionLoaded" @click="sendRefund">单独发起原路退款</el-button>
         <el-button v-if="execution && execution.status !== 'SUCCEEDED'" :loading="executionBusy" @click="updateExecution">刷新退款状态</el-button>
         <el-button v-if="execution?.status === 'REVIEW'" :disabled="executionBusy" @click="reschedule">重新核对原退款单</el-button>
       </template>
@@ -83,8 +83,8 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { ElMessageBox } from 'element-plus';
 import { adminSession, decideRefundReview, getRefundQuote, getRefundReviews, submitRefundReview,
-  executeRefund,getRefundExecution,recheckRefundExecution,
-  type RefundQuote, type RefundReview, type RefundReviewStatus,type RefundExecution } from '@/features/admin/adminApi';
+  executeRefund,getRefundExecution,getRefundExecutionChannels,recheckRefundExecution,
+  type RefundQuote, type RefundReview, type RefundReviewStatus,type RefundExecution,type FinanceChannel } from '@/features/admin/adminApi';
 import RefundQuoteDetails from './RefundQuoteDetails.vue';
 const statuses = { PENDING: '待审批', APPROVED: '已通过报价', REJECTED: '已驳回', STALE: '需重新报价' };
 const executionStatuses = { QUEUED: '已创建退款单', PROCESSING: '核对原退款单中', REVIEW: '待人工核对', SUCCEEDED: '渠道已确认退款' };
@@ -98,6 +98,8 @@ const quoteOpen = ref(false), quote = ref<RefundQuote>(), order = ref(''), quote
 const submitting = ref(false), requestNote = ref(''), requestId = ref('');
 const review = ref<RefundReview>(), decisionNote = ref(''), decisionError = ref(''), deciding = ref(false);
 const execution = ref<RefundExecution>(), executionBusy = ref(false), executionLoaded = ref(false);
+const executionChannels = ref<FinanceChannel[]>([]);
+const channelEnabled = computed(() => !!review.value?.quote.basis.channel && executionChannels.value.includes(review.value.quote.basis.channel));
 const canDecide = computed(() => review.value?.status === 'PENDING' && !!adminSession.me && review.value.requestedBy !== adminSession.me.id);
 let listRequest = 0;
 async function load() {
@@ -152,14 +154,18 @@ async function updateExecution() {
   if (!id || executionBusy.value) return;
   executionBusy.value = true;
   try {
-    const state = await getRefundExecution(id);
-    if (review.value?.id === id) { execution.value = state || undefined; executionLoaded.value = true; }
+    const [state, channels] = await Promise.all([getRefundExecution(id),getRefundExecutionChannels()]);
+    if (review.value?.id === id) {
+      execution.value = state || undefined;
+      executionChannels.value = channels;
+      executionLoaded.value = true;
+    }
   } catch (e) { if (review.value?.id === id) decisionError.value = message(e); }
   finally { executionBusy.value = false; }
 }
 async function sendRefund() {
   const item = review.value;
-  if (!item || executionBusy.value || !executionLoaded.value) return;
+  if (!item || executionBusy.value || !executionLoaded.value || !channelEnabled.value) return;
   executionBusy.value = true;
   decisionError.value = '';
   try {

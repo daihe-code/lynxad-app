@@ -48,6 +48,11 @@ public class AdminRefundReviews {
 
     public ApprovedOriginalRefunds.Execution execution(UUID id) { auth.require(); return refunds.status(id); }
 
+    public List<com.lynx.ad.modules.billing.domain.model.PayChannel> enabledChannels() {
+        auth.require();
+        return refunds.enabledChannels();
+    }
+
     public ApprovedOriginalRefunds.Start execute(UUID id) {
         var actor=auth.require();
         var result=refunds.start(id,actor.id());

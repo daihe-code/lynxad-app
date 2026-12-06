@@ -7,12 +7,18 @@ import com.alipay.api.AlipayRequest;
 import com.alipay.api.AlipayResponse;
 import com.alipay.api.DefaultAlipayClient;
 import com.alipay.api.domain.AlipayTradeCloseModel;
+import com.alipay.api.domain.AlipayDataBillSellQueryModel;
 import com.alipay.api.domain.AlipayTradePagePayModel;
 import com.alipay.api.domain.AlipayTradeQueryModel;
 import com.alipay.api.internal.util.AlipaySignature;
 import com.alipay.api.request.AlipayTradeCloseRequest;
+import com.alipay.api.request.AlipayDataBillSellQueryRequest;
 import com.alipay.api.request.AlipayTradePagePayRequest;
 import com.alipay.api.request.AlipayTradeQueryRequest;
+import com.alipay.api.response.AlipayDataBillSellQueryResponse;
+import com.alipay.api.response.AlipayTradeFastpayRefundQueryResponse;
+import com.alipay.api.response.AlipayTradeQueryResponse;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lynx.ad.common.config.LynxAdProperties;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.domain.model.BillingPayment;
@@ -33,6 +39,7 @@ import org.springframework.stereotype.Component;
 public class AlipayPaymentAdapter {
     private static final String CHARSET = "UTF-8";
     private static final String SIGN_TYPE = "RSA2";
+    private static final ObjectMapper REFUND_JSON = new ObjectMapper();
     private static final Duration CHECKOUT_DURATION = Duration.ofMinutes(30);
     private static final DateTimeFormatter ALIPAY_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
             .withZone(ZoneId.of("Asia/Shanghai"));
@@ -145,6 +152,75 @@ public class AlipayPaymentAdapter {
         }
     }
 
+    public boolean refundBalanceConfigured() {
+        return enabled && !config.getAppId().isBlank() && !config.getSellerId().isBlank() && !config.getPrivateKey().isBlank()
+                && (config.isCertificateMode()
+                    ? !config.getAppCertPath().isBlank()&&!config.getAlipayCertPath().isBlank()&&!config.getRootCertPath().isBlank()
+                    : !config.getPublicKey().isBlank());
+    }
+
+    /** The seller's order record supplies the independent aggregate. The trade query is not a refund balance. */
+    public int remainingForApprovedRefund(String paymentId,String trade,int total,Instant createdAt) {
+        if(!refundBalanceConfigured()||createdAt==null||total<=0)throw refundBalanceUnavailable();
+        var order=new AlipayTradeQueryModel();
+        order.setOutTradeNo(paymentId);
+        order.setTradeNo(trade);
+        var orderQuery=new AlipayTradeQueryRequest();
+        orderQuery.setBizModel(order);
+        var capture=execute(orderQuery);
+        verifyApprovedCapture(capture,paymentId,trade,total);
+        var sell=new AlipayDataBillSellQueryModel();
+        sell.setMerchantOrderNo(paymentId);
+        sell.setAlipayOrderNo(trade);
+        // This filter addresses the order's creation time, not the dates of its partial refunds.
+        sell.setStartTime(ALIPAY_TIME.format(createdAt.minus(Duration.ofDays(1))));
+        sell.setEndTime(ALIPAY_TIME.format(createdAt.plus(Duration.ofDays(2))));
+        sell.setPageNo("1");
+        sell.setPageSize("1000");
+        var query=new AlipayDataBillSellQueryRequest();
+        query.setBizModel(sell);
+        return remainingFromSell(execute(query),paymentId,trade,total);
+    }
+
+    static void verifyApprovedCapture(AlipayTradeQueryResponse capture,String id,String trade,int total) {
+        if(!signedBody(capture,"alipay_trade_query_response")||!capture.isSuccess()||!"TRADE_SUCCESS".equals(capture.getTradeStatus())
+                ||!id.equals(capture.getOutTradeNo())||!trade.equals(capture.getTradeNo())
+                ||fen(capture.getTotalAmount())!=total||fen(capture.getBuyerPayAmount())!=total
+                ||(capture.getTransCurrency()!=null&&!"CNY".equals(capture.getTransCurrency())))throw refundBalanceUnavailable();
+    }
+
+    static int remainingFromSell(AlipayDataBillSellQueryResponse sell,String id,String trade,int total) {
+        if(!signedBody(sell,"alipay_data_bill_sell_query_response")||!sell.isSuccess()||!"1".equals(sell.getPageNo())
+                ||!"1".equals(sell.getTotalSize())||sell.getDetailList()==null||sell.getDetailList().size()!=1)
+            throw refundBalanceUnavailable();
+        var line=sell.getDetailList().getFirst();
+        if(line==null||!id.equals(line.getMerchantOrderNo())||!trade.equals(line.getAlipayOrderNo())
+                ||fen(line.getTotalAmount())!=total||line.getGmtPay()==null||line.getGmtPay().isBlank()
+                ||(line.getNetMdiscount()!=null&&!line.getNetMdiscount().isBlank()&&fen(line.getNetMdiscount())!=0))
+            throw refundBalanceUnavailable();
+        // An omitted amount is not proof that nothing was refunded, even if our own ledger is empty.
+        int refunded=fen(line.getRefundAmount());
+        if(refunded>total||(refunded==0&&line.getGmtRefund()!=null&&!line.getGmtRefund().isBlank()))throw refundBalanceUnavailable();
+        return total-refunded;
+    }
+
+    private static int fen(String value) {
+        if(value==null||!value.matches("[0-9]{1,10}(\\.[0-9]{1,2})?"))throw refundBalanceUnavailable();
+        try { return new BigDecimal(value).movePointRight(2).intValueExact(); }
+        catch(ArithmeticException ex){throw refundBalanceUnavailable();}
+    }
+
+    private static boolean signedBody(AlipayResponse response,String envelope) {
+        if(response==null||response.getBody()==null)return false;
+        try {
+            // The SDK verifies the signature with the configured platform key/cert. It may skip an
+            // unsigned business error; this additional check never lets such an error drive a retry.
+            var raw=REFUND_JSON.readTree(response.getBody());
+            return raw.path(envelope).isObject()&&raw.path("sign").isTextual()&&!raw.path("sign").asText().isBlank();
+        } catch(com.fasterxml.jackson.core.JsonProcessingException e){return false;}
+    }
+    private static BizException refundBalanceUnavailable(){return new BizException(1610,"支付宝渠道可退余额无法独立核对");}
+
     public boolean close(String paymentId) {
         var model = new AlipayTradeCloseModel();
         model.setOutTradeNo(paymentId);
@@ -155,20 +231,37 @@ public class AlipayPaymentAdapter {
     }
 
     public OriginalRefund.Result queryRefund(OriginalRefund.Request refund) {
+        return queryRefund(refund,false);
+    }
+
+    public OriginalRefund.Result queryApprovedRefund(OriginalRefund.Request refund) {
+        return queryRefund(refund,true);
+    }
+
+    private OriginalRefund.Result queryRefund(OriginalRefund.Request refund,boolean strict) {
         var model=new com.alipay.api.domain.AlipayTradeFastpayRefundQueryModel();
         model.setOutTradeNo(refund.paymentId());
         model.setOutRequestNo(refund.refundId());
         var req=new com.alipay.api.request.AlipayTradeFastpayRefundQueryRequest();
         req.setBizModel(model);
         var response=execute(req);
-        if("ACQ.REFUND_NOT_EXIST".equals(response.getSubCode())||"ACQ.TRADE_NOT_EXIST".equals(response.getSubCode()))
+        return refundResult(refund,response,strict);
+    }
+
+    static OriginalRefund.Result refundResult(OriginalRefund.Request refund,AlipayTradeFastpayRefundQueryResponse response,boolean strict) {
+        if(strict&&!signedBody(response,"alipay_trade_fastpay_refund_query_response"))
+            throw new BizException(1610,"支付宝退款查单结果没有可核实的签名");
+        if("ACQ.REFUND_NOT_EXIST".equals(response.getSubCode())||!strict&&"ACQ.TRADE_NOT_EXIST".equals(response.getSubCode()))
             return new OriginalRefund.Result(OriginalRefund.Status.NOT_FOUND,null);
+        if(strict&&"ACQ.TRADE_NOT_EXIST".equals(response.getSubCode()))
+            return new OriginalRefund.Result(OriginalRefund.Status.REVIEW,null);
         if(!response.isSuccess())throw new BizException(1610,"支付宝退款结果暂无法核对");
         if(!refund.paymentId().equals(response.getOutTradeNo())||!refund.tradeNo().equals(response.getTradeNo())
                 ||!refund.refundId().equals(response.getOutRequestNo()))
             return new OriginalRefund.Result(OriginalRefund.Status.REVIEW,null);
         if("REFUND_SUCCESS".equals(response.getRefundStatus())) {
-            if(response.getRefundAmount()==null||new BigDecimal(response.getRefundAmount()).movePointRight(2)
+            if(strict&&fen(response.getTotalAmount())!=refund.originalFen()
+                    ||response.getRefundAmount()==null||new BigDecimal(response.getRefundAmount()).movePointRight(2)
                     .compareTo(BigDecimal.valueOf(refund.amountFen()))!=0)
                 return new OriginalRefund.Result(OriginalRefund.Status.REVIEW,null);
             return new OriginalRefund.Result(OriginalRefund.Status.SUCCEEDED,refund.refundId());
@@ -181,7 +274,7 @@ public class AlipayPaymentAdapter {
         model.setTradeNo(refund.tradeNo());
         model.setOutRequestNo(refund.refundId());
         model.setRefundAmount(BigDecimal.valueOf(refund.amountFen(),2).toPlainString());
-        model.setRefundReason("原订单支付异常退款");
+        model.setRefundReason(refund.originalFen()==refund.amountFen()?"原订单退款":"原订单部分退款");
         var req=new com.alipay.api.request.AlipayTradeRefundRequest();
         req.setBizModel(model);
         var response=execute(req);

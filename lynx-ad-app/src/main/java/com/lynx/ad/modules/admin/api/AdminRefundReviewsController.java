@@ -17,6 +17,11 @@ public class AdminRefundReviewsController {
     @GetMapping("/quote/{orderId}")
     public ApiResponse<Quote> quote(@PathVariable UUID orderId) { return ApiResponse.ok(service.quote(orderId)); }
 
+    @GetMapping("/execution/channels")
+    public ApiResponse<java.util.List<com.lynx.ad.modules.billing.domain.model.PayChannel>> enabledChannels() {
+        return ApiResponse.ok(service.enabledChannels());
+    }
+
     @GetMapping
     public ApiResponse<Page> list(@RequestParam(required=false) Status status,@RequestParam(required=false) UUID orderId,
                                   @RequestParam(defaultValue="1") int pageNum) {

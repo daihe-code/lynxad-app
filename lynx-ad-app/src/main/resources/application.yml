@@ -47,7 +47,12 @@ lynx:
   delivery:
     planned-generation-overage-enabled: ${LYNX_DELIVERY_PLANNED_GENERATION_OVERAGE_ENABLED:true}
   ad:
+    billing:
+      approved-refund-wechat-mch-id: ${LYNXAD_APPROVED_REFUND_WECHAT_MCH_ID:}
+      approved-refund-alipay-seller-id: ${LYNXAD_APPROVED_REFUND_ALIPAY_SELLER_ID:}
     payment:
+      wechat:
+        api-v2-key: ${WECHAT_PAY_API_V2_KEY:}
       alipay:
         gateway: ${ALIPAY_GATEWAY:https://openapi.alipay.com/gateway.do}
         app-id: ${ALIPAY_APP_ID:}

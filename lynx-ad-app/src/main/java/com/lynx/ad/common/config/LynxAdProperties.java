@@ -650,6 +650,7 @@ public class LynxAdProperties {
     public static class Wechat {
         private String appId = "";
         private String mchId = "";
+        private String apiV2Key = "";
         private String apiV3Key = "";
         private String serialNo = "";
         private String privateKeyPem = "";
@@ -670,6 +671,9 @@ public class LynxAdProperties {
         public void setMchId(String mchId) {
             this.mchId = mchId;
         }
+
+        public String getApiV2Key() { return apiV2Key; }
+        public void setApiV2Key(String apiV2Key) { this.apiV2Key = apiV2Key; }
 
         public String getApiV3Key() {
             return apiV3Key;

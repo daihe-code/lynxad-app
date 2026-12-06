@@ -135,6 +135,7 @@ export interface RefundExecution {
   status: 'QUEUED' | 'PROCESSING' | 'REVIEW' | 'SUCCEEDED'; detail?: string; refundedAt?: string; providerReference?: string;
 }
 export const getRefundExecution = (id: string) => get<RefundExecution | null>(`/refund-reviews/${encodeURIComponent(id)}/execution`);
+export const getRefundExecutionChannels = () => get<FinanceChannel[]>('/refund-reviews/execution/channels');
 export const executeRefund = (id: string) =>
   post<{ execution: RefundExecution | null; quoteStale: boolean }>(`/refund-reviews/${encodeURIComponent(id)}/execution`, {});
 export const recheckRefundExecution = (id: string) =>

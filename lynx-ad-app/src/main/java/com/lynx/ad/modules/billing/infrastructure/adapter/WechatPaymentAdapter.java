@@ -91,7 +91,9 @@ public class WechatPaymentAdapter implements PaymentPort {
     }
 
     public enum TradeState { PAID, OPEN, CLOSED }
-    public record Trade(TradeState state,String trade,Integer fen,Instant paidAt) {}
+    public record Trade(TradeState state,String trade,Integer fen,Instant paidAt,Integer payerFen) {
+        public Trade(TradeState state,String trade,Integer fen,Instant paidAt) { this(state,trade,fen,paidAt,fen); }
+    }
 
     public Trade queryPayment(String payment) {
         requireWechat();
@@ -107,7 +109,8 @@ public class WechatPaymentAdapter implements PaymentPort {
                 case SUCCESS -> {
                     if(order.getTransactionId()==null||order.getAmount()==null||!"CNY".equals(order.getAmount().getCurrency()))
                         throw new BizException(1609,"微信支付凭证不完整");
-                    yield new Trade(TradeState.PAID,order.getTransactionId(),order.getAmount().getTotal(),parsePaidAt(order.getSuccessTime()));
+                    yield new Trade(TradeState.PAID,order.getTransactionId(),order.getAmount().getTotal(),parsePaidAt(order.getSuccessTime()),
+                            order.getAmount().getPayerTotal());
                 }
                 case CLOSED,REVOKED,PAYERROR -> new Trade(TradeState.CLOSED,null,null,null);
                 case NOTPAY,USERPAYING -> new Trade(TradeState.OPEN,null,null,null);
@@ -148,9 +151,9 @@ public class WechatPaymentAdapter implements PaymentPort {
         var create=new CreateRequest();
         create.setTransactionId(request.tradeNo());
         create.setOutRefundNo(request.refundId());
-        create.setReason("原订单支付异常退款");
+        create.setReason(request.originalFen()==request.amountFen()?"原订单退款":"原订单部分退款");
         var amount=new AmountReq();
-        amount.setTotal((long)request.amountFen());
+        amount.setTotal((long)request.originalFen());
         amount.setRefund((long)request.amountFen());
         amount.setCurrency("CNY");
         create.setAmount(amount);
@@ -161,7 +164,7 @@ public class WechatPaymentAdapter implements PaymentPort {
         if(!r.refundId().equals(result.getOutRefundNo())||!r.paymentId().equals(result.getOutTradeNo())
                 ||!r.tradeNo().equals(result.getTransactionId())||result.getAmount()==null
                 ||!Objects.equals((long)r.amountFen(),result.getAmount().getRefund())
-                ||!Objects.equals((long)r.amountFen(),result.getAmount().getTotal()))
+                ||!Objects.equals((long)r.originalFen(),result.getAmount().getTotal()))
             return new OriginalRefund.Result(OriginalRefund.Status.REVIEW,null);
         var status=switch(result.getStatus()) {
             case SUCCESS -> result.getChannel()==com.wechat.pay.java.service.refund.model.Channel.ORIGINAL
