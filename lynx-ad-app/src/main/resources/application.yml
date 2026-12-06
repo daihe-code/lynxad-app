@@ -45,7 +45,7 @@ management:
 # 开发、试用、正式共用这棵树。本机 dev 用字面量覆盖两枝连接。
 lynx:
   delivery:
-    planned-generation-overage-enabled: ${LYNX_DELIVERY_PLANNED_GENERATION_OVERAGE_ENABLED:false}
+    planned-generation-overage-enabled: ${LYNX_DELIVERY_PLANNED_GENERATION_OVERAGE_ENABLED:true}
   ad:
     payment:
       alipay:

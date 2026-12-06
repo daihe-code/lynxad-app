@@ -35,12 +35,11 @@ class TrialGuardPolicyTest {
     }
 
     @Test
-    void activeAllowsWrite() {
+    void activeTrialWithoutPaidPlanCannotWrite() {
         Instant now = Instant.parse("2026-01-01T00:00:00Z");
         Trial trial = Trial.start(new TenantId("t1"), now, TrialWindow.threeDays());
-        assertDoesNotThrow(() -> policy.assertWritable(trial, now.plusSeconds(60), WriteAction.SAVE_PLAN));
-        assertEquals(1904, assertThrows(DomainException.class,
-                () -> policy.assertWritable(trial, now.plusSeconds(60), WriteAction.GENERATE_CREATIVE)).code());
+        for (WriteAction action:WriteAction.values())
+            assertEquals(1904, assertThrows(DomainException.class, () -> policy.assertWritable(trial, now.plusSeconds(60), action)).code());
     }
 
     @Test
@@ -50,8 +49,8 @@ class TrialGuardPolicyTest {
         Instant expired = start.plusSeconds(3 * 24 * 3600);
         DomainException ex = assertThrows(
                 DomainException.class, () -> policy.assertWritable(trial, null, expired, WriteAction.PUBLISH));
-        assertEquals(1102, ex.code());
-        assertTrue(ex.getMessage().contains("无有效订阅"));
+        assertEquals(1904, ex.code());
+        assertTrue(ex.getMessage().contains("开通或续订套餐"));
     }
 
     @Test
@@ -72,5 +71,8 @@ class TrialGuardPolicyTest {
         assertTrue(trial.isExpired(now));
         assertDoesNotThrow(() -> policy.assertWritable(trial, sub, now, WriteAction.PUBLISH));
         assertDoesNotThrow(() -> policy.assertWritable(trial, sub, now, WriteAction.GENERATE_CREATIVE));
+        assertFalse(sub.isEffective(sub.periodStart().minusMillis(1)));
+        assertTrue(sub.isEffective(sub.periodStart()));
+        assertFalse(sub.isEffective(sub.periodEnd()));
     }
 }

@@ -15,25 +15,26 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class CreationViewTest {
-    @Test void malformedModelOutputIsDistinguishedFromInvalidAnalysisAndDoesNotEraseBasicChecks() throws Exception {
+    @Test void retiredAnalysisDoesNotHideTheBasicEligibilityCheck() throws Exception {
         var json=new ObjectMapper();var state=new CreationState();state.analysisStatus="SUCCEEDED";
         state.products.add(ProductBasicAnalysisTest.valid("123"));
         state.analysis=json.readTree("{\"processing\":{\"inference_error\":\"JSONDecodeError\"}}");
         var view=CreationView.of(state);
-        assertEquals("FAILED",view.analysisStatus());
-        assertTrue(view.analysisError().contains("返回格式异常"));
-        assertFalse(view.analysisError().contains("校验未通过"));
+        assertEquals("NONE",view.analysisStatus());
+        assertNull(view.analysisError());
+        assertNull(view.analysis());
         assertTrue(view.basicAnalysis().canContinue());assertEquals("123",view.products().getFirst().qcProductId());
         assertEquals("SUCCEEDED",state.analysisStatus);assertNull(state.analysisError);
     }
-    @Test void previouslySavedModelFallbackIsShownAsFailureWithoutRewritingTheStoredDraft() throws Exception {
+    @Test void legacyAnalysisDetailsAreHiddenWithoutRewritingTheStoredDraft() throws Exception {
         var json=new ObjectMapper();var state=new CreationState();state.analysisStatus="SUCCEEDED";
         state.analysis=json.readTree("{\"processing\":{\"inference_error\":\"ValueError\"},\"selection_analysis\":{}}");
         var view=CreationView.of(state);
-        assertEquals("FAILED",view.analysisStatus());assertTrue(view.analysisError().contains("校验未通过"));
+        assertEquals("NONE",view.analysisStatus());assertNull(view.analysisError());assertNull(view.analysis());
         assertEquals("SUCCEEDED",state.analysisStatus);assertNull(state.analysisError);
+        assertNotNull(state.analysis);
         state.analysisStatus="RUNNING";
-        assertEquals("RUNNING",CreationView.of(state).analysisStatus());
+        assertEquals("NONE",CreationView.of(state).analysisStatus());
     }
     @Test void generatedVideoImageAndCarouselNamesShowOnlyProductNameWithoutChangingIdsOrAdvertisingText() throws Exception {
         var state=new CreationState();state.products.add(new CreationState.Product("123","123","20寸折叠自行车",null,null,null,null,null,java.util.List.of(),java.util.List.of()));

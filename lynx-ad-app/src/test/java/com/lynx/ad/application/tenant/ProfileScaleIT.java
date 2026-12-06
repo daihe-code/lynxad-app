@@ -50,6 +50,6 @@ class ProfileScaleIT extends AbstractContainerIT {
                         "{\"companyScale\":\"一万亿人\"}",
                         session.token()));
         assertEquals(1604, bad.path("code").asInt());
-        assertTrue(me.path("data").path("displayPlanName").asText().contains("专业"));
+        assertTrue(me.path("data").path("displayPlanName").asText().contains("无有效套餐"));
     }
 }

@@ -18,7 +18,6 @@ import com.lynx.ad.modules.billing.domain.port.OrderRepository;
 import com.lynx.ad.modules.billing.domain.port.PaymentRepository;
 import com.lynx.ad.modules.billing.domain.port.PlanRepository;
 import com.lynx.ad.modules.billing.domain.port.SubscriptionRepository;
-import com.lynx.ad.modules.billing.api.dto.TrialVo;
 import com.lynx.ad.modules.billing.domain.service.PeriodPolicy;
 import com.lynx.ad.modules.billing.domain.service.PricePolicy;
 import java.time.Instant;
@@ -97,24 +96,20 @@ public class SubscriptionQueryService {
                     sub.payMethod(),
                     sub.status().name());
         }
-        TrialVo trial = billingTrialService.current(tenantId, now);
-        int remaining = 0;
-        if (trial != null && trial.expiresAt() != null) {
-            remaining = (int) Math.max(0, Math.ceil((trial.expiresAt().toEpochMilli() - now.toEpochMilli()) / 86400000.0));
-        }
+        boolean expired = subscriptionRepository.findByTenant(tenantId).filter(s -> !now.isBefore(s.periodEnd())).isPresent();
         return new SubscriptionView(
                 false,
-                true,
-                PlanCode.PROFESSIONAL.name(),
-                PlanCode.PROFESSIONAL.displayName(),
-                MoneyYuan.ofFen(79900),
-                null,
-                trial == null ? null : null,
-                trial == null ? null : trial.expiresAt(),
-                remaining,
+                false,
+                "NONE",
+                expired ? "套餐已到期" : "未开通套餐",
+                0,
                 null,
                 null,
-                trial != null && trial.active() ? "TRIAL" : "TRIAL_EXPIRED");
+                null,
+                0,
+                null,
+                null,
+                expired ? "EXPIRED" : "NONE");
     }
 
     @org.springframework.transaction.annotation.Transactional
@@ -187,9 +182,23 @@ public class SubscriptionQueryService {
                 workspacePricing.seats(plan.code().name()),
                 workspacePricing.isEnabled() ? workspacePricing.points(plan.code().name()) : 0,
                 plan.suitableFor(),
-                plan.benefits(),
+                benefits(plan.benefits()),
                 isCurrent,
                 action);
+    }
+
+    static List<String> benefits(List<String> previous) {
+        var result = new java.util.LinkedHashSet<String>();
+        for (String line : previous) {
+            if (line.contains("商品分析") || line.contains("智能分析") || line.contains("商品深度分析")
+                    || line.contains("分析报告") || line.contains("分析次数") || line.matches(".*[0-9]+\\s*次.*分析.*")) continue;
+            result.add(switch (line) {
+                case "效果数据分析", "投放效果深度分析" -> "投放效果报表";
+                default -> line;
+            });
+        }
+        result.add("商品组合推荐（可跳过）");
+        return List.copyOf(result);
     }
 
     private BillItemView toBill(BillingOrder order, PayChannel channel) {

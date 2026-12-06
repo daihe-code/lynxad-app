@@ -46,9 +46,8 @@ public class BillingTrialService {
     }
 
     public void assertWritable(TenantId tenantId, Instant now, WriteAction action) {
-        Trial trial = trialRepository.findByTenant(tenantId).orElse(null);
         var sub = subscriptionSupport.effective(tenantId, now).orElse(null);
-        guardPolicy.assertWritable(trial, sub, now, action);
+        guardPolicy.assertWritable(null, sub, now, action);
     }
 
     private static TrialVo toVo(Trial trial, Instant now) {

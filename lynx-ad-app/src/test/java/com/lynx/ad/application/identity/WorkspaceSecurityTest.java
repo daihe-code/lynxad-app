@@ -168,6 +168,40 @@ class WorkspaceSecurityTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void workspaceWithoutPaidPlanCanReadHistoryButCannotBindOrSendAdWrites(String mode) throws Exception {
+        var f=new AccountSystemPersistenceTest().fixture(mode);
+        var subscriptions=org.mockito.Mockito.mock(com.lynx.ad.modules.billing.application.SubscriptionSupport.class);
+        var plans=org.mockito.Mockito.mock(com.lynx.ad.modules.billing.domain.port.PlanRepository.class);
+        var entitlements=new com.lynx.ad.modules.billing.application.EntitlementQueryService(subscriptions,null,plans);
+        var tenant=new TenantId("a");
+        var guard=new WorkspaceRequestGuard(new WorkspaceAccess(f.jdbc()));
+        guard.entitlements(entitlements);
+        principal("a","OWNER");
+        var response=new MockHttpServletResponse();
+        for (String path:List.of("/api/v1/delivery/plans", "/api/v1/delivery/plans/old",
+                "/api/v1/creative/assets/asset/preview","/api/v1/identity/oauth/accounts","/api/v1/billing/subscription"))
+            assertTrue(guard.preHandle(new MockHttpServletRequest("GET",path),response,new Object()));
+        assertTrue(guard.preHandle(new MockHttpServletRequest("POST","/api/v1/delivery/creation/old/reconcile"),response,new Object()));
+        assertEquals(1904,assertThrows(BizException.class,() -> guard.preHandle(
+                new MockHttpServletRequest("GET","/api/v1/identity/oauth/url"),response,new Object())).code());
+        assertEquals(0,entitlements.adAccountLimit(tenant));
+        for (String path:List.of("/api/v1/identity/oauth/sessions/session/bind","/api/v1/identity/oauth/accounts/mock-bind",
+                "/api/v1/delivery/plans","/plans","/api/v1/delivery/creation/draft/materials",
+                "/api/v1/delivery/creation/draft/publish","/api/v1/delivery/plans/old/actions",
+                "/api/v1/delivery/plans/old/control-tasks","/api/v1/delivery/plans/old/optimization/rules/resume",
+                "/api/v1/creative/assets/uploads/init","/api/v1/optimization/plans/old/resume","/api/v1/%64elivery/plans/old/actions")) {
+            assertEquals(1904,assertThrows(BizException.class,() -> guard.preHandle(
+                    new MockHttpServletRequest("POST",path),response,new Object()),path).code(),path);
+        }
+        var active=org.mockito.Mockito.mock(com.lynx.ad.modules.billing.domain.model.Subscription.class);
+        org.mockito.Mockito.when(subscriptions.effective(org.mockito.ArgumentMatchers.eq(tenant),org.mockito.ArgumentMatchers.any()))
+                .thenReturn(Optional.of(active));
+        for (String path:List.of("/api/v1/identity/oauth/sessions/session/bind","/api/v1/delivery/creation/draft/publish",
+                "/api/v1/delivery/plans/old/actions"))
+            assertTrue(guard.preHandle(new MockHttpServletRequest("POST",path),response,new Object()));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void administratorsHaveScopedReadAndCannotActForAnotherBinding(String mode) throws Exception {
         var test=new AccountSystemPersistenceTest();
         var f=test.fixture(mode);

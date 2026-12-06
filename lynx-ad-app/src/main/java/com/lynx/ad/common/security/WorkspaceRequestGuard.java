@@ -11,6 +11,9 @@ import org.springframework.web.servlet.config.annotation.*;
 @Component
 public class WorkspaceRequestGuard implements HandlerInterceptor,WebMvcConfigurer {
     private final WorkspaceAccess access;
+    private com.lynx.ad.modules.billing.application.EntitlementQueryService entitlements;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void entitlements(com.lynx.ad.modules.billing.application.EntitlementQueryService service) { entitlements=service; }
     public WorkspaceRequestGuard(WorkspaceAccess access) {this.access=access;}
     @Override public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(this).addPathPatterns("/api/v1/**","/plans","/plans/**","/oauth/accounts","/products/select","/creatives/**");
@@ -21,10 +24,11 @@ public class WorkspaceRequestGuard implements HandlerInterceptor,WebMvcConfigure
         if(principal.sysRole()!=SysRole.USER)return true; // Platform admin APIs retain their separate authorization checks.
         if(access.revoked(principal.sessionId().orElse(null)))throw new BizException(401,"登录已退出，请重新登录");
         if(TenantContext.tenantId().isEmpty())return true;
-        String path=request.getRequestURI().substring(request.getContextPath().length());
+        String path=org.springframework.web.util.UrlPathHelper.defaultInstance.getPathWithinApplication(request);
         if(path.startsWith("/api/v1/tenant/workspaces")||path.equals("/api/v1/tenant/auth/logout"))return true;
         var member=access.current();
         TenantContext.set(new TenantPrincipal(principal.userId(),principal.tenantId(),java.util.Optional.of(member.role()),principal.sysRole(),principal.sessionId()));
+        if (entitlements!=null && requiresPaid(request.getMethod(),path)) entitlements.requirePaid(TenantContext.requireTenantId());
         if(path.startsWith("/api/v1/billing")) {
             if ("GET".equals(request.getMethod()) && path.equals("/api/v1/billing/points/generation-access")
                     && (member.role() == MemberRole.MEMBER || member.role() == MemberRole.OPERATOR || member.role() == MemberRole.ADMIN)) return true;
@@ -57,5 +61,24 @@ public class WorkspaceRequestGuard implements HandlerInterceptor,WebMvcConfigure
             if(!access.ownsBusinessScope(member))throw new BizException(403,"当前成员没有这些业务资源的访问权限");
         }
         return true;
+    }
+
+    static boolean requiresPaid(String method,String path) {
+        if ("GET".equals(method)) return path.equals("/api/v1/identity/oauth/url")
+                || path.equals("/api/v1/delivery/creation/products/suggestions");
+        if ("HEAD".equals(method) || "OPTIONS".equals(method)) return false;
+        if (path.startsWith("/api/v1/identity/oauth/")) return !path.equals("/api/v1/identity/oauth/callback");
+        if (path.matches("/api/v1/identity/accounts/[^/]+/refresh")) return true;
+        if (path.startsWith("/api/v1/catalog/") || path.equals("/products/select")) return true;
+        if (path.equals("/plans") || path.startsWith("/plans/") || path.startsWith("/api/v1/delivery/")
+                || path.startsWith("/api/v1/creative/") || path.startsWith("/creatives/")
+                || path.startsWith("/api/v1/optimization/") || path.startsWith("/api/v1/agentops/")) {
+            // A few existing POST endpoints only read provider receipts, not resend production actions.
+            return !("POST".equals(method) && (path.matches("/api/v1/delivery/plans(?:/[^/]+)?/(sync|sync-detail|audit-refresh)")
+                    || path.matches("/api/v1/delivery/creation/[^/]+/(reconcile|materials/[^/]+/sync/reconcile)")
+                    || path.matches("/api/v1/creative/assets/[^/]+/sync/reconcile")
+                    || path.matches("/api/v1/optimization/history/[^/]+/(recheck|acknowledge)")));
+        }
+        return false;
     }
 }

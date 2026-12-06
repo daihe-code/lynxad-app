@@ -50,9 +50,6 @@ public class AuthCommandService {
     private final PasswordLoginGuard passwordGuard;
     private final AccountInitializationService initialization;
     private final PhoneAccess phoneAccess;
-    private WorkspaceTeamService team;
-    @org.springframework.beans.factory.annotation.Autowired
-    public void workspaceTeam(WorkspaceTeamService value) { team = value; }
     private org.springframework.jdbc.core.JdbcTemplate sessionJdbc;
     @org.springframework.beans.factory.annotation.Autowired public void sessionJdbc(org.springframework.jdbc.core.JdbcTemplate value) { sessionJdbc=value; }
 
@@ -81,14 +78,6 @@ public class AuthCommandService {
     }
 
     public SendSmsResponse sendSms(PhoneNumber phone) {
-        return sendSms(phone, null);
-    }
-
-    public SendSmsResponse sendChildActivationSms(String invitationId) {
-        return sendSms(team.activationPhone(invitationId), invitationId);
-    }
-
-    private SendSmsResponse sendSms(PhoneNumber phone, String invitationId) {
         phoneAccess.requireAllowed(phone);
         var sms = properties.getSms();
         if (sms.isOff()) {
@@ -104,8 +93,7 @@ public class AuthCommandService {
         smsGateway.send(phone, code);
         var hash = passwordHasher.hash(code);
         var ttl = Duration.ofSeconds(sms.getTtlSec());
-        if (invitationId == null) otpStore.save(phone, hash, ttl);
-        else otpStore.saveChildActivation(invitationId, phone, hash, ttl);
+        otpStore.save(phone, hash, ttl);
         if (sms.getCooldownSec() > 0) {
             otpStore.markCooldown(phone, Duration.ofSeconds(sms.getCooldownSec()));
         }
@@ -117,17 +105,6 @@ public class AuthCommandService {
         return new PeekSmsResponse(otpStore.peek(phone, code));
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public boolean activateChild(String invitationId, String code, String password) {
-        var phone = team.activationPhone(invitationId);
-        phoneAccess.requireAllowed(phone);
-        com.lynx.ad.modules.tenant.domain.service.PasswordRules.require(password);
-        if (code == null || !code.matches("[0-9]{6}") || !otpStore.verifyAndConsumeChildActivation(invitationId, phone, code)) {
-            throw new BizException(1101, "验证码不正确或已过期");
-        }
-        phoneAccess.lockAllowed(phone);
-        return team.activateFromWorkspace(invitationId, phone, password, passwordHasher);
-    }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public LoginResponse smsLogin(PhoneNumber phone, String code) {
@@ -136,19 +113,12 @@ public class AuthCommandService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public LoginResponse smsLogin(PhoneNumber phone, String code, String invite) {
+        if (invite != null && !invite.isBlank()) throw new BizException(1911,"旧邀请已停用，请联系团队管理员获取加入验证码");
         phoneAccess.requireAllowed(phone);
         if (!otpStore.verifyAndConsume(phone, code)) {
             throw new BizException(1101, "验证码不正确或已过期");
         }
         phoneAccess.lockAllowed(phone);
-        if (invite != null && !invite.isBlank()) {
-            var joined = team.activate(phone, invite);
-            var tenant = tenantRepository.findById(new TenantId(joined.tenant())).orElseThrow();
-            passwordGuard.clear(phone.value());
-            LoginResponse result = session(joined.user(), tenant);
-            recordLogin(joined.user(), tenant, result.token());
-            return result;
-        }
         User user = userRepository.findByPhone(phone).orElseGet(() -> {
             User created = User.register(phone);
             userRepository.save(created);

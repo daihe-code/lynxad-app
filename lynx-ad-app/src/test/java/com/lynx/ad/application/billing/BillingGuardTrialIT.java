@@ -27,8 +27,15 @@ class BillingGuardTrialIT extends AbstractContainerIT {
     private ObjectMapper mapper;
 
     @Test
-    void activeTrialCanCreatePlanWithoutPay() throws Exception {
+    void activeTrialDoesNotAllowBindingOrPlanCreationUntilSubscribed() throws Exception {
         String token = BillingItSupport.onboard(mvc, mapper, "13904000005");
+        var deniedBind=BillingItSupport.json(mapper,mvc,MockMvcRequestBuilders.post("/api/v1/identity/oauth/accounts/mock-bind")
+                .header("Authorization","Bearer "+token));
+        assertEquals(1904,deniedBind.path("code").asInt());
+        var deniedPlan=BillingItSupport.json(mapper,mvc,MockMvcRequestBuilders.post("/api/v1/delivery/plans")
+                .contentType(MediaType.APPLICATION_JSON).content("{}").header("Authorization","Bearer "+token));
+        assertEquals(1904,deniedPlan.path("code").asInt());
+        BillingFlowHelper.subscribeAndPay(mvc,mapper,token,"PROFESSIONAL");
         mvc.perform(MockMvcRequestBuilders.post("/api/v1/identity/oauth/accounts/mock-bind")
                         .header("Authorization", "Bearer " + token))
                 .andReturn();
@@ -48,7 +55,7 @@ class BillingGuardTrialIT extends AbstractContainerIT {
                                 + accountId
                                 + "\",\"awemeId\":\""
                                 + awemeId
-                                + "\",\"name\":\"试用计划\",\"smartBidType\":\"SMART_BID_CONSERVATIVE\",\"dailyBudget\":300,\"productIds\":[\"qp01\"]}"));
+                                + "\",\"name\":\"已开通套餐计划\",\"smartBidType\":\"SMART_BID_CONSERVATIVE\",\"dailyBudget\":300,\"productIds\":[\"qp01\"]}"));
         assertEquals(0, draft.path("code").asInt());
     }
 }

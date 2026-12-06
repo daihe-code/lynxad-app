@@ -70,7 +70,7 @@ const loading = ref(false), actionsLoading = ref(false), actionsError = ref(''),
 const restoreOpen = ref(false), busy = ref(false), actionError = ref(''), restorePending = ref(false);
 const actionDisabled = computed(() => busy.value || loading.value || props.restoreDisabled);
 function openRestore() { if (canRestore.value && !actionDisabled.value) { restoreOpen.value = true; actionError.value = restorePending.value ? '恢复结果待确认，请查询当前状态。' : ''; } }
-const canRestore = computed(() => !props.readOnly && user.me?.memberRole !== 'VIEWER' && user.trialActive && props.plan.status === 'PAUSED' &&
+const canRestore = computed(() => !props.readOnly && user.me?.memberRole !== 'VIEWER' && user.paidAccess && props.plan.status === 'PAUSED' &&
   (archived.value || !!props.plan.qcPlanId && props.plan.source !== 'EXTERNAL' && props.plan.canControl !== false));
 defineExpose({ canRestore, actionDisabled, busy, openRestore });
 const restoreBlockedReason = computed(() => {

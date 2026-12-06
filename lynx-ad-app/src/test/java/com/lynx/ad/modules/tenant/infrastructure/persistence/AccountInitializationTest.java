@@ -92,7 +92,8 @@ class AccountInitializationTest {
                 new org.springframework.core.io.ClassPathResource("db/migration/V56__workspace_child_roles.sql"),
                 new org.springframework.core.io.ClassPathResource("db/migration/V61__point_settlement_details.sql"),
                 new org.springframework.core.io.ClassPathResource("db/migration/V64__ordinary_generation_points_overage.sql"),
-                new org.springframework.core.io.ClassPathResource("db/migration/V65__workspace_member_grant_cutoff.sql")).execute(ds);
+                new org.springframework.core.io.ClassPathResource("db/migration/V65__workspace_member_grant_cutoff.sql"),
+                new org.springframework.core.io.ClassPathResource("db/" + ("MySQL".equals(mode) ? "migration-mysql" : "migration") + "/V66__team_join_sms.sql")).execute(ds);
         var config = new MybatisConfiguration();
         config.setMapUnderscoreToCamelCase(true);
         for (Class<?> mapper : List.of(UserMapper.class, UserProfileMapper.class, TenantMapper.class, TenantMemberMapper.class)) config.addMapper(mapper);
@@ -128,6 +129,7 @@ class AccountInitializationTest {
             return limits;
         });
         context.registerBean(WorkspaceTeamService.class);
+        context.registerBean(com.lynx.ad.modules.tenant.application.WorkspaceTeamJoinService.class);
         context.registerBean(PointLedgerService.class, () -> new PointLedgerService(jdbc, json));
         context.registerBean(UserRepository.class, () -> users);
         context.registerBean(TenantRepository.class, () -> new MpTenantRepository(session.getMapper(TenantMapper.class), session.getMapper(TenantMemberMapper.class)));
@@ -159,7 +161,8 @@ class AccountInitializationTest {
                 new TenantUserController(queries, mock(OnboardingCommandService.class), context.getBean(AccountCommandService.class), auth),
                 new AccountLegalController(new AccountLegalService(jdbc, queries, mock(AdminAuthService.class), mock(AdminAccountStore.class), mock(AuditRecorder.class))),
                 new WorkspaceController(mock(WorkspaceQueryService.class), context.getBean(WorkspaceAccess.class),
-                        mock(PointWalletService.class), mock(ClientSpaceService.class), context.getBean(WorkspaceTeamService.class), auth,
+                        mock(PointWalletService.class), mock(ClientSpaceService.class), context.getBean(WorkspaceTeamService.class),
+                        context.getBean(com.lynx.ad.modules.tenant.application.WorkspaceTeamJoinService.class),
                         context.getBean(PointLedgerService.class)),
                 new WelcomeController(jdbc, context.getBean(PlatformTransactionManager.class)))
                 .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new JwtAuthFilter(jwt)).build();
@@ -328,103 +331,67 @@ class AccountInitializationTest {
     }
 
     @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})
-    void invitedMemberJoinsExistingWorkspaceWithoutStartingAnotherTrial(String mode) throws Exception {
+    void dedicatedJoinCodeDoesNotReserveSeatsOrSetPasswordsAndCannotBeReplayed(String mode) throws Exception {
         database(mode);
-        String ownerToken = login("13900008803").path("token").asText();
-        var owner = jwt.parse(ownerToken);
-        PhoneNumber invited = new PhoneNumber("13900008804");
-        String teamPath = "/api/v1/tenant/workspaces/current/team";
-        String invitationsPath = teamPath + "/invitations";
-        for (var role : List.of(MemberRole.OWNER, MemberRole.ADMIN)) {
-            String body = json.writeValueAsString(Map.of("phone", invited.value(), "role", role.name()));
-            assertEquals(1911, call("POST", invitationsPath, body, ownerToken).path("code").asInt());
-        }
-        var inviteResult = call("POST", invitationsPath, "{\"phone\":\"" + invited.value() + "\",\"role\":\"OPERATOR\"}", ownerToken);
-        assertEquals(0, inviteResult.path("code").asInt(), inviteResult.toString());
-        String invitation = inviteResult.path("data").path("token").asText();
-        var pending = call("GET", teamPath, null, ownerToken).path("data").path("invites").get(0);
-        assertEquals("PENDING", pending.path("status").asText());
-        String invitationPath = invitationsPath + "/" + pending.path("id").asText();
-        assertEquals(0, call("PUT", invitationPath, "{\"role\":\"VIEWER\"}", ownerToken).path("code").asInt());
-        assertEquals(1910, call("POST", invitationsPath, "{\"phone\":\"13900008809\",\"role\":\"VIEWER\"}", ownerToken).path("code").asInt());
-        var bad=call("POST","/api/v1/tenant/auth/sms/login",
-                json.writeValueAsString(Map.of("phone","13900008809","code","123456","invite",invitation)),null);
-        assertNotEquals(0,bad.path("code").asInt());
-        var result=call("POST","/api/v1/tenant/auth/sms/login",
-                json.writeValueAsString(Map.of("phone",invited.value(),"code","123456","invite",invitation)),null);
-        assertEquals(0,result.path("code").asInt(),result.toString());
-        String memberToken = result.path("data").path("token").asText();
-        var member = jwt.parse(memberToken);
-        assertEquals(owner.tenantId(), member.tenantId());
-        assertEquals(SysRole.USER, member.sysRole());
-        assertEquals(MemberRole.VIEWER, member.memberRole().orElseThrow());
-        assertEquals(1, count("sys_tenant")); assertEquals(2, count("tenant_member")); assertEquals(1, count("billing_trial"));
-        assertEquals(0, count("user_profile"));
-        assertEquals(403, call("GET", teamPath, null, memberToken).path("code").asInt());
-        assertEquals(1911, call("PUT", invitationPath, "{\"role\":\"FINANCE\"}", ownerToken).path("code").asInt());
-        var child = call("GET", teamPath, null, ownerToken).path("data").path("members").get(0);
-        String memberPath = teamPath + "/members/" + child.path("id").asText();
-        assertEquals(0, call("PUT", memberPath, "{\"role\":\"OPERATOR\"}", ownerToken).path("code").asInt());
-        try {
-            TenantContext.set(member);
-            assertEquals(MemberRole.OPERATOR, context.getBean(WorkspaceAccess.class).current().role());
-        } finally { TenantContext.clear(); }
-        assertEquals(0, call("PUT", memberPath, "{\"active\":false}", ownerToken).path("code").asInt());
-        assertEquals(0, call("PUT", memberPath, "{\"role\":\"FINANCE\"}", ownerToken).path("code").asInt());
-        var after = call("GET", teamPath, null, ownerToken).path("data");
-        assertEquals(0, after.path("used").asInt());
-        assertEquals("DISABLED", after.path("members").get(0).path("status").asText());
-        assertEquals("FINANCE", after.path("members").get(0).path("role").asText());
-        try {
-            TenantContext.set(member);
-            assertThrows(BizException.class, () -> context.getBean(WorkspaceAccess.class).current());
-        } finally { TenantContext.clear(); }
-        assertThrows(BizException.class, () -> auth.smsLogin(invited,"123456"));
-        assertEquals(1,count("sys_tenant"));
+        String owner = login("13900008803").path("token").asText();
+        String path = "/api/v1/tenant/workspaces/current/team";
+        String phone = "13900008804";
+        assertEquals(1911, call("POST",path+"/invitations","{}",owner).path("code").asInt());
+        assertThrows(BizException.class, () -> auth.smsLogin(new PhoneNumber(phone),"123456","retired-token"));
+        var send = call("POST",path+"/join-codes", joinPayload(phone,"MEMBER",null),owner);
+        assertEquals(0,send.path("code").asInt(),send.toString());
+        assertEquals(0,call("GET",path,null,owner).path("data").path("used").asInt());
+        var captor=org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(phone)),captor.capture(),anyString(),eq("协作成员"),anyString());
+        String code=captor.getValue();
+        var join=path+"/join-codes/"+send.path("data").path("id").asText()+"/join";
+        assertEquals(1101,call("POST",join,joinPayload(phone,"ADMIN",code),owner).path("code").asInt());
+        assertEquals(1101,call("POST",join,joinPayload("13900008805","MEMBER",code),owner).path("code").asInt());
+        assertEquals(1101,call("POST",join,joinPayload(phone,"MEMBER",code.equals("000000")?"111111":"000000"),owner).path("code").asInt());
+        assertEquals(0,call("POST",join,joinPayload(phone,"MEMBER",code),owner).path("code").asInt());
+        assertEquals(1101,call("POST",join,joinPayload(phone,"MEMBER",code),owner).path("code").asInt());
+        assertEquals(1910,call("POST",path+"/join-codes",joinPayload("13900008805","MEMBER",null),owner).path("code").asInt());
+        var memberToken=login(phone).path("token").asText();
+        var member=jwt.parse(memberToken);
+        assertEquals(jwt.parse(owner).tenantId(),member.tenantId());
+        assertEquals(MemberRole.MEMBER,member.memberRole().orElseThrow());
+        assertEquals(1,count("sys_tenant"));assertEquals(1,count("billing_trial"));assertEquals(2,count("tenant_member"));
+        assertFalse(users.findByPhone(new PhoneNumber(phone)).orElseThrow().canPasswordLogin());
+        assertEquals(403,call("GET",path,null,memberToken).path("code").asInt());
+        assertEquals(1, jdbc.queryForObject("SELECT attempts FROM workspace_team_join_code",Integer.class));
     }
 
     @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})
-    void ownerActivatesChildWithMultiplePermissionsAndPassword(String mode) throws Exception {
+    void administratorCannotInviteAdministratorsAndLastSeatIsCheckedAgainAtJoin(String mode) throws Exception {
         database(mode);
-        String ownerToken = login("13900008803").path("token").asText();
-        String path = "/api/v1/tenant/workspaces/current/team/invitations";
-        String phone = "13900008804";
-        var invitation = call("POST", path,
-            json.writeValueAsString(Map.of("phone", phone, "roles", List.of("FINANCE", "VIEWER", "OPERATOR"))), ownerToken);
-        assertEquals(0, invitation.path("code").asInt(), invitation.toString());
-        assertFalse(invitation.path("data").has("token"));
-        String id = invitation.path("data").path("id").asText();
-        String body = json.writeValueAsString(Map.of("code", "123456", "password", "TestChild789"));
-        assertEquals(1101, call("POST", path+"/"+id+"/activate", body, ownerToken).path("code").asInt());
-        when(otp.verifyAndConsumeChildActivation(id, new PhoneNumber(phone), "123456")).thenReturn(true);
-        var activated = call("POST", path+"/"+id+"/activate", body, ownerToken);
-        assertEquals(0, activated.path("code").asInt(), activated.toString());
-        assertTrue(activated.path("data").path("initialPasswordSet").asBoolean());
-        assertEquals(1911, call("POST", path+"/"+id+"/activate", body, ownerToken).path("code").asInt());
-        var child = auth.passwordLogin(new PhoneNumber(phone), "TestChild789");
-        assertEquals(jwt.parse(ownerToken).tenantId(), jwt.parse(child.token()).tenantId());
-        String pointsPath = "/api/v1/tenant/workspaces/current/points/history";
-        assertEquals(0, call("GET", pointsPath, null, ownerToken).path("code").asInt());
-        assertEquals(0, call("GET", pointsPath, null, child.token()).path("code").asInt());
-        var me = call("GET", "/api/v1/tenant/users/me", null, child.token()).path("data");
-        assertEquals(json.valueToTree(List.of("OPERATOR", "VIEWER", "FINANCE")), me.path("memberRoles"));
-        String teamPath = "/api/v1/tenant/workspaces/current/team";
-        var team = call("GET", teamPath, null, ownerToken).path("data");
-        assertEquals(team.path("limit"), team.path("used"));
-        assertEquals(jwt.parse(child.token()).userId().value(), team.path("members").get(0).path("userId").asText());
-        assertEquals("0", team.path("members").get(0).path("netConsumed").asText());
-        String memberPath = teamPath + "/members/" + team.path("members").get(0).path("id").asText();
-        assertEquals(403, call("PUT", memberPath, "{\"roles\":[\"FINANCE\"]}", child.token()).path("code").asInt());
-        assertEquals(0, call("PUT", memberPath, "{\"roles\":[\"VIEWER\"]}", ownerToken).path("code").asInt());
-        assertEquals(403, call("GET", pointsPath, null, child.token()).path("code").asInt());
-        me = call("GET", "/api/v1/tenant/users/me", null, child.token()).path("data");
-        assertEquals(json.valueToTree(List.of("VIEWER")), me.path("memberRoles"));
-        assertEquals(0, call("PUT", memberPath, "{\"roles\":[\"VIEWER\",\"FINANCE\"]}", ownerToken).path("code").asInt());
-        me = call("GET", "/api/v1/tenant/users/me", null, child.token()).path("data");
-        assertEquals(json.valueToTree(List.of("VIEWER", "FINANCE")), me.path("memberRoles"));
-        assertEquals(1910, call("POST", path, "{\"phone\":\"13900008809\",\"role\":\"VIEWER\"}", ownerToken).path("code").asInt());
-        assertEquals(1, count("sys_tenant"));
-        assertEquals(1, count("billing_trial"));
+        String owner=login("13900008803").path("token").asText();
+        var limits=context.getBean(EntitlementQueryService.class);
+        when(limits.childAccountLimit(any())).thenReturn(2);
+        var cap=org.mockito.ArgumentCaptor.forClass(String.class);
+        String path="/api/v1/tenant/workspaces/current/team";
+        String adminPhone="13900008804", memberPhone="13900008805";
+        var sent=call("POST",path+"/join-codes",joinPayload(adminPhone,"ADMIN",null),owner);
+        assertEquals(0,sent.path("code").asInt(),sent.toString());
+        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(adminPhone)),cap.capture(),anyString(),eq("团队管理员"),anyString());
+        var join=path+"/join-codes/"+sent.path("data").path("id").asText()+"/join";
+        assertEquals(0,call("POST",join,joinPayload(adminPhone,"ADMIN",cap.getValue()),owner).path("code").asInt());
+        var admin=login(adminPhone).path("token").asText();
+        assertEquals(403,call("POST",path+"/join-codes",joinPayload(memberPhone,"ADMIN",null),admin).path("code").asInt());
+        sent=call("POST",path+"/join-codes",joinPayload(memberPhone,"MEMBER",null),admin);
+        assertEquals(0,sent.path("code").asInt(),sent.toString());
+        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(memberPhone)),cap.capture(),anyString(),eq("协作成员"),anyString());
+        join=path+"/join-codes/"+sent.path("data").path("id").asText()+"/join";
+        when(limits.childAccountLimit(any())).thenReturn(1);
+        assertEquals(1910,call("POST",join,joinPayload(memberPhone,"MEMBER",cap.getValue()),admin).path("code").asInt());
+        assertTrue(users.findByPhone(new PhoneNumber(memberPhone)).isEmpty());
+        when(limits.childAccountLimit(any())).thenReturn(2);
+        assertEquals(0,call("POST",join,joinPayload(memberPhone,"MEMBER",cap.getValue()),admin).path("code").asInt());
+    }
+
+    private String joinPayload(String phone,String role,String code) throws Exception {
+        var body=json.createObjectNode().put("phone",phone).put("role",role);
+        if (code != null) body.put("code",code);
+        return json.writeValueAsString(body);
     }
 
     @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})

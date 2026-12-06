@@ -268,7 +268,7 @@ const user = useUserStore(),
 const canAct = computed(
   () =>
     !!plan.value?.qcPlanId && account.value?.status === 'ACTIVE' &&
-    user.trialActive &&
+    user.paidAccess &&
     ["DELIVERING", "PAUSED"].includes(plan.value?.status || ""),
 );
 const infoGroups = computed(() => {

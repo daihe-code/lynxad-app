@@ -77,6 +77,7 @@ public class OauthCommandService {
             throw new BizException(1204, "即将上线");
         }
         UserId userId = TenantContext.userId();
+        entitlementQueryService.requirePaid(tenantId);
         if (properties.getOauth().getQianchuan().isLive()) return liveAuthorization.start(tenantId, userId, "/campaigns");
         String redirect = URLEncoder.encode(properties.getOauth().getQianchuan().getRedirectUri(), StandardCharsets.UTF_8);
         String state = URLEncoder.encode(stateSigner.sign(tenantId, userId), StandardCharsets.UTF_8);
@@ -100,6 +101,7 @@ public class OauthCommandService {
             if (tenantQuery.findById(tenantId).isEmpty()) {
                 return OauthCallbackResult.fail("授权状态无效");
             }
+            entitlementQueryService.requirePaid(tenantId);
             if (authCode == null || authCode.isBlank()) {
                 return OauthCallbackResult.fail("缺少授权码");
             }

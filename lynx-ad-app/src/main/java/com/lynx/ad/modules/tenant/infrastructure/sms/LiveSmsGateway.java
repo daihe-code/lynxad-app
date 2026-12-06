@@ -45,6 +45,19 @@ public class LiveSmsGateway implements SmsGateway {
                 .setSignName(live.getSignName())
                 .setTemplateCode(live.getTemplateCode())
                 .setTemplateParam("{\"code\":\"" + code + "\"}");
+        sendRequest(request);
+    }
+
+    @Override public void sendTeamJoin(PhoneNumber phone,String code,String team,String role,String operator) {
+        if (!properties.getSms().isTeamJoinConfigured()) throw new BizException(1114,"团队加入短信未配置");
+        var params = new com.fasterxml.jackson.databind.node.JsonNodeFactory(false).objectNode()
+                .put("code",code).put("team",team).put("role",role).put("operator",operator);
+        var live = properties.getSms().getLive();
+        sendRequest(new SendSmsRequest().setPhoneNumbers(phone.value()).setSignName(live.getSignName())
+                .setTemplateCode(live.getTeamJoinTemplateCode()).setTemplateParam(params.toString()));
+    }
+
+    private void sendRequest(SendSmsRequest request) {
         String providerCode = "missing_response";
         try {
             SendSmsResponse response = sender.send(request);

@@ -34,13 +34,11 @@ export interface WorkspaceChild { id: string; phone: string; role: string; roles
 export interface WorkspaceTeam { used: number; limit: number; members: WorkspaceChild[]; invites: WorkspaceChild[] }
 const quietTeamRequest = { headers: { 'X-Quiet-Request': 'true' } };
 export const workspaceTeam = () => apiGet<WorkspaceTeam>(teamPath, quietTeamRequest);
-export const inviteChild = (phone: string, roles: ChildRole[]) => apiPost<{ id: string }>(`${teamPath}/invitations`, { phone, roles }, quietTeamRequest);
 export const changeChild = (id: string, change: { roles: ChildRole[] } | { role: FixedTeamRole } | { active: boolean }) =>
   apiPut(`${teamPath}/members/${encodeURIComponent(id)}`, change, quietTeamRequest);
 export const removeChild = (id: string) => apiDelete(`${teamPath}/members/${encodeURIComponent(id)}`, quietTeamRequest);
-export const changeChildInviteRole = (id: string, roles: ChildRole[]) => apiPut(`${teamPath}/invitations/${encodeURIComponent(id)}`, { roles }, quietTeamRequest);
-export const revokeChildInvite = (id: string) => apiDelete(`${teamPath}/invitations/${encodeURIComponent(id)}`, quietTeamRequest);
-export const sendChildActivationSms = (id: string) =>
-  apiPost<SendSmsResult>(`${teamPath}/invitations/${encodeURIComponent(id)}/sms`, {}, quietTeamRequest);
-export const activateChild = (id: string, code: string, password: string) =>
-  apiPost<{ initialPasswordSet: boolean }>(`${teamPath}/invitations/${encodeURIComponent(id)}/activate`, { code, password }, quietTeamRequest);
+export const sendTeamJoinCode = (phone: string, role: FixedTeamRole) =>
+  apiPost<SendSmsResult & { id: string }>(`${teamPath}/join-codes`, { phone, role }, quietTeamRequest);
+export const joinTeam = (id: string, phone: string, role: FixedTeamRole, code: string) =>
+  apiPost<{ membershipId: string }>(`${teamPath}/join-codes/${encodeURIComponent(id)}/join`, { phone, role, code }, quietTeamRequest);
+export const cancelTeamJoinCode = (id: string) => apiDelete(`${teamPath}/join-codes/${encodeURIComponent(id)}`, quietTeamRequest);

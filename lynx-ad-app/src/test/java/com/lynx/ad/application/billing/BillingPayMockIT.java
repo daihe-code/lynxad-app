@@ -44,8 +44,8 @@ class BillingPayMockIT extends AbstractContainerIT {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"accountId\":\"x\",\"awemeId\":\"a\",\"name\":\"不可发\",\"smartBidType\":\"SMART_BID_CONSERVATIVE\",\"dailyBudget\":300,\"productIds\":[\"qp01\"]}"));
-        assertEquals(1102, blocked.path("code").asInt());
-        assertTrue(blocked.path("message").asText().contains("无有效订阅"));
+        assertEquals(1904, blocked.path("code").asInt());
+        assertTrue(blocked.path("message").asText().contains("开通或续订套餐"));
 
         JsonNode order = BillingItSupport.json(
                 mapper,

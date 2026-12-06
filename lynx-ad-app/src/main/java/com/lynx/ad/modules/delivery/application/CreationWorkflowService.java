@@ -42,7 +42,7 @@ public class CreationWorkflowService {
     private int directorVideoCeiling=30;
     @org.springframework.beans.factory.annotation.Value("${lynx.delivery.plan-first-video-ceiling:60}")
     private int planFirstVideoCeiling=60;
-    @org.springframework.beans.factory.annotation.Value("${lynx.delivery.planned-generation-overage-enabled:false}")
+    @org.springframework.beans.factory.annotation.Value("${lynx.delivery.planned-generation-overage-enabled:true}")
     private boolean plannedGenerationOverageEnabled;
     private com.lynx.ad.modules.billing.application.GenerationCharges charges;
     @org.springframework.beans.factory.annotation.Autowired
@@ -494,7 +494,7 @@ public class CreationWorkflowService {
                 selectionEditable(s);if(!s.accountId.equals(request.accountId)||!s.awemeId.equals(request.awemeId))throw new BizException(1403,"切换账户后请建立新的草稿");
                 var next=selected.stream().map(CreationState.Product::qcProductId).toList();var previous=s.products.stream().map(CreationState.Product::qcProductId).toList();
                 if(!ProductBasicAnalysisService.fingerprint(s.products).equals(ProductBasicAnalysisService.fingerprint(selected))) {
-                    finishAnalysis(s, false);
+                    releaseRetiredAnalysis(s);
                     s.reachedStep=s.reachedStep();
                     s.groupingDecision=null;s.analysisStatus="NONE";s.analysis=null;s.analysisConfirmation=null;s.analysisRequestId=null;s.analysisStartedAt=0;s.analysisError=null;s.analysisRefreshRequested=false;
                 }
@@ -511,27 +511,7 @@ public class CreationWorkflowService {
         return analyze(tenant,requestedId,new Analysis(v.revision,false));
     }
     public CreationState analyze(TenantId tenant,String requestedId,Analysis v) {
-        String id=sharedId(tenant,requestedId,true);
-        writable(tenant,WriteAction.SAVE_PLAN);
-        var snapshot=store.get(tenant.value(),id);
-        if(snapshot.skipProductAnalysis)throw new BizException(1403,"此计划可在选好商品后直接进入投放目标，请刷新页面");
-        var currentProducts=currentProductPrices(tenant,snapshot);
-        return store.mutate(tenant.value(),id,v.revision,s->{
-            selectionEditable(s);
-            boolean changed=!ProductBasicAnalysisService.fingerprint(s.products).equals(ProductBasicAnalysisService.fingerprint(currentProducts));
-            s.products=new ArrayList<>(currentProducts);s.basicAnalysis=ProductBasicAnalysisService.analyze(s.products);
-            if(changed){finishAnalysis(s, false);s.reachedStep=s.reachedStep();s.groupingDecision=null;s.analysisRequestId=null;s.analysisStatus="NONE";s.analysis=null;s.analysisConfirmation=null;s.analysisError=null;s.analysisStartedAt=0;}
-            if(!s.basicAnalysis.canContinue())return;
-            if(Set.of("QUEUED","RUNNING").contains(s.analysisStatus))return;
-            if(!v.refresh && "SUCCEEDED".equals(s.analysisStatus) && !ProductAnalysisOutcome.failed(s.analysis))return;
-            s.analysisRefreshRequested=v.refresh;s.analysisStatus="QUEUED";s.analysisError=null;
-            s.analysisRequestId=UUID.randomUUID().toString();
-            if (charges != null) {
-                s.analysisChargeKey = "analysis:" + s.analysisRequestId;
-                charges.hold(s.tenantId, s.analysisChargeKey, s.accountId, s.userId, Map.of(WorkspacePricing.PRODUCT_ANALYSIS, 1));
-            }
-            s.analysisStartedAt=System.currentTimeMillis();s.changed();
-        });
+        throw new BizException(1403,"商品智能分析已停用，选好商品即可继续，组合推荐可跳过");
     }
     public CreationState recommendations(TenantId tenant,String requestedId) {
         return recommendations(tenant,requestedId,false);
@@ -578,7 +558,6 @@ public class CreationWorkflowService {
             if(s.publishedEdit!=null&&!"DRAFT".equals(s.publishedEdit.status))throw new BizException(1403,"保存结果待核查，请先核查原计划");
             if(s.qcPlanId!=null||!Set.of("NONE","FAILED").contains(s.publishStatus))throw new BizException(1403,"计划正在发布或已发布，不可修改草稿");
             if(request.step>=2)requireBasicAnalysis(s);
-            if(request.step==2 && s.step==1 && !s.skipProductAnalysis)confirmAnalysisSnapshot(s);
             boolean refreshed=request.step==3&&refreshDraftSchedule(s);
             if(request.step==3&&(s.step!=3||refreshed))CreationPayloadBuilder.settings(s);
             // Navigation changes no creative content and must preserve an already confirmed package.
@@ -1073,7 +1052,7 @@ public class CreationWorkflowService {
     public void discard(TenantId tenant,String requestedId) {
         String id=sharedId(tenant,requestedId,true);
         var s=store.get(tenant.value(),id);if(s.publishedEdit!=null){compositions.discard(tenant,id);return;}if(!Set.of("NONE","FAILED").contains(s.publishStatus))throw new BizException(1403,"已提交发布的计划不能丢弃");
-        store.mutate(tenant.value(),id,null,state->{if(!Set.of("NONE","FAILED").contains(state.publishStatus))throw new BizException(1403,"计划已提交");if(TITLE_RECHECK.equals(state.generationStatus)||state.generationChargeKey!=null||plannedBatch(state)&&Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","UNCERTAIN").contains(state.generationStatus))throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");releasePlanningAdmission(state);finishAnalysis(state, false);state.analysisStatus="CANCELLED";state.generationStatus="CANCELLED";});
+        store.mutate(tenant.value(),id,null,state->{if(!Set.of("NONE","FAILED").contains(state.publishStatus))throw new BizException(1403,"计划已提交");if(TITLE_RECHECK.equals(state.generationStatus)||state.generationChargeKey!=null||plannedBatch(state)&&Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","UNCERTAIN").contains(state.generationStatus))throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");releasePlanningAdmission(state);releaseRetiredAnalysis(state);state.analysisStatus="CANCELLED";state.generationStatus="CANCELLED";});
         if(s.engineJobId!=null)try{engine.post("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(s.engineJobId)+"/control",Map.of("store_id",s.tenantId,"action","cancel"));}catch(BizException ignored){}
         tx.executeWithoutResult(status->{
             // Recheck under the creation lock: a new admission may have raced the earlier engine cancel.
@@ -1117,11 +1096,13 @@ public class CreationWorkflowService {
             else store.mutate(snapshot.tenantId,id,null,s->{s.generationStatus="UNCERTAIN";s.generationMessage="引擎任务提交结果待确认，不会自动重复生成";});
             return;
         }
-        // Analysis is advisory. Explicit generation and material imports take priority.
-        if(Set.of("QUEUED","RUNNING").contains(snapshot.analysisStatus)
-                &&Set.of("NONE","FAILED","SUCCEEDED","CANCELLED").contains(snapshot.generationStatus)
-                &&snapshot.materials.stream().noneMatch(m->"PROCESSING".equals(m.status))) {
-            processAnalysis(snapshot);
+        // Retire any outstanding request from the old UI and release its existing reservation.
+        if(Set.of("QUEUED","RUNNING").contains(snapshot.analysisStatus)) {
+            store.mutate(snapshot.tenantId,id,null,s->{
+                if (!Set.of("QUEUED","RUNNING").contains(s.analysisStatus)) return;
+                releaseRetiredAnalysis(s);
+                s.analysisStatus="CANCELLED";s.skipProductAnalysis=true;s.analysisError=null;s.analysisRefreshRequested=false;
+            });
             return;
         }
         if("QUEUED".equals(snapshot.generationStatus)) {
@@ -1772,62 +1753,10 @@ public class CreationWorkflowService {
         return current;
     }
 
-    private void processAnalysis(CreationState snapshot) {
-        String fingerprint=ProductBasicAnalysisService.fingerprint(snapshot.products);
-        String originalRequest=snapshot.analysisRequestId;
-        String request=originalRequest==null?UUID.randomUUID().toString():originalRequest;
-        var running=store.mutate(snapshot.tenantId,snapshot.planId,null,s->{
-            if(Objects.equals(originalRequest,s.analysisRequestId)&&fingerprint.equals(ProductBasicAnalysisService.fingerprint(s.products))
-                    &&Set.of("QUEUED","RUNNING").contains(s.analysisStatus)) {
-                s.analysisRequestId=request;s.analysisStatus="RUNNING";
-                if(s.analysisStartedAt==0)s.analysisStartedAt=System.currentTimeMillis();
-            }
-        });
-        if(!currentAnalysis(running,request,fingerprint))return;
-        try {
-            if (charges != null && running.analysisChargeKey != null) charges.validate(running.tenantId, running.analysisChargeKey);
-            var registered=registerEnginePlan(running);
-            if(!currentAnalysis(registered,request,fingerprint))return;
-            var response=engine.post("/api/v1/capabilities/perception/products/analyze",Map.of(
-                    "ai_plan_task_id",registered.enginePlanId,"store_id",registered.tenantId,
-                    "products",engineProducts(registered),"refresh",registered.analysisRefreshRequested,"analysis_mode","preparation_v1",
-                    "account_id",registered.accountId,"analysis_id",request,"input_version",fingerprint));
-            if(response==null||!response.isObject()||!response.has("product_set"))throw new BizException(8002,"引擎未返回有效商品分析");
-            var report=response.path("selection_analysis");
-            if(!report.isMissingNode() && (!fingerprint.equals(report.path("input_version").asText()) || !request.equals(report.path("analysis_id").asText())))
-                throw new BizException(8002,"商品分析输入版本不一致，请重新分析");
-            store.mutate(snapshot.tenantId,snapshot.planId,null,s->{
-                if(currentAnalysis(s,request,fingerprint)){s.analysis=response;s.analysisConfirmation=null;
-                    finishAnalysis(s, !ProductAnalysisOutcome.failed(response) && !response.path("snapshot").path("cache_hit").asBoolean());
-                    s.analysisStatus=ProductAnalysisOutcome.failed(response)?"FAILED":"SUCCEEDED";
-                    s.analysisError=ProductAnalysisOutcome.failed(response)?ProductAnalysisOutcome.failureMessage(response):null;
-                    s.analysisRefreshRequested=false;}
-            });
-        }catch(BizException e){
-            store.mutate(snapshot.tenantId,snapshot.planId,null,s->{
-                if(currentAnalysis(s,request,fingerprint)){finishAnalysis(s, false);s.analysisStatus="FAILED";s.analysisError=e.getMessage();}
-            });
-        }
-    }
-    private void finishAnalysis(CreationState state, boolean delivered) {
+    private void releaseRetiredAnalysis(CreationState state) {
         if (charges == null || state.analysisChargeKey == null) return;
-        if (delivered) charges.finishAll(state.tenantId, state.analysisChargeKey);
-        else charges.finish(state.tenantId, state.analysisChargeKey, Map.of());
+        charges.finish(state.tenantId, state.analysisChargeKey, Map.of());
         state.analysisChargeKey = null;
-    }
-    private static boolean currentAnalysis(CreationState s,String request,String fingerprint) {
-        return request.equals(s.analysisRequestId)&&"RUNNING".equals(s.analysisStatus)
-                &&fingerprint.equals(ProductBasicAnalysisService.fingerprint(s.products));
-    }
-    private void confirmAnalysisSnapshot(CreationState s) {
-        if(!"SUCCEEDED".equals(s.analysisStatus)||s.analysis==null||ProductAnalysisOutcome.failed(s.analysis)||!s.analysis.has("selection_analysis"))return;
-        var report=s.analysis.path("selection_analysis");
-        if(!ProductBasicAnalysisService.fingerprint(s.products).equals(report.path("input_version").asText()))return;
-        String actor=TenantContext.tenantId().filter(t->t.value().equals(s.tenantId)).map(t->TenantContext.userId().value()).orElse(s.userId);
-        s.analysisConfirmation=json.createObjectNode().put("analysis_id",report.path("analysis_id").asText())
-                .put("input_version",report.path("input_version").asText()).put("confirmed_at",Instant.now().toString())
-                .put("user_id",actor).put("selection_confirmed",true).put("combination_decision",s.groupingDecision==null?"CURRENT_SELECTION":s.groupingDecision)
-                .set("handoff",report.path("handoff").deepCopy());
     }
     /** Explicitly associate an uncertain write with a verified platform plan; this performs no create. */
     public CreationState reconcile(TenantId tenant,String requestedId,Reconcile req) {
@@ -1840,6 +1769,7 @@ public class CreationWorkflowService {
         if(!remoteProducts.equals(new HashSet<>(ids(s))))throw new BizException(1403,"平台计划的商品与当前草稿不匹配，不能关联");
         store.finishPublish(s.tenantId,s.publishKey,"CREATED",req.qcPlanId,null);accepted(a,req.qcPlanId);return get(tenant,id);
     }
+
     private static void recordFeedback(CreationState s,String material,String action,Feedback f) {
         if(f.description!=null&&f.description.length()>50||f.reasons!=null&&(f.reasons.size()>10||f.reasons.stream().anyMatch(x->x==null||x.length()>100)))throw new BizException(1503,"原因或说明过长");
         s.feedback.add(new CreationState.FeedbackEvent(material,action,f.reasons==null?List.of():List.copyOf(f.reasons),f.description,TenantContext.userId().value(),Instant.now().toString()));

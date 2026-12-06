@@ -22,7 +22,7 @@ test('已投放计划明确保留原目标并在保存成功后更新，避免�
 test('已投放计划跳过智能分析时仍有调整入口，沿用现有编辑草稿',()=>{
   const step=readFileSync(new URL('../src/pages/campaigns/create/CreateProductsStep.vue',import.meta.url),'utf8');
   const workspace=readFileSync(new URL('../src/pages/campaigns/PlanWorkspace.vue',import.meta.url),'utf8');
-  const summary=step.slice(step.indexOf('<section v-if="!analysisOpen"'),step.indexOf('<section v-if="analysisOpen"'));
+  const summary=step.slice(step.indexOf('<section class="panel" aria-labelledby="panel-goods"'));
   assert.match(summary,/<button v-if="readOnly && allowAdjustment"[^>]*:disabled="adjustmentDisabled"[^>]*@click="adjustProducts">[^\n]*调整商品<\/button>/);
   assert.match(step,/const adjustmentDisabled = computed\(\(\) => props\.saving \|\| props\.selectionLocked \|\| !!props\.adjustmentBlockedReason \|\| adjustmentConfirming\.value\)/);
   assert.match(workspace,/<CreateProductsStep[^\n]*:allow-adjustment="productAdjustmentAvailable"[^\n]*@adjust="startContentEdit"[^\n]*read-only embedded/);

@@ -42,7 +42,7 @@ public class Subscription {
     public boolean isEffective(Instant now) {
         return (status == SubStatus.ACTIVE || status == SubStatus.PENDING_DOWNGRADE)
                 && now != null
-                && !now.isAfter(periodEnd);
+                && !now.isBefore(periodStart) && now.isBefore(periodEnd);
     }
 
     public void expire(Instant now) {

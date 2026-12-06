@@ -7,7 +7,7 @@
     </aside>
     <RequestFailureNotice v-if="!inlineSelectionFailure" :failure="operationFailure" :busy="busy || recovering" @retry="recoverOperation" />
     <RequestFailureNotice :failure="pollFailure" context="状态暂未刷新，当前展示上次查询结果。" :busy="polling" @retry="poll" />
-    <CreateProductsStep ref="productStep" @adjust-confirmed="adjustmentAcknowledged = true; operationFailure = undefined" :plan-name="name" :draft-save-disabled="!canSaveDraft" @save-draft="saveDraft" v-model:tip-dismissed="productTipDismissed" :draft-id="state?.planId" :skip-product-analysis="skipProductAnalysis" :selection-failure="inlineSelectionFailure ? operationFailure : undefined" @recover-selection="recoverOperation" :plan-status="state?.contentEdit?.planStatus" :content-editing="contentEditing" :reached-step="reachedStep" :max-step="maxStep" @navigate="goToStep" v-if="step === 1" :key="accountKey" :initial-query="query" :pagination="productPagination" :cursor-history="productCursors" :products="products" :selection-locked="selectionLocked" :selected="selected" :loaded="loaded" :load-error="loadError" :load-failure="productFailure" :saving="busy || contentLocked || draftRestoring || draftUnresolved" :total="total" :analysis-status="sameAnalysisInput ? state?.analysisStatus || 'NONE' : 'NONE'" :analysis="sameAnalysisInput ? state?.analysis : undefined" :analysis-error="sameAnalysisInput ? state?.analysisError : undefined" :basic-analysis="(skipProductAnalysis ? sameSelection : sameAnalysisInput) ? state?.basicAnalysis : undefined" :analysis-started-at="state?.analysisStartedAt" :account="account" :accounts="contentEditing ? [] : accountOptions" :account-chips="accountChips" @select="toggle" @remove="remove" @account="chooseAccount" @query="changeQuery" @catalog="ensureProductCatalog" @retry="loadProducts()" @keep="keepGroup" :group-decision="state?.groupingDecision" @group="applyGroup" @analyze="analyze" @next="nextGoal" @cancel="cancel" />
+    <CreateProductsStep ref="productStep" @adjust-confirmed="adjustmentAcknowledged = true; operationFailure = undefined" :plan-name="name" :draft-save-disabled="!canSaveDraft" @save-draft="saveDraft" v-model:tip-dismissed="productTipDismissed" :draft-id="state?.planId" :selection-failure="inlineSelectionFailure ? operationFailure : undefined" @recover-selection="recoverOperation" :plan-status="state?.contentEdit?.planStatus" :content-editing="contentEditing" :reached-step="reachedStep" :max-step="maxStep" @navigate="goToStep" v-if="step === 1" :key="accountKey" :initial-query="query" :pagination="productPagination" :cursor-history="productCursors" :products="products" :selection-locked="selectionLocked" :selected="selected" :loaded="loaded" :load-error="loadError" :load-failure="productFailure" :saving="busy || contentLocked || draftRestoring || draftUnresolved" :total="total" :basic-analysis="sameSelection ? state?.basicAnalysis : undefined" :account="account" :accounts="contentEditing ? [] : accountOptions" :account-chips="accountChips" @select="toggle" @remove="remove" @account="chooseAccount" @query="changeQuery" @catalog="ensureProductCatalog" @retry="loadProducts()" @next="nextGoal" @cancel="cancel" />
     <CreateGoalStep :read-only="contentEditing" @roi-input="editRoi" :plan-name="name" :draft-save-disabled="!canSaveDraft" @save-draft="saveDraft" :plan-status="state?.contentEdit?.planStatus" :content-editing="contentEditing" :reached-step="reachedStep" :max-step="maxStep" @navigate="goToStep" v-else-if="step === 2" v-model:budget="budget" v-model:roi="roi" v-model:duration="duration" v-model:start="start" v-model:end="end" :mode="mode === 'CUSTOM' ? 'SMART_BID_CUSTOM' : 'SMART_BID_CONSERVATIVE'" :saving="busy || contentLocked || draftRestoring || draftUnresolved" :budget-error="budgetError" budget-warn="" :roi-error="roiError" :date-error="dateError" :budget-hint="budgetHint" :roi-hint="roiHint" :estimate-roi-hint="estimateRoiHint" :estimate-orders-hint="estimateOrdersHint" :estimate-status="estimateStatus" :budget-options="budgetOptions" :order-lo="0" :order-hi="0" selection-warning="" :demo-mode="false" :account="account" :accounts="contentEditing ? [] : accountOptions" :account-chips="accountChips" @mode="changeMode" @account="chooseAccount" @prev="goToStep(1)" @next="saveGoal" @cancel="cancel" />
     <LiveMaterialsStep :initial-product-id="initialMaterialProduct" :initial-tab="initialMaterialTab" :title-rewrite-start="titleRewriteStart" @regenerate-title="regenerateTitle" :draft-save-disabled="!canSaveDraft" @save-draft="saveDraft" :plan-status="state?.contentEdit?.planStatus" :content-editing="contentEditing" :reached-step="reachedStep" :max-step="maxStep" @navigate="goToStep" v-else-if="step === 3 && state" v-model:plan-name="name" :state="state" :busy="busy || contentLocked || draftRestoring || draftUnresolved" :account="account" :accounts="contentEditing ? [] : accountOptions" @account="chooseAccount" :account-chips="accountChips" :reconnecting="!!pollFailure" @prev="goToStep(2)" @generate="generate" @generate-addition="generateAddition" @add="add" @add-uploads="addUploadBatch" @action="openAction" @resolve-version="resolveVersion" :version-error="operationFailure?.message" @titles="editTitles" :visibility-value="visibilityValue" :visibility-error="visibilityError" :visibility-disabled="requestBusy || contentLocked || draftRestoring || draftUnresolved || recovering" @visibility="setVisibility" @retry-visibility="visibility.retry" @recheck="recheck" @retry-sync="retrySync" @verify-sync="verifySync" @refresh-status="poll" @typography="repairTypography" @context="analyzeContext" @product-titles="editProductTitles" @add-title="addTitle" @retry-generation="retryGeneration" @retry-failure="retryFailure" @delete-failure="deleteFailure" @publish="publish" @cancel="cancel" />
     <PlanResult v-else-if="state?.publishStatus === 'CREATED'" :plan-id="state.planId" />
@@ -55,7 +55,7 @@ import { getPlan } from '@/features/delivery/deliveryApi';
 import { planSubmissionPhase, planSubmissionSummary } from '@/features/delivery/planSubmissionPresentation';
 import { planPublishFailure, showPublishFailureResult, publishFailureTarget, publishFailureStep, type PublishFailureTarget } from '@/features/delivery/planPublishFailure';
 import { creationScheduleDefaults, canRefreshCreationSchedule, resumeDraftDates } from '@/features/delivery/creationSchedule';
-import { canContinueProductAnalysis, isCurrentCreationPoll, productAnalysisInput } from '@/features/delivery/productAnalysisReadiness';
+import { isCurrentCreationPoll } from '@/features/delivery/productAnalysisReadiness';
 import { compositionMediaIsReady } from '@/features/delivery/materialProcessing';
 import { DRAFT_INPUT_FIELDS, recalledDraftAccount, type DraftInputs, type DraftScope } from '@/features/delivery/creationDraftCache';
 import { draftGoalFields, serverDraftInputs, useCreationDraftAutosave } from '@/features/delivery/useCreationDraftAutosave';
@@ -108,7 +108,6 @@ watch(() => step.value === 4 && state.value?.publishStatus !== 'CREATED' ? state
   } catch { /* An unavailable creation time stays unknown; submission polling continues independently. */ }
 });
 const sameSelection = computed(() => !!state.value && JSON.stringify(state.value.products.map(p => p.qcProductId)) === JSON.stringify(selected.value.map(p => p.qcProductId)));
-const skipProductAnalysis = computed(() => state.value ? !!state.value.skipProductAnalysis : !contentEditing.value);
 const inlineSelectionFailure = computed(() => step.value === 1);
 watch(() => selected.value.map(p => p.qcProductId).join(','), () => {
   if (inlineSelectionFailure.value && operationFailure.value?.kind === 'VALIDATION') operationFailure.value = undefined;
@@ -116,15 +115,7 @@ watch(() => selected.value.map(p => p.qcProductId).join(','), () => {
 const resumeMaterialEntry = computed(() => contentEditing.value && props.initialStep === 3 && !props.adjustProductsOnOpen
   && sameSelection.value && JSON.stringify(state.value?.products.map(p => p.qcProductId)) === materialEntryProducts.value);
 const pendingSelectionImpact = computed(() => state.value ? selectionImpact(state.value.products,selected.value,state.value.materials) : undefined);
-const sameAnalysisInput = computed(() => !!state.value && productAnalysisInput(state.value.products) === productAnalysisInput(selected.value));
-const selectionReady = computed(() => {
-  const draft = state.value;
-  if (!draft) return false;
-  if (draft.skipProductAnalysis)
-    return sameSelection.value && selected.value.length > 0 && draft.basicAnalysis?.canContinue === true;
-  return sameAnalysisInput.value && canContinueProductAnalysis(draft.basicAnalysis, draft.analysisStatus, draft.analysis, selected.value);
-});
-const analysisPending = computed(() => !skipProductAnalysis.value && !!state.value && ['QUEUED','RUNNING'].includes(state.value.analysisStatus));
+const selectionReady = computed(() => sameSelection.value && selected.value.length > 0 && state.value?.basicAnalysis?.canContinue === true);
 const working = computed(() => !!state.value && ['QUEUED','RUNNING','REVISING','SUBMITTING','UNCERTAIN','IMPORTING'].includes(state.value.generationStatus));
 const selectionLocked=computed(()=>contentLocked.value || productSelectionLocked(state.value));
 const reconcileId = ref('');
@@ -310,29 +301,19 @@ async function ensureSelection() {
   adjustmentAcknowledged.value = false;
   return true;
 }
-async function keepGroup(){ await run(async()=>{acceptWrite(await api.creationKeepGroup(state.value!));}); }
-async function applyGroup(ids: string[]) {
-  if(busy.value || selectionLocked.value || !ids.length)return;
-  selected.value=selected.value.filter(p=>ids.includes(p.qcProductId));await analyze();
-}
-async function analyze(refresh = false) {
-  if (skipProductAnalysis.value) return;
-  await run(async () => { if(!await ensureSelection())return; acceptWrite(await api.creationAnalyze(state.value!, refresh)); schedulePoll(); });
-}
 async function persistStep(target: number) {
   if (state.value && (state.value.step !== target || creationReachedStep(state.value) < target)) acceptWrite(await api.creationStep(state.value, target));
   if (state.value) autosave.acknowledge(['step'],state.value.revision,{ ...captureDraft(),step: target });
 }
 async function goToStep(target: number) {
-  const directGoal = skipProductAnalysis.value && step.value === 1 && target === 2;
+  const directGoal = step.value === 1 && target === 2;
   if(props.publishedWorkspace && contentEditing.value && (target===2 && !directGoal || target===4)) {emit('navigate',target);return;}
-  if (target > 1 && state.value && !skipProductAnalysis.value && !sameAnalysisInput.value) { ElMessage.warning('商品已调整，请先更新商品分析'); return; }
   if (target < 1 || target > 3 || target > maxStep.value && !directGoal) return;
   await run(async () => {
     if (directGoal && !selectionReady.value) {
       if (!await ensureSelection() || !selectionReady.value) return;
     }
-    if (target > 1 && skipProductAnalysis.value && !selectionReady.value) return;
+    if (target > 1 && !selectionReady.value) return;
     if (step.value === 2 && (target === 3 || !budgetError.value && !roiError.value && !dateError.value)) await persistGoal();
     await persistStep(target);
     step.value = target;
@@ -343,7 +324,6 @@ async function goToStep(target: number) {
   if(target === 2 && step.value === 2) await refreshRecommendations();
 }
 async function nextGoal() {
-  if (!skipProductAnalysis.value && !selectionReady.value) return;
   await goToStep(2);
 }
 async function refreshRecommendations(force = false) {
@@ -552,7 +532,7 @@ async function saveAndLeave() {
   });
 }
 async function discardAndLeave() { await run(async () => { if (state.value) await api.creationDiscard(state.value.planId); autosave.discard(); await router.push('/campaigns'); }); }
-function schedulePoll() { clearTimeout(pollTimer); if (!disposed && state.value) pollTimer = setTimeout(poll, state.value.generationResultStatus === 'UNCERTAIN' ? 30000 : analysisPending.value || working.value || state.value.titleGeneration && ['SENDING','PROCESSING'].includes(state.value.titleGeneration.status) || state.value.materials.some(m => m.status === 'PROCESSING' || m.processing?.stage === 'REVIEW') || ['QUEUED','SENDING'].includes(state.value.publishStatus) ? 2500 : 15000); }
+function schedulePoll() { clearTimeout(pollTimer); if (!disposed && state.value) pollTimer = setTimeout(poll, state.value.generationResultStatus === 'UNCERTAIN' ? 30000 : working.value || state.value.titleGeneration && ['SENDING','PROCESSING'].includes(state.value.titleGeneration.status) || state.value.materials.some(m => m.status === 'PROCESSING' || m.processing?.stage === 'REVIEW') || ['QUEUED','SENDING'].includes(state.value.publishStatus) ? 2500 : 15000); }
 async function poll() {
   clearTimeout(pollTimer);
   if (disposed || !state.value || polling.value || busy.value) { if (!disposed && state.value) schedulePoll(); return; }
@@ -603,8 +583,7 @@ async function initialize() {
       accountKey.value = accountOptions.value.find(a => a.key === requested)?.key || accountOptions.value.find(a => a.key === remembered)?.key || accountOptions.value[0]?.key || '';
     }
     if (!account.value) initialFailure.value = new ApiRequestError('尚无可用的千川授权抖音号，请在账户管理中完成授权。',{kind:'AUTHORIZATION',action:'ACCOUNTS',method:'GET'});
-    // Restored analysis is independent of the catalog; load it when the selection list opens.
-    if (!state.value || state.value.analysisStatus === 'NONE' && !state.value.analysis) await loadProducts();
+    await loadProducts();
     if (!disposed) {
       await autosave.activate();
       // An explicit material action takes precedence over a cached navigation step.

@@ -24,7 +24,7 @@ public class SubscriptionSupport {
             return Optional.empty();
         }
         Subscription sub = found.get();
-        if (sub.status() != SubStatus.EXPIRED && now.isAfter(sub.periodEnd())) {
+        if (sub.status() != SubStatus.EXPIRED && !now.isBefore(sub.periodEnd())) {
             sub.expire(now);
             subscriptionRepository.save(sub);
         }

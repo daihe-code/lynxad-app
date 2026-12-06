@@ -15,17 +15,17 @@ import org.springframework.web.bind.annotation.*;
 public class WorkspaceController {
     private final WorkspaceQueryService service;private final WorkspaceAccess access;private final PointWalletService points;private final ClientSpaceService clients;
     private final WorkspaceTeamService team;
-    private final AuthCommandService auth;
+    private final WorkspaceTeamJoinService join;
     private final PointLedgerService pointLedger;
     public WorkspaceController(WorkspaceQueryService service, WorkspaceAccess access, PointWalletService points,
-                               ClientSpaceService clients, WorkspaceTeamService team, AuthCommandService auth,
+                               ClientSpaceService clients, WorkspaceTeamService team, WorkspaceTeamJoinService join,
                                PointLedgerService pointLedger) {
         this.service = service;
         this.access = access;
         this.points = points;
         this.clients = clients;
         this.team = team;
-        this.auth = auth;
+        this.join = join;
         this.pointLedger = pointLedger;
     }
     @GetMapping public ApiResponse<?> list() {return ApiResponse.ok(service.list(TenantContext.userId().value()));}
@@ -49,29 +49,24 @@ public class WorkspaceController {
     @PutMapping("/current/clients/{id}") public ApiResponse<?> updateClient(@PathVariable String id,@RequestBody ClientRequest body) {return ApiResponse.ok(Map.of("id",clients.save(id,body.name())));}
     @DeleteMapping("/current/clients/{id}") public ApiResponse<?> deleteClient(@PathVariable String id) {clients.delete(id);return ApiResponse.ok(null);}
     @PutMapping("/current/accounts/{id}/client") public ApiResponse<?> assignClient(@PathVariable String id,@RequestBody AssignRequest body) {clients.assign(id,body.clientSpaceId());return ApiResponse.ok(null);}
-    public record Invite(String phone, MemberRole role, List<MemberRole> roles) {}
-    public record ChangeInvite(MemberRole role, List<MemberRole> roles) {}
     public record ChangeMember(MemberRole role, Boolean active, List<MemberRole> roles) {}
-    public record ActivateChild(String code, String password) {}
+    public record JoinPhone(String phone, MemberRole role) {}
+    public record JoinCode(String phone, MemberRole role, String code) {}
     @GetMapping("/current/team") public ApiResponse<?> team() { return ApiResponse.ok(team.list()); }
-    @PostMapping("/current/team/invitations") public ApiResponse<?> invite(@RequestBody Invite body) {
-        var phone = new com.lynx.ad.common.domain.PhoneNumber(body.phone());
-        if (body.roles() == null) return ApiResponse.ok(team.invite(phone,body.role()));
-        var invitation = team.inviteWithRoles(phone,body.roles());
-        return ApiResponse.ok(Map.of("id", invitation.id(), "expiresAt", invitation.expiresAt()));
+    @PostMapping("/current/team/join-codes") public ApiResponse<?> sendJoinCode(@RequestBody JoinPhone body) {
+        return ApiResponse.ok(join.send(new com.lynx.ad.common.domain.PhoneNumber(body.phone()),body.role()));
     }
-    @PutMapping("/current/team/invitations/{id}") public ApiResponse<?> inviteRole(@PathVariable String id,@RequestBody ChangeInvite body) {
-        if (body.roles() == null) team.updateInviteRole(id,body.role());
-        else team.updateInviteRoles(id,body.roles());
+    @PostMapping("/current/team/join-codes/{id}/join") public ApiResponse<?> join(@PathVariable String id,@RequestBody JoinCode body) {
+        return ApiResponse.ok(Map.of("membershipId",join.join(id,new com.lynx.ad.common.domain.PhoneNumber(body.phone()),body.role(),body.code())));
+    }
+    @DeleteMapping("/current/team/join-codes/{id}") public ApiResponse<?> cancelJoin(@PathVariable String id) {
+        join.cancel(id);
         return ApiResponse.ok(null);
     }
-    @PostMapping("/current/team/invitations/{id}/sms") public ApiResponse<?> sendChildSms(@PathVariable String id) {
-        return ApiResponse.ok(auth.sendChildActivationSms(id));
+    @RequestMapping(value={"/current/team/invitations","/current/team/invitations/**"})
+    public ApiResponse<?> retiredInvitation() {
+        throw new com.lynx.ad.common.exception.BizException(1911,"旧邀请已停用，请使用团队加入验证码");
     }
-    @PostMapping("/current/team/invitations/{id}/activate") public ApiResponse<?> activateChild(@PathVariable String id,@RequestBody ActivateChild body) {
-        return ApiResponse.ok(Map.of("initialPasswordSet", auth.activateChild(id,body.code(),body.password())));
-    }
-    @DeleteMapping("/current/team/invitations/{id}") public ApiResponse<?> revoke(@PathVariable String id) { team.revoke(id); return ApiResponse.ok(null); }
     @DeleteMapping("/current/team/members/{id}") public ApiResponse<?> removeMember(@PathVariable String id) { team.remove(id); return ApiResponse.ok(null); }
     @PutMapping("/current/team/members/{id}") public ApiResponse<?> member(@PathVariable String id,@RequestBody ChangeMember body) {
         if (body.roles() == null) team.update(id,body.role(),body.active());

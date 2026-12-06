@@ -29,8 +29,14 @@ class AccountLimitIT extends AbstractContainerIT {
     private ObjectMapper mapper;
 
     @Test
-    void professionalTrialAllowsThreeAndRejectsFourthAccount() throws Exception {
+    void unpaidTrialCannotBindAndPaidProfessionalRetainsThreeAccountQuota() throws Exception {
         String token = BillingItSupport.onboard(mvc, mapper, "13904000012");
+        String scope = BillingItSupport.tenantId(mapper,mvc,token);
+        assertEquals(0,entitlements.adAccountLimit(new com.lynx.ad.common.domain.Ids.TenantId(scope)));
+        JsonNode denied = BillingItSupport.json(mapper,mvc,MockMvcRequestBuilders.post("/api/v1/identity/oauth/accounts/mock-bind")
+                .header("Authorization","Bearer "+token));
+        assertEquals(1904,denied.path("code").asInt());
+        com.lynx.ad.application.billing.BillingFlowHelper.subscribeAndPay(mvc,mapper,token,"PROFESSIONAL");
         JsonNode first = BillingItSupport.json(
                 mapper,
                 mvc,

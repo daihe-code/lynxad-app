@@ -78,7 +78,7 @@ class BillingExpireLazyIT extends AbstractContainerIT {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"accountId\":\"x\",\"awemeId\":\"a\",\"name\":\"过期\",\"smartBidType\":\"SMART_BID_CONSERVATIVE\",\"dailyBudget\":300,\"productIds\":[\"qp01\"]}"));
-        assertEquals(1102, publish.path("code").asInt());
-        assertTrue(publish.path("message").asText().contains("无有效订阅"));
+        assertEquals(1904, publish.path("code").asInt());
+        assertTrue(publish.path("message").asText().contains("开通或续订套餐"));
     }
 }

@@ -15,7 +15,6 @@ import org.springframework.stereotype.Component;
 public class WorkspacePricing {
     public static final String VIDEO_SECOND = "video_second";
     public static final String IMAGE_UNIT = "image_unit";
-    public static final String PRODUCT_ANALYSIS = "product_analysis";
     public static final String REMAKE_720P_SECOND = "remake_720p_second";
     public static final String REMAKE_1080P_SECOND = "remake_1080p_second";
     private static final int MIN_RECHARGE_FEN = 9_900;
@@ -26,7 +25,7 @@ public class WorkspacePricing {
     private Map<String, Integer> childSeats = new LinkedHashMap<>(Map.of("trial", 2, "basic", 0, "professional", 3, "flagship", 10));
     private Map<String, Long> periodPoints = new LinkedHashMap<>(Map.of("basic", 2000L, "professional", 3000L, "flagship", 5000L));
     private Map<String, Long> generationPoints = new LinkedHashMap<>(Map.of("video", 240L, "image", 15L,
-            "native_image_text", 60L, "title", 1L, VIDEO_SECOND, 65L, IMAGE_UNIT, 15L, PRODUCT_ANALYSIS, 10L,
+            "native_image_text", 60L, "title", 1L, VIDEO_SECOND, 65L, IMAGE_UNIT, 15L,
             REMAKE_720P_SECOND, 40L, REMAKE_1080P_SECOND, 60L));
 
     public record RechargeOption(String code, int priceFen, long points) {}

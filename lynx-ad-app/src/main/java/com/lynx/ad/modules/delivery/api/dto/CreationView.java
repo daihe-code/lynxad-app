@@ -3,7 +3,6 @@ package com.lynx.ad.modules.delivery.api.dto;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
 import com.lynx.ad.modules.delivery.domain.model.ProductBasicAnalysis;
-import com.lynx.ad.modules.delivery.domain.model.ProductAnalysisOutcome;
 import com.lynx.ad.modules.delivery.domain.service.ProductBasicAnalysisService;
 import com.lynx.ad.modules.delivery.domain.model.MaterialProcessing;
 import com.lynx.ad.modules.delivery.domain.service.CreationSyncRecovery;
@@ -32,17 +31,16 @@ public record CreationView(
 
     public static CreationView of(CreationState s) {
         var names=com.lynx.ad.modules.delivery.domain.service.MaterialDisplayNames.of(s);
-        boolean failedAnalysis="SUCCEEDED".equals(s.analysisStatus)&&ProductAnalysisOutcome.failed(s.analysis);
         return new CreationView(s.planId, s.accountId, s.awemeId, s.name, s.revision, s.step,
                 s.packageVersion, s.confirmedVersion, s.smartBidType, s.budget, s.roi2Goal,
-                s.scheduleType, s.startDate, s.endDate, s.hideInAweme, List.copyOf(s.products), s.skipProductAnalysis,
-                failedAnalysis?"FAILED":s.analysisStatus, failedAnalysis?ProductAnalysisOutcome.failureMessage(s.analysis):s.analysisError, s.analysis, s.recommendations,
+                s.scheduleType, s.startDate, s.endDate, s.hideInAweme, List.copyOf(s.products), true,
+                "NONE", null, null, s.recommendations,
                 s.generationStatus, customerMessage(s), s.progress,
                 List.copyOf(s.generationProductIds), s.generationStage, List.copyOf(s.generationCounts),
                 s.generationIssues.stream().filter(i->!systemIssue(s,i.materialId())).toList(), s.activeMaterials().stream().map(material->MaterialView.of(material,names.get(material.id),s)).toList(),
                 s.publishStatus, s.publishKey, s.qcPlanId, s.publishError,
                 s.generationAdditions.stream().map(r->AdditionView.of(r,systemIssue(s,r.materialId))).toList(),
-                ProductBasicAnalysisService.analyze(s.products), s.analysisStartedAt, MaterialProcessing.generationResult(s),s.regenerationRetryAt,titlePools(s),s.publishRecovery,s.groupingDecision,s.materialEdit==null?null:new MaterialEditView(s.materialEdit.status,s.materialEdit.message),
+                ProductBasicAnalysisService.analyze(s.products), 0, MaterialProcessing.generationResult(s),s.regenerationRetryAt,titlePools(s),s.publishRecovery,null,s.materialEdit==null?null:new MaterialEditView(s.materialEdit.status,s.materialEdit.message),
                 s.generationSelection==null?null:List.copyOf(s.generationSelection),s.reachedStep(),List.copyOf(s.generationPendingProductIds),s.selectionChange,
                 contentEdit(s),s.publishedEditDraftId,
                 com.lynx.ad.modules.delivery.domain.service.CreationProductSelection.locked(s),

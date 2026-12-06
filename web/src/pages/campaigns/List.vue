@@ -9,7 +9,7 @@
         <el-button class="square-button" :loading="syncing || (readOnlyRole && loading)" aria-label="刷新数据" @click="readOnlyRole ? load() : syncRemote()"><el-icon><Refresh /></el-icon></el-button>
       </div>
     </div>
-    <el-alert v-if="!user.trialActive" class="trial-alert" type="warning" show-icon :closable="false" title="试用已结束，工作台只读。仍可查看历史计划与报表。" />
+    <el-alert v-if="!user.paidAccess" class="trial-alert" type="warning" show-icon :closable="false" title="请开通或续订套餐。历史计划和报表仍可查看。" />
     <el-alert v-if="loadFailed && records.length" type="warning" :closable="false" title="列表加载失败，当前保留上次加载的数据，请重试" /><el-alert v-if="syncWarning" type="warning" show-icon :closable="false" :title="syncWarning" />
     <section class="panel overview" aria-labelledby="overview-title" v-loading="summaryLoading">
       <div class="section-heading"><h2 id="overview-title">广告投放数据概览</h2>
@@ -26,7 +26,7 @@
       <div class="section-heading"><h2 id="plans-title">投放计划列表</h2></div>
       <div class="toolbar" :class="{ expanded: filtersExpanded }">
         <div class="toolbar-left">
-          <el-button v-if="!readOnlyRole" type="primary" :disabled="!user.trialActive" @click="startCreate"><el-icon><Plus /></el-icon>创建投放计划</el-button>
+          <el-button v-if="!readOnlyRole" type="primary" :disabled="!user.paidAccess" @click="startCreate"><el-icon><Plus /></el-icon>创建投放计划</el-button>
           <el-input v-model="keyword" class="search-input" clearable placeholder="搜索计划名称 / 商品名称 / 计划ID" aria-label="搜索计划名称或 ID"><template #prefix><el-icon><Search /></el-icon></template></el-input>
           <el-cascader ref="statusPicker" v-model="status" class="status-select" :options="planStatusOptions" :props="{ emitPath: false, checkStrictly: true, expandTrigger: 'click' }" :show-all-levels="false" clearable placeholder="全部状态" aria-label="计划状态" popper-class="campaign-status-menu" @change="closeStatusFilter">
             <template #default="{ data }"><span class="status-option-label" @click="selectStatusLabel(data, $event)">{{ data.label }}</span></template>
@@ -178,7 +178,7 @@ function onInsightsVisible(value: boolean) { if (!value) closeInsights(); }
 function setInsightsTab(tab: string) { void router.replace({ query: { ...route.query, tab } }); }
 function setInsightsRange(range: StatisticsRange) { void router.replace({ query: { ...route.query, planStart: range[0], planEnd: range[1] } }); }
 function startCreate() {
-  if (!user.trialActive) return;
+  if (!user.paidAccess) return;
   wizard.reset();
   void router.push('/campaigns/create');
 }
@@ -325,20 +325,20 @@ const budgetText = (value?: number | null) => value == null ? '—' : `¥${Numbe
 const goalText = (value?: number | null) => value == null ? '—' : Number(value).toString();
 const fullDate = (date: string) => date.slice(0, 10);
 const isDeleted = (row: PlanListVo) => planStatusDisplay(row.status,row.qcStatus).group === 'DELETED';
-const canManage = (row: PlanListVo) => !readOnlyRole.value && !isDeleted(row) && user.trialActive && row.canEdit === true;
+const canManage = (row: PlanListVo) => !readOnlyRole.value && !isDeleted(row) && user.paidAccess && row.canEdit === true;
 const canQuickEditSettings = (row: PlanListVo) => canManage(row) && (!!row.qcPlanId || row.status === 'PAUSED' && row.qcStatus === 'TRANSFER_ARCHIVED');
 const canAct = (row: PlanListVo) => row.qcStatus === 'TRANSFER_ARCHIVED'
-  ? row.canTransfer && !readOnlyRole.value && user.trialActive : canManage(row);
+  ? row.canTransfer && !readOnlyRole.value && user.paidAccess : canManage(row);
 const canShowTransfer = (row: PlanListVo) => row.status === 'PAUSED'
   ? row.canTransfer === true && canAct(row)
   : !!row.qcPlanId && canManage(row) && row.canTransfer !== false;
 const isDraft = (row: PlanListVo) => row.status === 'DRAFT' && !row.qcPlanId && row.source !== 'EXTERNAL';
-const canDelete = (row: PlanListVo) => !readOnlyRole.value && !isDeleted(row) && user.trialActive && (
+const canDelete = (row: PlanListVo) => !readOnlyRole.value && !isDeleted(row) && user.paidAccess && (
   row.status === 'PAUSED' && row.qcStatus === 'TRANSFER_ARCHIVED' ||
   (row.qcPlanId
     ? row.status !== 'SUBMITTING' && accounts.value.some(a => a.accountId === row.accountId && a.status === 'ACTIVE')
     : row.status === 'DRAFT' && row.source !== 'EXTERNAL'));
-const canSwitchDraft = (row: PlanListVo) => !readOnlyRole.value && user.trialActive && !row.qcPlanId && row.source !== 'EXTERNAL' && ['DRAFT', 'REJECTED'].includes(row.status);
+const canSwitchDraft = (row: PlanListVo) => !readOnlyRole.value && user.paidAccess && !row.qcPlanId && row.source !== 'EXTERNAL' && ['DRAFT', 'REJECTED'].includes(row.status);
 const alertsOf = (id: string) => openByPlan.value[id] || [];
 const filtered = computed(() => records.value);
 const pagedRows = computed(() => records.value);

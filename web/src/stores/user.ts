@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { computed, onScopeDispose, ref } from "vue";
 import { initializeAccount, fetchMe, logoutApi, passwordLogin, smsLogin, welcomeStatus, acknowledgeWelcome, type CurrentUser } from "@/features/tenant/authApi";
 import { loginLandingPath } from "@/features/identity/oauthApi";
+import { workspaceUseAllowed } from "@/features/billing/workspaceAccess";
 
 export const useUserStore = defineStore("user", () => {
   const token = ref(localStorage.getItem("lynx.token") || "");
@@ -18,11 +19,8 @@ export const useUserStore = defineStore("user", () => {
 
   const isLoggedIn = computed(() => Boolean(token.value));
   const demoMode = computed(() => Boolean(me.value?.demoMode));
-  const trialActive = computed(() => {
-    if (me.value?.trialActive) return true;
-    const st = me.value?.subscriptionStatus;
-    return st === "ACTIVE" || st === "PENDING_DOWNGRADE";
-  });
+  const trialActive = computed(() => !!me.value?.trialActive);
+  const paidAccess = computed(() => workspaceUseAllowed(me.value));
 
   function persist(next: string) {
     token.value = next;
@@ -91,6 +89,7 @@ export const useUserStore = defineStore("user", () => {
     isLoggedIn,
     demoMode,
     trialActive,
+    paidAccess,
     loginBySms,
     loginByPassword,
     loadMe,

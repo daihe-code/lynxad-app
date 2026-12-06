@@ -92,7 +92,7 @@ const busy = ref(''), actionError = ref(''), reportOpen = ref(false), reportTask
 const actionLabels = { PAUSE: '暂停调控', RESUME: '继续调控', END: '结束调控', DELETE: '删除任务' };
 const actionIcons = { PAUSE: VideoPause, RESUME: VideoPlay, END: SwitchButton, DELETE: Delete };
 function disabledReason(action: ControlTaskAction) {
-  if (!user.trialActive) return '当前账户仅支持查看';
+  if (!user.paidAccess) return '当前账户仅支持查看';
   if (!props.accountActive) return '广告账户不可用，请重新授权';
   if (!['DELIVERING', 'PAUSED'].includes(props.planStatus)) return '当前计划状态不支持操作';
   return action === 'RESUME' && props.planStatus !== 'DELIVERING' ? '请先启用当前投放计划，再继续调控' : '';

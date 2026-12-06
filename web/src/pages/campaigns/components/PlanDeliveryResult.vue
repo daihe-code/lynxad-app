@@ -37,7 +37,7 @@ const props = withDefaults(defineProps<{ plan: PlanListVo; awemeName?: string; r
 const emit = defineEmits<{ updated: [plan: PlanVo] }>();
 const user = useUserStore();
 const scheduled = computed(() => props.plan.status === 'SCHEDULED');
-const canPause = computed(() => !props.readOnly && user.trialActive && props.plan.status === 'DELIVERING' && !!props.plan.qcPlanId && props.plan.source !== 'EXTERNAL' && props.plan.canControl !== false);
+const canPause = computed(() => !props.readOnly && user.paidAccess && props.plan.status === 'DELIVERING' && !!props.plan.qcPlanId && props.plan.source !== 'EXTERNAL' && props.plan.canControl !== false);
 const statistics = ref<InsightStatistics>(), statisticsDay = ref(shanghaiToday()), loading = ref(false), error = ref('');
 const cards = computed(() => deliveryMetricCards(props.plan, statistics.value?.summary));
 const pauseOpen = ref(false), busy = ref(false), pauseError = ref('');

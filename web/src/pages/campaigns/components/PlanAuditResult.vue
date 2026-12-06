@@ -49,9 +49,9 @@
       <template v-if="rejected">
         <PlanListButton />
         <a v-if="!readOnly && plan.qcPlanId" href="https://qianchuan.jinritemai.com/" target="_blank" rel="noopener noreferrer"><ReferenceIcon name="refresh" />前往千川修改并提交</a>
-        <router-link v-else-if="!readOnly && user.trialActive" :to="{ path: `/campaigns/${plan.planId}/edit`, query: { step: '3' } }">修改计划并重新提交</router-link>
+        <router-link v-else-if="!readOnly && user.paidAccess" :to="{ path: `/campaigns/${plan.planId}/edit`, query: { step: '3' } }">修改计划并重新提交</router-link>
       </template>
-      <template v-else><button v-if="!readOnly" type="button" :disabled="!user.trialActive" @click="createAnother"><ReferenceIcon name="plus" />重建一条计划</button><PlanListButton /></template>
+      <template v-else><button v-if="!readOnly" type="button" :disabled="!user.paidAccess" @click="createAnother"><ReferenceIcon name="plus" />重建一条计划</button><PlanListButton /></template>
     </footer>
   </section>
 </template>
@@ -83,7 +83,7 @@ const brief = computed(() => {
 });
 const router = useRouter(), wizard = useWizardStore(), user = useUserStore();
 function createAnother() {
-  if (props.readOnly || !user.trialActive) return;
+  if (props.readOnly || !user.paidAccess) return;
   wizard.reset(); void router.push('/campaigns/create');
 }
 </script>

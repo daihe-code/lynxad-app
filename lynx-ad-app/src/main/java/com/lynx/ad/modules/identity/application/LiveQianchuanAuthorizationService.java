@@ -68,6 +68,7 @@ public class LiveQianchuanAuthorizationService {
     }
     public OauthUrlResponse start(TenantId tenant,UserId user,String returnPath) {
         requireMember(tenant,user);
+        entitlements.requirePaid(tenant);
         Application app=currentApplication(); String state=signer.sign(tenant,user);
         String destination="/accounts?tab=oauth".equals(returnPath)?returnPath:"/campaigns";
         store.createSession(tenant.value(),user.value(),app.id(),OauthAuthCodeAudit.sha256Hex(state),destination);
@@ -87,6 +88,7 @@ public class LiveQianchuanAuthorizationService {
             if(!session.tenantId().equals(verified.tenantId().value()) || !session.userId().equals(verified.userId().value()))
                 throw new BizException(1206,"授权状态无效");
             requireMember(verified.tenantId(),verified.userId());
+            entitlements.requirePaid(verified.tenantId());
             if(code==null || code.isBlank()) throw new BizException(1206,"未收到授权码，请重新授权");
             if(!session.expiresAt().isAfter(Instant.now())) throw new BizException(1206,"授权已超时，请重新发起");
             if(!store.claim(session,OauthAuthCodeAudit.sha256Hex(code))) {
@@ -144,6 +146,7 @@ public class LiveQianchuanAuthorizationService {
     public List<AccountVo> bind(String id,TenantId tenant,UserId user,List<String> selected) {
         Session s=owned(id,tenant,user);
         if("COMPLETED".equals(s.status())) return bound(tenant,selected(s));
+        entitlements.requirePaid(tenant);
         if(!"SELECTING".equals(s.status())) throw new BizException(1206,"授权账户尚未同步完成");
         List<String> ids=selected==null?List.of():selected.stream().distinct().toList();
         if(ids.isEmpty()) throw new BizException(1001,"请选择需要绑定的千川广告账户");
@@ -157,6 +160,7 @@ public class LiveQianchuanAuthorizationService {
             if("COMPLETED".equals(locked.status())) return selected(locked);
             if(!"SELECTING".equals(locked.status())) throw new BizException(1206,"授权会话状态已变化");
             store.lockTenant(tenant.value());
+            entitlements.requirePaid(tenant);
             Grant latestGrant=store.grant(grant.id(),tenant.value());
             if(!"ACTIVE".equals(latestGrant.status())) throw new BizException(1211,"授权已失效，请重新授权");
             List<OauthAccount> existing=accounts.findByTenant(tenant);

@@ -456,7 +456,7 @@ const terminal = computed(() =>
 );
 const canAct = computed(
   () =>
-    user.trialActive &&
+    user.paidAccess &&
     plan.value?.source !== "EXTERNAL" &&
     ["DELIVERING", "PAUSED"].includes(plan.value?.status || ""),
 );

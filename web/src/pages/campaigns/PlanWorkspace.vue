@@ -16,7 +16,7 @@
       <Create v-if="draftEditor" :key="plan.planId" :initial-plan-id="plan.planId" :initial-step="draftInitialStep" />
       <template v-else-if="showWorkspaceFrame">
         <CreationFrame :transfer="transferring" :step="step" :reached-step="reachedStep" :max-step="plan.qcPlanId || archivedPlan || plan.status === 'SUBMITTING' || submissionPhase === 'FAILED' ? 4 : creationReachedStep(creation,step)" :account="account" :account-chips="accountChips" :result-state="step === 4 && (submissionPhase === 'FAILED' || plan.status === 'REJECTED') ? 'warning' : undefined" :result-label="plan.status === 'REJECTED' ? '审核未通过' : undefined" navigable :navigation-disabled="saving || resultActionBusy" @navigate="navigate" />
-        <CreateProductsStep v-if="step === 1" :products="products" :selected="products" :loaded="true" :load-error="false" :saving="saving || materialBusy" :account="account" :accounts="[]" :account-chips="accountChips" :total="products.length" :skip-product-analysis="creation?.skipProductAnalysis" :analysis-status="creation?.analysisStatus || 'NONE'" :analysis-error="creation?.analysisError" :analysis="creation?.analysis" :basic-analysis="creation?.basicAnalysis" :analysis-started-at="creation?.analysisStartedAt" :group-decision="creation?.groupingDecision" :allow-adjustment="productAdjustmentAvailable" :adjustment-blocked-reason="productAdjustmentBlockedReason" :selection-locked="editing && selectionLocked" @adjust="startContentEdit" :content-editing="!!plan.qcPlanId" read-only embedded />
+        <CreateProductsStep v-if="step === 1" :products="products" :selected="products" :loaded="true" :load-error="false" :saving="saving || materialBusy" :account="account" :accounts="[]" :account-chips="accountChips" :total="products.length" :basic-analysis="creation?.basicAnalysis" :allow-adjustment="productAdjustmentAvailable" :adjustment-blocked-reason="productAdjustmentBlockedReason" :selection-locked="editing && selectionLocked" @adjust="startContentEdit" :content-editing="!!plan.qcPlanId" read-only embedded />
         <CreateGoalStep
           v-else-if="step === 2"
           :budget="budget" @update:budget="updateBudget" v-model:roi="roi" v-model:duration="duration" v-model:start="start" v-model:end="end"
@@ -291,7 +291,7 @@ const account = computed(() => {
 const accountChips = computed(() => awemeLabels(boundAccount.value?.awemes.find(w => w.awemeId === plan.value?.awemeId)));
 const canEdit = computed(() => {
   const current=plan.value;
-  if(!current || user.me?.memberRole==='VIEWER' || !user.trialActive || boundAccount.value?.status!=='ACTIVE')return false;
+  if(!current || user.me?.memberRole==='VIEWER' || !user.paidAccess || boundAccount.value?.status!=='ACTIVE')return false;
   if(archivedPlan.value || current.qcPlanId)
     return current.settingsEdit?.editable ?? (archivedPlan.value || ['DELIVERING','PAUSED'].includes(current.status));
   return current.source!=='EXTERNAL' && ['DRAFT','REJECTED'].includes(current.status);
@@ -453,7 +453,7 @@ async function submitTransfer() {
   } finally { saving.value = false; }
 }
 async function reconcileTransfer() {
-  if (saving.value || !plan.value || !user.trialActive) return;
+  if (saving.value || !plan.value || !user.paidAccess) return;
   transferResult.value = undefined;
   settingsFailure.value = undefined;
   saving.value = true;

@@ -36,6 +36,28 @@ class LiveSmsGatewayTest {
     }
 
     @Test
+    void teamJoinNeverFallsBackToLoginTemplate() {
+        var properties = configured();
+        var calls = new AtomicInteger();
+        var gateway = new LiveSmsGateway(properties, request -> {
+            calls.incrementAndGet();
+            assertEquals("SMS_TEAM_JOIN_TEST",request.getTemplateCode());
+            var parameters = new com.fasterxml.jackson.databind.ObjectMapper().readTree(request.getTemplateParam());
+            assertEquals("056031",parameters.path("code").asText());
+            assertEquals("品牌\"团队",parameters.path("team").asText());
+            assertEquals("协作成员",parameters.path("role").asText());
+            assertEquals("139****2003",parameters.path("operator").asText());
+            return response("OK");
+        });
+        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"056031","品牌\"团队","协作成员","139****2003")).code());
+        properties.getSms().getLive().setTeamJoinTemplateCode(properties.getSms().getLive().getTemplateCode());
+        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"056031","品牌\"团队","协作成员","139****2003")).code());
+        properties.getSms().getLive().setTeamJoinTemplateCode("SMS_TEAM_JOIN_TEST");
+        gateway.sendTeamJoin(PHONE,"056031","品牌\"团队","协作成员","139****2003");
+        assertEquals(1,calls.get());
+    }
+
+    @Test
     void rejectsProviderFailureWithoutExposingProviderDetails() {
         var gateway = new LiveSmsGateway(configured(), request -> response("isv.SMS_SIGNATURE_ILLEGAL"));
         BizException error = assertThrows(BizException.class, () -> gateway.send(PHONE, "123456"));

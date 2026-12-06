@@ -479,7 +479,7 @@ const currentAccount = computed(() =>
 const writable = computed(
   () =>
     loaded.value &&
-    user.trialActive &&
+    user.paidAccess &&
     source.value !== "EXTERNAL" &&
     (!editing.value || ["DRAFT", "REJECTED"].includes(status.value)),
 );

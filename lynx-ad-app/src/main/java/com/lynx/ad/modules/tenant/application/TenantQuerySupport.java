@@ -69,8 +69,8 @@ public class TenantQuerySupport {
         Subscription sub = tenant == null
                 ? null
                 : subscriptionQueryService.effectiveSubscription(tenant.id(), Instant.now()).orElse(null);
-        String displayCode = sub != null ? sub.planCode().name() : tenant == null ? null : "PROFESSIONAL";
-        String displayName = sub != null ? sub.planCode().displayName() : tenant == null ? null : "专业版";
+        String displayCode = sub != null ? sub.planCode().name() : tenant == null ? null : "NONE";
+        String displayName = sub != null ? sub.planCode().displayName() : tenant == null ? null : "无有效套餐";
         return new CurrentUserResponse(
                 user.id().value(),
                 user.phone().value(),

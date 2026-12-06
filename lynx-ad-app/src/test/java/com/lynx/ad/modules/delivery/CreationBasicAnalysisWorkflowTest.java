@@ -67,7 +67,7 @@ class CreationBasicAnalysisWorkflowTest {
     CreationState copy(CreationState state) { return json.convertValue(state,CreationState.class); }
     CreationWorkflowService.Goal goal() { return new CreationWorkflowService.Goal(saved.get().revision,"已填写目标","CUSTOM",new BigDecimal("600"),new BigDecimal("2.25"),"FROM_NOW",null,null); }
     void queueAnalysis() { service.analyze(tenant,id,new CreationWorkflowService.Analysis(saved.get().revision,false)); }
-    @Test void firstSelectionPersistsDirectModeWhileOlderDraftsDefaultToLegacy() throws Exception {
+    @Test void newAndLegacyDraftsBothExposeDirectSelection() throws Exception {
         var ids=List.of("123","456");
         when(qc.selected(tenant,"account","aweme",ids))
                 .thenReturn(ids.stream().map(ProductBasicAnalysisTest::valid).toList());
@@ -77,7 +77,7 @@ class CreationBasicAnalysisWorkflowTest {
             var reloaded=json.readValue(json.writeValueAsString(draft),CreationState.class);
             verify(store).insert(draft);
             assertTrue(CreationView.of(reloaded).skipProductAnalysis());
-            assertFalse(CreationView.of(json.readValue("{}",CreationState.class)).skipProductAnalysis());
+            assertTrue(CreationView.of(json.readValue("{}",CreationState.class)).skipProductAnalysis());
             assertEquals(ids,reloaded.products.stream().map(CreationState.Product::qcProductId).toList());
             assertEquals("NONE",reloaded.analysisStatus);
             assertNull(reloaded.enginePlanId);
@@ -189,11 +189,17 @@ class CreationBasicAnalysisWorkflowTest {
         assertEquals("已填写目标",result.name);assertEquals(3,result.step);assertTrue(result.basicAnalysis.canContinue());
         verifyNoInteractions(engine);
     }
-    @Test void analysisFailureKeepsBasicChecksAndAllowsNextStep() {
-        queueAnalysis();
-        when(engine.post(anyString(),any())).thenThrow(new BizException(8003,"引擎连接失败"));
+    @Test void retiringLegacyAnalysisReleasesItsHoldAndAllowsNextStep() {
+        var charges=mock(GenerationCharges.class);
+        service.generationCharges(charges);
+        saved.get().analysisStatus="QUEUED";
+        saved.get().analysisChargeKey="analysis:previous";
         service.process(copy(saved.get()));
-        assertEquals("FAILED",saved.get().analysisStatus);
+        verify(charges).finish("tenant","analysis:previous",Map.of());
+        verifyNoMoreInteractions(charges);
+        verifyNoInteractions(engine);
+        assertEquals("CANCELLED",saved.get().analysisStatus);
+        assertNull(saved.get().analysisChargeKey);
         assertTrue(CreationView.of(saved.get()).basicAnalysis().canContinue());
         service.step(tenant,id,new CreationWorkflowService.Step(saved.get().revision,2));
         assertEquals(2,saved.get().step);
@@ -208,21 +214,10 @@ class CreationBasicAnalysisWorkflowTest {
     @Test void keepCurrentCombinationPersistsAndRepeatedConfirmationDoesNotChangeRevision() {
         var result=service.keepProductGroup(tenant,id,new CreationWorkflowService.Version(saved.get().revision));
         assertEquals("KEEP_CURRENT",result.groupingDecision);
-        assertEquals("KEEP_CURRENT",CreationView.of(copy(saved.get())).groupingDecision());
+        assertNull(CreationView.of(copy(saved.get())).groupingDecision());
         int revision=result.revision;
         assertEquals(revision,service.keepProductGroup(tenant,id,new CreationWorkflowService.Version(revision)).revision);
         assertThrows(BizException.class,()->service.keepProductGroup(tenant,id,new CreationWorkflowService.Version(revision-1)));
-        verifyNoInteractions(engine);
-    }
-    @Test void changedProductFactsInvalidateThePreviousCombinationConfirmation() {
-        saved.get().groupingDecision="KEEP_CURRENT";saved.get().reachedStep=3;
-        var product=saved.get().products.getFirst();
-        var changed=new CreationState.Product(product.productId(),product.qcProductId(),product.name(),new BigDecimal("600"),
-                product.userPrice(),product.imageUrl(),product.category(),product.stock(),product.tags(),product.unavailableReasons());
-        when(qc.refreshPrices(eq(tenant),eq("account"),eq("aweme"),anyList())).thenReturn(List.of(changed));
-        queueAnalysis();
-        assertNull(saved.get().groupingDecision);assertEquals("QUEUED",saved.get().analysisStatus);
-        assertEquals(3,saved.get().reachedStep());
         verifyNoInteractions(engine);
     }
     @ParameterizedTest @ValueSource(booleans={false,true})
@@ -237,121 +232,17 @@ class CreationBasicAnalysisWorkflowTest {
             assertThrows(BizException.class,()->service.step(tenant,id,new CreationWorkflowService.Step(updated.revision,3)));
         }
     }
-    @ParameterizedTest @ValueSource(strings={"ValueError","ValidationError","JSONDecodeError","TimeoutError","ModelRequestError"})
-    void modelFallbackIsFailedEvenWhenTheEngineRequestReturnedSuccessfully(String error) {
-        queueAnalysis();
-        when(engine.post(eq("/api/v1/capabilities/perception/products/analyze"),any())).thenAnswer(call->{
-            Map<String,Object> body=call.getArgument(1);
-            var response=json.createObjectNode();response.set("product_set",json.createObjectNode());
-            response.set("selection_analysis",json.createObjectNode().put("analysis_id",body.get("analysis_id").toString()).put("input_version",body.get("input_version").toString()));
-            response.set("processing",json.createObjectNode().put("inference_error",error));return response;
-        });
-        service.process(copy(saved.get()));
-        assertEquals("FAILED",saved.get().analysisStatus);assertNotNull(saved.get().analysis);
-        assertTrue(saved.get().analysisError.contains("尚未生成有效结果"));
-        assertTrue(CreationView.of(saved.get()).basicAnalysis().canContinue());
-        service.step(tenant,id,new CreationWorkflowService.Step(saved.get().revision,2));
-        assertTrue(saved.get().analysisConfirmation==null||saved.get().analysisConfirmation.isNull());
-    }
-    @ParameterizedTest
-    @ValueSource(strings = {"new", "cached", "failed"})
-    void chargesOnlyFreshSuccessfulAnalysis(String result) throws Exception {
-        var charges = mock(GenerationCharges.class);
+    @Test void legacyReportsAreNotExposedAndCannotBeRequestedAgain() {
+        var charges=mock(GenerationCharges.class);
         service.generationCharges(charges);
-        queueAnalysis();
-        var key = saved.get().analysisChargeKey;
-        var request = saved.get().analysisRequestId;
-        var fingerprint = com.lynx.ad.modules.delivery.domain.service.ProductBasicAnalysisService.fingerprint(saved.get().products);
-        var response = json.createObjectNode();
-        response.putObject("product_set");
-        response.putObject("selection_analysis").put("analysis_id", request).put("input_version", fingerprint);
-        response.putObject("snapshot").put("cache_hit", "cached".equals(result));
-        if ("failed".equals(result)) response.putObject("processing").put("inference_error", "TimeoutError");
-        when(engine.post(eq("/api/v1/capabilities/perception/products/analyze"), any())).thenReturn(response);
-        service.process(copy(saved.get()));
-        verify(charges).hold("tenant", key, "account", "user", Map.of(WorkspacePricing.PRODUCT_ANALYSIS, 1));
-        if ("new".equals(result)) {
-            verify(charges).finishAll("tenant", key);
-            queueAnalysis();
-            verify(engine, times(1)).post(eq("/api/v1/capabilities/perception/products/analyze"), any());
-            verify(charges, times(1)).hold(anyString(), anyString(), anyString(), anyString(), anyMap());
-        } else {
-            verify(charges).finish("tenant", key, Map.of());
-        }
-        assertNull(saved.get().analysisChargeKey);
-    }
-
-    @Test void retryDuringAnActiveAnalysisKeepsItsDurableRequestIdentity() {
-        queueAnalysis();String request=saved.get().analysisRequestId;int revision=saved.get().revision;
-        service.analyze(tenant,id,new CreationWorkflowService.Analysis(revision,true));
-        assertEquals(request,saved.get().analysisRequestId);assertEquals(revision,saved.get().revision);
-        verifyNoInteractions(engine);
-    }
-    @Test void completedAnalysisDoesNotOverwriteGoalsEditedDuringTheRequest() {
-        queueAnalysis();
-        when(engine.post(eq("/api/v1/capabilities/perception/products/analyze"),any())).thenAnswer(call->{
-            service.goal(tenant,id,goal());
-            return json.readTree("{\"product_set\":{\"product_count\":1},\"dimensions\":{}}");
-        });
-        service.process(copy(saved.get()));
-        assertEquals("SUCCEEDED",saved.get().analysisStatus);assertEquals(3,saved.get().revision);
-        assertEquals("已填写目标",saved.get().name);assertEquals(new BigDecimal("600"),saved.get().budget);
-        assertEquals(new BigDecimal("2.25"),saved.get().roi2Goal);assertEquals(3,saved.get().step);
-    }
-    @Test void structuredAnalysisCarriesAccountIdentityCompleteFactsAndIsConfirmedWithItsInputVersion() {
-        queueAnalysis();String request=saved.get().analysisRequestId;
-        String fingerprint=com.lynx.ad.modules.delivery.domain.service.ProductBasicAnalysisService.fingerprint(saved.get().products);
-        when(engine.post(eq("/api/v1/capabilities/perception/products/analyze"),any())).thenAnswer(call->{
-            Map<String,Object> body=call.getArgument(1);
-            assertEquals("account",body.get("account_id"));assertEquals(request,body.get("analysis_id"));assertEquals(fingerprint,body.get("input_version"));
-            Map<?,?> product=((List<Map<?,?>>)body.get("products")).getFirst();
-            assertEquals("123",product.get("id"));assertNotNull(product.get("image_url"));assertNotNull(product.get("inventory"));assertNotNull(product.get("availability"));
-            var report=json.createObjectNode().put("analysis_id",request).put("input_version",fingerprint);
-            report.set("handoff",json.createObjectNode().set("material",json.createArrayNode()));
-            var response=json.createObjectNode();response.set("selection_analysis",report);response.set("product_set",json.createObjectNode());return response;
-        });
-        service.process(copy(saved.get()));
-        assertEquals("SUCCEEDED",saved.get().analysisStatus);assertNull(saved.get().analysisConfirmation);
-        service.step(tenant,id,new CreationWorkflowService.Step(saved.get().revision,2));
-        assertEquals(request,saved.get().analysisConfirmation.path("analysis_id").asText());
-        assertEquals(fingerprint,saved.get().analysisConfirmation.path("input_version").asText());
-        assertTrue(saved.get().analysisConfirmation.path("selection_confirmed").asBoolean());
-        assertEquals("user",saved.get().analysisConfirmation.path("user_id").asText());
-    }
-    @Test void wrongEngineAnalysisVersionIsRejectedWithoutLosingSelectedProducts() {
-        queueAnalysis();
-        var response=json.createObjectNode();response.set("selection_analysis",json.createObjectNode().put("input_version","old").put("analysis_id","other"));response.set("product_set",json.createObjectNode());
-        when(engine.post(eq("/api/v1/capabilities/perception/products/analyze"),any())).thenReturn(response);
-        service.process(copy(saved.get()));
-        assertEquals("FAILED",saved.get().analysisStatus);assertEquals("123",saved.get().products.getFirst().qcProductId());
-        assertTrue(saved.get().analysis==null||saved.get().analysis.isNull());assertTrue(saved.get().basicAnalysis.canContinue());assertTrue(saved.get().analysisError.contains("版本"));
-    }
-    void changeSelectionAndQueueNewAnalysis() {
-        when(qc.selected(eq(tenant),eq("account"),eq("aweme"),eq(List.of("456")))).thenReturn(List.of(ProductBasicAnalysisTest.valid("456")));
-        service.select(tenant,new CreationWorkflowService.Selection(id,saved.get().revision,"account","aweme",List.of("456")));
-        queueAnalysis();
-    }
-    @ParameterizedTest @ValueSource(booleans={false,true})
-    void oldSuccessAndFailureCannotOverwriteNewSelectionOrNewAnalysis(boolean failed) {
-        queueAnalysis();String oldRequest=saved.get().analysisRequestId;
-        when(engine.post(eq("/api/v1/capabilities/perception/products/analyze"),any())).thenAnswer(call->{
-            changeSelectionAndQueueNewAnalysis();
-            if(failed)throw new BizException(8003,"旧请求失败");
-            return json.readTree("{\"product_set\":{\"marker\":\"OLD\"}}");
-        });
-        service.process(copy(saved.get()));
-        assertEquals("456",saved.get().products.getFirst().qcProductId());
-        assertNotEquals(oldRequest,saved.get().analysisRequestId);assertEquals("QUEUED",saved.get().analysisStatus);
-        assertTrue(saved.get().analysis==null||saved.get().analysis.isNull());assertNull(saved.get().analysisError);assertNull(saved.get().enginePlanId);
-    }
-    @Test void lateEngineRegistrationCannotAttachAnOldTaskToNewProducts() throws Exception {
-        saved.get().enginePlanId=null;queueAnalysis();
-        when(engine.post(eq("/api/v1/plan-tasks"),any())).thenAnswer(call->{
-            changeSelectionAndQueueNewAnalysis();return json.readTree("{\"ai_plan_task_id\":\"old-task\"}");
-        });
-        service.process(copy(saved.get()));
-        assertNull(saved.get().enginePlanId);assertEquals("QUEUED",saved.get().analysisStatus);
-        verify(engine,never()).post(eq("/api/v1/capabilities/perception/products/analyze"),any());
+        saved.get().analysisStatus="SUCCEEDED";
+        saved.get().analysis=json.createObjectNode().put("legacy_report","internal");
+        assertThrows(BizException.class,this::queueAnalysis);
+        var view=CreationView.of(saved.get());
+        assertEquals("NONE",view.analysisStatus());
+        assertTrue(view.skipProductAnalysis());
+        assertNull(view.analysis());
+        verifyNoInteractions(charges,engine);
     }
     @ParameterizedTest @ValueSource(strings={"FAILED","NONE"})
     void generationCanRegisterEngineTaskWithoutSuccessfulAnalysis(String analysisStatus) throws Exception {
@@ -747,22 +638,16 @@ class CreationBasicAnalysisWorkflowTest {
         assertEquals("FAILED",saved.get().generationStatus);assertTrue(saved.get().generationMessage.contains("尚未提交"));
         verify(engine,never()).post(eq("/api/v1/capabilities/generation/jobs"),any());
     }
-    @Test void explicitGenerationTakesPriorityOverQueuedAdvisoryAnalysis() throws Exception {
-        queueAnalysis();service.generate(tenant,id,new CreationWorkflowService.Generate(saved.get().revision,List.of("123")));
+    @Test void explicitGenerationContinuesWithoutResubmittingRetiredAnalysis() throws Exception {
+        saved.get().analysisStatus="QUEUED";
+        service.generate(tenant,id,new CreationWorkflowService.Generate(saved.get().revision,List.of("123")));
         when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.readTree("{}"));
         when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenReturn(json.readTree("{\"job_id\":\"job\"}"));
         service.process(copy(saved.get()));
-        assertEquals("RUNNING",saved.get().generationStatus);assertEquals("QUEUED",saved.get().analysisStatus);
+        service.process(copy(saved.get()));
+        assertEquals("RUNNING",saved.get().generationStatus);
+        assertEquals("CANCELLED",saved.get().analysisStatus);
         verify(engine,never()).post(eq("/api/v1/capabilities/perception/products/analyze"),any());
-    }
-    @Test void aPriceRefreshStartsANewAnalysisInsteadOfKeepingAnObsoleteRunningRequest() {
-        queueAnalysis();String request=saved.get().analysisRequestId;
-        var p=ProductBasicAnalysisTest.valid("123");
-        var changed=new CreationState.Product(p.productId(),p.qcProductId(),p.name(),new BigDecimal("599"),null,p.imageUrl(),p.category(),p.stock(),p.tags(),p.unavailableReasons());
-        when(qc.refreshPrices(eq(tenant),eq("account"),eq("aweme"),anyList())).thenReturn(List.of(changed));
-        service.analyze(tenant,id,new CreationWorkflowService.Analysis(saved.get().revision,false));
-        assertNotEquals(request,saved.get().analysisRequestId);assertEquals("QUEUED",saved.get().analysisStatus);
-        assertEquals(new BigDecimal("599"),saved.get().products.getFirst().price());
     }
     @Test void addingOneFormatAlsoRegistersTheEngineWithoutRequiringAiAnalysis() throws Exception {
         saved.get().enginePlanId=null;saved.get().analysisStatus="FAILED";

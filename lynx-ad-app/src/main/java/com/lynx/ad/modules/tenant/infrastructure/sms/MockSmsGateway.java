@@ -14,6 +14,10 @@ public class MockSmsGateway implements SmsGateway {
         log.info("sms mock skipped for {} (dev no-send)", mask(phone.value()));
     }
 
+    @Override public void sendTeamJoin(PhoneNumber phone,String code,String team,String role,String operator) {
+        send(phone,code);
+    }
+
     private static String mask(String phone) {
         if (phone == null || phone.length() < 7) {
             return "****";

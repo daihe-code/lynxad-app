@@ -1,9 +1,6 @@
 package com.lynx.ad.modules.tenant.api;
 
 import com.lynx.ad.common.api.ApiResponse;
-import com.lynx.ad.common.domain.PhoneNumber;
-import com.lynx.ad.common.security.MemberRole;
-import com.lynx.ad.modules.tenant.application.WorkspaceTeamService;
 import com.lynx.ad.common.security.TenantContext;
 import com.lynx.ad.modules.tenant.api.dto.InviteRequest;
 import com.lynx.ad.modules.tenant.api.dto.MemberVo;
@@ -20,11 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class TenantMemberController {
 
     private final MemberCommandService memberCommandService;
-    private final WorkspaceTeamService team;
-
-    public TenantMemberController(MemberCommandService memberCommandService, WorkspaceTeamService team) {
+    public TenantMemberController(MemberCommandService memberCommandService) {
         this.memberCommandService = memberCommandService;
-        this.team = team;
     }
 
     @GetMapping
@@ -34,7 +28,7 @@ public class TenantMemberController {
 
     @PostMapping
     public ApiResponse<?> invite(@RequestBody InviteRequest req) {
-        return ApiResponse.ok(team.invite(new PhoneNumber(req.phone()), MemberRole.OPERATOR));
+        throw new com.lynx.ad.common.exception.BizException(1911,"旧邀请已停用，请使用团队加入验证码");
     }
 
     @PostMapping("/invite")

@@ -1,32 +1,27 @@
 <template>
   <section v-loading="loading" class="workspace-team" aria-label="子账户列表">
     <div class="heading">
-      <span v-if="team" class="quota">
-        已用名额 {{ team.used }} / {{ team.limit }}
-        <span v-if="team.limit === 0"> · 当前套餐无子账户名额</span>
-      </span>
-      <el-button v-if="isOwner" class="team-primary" type="primary" :disabled="!team || team.used >= team.limit || actionsDisabled" @click="open('create')">创建子账户</el-button>
+      <span v-if="team" class="quota">已用名额 {{ team.used }} / {{ team.limit }}</span>
+      <el-button class="team-primary" type="primary" :disabled="actionsDisabled || !team || team.used >= team.limit" @click="open()">添加成员</el-button>
     </div>
     <div v-if="loadError" class="load-error" role="status">
       {{ loadError }} <el-button text type="primary" :disabled="loading" @click="load">重试</el-button>
     </div>
-    <el-table v-if="team" :data="[...team.members, ...team.invites]" row-key="id" empty-text="暂无子账户">
+    <el-table v-if="team" :data="team.members" row-key="id" empty-text="暂无子账户">
       <el-table-column prop="phone" label="手机号" min-width="125" />
       <el-table-column label="权限" min-width="130">
         <template #default="{ row }">{{ (row.roles || [row.role]).map((role: string) => workspaceRoles[role] || role).join('、') }}</template>
       </el-table-column>
-      <el-table-column label="状态" width="110"><template #default="{ row }">{{ status[row.status] || row.status }}</template></el-table-column>
+      <el-table-column label="状态" width="110">
+        <template #default="{ row }">{{ row.status === 'ACTIVE' ? '已启用' : '已停用' }}</template>
+      </el-table-column>
       <el-table-column v-if="isOwner" label="累计净消耗" min-width="140" align="right">
         <template #default="{ row }">{{ formatLedgerPoints(row.netConsumed ?? null) }}</template>
       </el-table-column>
-      <el-table-column label="操作" min-width="270">
+      <el-table-column label="操作" min-width="220">
         <template #default="{ row }">
-          <el-button v-if="isOwner" class="team-action" text type="primary" :disabled="actionsDisabled" @click="open('permissions', row)">设置权限</el-button>
-          <template v-if="row.status === 'PENDING'">
-            <el-button class="team-action" text type="primary" :disabled="actionsDisabled" @click="open('activate', row)">激活</el-button>
-            <el-button class="team-action" text type="primary" :disabled="actionsDisabled" @click="revoke(row)">撤销邀请</el-button>
-          </template>
-          <el-button v-else text :disabled="actionsDisabled" @click="toggle(row)">{{ row.status === 'ACTIVE' ? '停用' : '启用' }}</el-button>
+          <el-button v-if="isOwner" text type="primary" :disabled="actionsDisabled" @click="open(row)">设置权限</el-button>
+          <el-button text :disabled="actionsDisabled" @click="toggle(row)">{{ row.status === 'ACTIVE' ? '停用' : '启用' }}</el-button>
           <el-button v-if="row.status === 'DISABLED'" text type="danger" :disabled="actionsDisabled" @click="remove(row)">移除</el-button>
           <el-button v-if="row.userId" text type="primary" @click="ledgerAccount = row">积分明细</el-button>
         </template>
@@ -38,86 +33,41 @@
       <PointLedgerTable :key="ledgerAccount.userId" :fetch-page="workspacePointHistory"
         :subject-account="ledgerAccount.userId" show-date-filter />
     </el-dialog>
-    <el-dialog v-model="dialog" :title="dialogTitle" width="min(680px, calc(100vw - 24px))"
+    <el-dialog v-model="dialog" :title="editing ? '设置权限' : '添加成员'" width="min(550px, calc(100vw - 24px))"
       class="workspace-team-dialog" align-center append-to-body
-      :close-on-click-modal="false" :close-on-press-escape="!dialogBusy" :show-close="!dialogBusy" @closed="clearForm">
-      <template #header="{ titleId }">
-        <div class="team-dialog-title">
-          <span class="team-dialog-icon" aria-hidden="true"><el-icon><User /></el-icon></span>
-          <h2 :id="titleId">{{ dialogTitle }}</h2>
-          <span v-if="mode === 'create' && team" class="team-seat-count">已用名额 {{ team.used }} / {{ team.limit }}</span>
-        </div>
-      </template>
-      <el-form id="workspace-team-form" label-position="top" @submit.prevent="mode === 'permissions' ? savePermissions() : activate()">
-        <section class="team-dialog-section" aria-labelledby="team-account-heading">
-          <h3 id="team-account-heading">账户信息</h3>
-          <el-form-item v-if="mode === 'create'" label="登录手机号" required :error="phoneError">
+      :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @closed="clearForm">
+      <el-form id="workspace-team-form" label-position="top" @submit.prevent="submit">
+        <el-form-item label="团队角色" :error="formError">
+          <el-select v-model="fixedRole" :disabled="busy || !!challenge" :clearable="!!editing && !isFixedMember"
+            placeholder="保留原权限，或改为固定团队角色">
+            <el-option v-if="isOwner" label="团队管理员" value="ADMIN" />
+            <el-option label="协作成员" value="MEMBER" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="editing && !fixedRole" label="原权限">
+          <el-checkbox-group v-model="selectedRoles" :disabled="busy">
+            <el-checkbox v-for="option in legacyRoles" :key="option" :value="option">{{ workspaceRoles[option] }}</el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
+        <template v-if="!editing">
+          <el-form-item label="手机号" required :error="phoneError">
             <div class="team-input-row">
-              <el-input ref="phoneInput" v-model="phone" type="tel" maxlength="11" inputmode="numeric" autocomplete="off"
-                placeholder="请输入 11 位手机号" :disabled="dialogBusy" :readonly="!!activationId" @input="phoneError = ''">
-                <template #prefix><span class="team-dialing-code">+86</span></template>
-              </el-input>
-              <el-button v-if="activationId" class="team-secondary" type="primary" plain :disabled="dialogBusy" @click="changePhone">更换手机号</el-button>
+              <el-input v-model.trim="phone" inputmode="numeric" maxlength="11" autocomplete="off" :readonly="!!challenge" :disabled="busy" @input="phoneError = ''" />
+              <el-button v-if="challenge" :disabled="busy" @click="changeDetails">更改手机号或角色</el-button>
             </div>
           </el-form-item>
-          <div v-else class="team-account-summary">
-            <div><span>登录手机号</span><strong>{{ phone }}</strong></div>
-            <div v-if="mode === 'activate' && selectedRoles.length"><span>已分配权限</span><strong>{{ selectedRoles.map(role => workspaceRoles[role]).join('、') }}</strong></div>
-            <el-tag v-if="editing" effect="light" :type="editing.status === 'ACTIVE' ? 'success' : editing.status === 'PENDING' ? 'warning' : 'info'">{{ status[editing.status] || editing.status }}</el-tag>
-          </div>
-        </section>
-        <template v-if="mode !== 'activate'">
-          <section class="team-dialog-section" aria-labelledby="team-permissions-heading">
-            <div class="team-section-heading">
-              <h3 id="team-permissions-heading">权限设置</h3>
-              <span v-if="!fixedRole" aria-live="polite">可多选 · 已选 {{ selectedRoles.length }} 项</span>
+          <el-form-item label="加入验证码" required :error="codeError">
+            <div class="team-input-row">
+              <el-input v-model.trim="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" :disabled="busy || !challenge" @input="codeError = ''" />
+              <el-button type="primary" :disabled="busy || !fixedRole || remaining > 0" @click="send">{{ remaining ? `${remaining} 秒后重发` : '获取验证码' }}</el-button>
             </div>
-            <el-form-item :error="formError">
-              <el-select v-if="mode === 'permissions' && editing?.status !== 'PENDING'" v-model="fixedRole" :clearable="!isFixedMember"
-                placeholder="保留原权限，或改为固定团队角色" aria-label="团队角色" :disabled="dialogBusy">
-                <el-option label="团队管理员" value="ADMIN" />
-                <el-option label="协作成员" value="MEMBER" />
-              </el-select>
-              <el-checkbox-group v-if="!fixedRole" v-model="selectedRoles" aria-label="子账户权限" class="team-permissions" :disabled="dialogBusy"
-                @change="formError = selectedRoles.length ? '' : '请至少选择一项权限'">
-                <el-checkbox v-for="option in roles" :key="option" :value="option" class="team-permission-card">
-                  <span class="team-permission-name">{{ workspaceRoles[option] }}</span>
-                  <span class="team-permission-description">{{ childRoleDescriptions[option] }}</span>
-                </el-checkbox>
-              </el-checkbox-group>
-            </el-form-item>
-          </section>
-        </template>
-        <template v-if="mode !== 'permissions'">
-          <section class="team-dialog-section" aria-labelledby="team-activation-heading">
-            <h3 id="team-activation-heading">验证与激活</h3>
-            <div class="team-activation-fields">
-              <el-form-item label="短信验证码" required :error="codeError">
-                <div class="team-input-row team-sms-row">
-                  <el-input ref="codeInput" v-model="code" maxlength="6" inputmode="numeric" autocomplete="one-time-code"
-                    placeholder="输入 6 位验证码" :disabled="dialogBusy" @input="codeError = ''" />
-                  <el-button class="team-sms-button" type="primary" :loading="sending" :disabled="dialogBusy || remaining > 0 || (mode === 'create' && !selectedRoles.length)"
-                    @click="sendCode">{{ remaining > 0 ? `${remaining} 秒后重发` : '获取验证码' }}</el-button>
-                </div>
-                <span v-if="remaining > 0 && !codeError" class="team-code-status" role="status"><el-icon><CircleCheck /></el-icon>验证码已发送</span>
-              </el-form-item>
-              <el-form-item label="登录密码" required :error="passwordError">
-                <el-input v-model="password" type="password" show-password maxlength="20" autocomplete="new-password"
-                  placeholder="设置初始密码" :disabled="dialogBusy" @input="passwordError = ''" />
-                <div class="team-password-rules">
-                  <span :class="{ 'rule-met': passwordLengthValid }"><el-icon v-if="passwordLengthValid" aria-hidden="true"><Check /></el-icon>8–20 位</span>
-                  <span :class="{ 'rule-met': passwordMixValid }"><el-icon v-if="passwordMixValid" aria-hidden="true"><Check /></el-icon>包含字母和数字</span>
-                </div>
-              </el-form-item>
-            </div>
-          </section>
+          </el-form-item>
         </template>
       </el-form>
       <template #footer>
-        <el-button :disabled="dialogBusy" @click="dialog = false">取消</el-button>
-        <el-button class="team-primary" type="primary" native-type="submit" form="workspace-team-form" :loading="busy"
-          :disabled="dialogBusy || (mode === 'permissions' ? !permissionsChanged : ((mode === 'create' && !selectedRoles.length) || !activationId || !code || !password))">
-          {{ mode === 'create' ? '创建并激活' : mode === 'permissions' ? '保存权限' : '激活' }}
+        <el-button :disabled="busy" @click="dialog = false">取消</el-button>
+        <el-button class="team-primary" type="primary" form="workspace-team-form" native-type="submit" :loading="busy" :disabled="busy || !canSubmit">
+          {{ editing ? '保存权限' : '添加成员' }}
         </el-button>
       </template>
     </el-dialog>
@@ -125,16 +75,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus';
-import { Check, CircleCheck, User } from '@element-plus/icons-vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import PointLedgerTable from '@/components/PointLedgerTable.vue';
 import { formatLedgerPoints } from '@/features/billing/pointLedger';
-import { workspacePointHistory } from '@/features/tenant/workspaceApi';
 import { isCnMobile } from '@/utils/phone';
 import { useUserStore } from '@/stores/user';
-import { workspaceTeam, inviteChild, changeChild, removeChild, changeChildInviteRole, revokeChildInvite, sendChildActivationSms, activateChild, workspaceRoles, childRoleDescriptions, type ChildRole, type FixedTeamRole, type WorkspaceChild, type WorkspaceTeam } from '@/features/tenant/workspaceApi';
+import { workspacePointHistory, workspaceTeam, changeChild, removeChild, sendTeamJoinCode, joinTeam, cancelTeamJoinCode,
+  workspaceRoles, childRoleDescriptions, type ChildRole, type FixedTeamRole, type WorkspaceChild, type WorkspaceTeam } from '@/features/tenant/workspaceApi';
 
 const user = useUserStore();
 const isOwner = computed(() => user.me?.memberRole === 'OWNER');
@@ -142,183 +91,90 @@ const team = ref<WorkspaceTeam>();
 const ledgerAccount = ref<WorkspaceChild>();
 const dialog = ref(false), busy = ref(false), loading = ref(true);
 const phone = ref(''), phoneError = ref(''), formError = ref('');
-const activationId = ref(''), code = ref(''), password = ref('');
-const phoneInput = ref<InputInstance>(), codeInput = ref<InputInstance>();
-const codeError = ref(''), passwordError = ref(''), sending = ref(false), remaining = ref(0);
-const passwordLengthValid = computed(() => /^.{8,20}$/.test(password.value));
-const passwordMixValid = computed(() => /[A-Za-z]/.test(password.value) && /\d/.test(password.value));
+const challenge = ref(''), code = ref(''), codeError = ref('');
+const remaining = ref(0);
 let timer: ReturnType<typeof setInterval> | undefined;
 const loadError = ref(''), actionError = ref('');
-type DialogMode = 'create' | 'permissions' | 'activate';
-const mode = ref<DialogMode>('create');
-const dialogTitle = computed(() => ({ create: '创建子账户', permissions: '设置权限', activate: '激活子账户' })[mode.value]);
-const dialogBusy = computed(() => busy.value || sending.value);
 const editing = ref<WorkspaceChild>();
-const roles = Object.keys(childRoleDescriptions) as ChildRole[];
+const legacyRoles = Object.keys(childRoleDescriptions) as ChildRole[];
 const selectedRoles = ref<ChildRole[]>([]);
 const fixedRole = ref<FixedTeamRole | ''>('');
 const isFixedMember = computed(() => editing.value?.role === 'ADMIN' || editing.value?.role === 'MEMBER');
-const permissionsChanged = computed(() => {
-  if (fixedRole.value) return fixedRole.value !== editing.value?.role;
-  if (!selectedRoles.value.length || isFixedMember.value) return false;
-  const saved = editing.value?.roles ?? [editing.value?.role];
-  return selectedRoles.value.length !== saved.length || selectedRoles.value.some(role => !saved.includes(role));
+const actionsDisabled = computed(() => busy.value || loading.value || !!loadError.value);
+const canSubmit = computed(() => {
+  const row = editing.value;
+  if (!row) return !!fixedRole.value && !!challenge.value && /^\d{6}$/.test(code.value);
+  if (fixedRole.value) return row.role !== fixedRole.value;
+  const saved = row.roles ?? [row.role];
+  return !isFixedMember.value && selectedRoles.value.length > 0 &&
+    (selectedRoles.value.length !== saved.length || selectedRoles.value.some(role => !saved.includes(role)));
 });
-let savedInviteRoles: ChildRole[] = [];
-const actionsDisabled = computed(() => dialogBusy.value || loading.value || !!loadError.value);
-const status: Record<string, string> = { ACTIVE: '已启用', DISABLED: '已停用', PENDING: '待激活' };
 async function load() {
-  loading.value = true;
-  loadError.value = '';
+  loading.value = true; loadError.value = '';
   try { team.value = await workspaceTeam(); }
   catch (error) { loadError.value = requestFailure(error).message; }
   finally { loading.value = false; }
 }
-function open(nextMode: DialogMode, row?: WorkspaceChild) {
-  clearForm();
-  mode.value = nextMode;
-  editing.value = row;
-  fixedRole.value = row?.role === 'ADMIN' || row?.role === 'MEMBER' ? row.role : '';
-  phone.value = row?.phone || '';
-  selectedRoles.value = row ? roles.filter(value => row.roles?.includes(value) ?? value === row.role) : ['OPERATOR'];
-  if (nextMode === 'activate' && row) activationId.value = row.id;
-  actionError.value = '';
-  dialog.value = true;
+function resetCode() {
+  clearInterval(timer);
+  challenge.value = ''; code.value = ''; codeError.value = ''; remaining.value = 0;
 }
 function clearForm() {
-  clearInterval(timer);
-  activationId.value = '';
-  savedInviteRoles = [];
-  code.value = '';
-  password.value = '';
-  codeError.value = '';
-  passwordError.value = '';
-  phoneError.value = '';
-  formError.value = '';
-  sending.value = false;
-  remaining.value = 0;
+  if (challenge.value) void cancelTeamJoinCode(challenge.value).catch(() => undefined);
+  resetCode();
+  phoneError.value = ''; formError.value = ''; phone.value = '';
 }
-async function savePermissions() {
-  const row = editing.value;
-  const selected = [...selectedRoles.value];
-  if (dialogBusy.value || !row || !permissionsChanged.value) return;
-  busy.value = true;
-  formError.value = '';
-  try {
-    if (row.status === 'PENDING') await changeChildInviteRole(row.id, selected);
-    else await changeChild(row.id, fixedRole.value ? { role: fixedRole.value } : { roles: selected });
-    dialog.value = false;
-    ElMessage.success('权限已保存');
-    await load();
-  } catch (error) {
-    const failure = requestFailure(error, { method: 'PUT' });
-    formError.value = failure.message;
-    if (row.status === 'PENDING' && failure.code === 1911) await load();
-  } finally { busy.value = false; }
+function open(row?: WorkspaceChild) {
+  clearForm();
+  editing.value = row;
+  fixedRole.value = row ? row.role === 'ADMIN' || row.role === 'MEMBER' ? row.role : '' : 'MEMBER';
+  selectedRoles.value = row ? legacyRoles.filter(value => row.roles?.includes(value) ?? value === row.role) : [];
+  dialog.value = true;
 }
-async function changePhone() {
-  const id = activationId.value;
-  if (dialogBusy.value || mode.value !== 'create' || !id) return;
+async function send() {
+  if (!fixedRole.value || busy.value || remaining.value) return;
+  if (!isCnMobile(phone.value)) { phoneError.value = '请输入正确的手机号'; return; }
+  busy.value = true; codeError.value = ''; phoneError.value = '';
   try {
-    await ElMessageBox.confirm(`更换手机号将撤销 ${phone.value} 的待激活邀请。`, '更换登录手机号', {
-      confirmButtonText: '确认更换', cancelButtonText: '取消',
-    });
-  } catch { return; }
-  if (!dialog.value || dialogBusy.value || activationId.value !== id) return;
-  busy.value = true;
-  try {
-    await revokeChildInvite(id);
-    clearForm();
-    phone.value = '';
-    await load();
-  } catch (error) {
-    phoneError.value = requestFailure(error, { method: 'DELETE' }).message;
-  } finally { busy.value = false; }
-  if (dialog.value && !activationId.value) {
-    await nextTick();
-    phoneInput.value?.focus();
-  }
-}
-async function sendCode() {
-  if (dialogBusy.value || remaining.value) return;
-  const creatingInvite = mode.value === 'create' && !activationId.value;
-  const number = phone.value.trim();
-  const selected = [...selectedRoles.value];
-  if (mode.value === 'create' && !selected.length) return;
-  if (creatingInvite) {
-    if (!isCnMobile(number)) { phoneError.value = '请输入正确的手机号'; return; }
-  } else if (!activationId.value) return;
-  sending.value = true;
-  codeError.value = '';
-  formError.value = '';
-  let sent = false;
-  try {
-    if (creatingInvite) {
-      const invitation = await inviteChild(number, selected);
-      if (!dialog.value || !sending.value) return;
-      activationId.value = invitation.id;
-      savedInviteRoles = selected;
-    }
-    const id = activationId.value;
-    const result = await sendChildActivationSms(id);
-    if (!dialog.value || activationId.value !== id) return;
-    code.value = '';
+    const result = await sendTeamJoinCode(phone.value,fixedRole.value);
+    resetCode();
+    challenge.value = result.id;
     remaining.value = result.cooldownSec;
-    clearInterval(timer);
-    if (remaining.value > 0) {
-      const end = Date.now() + remaining.value * 1000;
-      timer = setInterval(() => {
-        remaining.value = Math.max(0, Math.ceil((end - Date.now()) / 1000));
-        if (remaining.value === 0) clearInterval(timer);
-      }, 250);
-    }
-    sent = true;
+    const until = Date.now() + remaining.value * 1000;
+    timer = setInterval(() => {
+      remaining.value = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      if (!remaining.value) clearInterval(timer);
+    }, 250);
   } catch (error) {
-    if (dialog.value && sending.value) {
-      const failure = requestFailure(error, { method: 'POST' });
-      if (creatingInvite && !activationId.value && [1001, 1911].includes(failure.code ?? 0)) phoneError.value = failure.message;
-      else codeError.value = failure.message;
-    }
-  } finally {
-    if (creatingInvite && dialog.value && sending.value) await load();
-    sending.value = false;
-    if (sent && dialog.value) {
-      await nextTick();
-      codeInput.value?.focus();
-    }
-  }
+    const failure = requestFailure(error, { method: 'POST' });
+    if (failure.code === 1911 || failure.code === 1001) phoneError.value = failure.message;
+    else codeError.value = failure.message;
+  } finally { busy.value = false; }
 }
-async function activate() {
-  const id = activationId.value;
-  const selected = [...selectedRoles.value];
-  if (dialogBusy.value || !id || (mode.value === 'create' && !selected.length)) return;
-  const smsCode = code.value, initialPassword = password.value;
-  if (!/^\d{6}$/.test(smsCode)) { codeError.value = '请输入 6 位验证码'; return; }
-  if (!passwordLengthValid.value || !passwordMixValid.value) { passwordError.value = '密码须为 8–20 位且同时包含字母和数字'; return; }
+async function changeDetails() {
+  if (!challenge.value || busy.value) return;
   busy.value = true;
-  formError.value = '';
-  codeError.value = '';
-  passwordError.value = '';
-  let updatingRoles = mode.value === 'create' &&
-    (selected.length !== savedInviteRoles.length || selected.some(role => !savedInviteRoles.includes(role)));
+  try { await cancelTeamJoinCode(challenge.value); resetCode(); }
+  catch (error) { codeError.value = requestFailure(error, { method: 'DELETE' }).message; }
+  finally { busy.value = false; }
+}
+async function submit() {
+  if (!canSubmit.value || busy.value) return;
+  busy.value = true; formError.value = ''; codeError.value = '';
+  const row = editing.value;
   try {
-    if (updatingRoles) {
-      await changeChildInviteRole(id, selected);
-      savedInviteRoles = selected;
-      updatingRoles = false;
+    if (row) {
+      await changeChild(row.id, fixedRole.value ? { role: fixedRole.value } : { roles: selectedRoles.value });
+    } else if (fixedRole.value) {
+      await joinTeam(challenge.value,phone.value,fixedRole.value,code.value);
+      resetCode();
     }
-    const result = await activateChild(id, smsCode, initialPassword);
-    password.value = '';
-    code.value = '';
     dialog.value = false;
-    ElMessage.success(result.initialPasswordSet ? '子账户已激活' : '子账户已激活，请使用原登录方式');
+    ElMessage.success(row ? '权限已保存' : '已添加成员');
     await load();
   } catch (error) {
-    const failure = requestFailure(error, { method: updatingRoles ? 'PUT' : 'POST' });
-    if (updatingRoles) formError.value = failure.message;
-    else if (failure.code === 1002) passwordError.value = failure.message;
-    else codeError.value = failure.message;
-    if (failure.action === 'VERIFY' || failure.code === 1910 || failure.code === 1911) await load();
+    const failure = requestFailure(error, { method: row ? 'PUT' : 'POST' });
+    if (row) formError.value = failure.message; else codeError.value = failure.message;
   } finally { busy.value = false; }
 }
 async function toggle(row: WorkspaceChild) {
@@ -329,9 +185,6 @@ async function toggle(row: WorkspaceChild) {
   }
   await runAction(() => changeChild(row.id, { active }));
 }
-function revoke(row: WorkspaceChild) {
-  return runAction(() => revokeChildInvite(row.id));
-}
 async function remove(row: WorkspaceChild) {
   if (actionsDisabled.value || row.status !== 'DISABLED') return;
   try { await ElMessageBox.confirm(`移除子账户 ${row.phone}？已有素材、账务和投放不会被删除。`, '移除子账户', { type: 'warning' }); } catch { return; }
@@ -339,8 +192,7 @@ async function remove(row: WorkspaceChild) {
 }
 async function runAction(action: () => Promise<unknown>) {
   if (actionsDisabled.value) return;
-  busy.value = true;
-  actionError.value = '';
+  busy.value = true; actionError.value = '';
   try { await action(); await load(); }
   catch (error) { actionError.value = requestFailure(error).message; }
   finally { busy.value = false; }
