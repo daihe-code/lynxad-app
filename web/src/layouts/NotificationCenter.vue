@@ -22,7 +22,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { Bell } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { listInbox, readAllInbox, readInbox, type InboxMessage } from '@/features/tenant/inboxApi';
-import { filterInbox, inboxBody, inboxPresentation, inboxTime, optimizationInboxRoute, type InboxFilterCategory } from '@/features/tenant/inboxPresentation';
+import { billingReminderRoute, filterInbox, inboxBody, inboxPresentation, inboxTime, optimizationInboxRoute, type InboxFilterCategory } from '@/features/tenant/inboxPresentation';
 import { INBOX_CHANGED } from '@/features/tenant/inboxRefresh';
 import { getPlan, listPlans } from '@/features/delivery/deliveryApi';
 import { generationNotice, generationNoticeRoute } from '@/features/tenant/inboxGeneration';
@@ -94,6 +94,8 @@ async function visit(item: InboxMessage) {
   if (!await mark(item) || disposed) return;
   const generation = generationNoticeRoute(item);
   if (generation) { open.value = false; await router.push(generation); return; }
+  const billing = billingReminderRoute(item, pointsAccess.value);
+  if (billing) { open.value = false; await router.push(billing); return; }
   const target = inboxPresentation(item, pointsAccess.value).destination;
   if (target === 'workspaceTeam') { open.value = false; await router.push('/accounts?tab=team'); return; }
   if (target === 'pointRecharge' || target === 'pointWorkspace') {

@@ -9,7 +9,9 @@ import com.lynx.ad.modules.tenant.domain.model.InboxMessage;
 import com.lynx.ad.modules.tenant.domain.port.InboxMessageRepository;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.time.Instant;
+import static com.lynx.ad.modules.billing.application.BillingExpiryReminders.*;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -69,10 +71,17 @@ public class MpInboxMessageRepository implements InboxMessageRepository {
 
     @Override
     public int markAllRead(TenantId tenantId, Instant before) {
-        return mapper.update(null, new LambdaUpdateWrapper<NotificationPo>()
+        return markAllRead(tenantId,before,Set.of(PLAN_NOTICE,POINT_NOTICE));
+    }
+
+    @Override
+    public int markAllRead(TenantId tenantId, Instant before, Set<String> hiddenTypes) {
+        var query=new LambdaUpdateWrapper<NotificationPo>()
                 .eq(NotificationPo::getTenantId, tenantId.value()).eq(NotificationPo::getChannel, "INBOX")
                 .isNull(NotificationPo::getReadAt).le(NotificationPo::getSentAt, before)
-                .set(NotificationPo::getReadAt, Instant.now()));
+                .set(NotificationPo::getReadAt, Instant.now());
+        if(!hiddenTypes.isEmpty())query.and(q->q.isNull(NotificationPo::getBizType).or().notIn(NotificationPo::getBizType,hiddenTypes));
+        return mapper.update(null,query);
     }
 
     private InboxMessage toDomain(NotificationPo po) {

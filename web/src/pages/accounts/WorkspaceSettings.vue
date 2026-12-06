@@ -113,7 +113,7 @@
       </section>
     </template>
     <el-button v-else-if="!loading" @click="load">重新加载</el-button>
-    <PointBatchDetails v-if="batchesOpen && overview?.wallet" :key="overview.tenantId" @close="batchesOpen=false" />
+    <PointBatchDetails v-if="batchesOpen && overview?.wallet" :key="overview.tenantId" :focus-batch="focusedBatch" @close="closeBatches" />
     <WorkspaceTerminationModal v-if="terminateOpen && overview" :tenant="overview.tenantId" @close="terminateOpen=false" />
     <el-dialog v-model="clientDialog" :title="editing ? '重命名分组' : '新增分组'" width="min(420px, calc(100vw - 32px))">
       <el-input v-model="clientName" maxlength="128" placeholder="分组名称" aria-label="分组名称" />
@@ -137,7 +137,9 @@
 </template>
 <script setup lang="ts">
 import WorkspaceTerminationModal from './WorkspaceTerminationModal.vue';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { isPointBatchId } from '@/features/tenant/inboxPresentation';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useUserStore } from '@/stores/user';
 import PointLedgerTable from '@/components/PointLedgerTable.vue';
@@ -153,7 +155,14 @@ import { workspaceOverview, workspaceAccounts, workspacePointHistory, saveClient
   type PendingOwnership, type HandoffRecipient, type WorkspaceOverview, type AccountBinding, type ClientSpace } from '@/features/tenant/workspaceApi';
 const user = useUserStore(), overview = ref<WorkspaceOverview>(), accounts = ref<AccountBinding[]>([]), loading = ref(true);
 const terminateOpen = ref(false);
+const route=useRoute(),router=useRouter();
 const batchesOpen = ref(false);
+const focusedBatch=computed(()=>isPointBatchId(route.query.pointBatch)?route.query.pointBatch:undefined);
+watch(focusedBatch,(next,previous)=>{if(next)batchesOpen.value=true;else if(previous)batchesOpen.value=false;},{immediate:true});
+function closeBatches(){
+  batchesOpen.value=false;
+  if(focusedBatch.value)void router.replace({ query:{ ...route.query,pointBatch:undefined } });
+}
 const ledgerRefresh = ref(0);
 const isOwner = computed(() => overview.value?.role === 'OWNER');
 const roleLabel = computed(() => workspaceAccountLabel(overview.value?.role));

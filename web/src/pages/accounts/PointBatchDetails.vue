@@ -2,7 +2,7 @@
   <AccountModal :title="task ? '任务扣分明细' : '积分批次详情'" expanded @close="emit('close')">
     <p v-if="loading" role="status">正在加载积分批次…</p>
     <p v-else-if="error" class="account-error" role="alert">{{ error }} <button type="button" class="link-act" @click="load">重试</button></p>
-    <template v-else-if="wallet">
+    <div v-else-if="wallet" ref="walletList">
       <p>可用 {{ wallet.available }} · 暂占 {{ wallet.held }}<span v-if="wallet.debt !== '0'"> · 欠分 {{ wallet.debt }}</span></p>
       <p v-if="wallet.heldWithoutBatch !== '0'" class="acct-hint">另有 {{ wallet.heldWithoutBatch }} 积分暂占未记录批次。</p>
       <section v-for="group in pointBatchGroups(wallet.batches)" :key="group.source" class="point-batch-group">
@@ -11,14 +11,14 @@
         <div v-else class="overflow-x-auto">
           <table class="btable">
             <thead><tr><th scope="col">批次</th><th scope="col">发放</th><th scope="col">可用</th><th scope="col">暂占</th><th scope="col">到期时间</th></tr></thead>
-            <tbody><tr v-for="row in group.items" :key="row.id">
+            <tbody><tr v-for="row in group.items" :key="row.id" :class="{ 'point-batch-highlight': focusBatch===row.id }" :data-focused="focusBatch===row.id || undefined">
               <td><span :title="row.id">{{ row.id.slice(0, 12) }}</span></td><td>{{ row.issued }}</td><td>{{ row.available }}</td><td>{{ row.held }}</td>
               <td class="account-nowrap">{{ pointBatchExpiry(row.expiresAt,row.expired) }}</td>
             </tr></tbody>
           </table>
         </div>
       </section>
-    </template>
+    </div>
     <template v-else-if="detail">
       <p v-if="task">{{ task.name }} <span class="btable__note task-ref">{{ detail.taskKey }}</span></p>
       <p v-if="detail.state==='HELD'">当前暂占 {{ detail.held }}</p>
@@ -44,18 +44,19 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
 import { taskPointBatches,walletPointBatches,type PointTaskBatches,type WalletBatches } from '@/features/billing/pointBatchApi';
 import { pointBatchExpiry,pointBatchGroups,pointBatchSources,pointSplitOrder } from '@/features/billing/pointBatchFormat';
 import AccountModal from './AccountModal.vue';
 
-const props=defineProps<{ task?: { id: string; name: string } }>();
+const props=defineProps<{ task?: { id: string; name: string }; focusBatch?: string }>();
 const emit=defineEmits<{ close: [] }>();
 const user=useUserStore();
 const principal=()=>[user.me?.tenantId,user.me?.userId,user.me?.memberRole,user.me?.memberRoles?.join(',')].join('/');
 const wallet=ref<WalletBatches>(),detail=ref<PointTaskBatches>(),loading=ref(true),error=ref('');
+const walletList=ref<HTMLElement>();
 let active: AbortController | undefined;
 async function load(){
   active?.abort();const controller=new AbortController();active=controller;
@@ -75,10 +76,15 @@ async function load(){
 }
 watch(principal,()=>{active?.abort();emit('close');});
 watch(()=>props.task?.id,()=>{void load();});
+watch([wallet,()=>props.focusBatch],async()=>{
+  if(!props.focusBatch||!wallet.value)return;
+  await nextTick();walletList.value?.querySelector('[data-focused="true"]')?.scrollIntoView({block:'nearest'});
+});
 onMounted(()=>{void load();});
 onBeforeUnmount(()=>active?.abort());
 </script>
 
 <style scoped>
 .point-batch-group{margin:16px 0}.point-batch-group h3{font-weight:600;margin:0 0 6px}.point-batch-group table{width:100%}.task-ref{overflow-wrap:anywhere}
+.point-batch-highlight{background:var(--el-color-warning-light-9)}
 </style>

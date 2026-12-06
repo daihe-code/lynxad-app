@@ -5,6 +5,7 @@ import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.modules.tenant.domain.model.InboxMessage;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.time.Instant;
 
 public interface InboxMessageRepository {
@@ -16,4 +17,6 @@ public interface InboxMessageRepository {
     Optional<InboxMessage> findById(TenantId tenantId, NotificationId id);
 
     int markAllRead(TenantId tenantId, Instant before);
+
+    int markAllRead(TenantId tenantId, Instant before, Set<String> hiddenTypes);
 }

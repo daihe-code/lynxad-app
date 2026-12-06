@@ -4,6 +4,7 @@ import com.lynx.ad.common.domain.Ids.NotificationId;
 import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.common.domain.Ids.UserId;
 import com.lynx.ad.common.exception.BizException;
+import com.lynx.ad.common.security.MemberRole;
 import com.lynx.ad.common.security.RequestMeta;
 import com.lynx.ad.common.security.TenantContext;
 import com.lynx.ad.modules.audit.application.AuditRecorder;
@@ -14,7 +15,9 @@ import com.lynx.ad.modules.tenant.domain.model.BizRef;
 import com.lynx.ad.modules.tenant.domain.model.InboxMessage;
 import com.lynx.ad.modules.tenant.domain.port.InboxMessageRepository;
 import java.util.List;
+import java.util.Set;
 import java.time.Instant;
+import static com.lynx.ad.modules.billing.application.BillingExpiryReminders.*;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -26,6 +29,9 @@ public class InboxCommandService {
     @org.springframework.beans.factory.annotation.Autowired public void deliveryJob(InboxDeliveryJob value){deliveries=value;}
     private AccountClosureInbox closureInbox;
     @org.springframework.beans.factory.annotation.Autowired public void closureInbox(AccountClosureInbox value){closureInbox=value;}
+    private WorkspaceAccess workspace;
+    @org.springframework.beans.factory.annotation.Autowired public void workspaceAccess(WorkspaceAccess value){workspace=value;}
+    private static final Set<String> BILLING_NOTICES=Set.of(PLAN_NOTICE,POINT_NOTICE);
 
     public InboxCommandService(InboxMessageRepository repository, AuditRecorder auditRecorder) {
         this.repository = repository;
@@ -56,14 +62,16 @@ public class InboxCommandService {
             return;
         }
         InboxMessage msg = repository.findById(tenantId, id).orElseThrow(() -> new BizException(1001, "通知不存在"));
+        if(hiddenReminder(msg,hiddenReminders(tenantId)))throw new BizException(1001,"通知不存在");
         msg.markRead();
         repository.save(msg);
     }
 
     public List<InboxMessageVo> list(TenantId tenantId) {
         if(deliveries!=null)deliveries.recover(tenantId);
+        var hidden=hiddenReminders(tenantId);
         var messages = repository.listByTenant(tenantId).stream()
-                .filter(m -> !isCollectionNotice(m))
+                .filter(m -> !isCollectionNotice(m)&&!hiddenReminder(m,hidden))
                 .map(m -> new InboxMessageVo(
                         m.id().value(),
                         m.title(),
@@ -80,6 +88,20 @@ public class InboxCommandService {
                 .sorted(java.util.Comparator.comparing(InboxMessageVo::sentAt).reversed()).toList();
     }
 
+    private Set<String> hiddenReminders(TenantId tenant) {
+        if(workspace==null||TenantContext.tenantId().filter(tenant::equals).isEmpty())return BILLING_NOTICES;
+        try {
+            var member=workspace.current();
+            if(member.role()==MemberRole.OWNER)return Set.of();
+            if(member.roles().contains(MemberRole.FINANCE))return Set.of(PLAN_NOTICE);
+        } catch(BizException revoked){/* Expired or revoked membership cannot see billing reminders. */}
+        return BILLING_NOTICES;
+    }
+
+    private static boolean hiddenReminder(InboxMessage message,Set<String> hidden){
+        return message.ref()!=null&&message.ref().bizType()!=null&&hidden.contains(message.ref().bizType());
+    }
+
     private static boolean isCollectionNotice(InboxMessage message) {
         if (message.ref() == null) return false;
         String type = message.ref().bizType();
@@ -91,7 +113,8 @@ public class InboxCommandService {
     public int markAllRead(TenantId tenantId, Instant before) {
         Instant now = Instant.now();
         Instant boundary = before == null || before.isAfter(now) ? now : before;
-        int count = repository.markAllRead(tenantId,boundary);
+        var hidden=hiddenReminders(tenantId);
+        int count=hidden.equals(BILLING_NOTICES)?repository.markAllRead(tenantId,boundary):repository.markAllRead(tenantId,boundary,hidden);
         if (closureInbox!=null && TenantContext.current().isPresent())
             count += closureInbox.markAllRead(tenantId.value(),TenantContext.userId().value(),boundary);
         return count;

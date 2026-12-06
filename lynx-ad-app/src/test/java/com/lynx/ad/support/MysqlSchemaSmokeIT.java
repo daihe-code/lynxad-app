@@ -105,6 +105,31 @@ class MysqlSchemaSmokeIT {
     @Autowired private com.lynx.ad.modules.billing.application.PaymentBillQuery paymentBills;
     @Autowired private com.lynx.ad.modules.billing.application.PointTaskReport pointTasks;
     @Autowired private com.lynx.ad.modules.billing.application.PointBatchQuery pointBatches;
+    @Autowired private com.lynx.ad.modules.billing.application.BillingExpiryReminders expiryReminders;
+
+    @Test
+    void expiryRemindersUseSavedDatesAndDeduplicateOnMysql() {
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+        var tenant=UUID.randomUUID().toString();var owner=UUID.randomUUID().toString();var batch=UUID.randomUUID().toString();
+        var now=Instant.now();var end=Timestamp.from(now.plusSeconds(86400));
+        jdbc.update("INSERT INTO sys_tenant(id,name) VALUES(?,'MySQL 到期提醒测试')",tenant);
+        jdbc.update("INSERT INTO sys_user(id,phone) VALUES(?,'13901009510')",owner);
+        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,membership_id,member_role) VALUES(?,?,?,'OWNER')",tenant,owner,UUID.randomUUID().toString());
+        jdbc.update("INSERT INTO point_wallet(tenant_id) VALUES(?)",tenant);
+        jdbc.update("""
+                INSERT INTO billing_subscription(tenant_id,plan_code,status,period_start,period_end,auto_renew,pay_method,paid_fen_this_period)
+                VALUES(?,'BASIC','ACTIVE',?,?,FALSE,'MOCK',29900)
+                """,tenant,Timestamp.from(now.minusSeconds(86400)),end);
+        jdbc.update("""
+                INSERT INTO point_batch(id,tenant_id,source_key,source_type,issued,available,expires_at)
+                VALUES(?,?,?,'RECHARGE',25,10,?)
+                """,batch,tenant,batch,end);
+        expiryReminders.scan(now);expiryReminders.scan(now);
+        var notices=jdbc.queryForList("SELECT biz_type FROM inbox_outbox WHERE tenant_id=? ORDER BY biz_type",String.class,tenant);
+        assertEquals(java.util.List.of("BILLING_PLAN_EXPIRING","POINTS_BATCH_EXPIRING"),notices);
+        assertEquals(10,jdbc.queryForObject("SELECT available FROM point_batch WHERE id=?",Integer.class,batch));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM billing_order WHERE tenant_id=?",Integer.class,tenant));
+    }
 
     @Test
     void pointTaskDatesAndExportWorkOnMysql() {

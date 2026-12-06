@@ -56,3 +56,16 @@ test('filter categories preserve business labels and destinations', () => {
   assert.equal(presentation.inboxPresentation(message('o', 'OPTIMIZATION_ADVICE')).destination, 'optimization');
   assert.equal(presentation.inboxPresentation(message('c', 'CREATIVE_READY')).category, '素材');
 });
+
+test('套餐提醒只给所有者手动续订入口，积分提醒打开对应批次', () => {
+  const renewal=message('plan','BILLING_PLAN_EXPIRING');
+  const batch={...message('batch','POINTS_BATCH_EXPIRING'),bizId:'374fa7a2-5878-4a10-8b01-2826b0b25369'};
+  assert.equal(presentation.inboxPresentation(renewal,'owner').action,'去手动续订');
+  assert.deepEqual(presentation.billingReminderRoute(renewal,'owner'),{path:'/subscription'});
+  assert.equal(presentation.billingReminderRoute(renewal,'finance'),null);
+  assert.equal(presentation.filterCategory(batch),'points');
+  assert.equal(presentation.inboxPresentation(batch,'finance').action,'查看积分批次');
+  assert.deepEqual(presentation.billingReminderRoute(batch,'finance'),{path:'/accounts',query:{tab:'workspace',pointBatch:batch.bizId}});
+  assert.equal(presentation.billingReminderRoute(batch,null),null);
+  assert.deepEqual(presentation.billingReminderRoute({...batch,bizId:'<invalid>'},'owner'),{path:'/accounts',query:{tab:'workspace'}});
+});
