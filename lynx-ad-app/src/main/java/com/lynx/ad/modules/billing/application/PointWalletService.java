@@ -4,6 +4,7 @@ import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.tenant.application.WorkspaceFoundation;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import org.slf4j.Logger;
@@ -20,6 +21,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
 @Service
 public class PointWalletService {
     private static final BigDecimal ZERO = BigDecimal.ZERO;
+    static final Duration GENERATION_REVIEW_AFTER = Duration.ofHours(24);
+    static final Duration GENERATION_RELEASE_AFTER = Duration.ofHours(48);
     private static final Logger log = LoggerFactory.getLogger(PointWalletService.class);
     private final JdbcTemplate jdbc;
     private final WorkspaceFoundation foundation;
@@ -42,7 +45,8 @@ public class PointWalletService {
     public record Adjustment(Wallet wallet, boolean applied) {}
     public record Reservation(String id,String tenantId,String taskKey,String bindingId,String actorUserId,BigDecimal amount,
                               BigDecimal settled,String status,BigDecimal fundedAmount,String admissionKey,
-                              boolean lotAccounted,BigDecimal openDebt) {
+                              boolean lotAccounted,BigDecimal openDebt,Instant createdAt,
+                              Instant reconciliationStartedAt,Instant settlementTimedOutAt) {
         BigDecimal funded() { return fundedAmount==null?amount:fundedAmount; }
     }
     private record Admission(String key,BigDecimal amount) {}
@@ -133,8 +137,33 @@ public class PointWalletService {
         return jdbc.query("SELECT * FROM point_reservation WHERE tenant_id=? AND task_key=?" + (forUpdate ? " FOR UPDATE" : ""),
                 (r,i)->new Reservation(r.getString("id"),tenant,task,r.getString("binding_id"),r.getString("actor_user_id"),
                         r.getBigDecimal("amount"),r.getBigDecimal("settled"),r.getString("status"),r.getBigDecimal("funded_amount"),
-                        r.getString("admission_key"),r.getBoolean("lot_accounted"),r.getBigDecimal("open_debt")),tenant,task)
+                        r.getString("admission_key"),r.getBoolean("lot_accounted"),r.getBigDecimal("open_debt"),
+                        instant(r.getTimestamp("created_at")),instant(r.getTimestamp("reconciliation_started_at")),
+                        instant(r.getTimestamp("settlement_timed_out_at"))),tenant,task)
                 .stream().findFirst();
+    }
+    private static Instant instant(Timestamp value) { return value==null?null:value.toInstant(); }
+
+    @Transactional
+    public void reconcileAgedGenerationHold(String tenant,String task) {
+        var locked=lockForExistingWork(tenant);
+        reservationForUpdate(tenant,task).ifPresent(r->applyGenerationDeadline(locked,r,Instant.now(),true));
+    }
+
+    /** Called with workspace, wallet and reservation locked, both by the sweep and by receipt settlement. */
+    private Reservation applyGenerationDeadline(Position locked,Reservation r,Instant now,boolean startReview) {
+        if(!"HELD".equals(r.status()))return r;
+        boolean timedOut=!now.isBefore(r.createdAt().plus(GENERATION_RELEASE_AFTER));
+        boolean review=startReview&&r.reconciliationStartedAt()==null&&!now.isBefore(r.createdAt().plus(GENERATION_REVIEW_AFTER));
+        if(!timedOut&&!review)return r;
+        if(!Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM workspace_generation_charge WHERE tenant_id=? AND task_key=?)
+                """,Boolean.class,r.tenantId(),r.taskKey())))return r;
+        if(timedOut)return releaseLocked(locked,r,now,true);
+        // Keep the funds frozen and allow verified delivery to settle until the original 48h deadline.
+        jdbc.update("UPDATE point_reservation SET reconciliation_started_at=? WHERE tenant_id=? AND id=?",
+                Timestamp.from(now),r.tenantId(),r.id());
+        return r;
     }
     private void ledger(String tenant,String event,String type,BigDecimal value,Reservation r,BigDecimal availableChange) {
         jdbc.update("""
@@ -307,14 +336,17 @@ public class PointWalletService {
     }
 
     private Reservation settle(String tenant,String task,BigDecimal actual,boolean allowOverage) {
-        actual=amount(actual,true);var locked=lockForExistingWork(tenant);
+        var locked=lockForExistingWork(tenant);
         var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
+        Instant now=Instant.now();
+        r=applyGenerationDeadline(locked,r,now,false);
+        if(r.settlementTimedOutAt()!=null)return r;
+        actual=amount(actual,true);
         if(!allowOverage&&actual.compareTo(r.amount())>0)throw new BizException(1901,"结算积分不能超过已确认的预占额度");
         if(!"HELD".equals(r.status())) {
             if(!"SETTLED".equals(r.status())||r.settled().compareTo(actual)!=0)throw new BizException(1902,"积分任务已结束，不能重复结算");
             return r;
         }
-        Instant now=Instant.now();
         var before=expireLocked(tenant,locked,now);
         String event="settle:"+r.id();
         var result=finishHold(tenant,r,actual,before.net().max(ZERO),event,now);
@@ -355,16 +387,22 @@ public class PointWalletService {
     @Transactional
     public Reservation release(String tenant,String task) {
         var locked=lockForExistingWork(tenant);var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
+        Instant now=Instant.now();
+        r=applyGenerationDeadline(locked,r,now,false);
         if("RELEASED".equals(r.status()))return r;
         if(!"HELD".equals(r.status()))throw new BizException(1902,"已结算任务须走退款流程");
-        Instant now=Instant.now();
+        return releaseLocked(locked,r,now,false);
+    }
+    private Reservation releaseLocked(Position locked,Reservation r,Instant now,boolean timedOut) {
+        String tenant=r.tenantId();
         expireLocked(tenant,locked,now);
         String event="release:"+r.id();
         var restored=finishHold(tenant,r,ZERO,ZERO,event,now).availableChange();
         if(r.funded().signum()>0)updateWallet(tenant,restored,ZERO,r.funded().negate(),ZERO);
-        jdbc.update("UPDATE point_reservation SET status='RELEASED' WHERE id=? AND tenant_id=?",r.id(),tenant);
+        jdbc.update("UPDATE point_reservation SET status='RELEASED',settlement_timed_out_at=? WHERE id=? AND tenant_id=?",
+                timedOut?Timestamp.from(now):null,r.id(),tenant);
         if(r.funded().signum()>0)ledger(tenant,event,"RELEASE",r.funded(),r,restored);
-        return reservationForUpdate(tenant,task).orElseThrow();
+        return reservationForUpdate(tenant,r.taskKey()).orElseThrow();
     }
     @Transactional
     public Reservation refund(String tenant,String task) {

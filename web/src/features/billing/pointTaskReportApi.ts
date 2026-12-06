@@ -1,7 +1,7 @@
 import { apiGet } from '@/api/http';
 
 export type PointTaskType = 'VIDEO' | 'IMAGE' | 'CAROUSEL' | 'TITLE' | 'REMAKE' | 'IMAGE_UNCLASSIFIED' | 'OTHER';
-export type PointTaskStatus = 'RUNNING' | 'REVIEW' | 'COMPLETED' | 'PARTIAL' | 'RELEASED' | 'REFUNDED';
+export type PointTaskStatus = 'RUNNING' | 'REVIEW' | 'COMPLETED' | 'PARTIAL' | 'RELEASED' | 'TIMEOUT_RELEASED' | 'REFUNDED';
 export type PointTimeBasis = 'POSTED' | 'SUBMITTED' | 'UNKNOWN';
 export interface PointTaskFilters { binding?: string; actor?: string; type?: PointTaskType; status?: PointTaskStatus; from?: string; to?: string }
 export interface PointTaskRow {

@@ -263,8 +263,9 @@ public class GenerationCharges {
             return;
         }
         var actual = items.stream().map(item -> new BigDecimal(item.points())).reduce(BigDecimal.ZERO,BigDecimal::add);
-        if (billActualVideo&&actual.compareTo(quote.total())>0) wallet.settleActualVideo(tenant,task,actual);
-        else wallet.settle(tenant,task,actual);
+        var result = billActualVideo&&actual.compareTo(quote.total())>0 ? wallet.settleActualVideo(tenant,task,actual)
+                : wallet.settle(tenant,task,actual);
+        if (!"SETTLED".equals(result.status())) return;
         try {
             jdbc.update("UPDATE workspace_generation_charge SET settlement_json=? WHERE tenant_id=? AND task_key=?",
                     json.writeValueAsString(items), tenant, task);

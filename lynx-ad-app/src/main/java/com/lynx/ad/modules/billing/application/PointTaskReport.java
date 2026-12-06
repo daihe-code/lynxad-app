@@ -29,7 +29,7 @@ public class PointTaskReport {
     public PointTaskReport(JdbcTemplate jdbc,ObjectMapper json){this.jdbc=jdbc;this.json=json;}
 
     public enum Type { VIDEO, IMAGE, CAROUSEL, TITLE, REMAKE, IMAGE_UNCLASSIFIED, OTHER }
-    public enum Status { RUNNING, REVIEW, COMPLETED, PARTIAL, RELEASED, REFUNDED }
+    public enum Status { RUNNING, REVIEW, COMPLETED, PARTIAL, RELEASED, TIMEOUT_RELEASED, REFUNDED }
     public enum Basis { POSTED, SUBMITTED, UNKNOWN }
     public record Filter(String binding,String actor,Type type,Status status,LocalDate from,LocalDate to) {
         public Filter {
@@ -168,8 +168,8 @@ public class PointTaskReport {
         var status=switch(state) {
             case "SETTLED" -> "PARTIAL".equals(rs.getString("report_outcome"))?Status.PARTIAL:Status.COMPLETED;
             case "REFUNDED" -> Status.REFUNDED;
-            case "RELEASED" -> Status.RELEASED;
-            default -> "NEEDS_ATTENTION".equals(rs.getString("remake_phase"))
+            case "RELEASED" -> rs.getTimestamp("settlement_timed_out_at")==null?Status.RELEASED:Status.TIMEOUT_RELEASED;
+            default -> rs.getTimestamp("reconciliation_started_at")!=null||"NEEDS_ATTENTION".equals(rs.getString("remake_phase"))
                     ||"UNKNOWN".equals(rs.getString("optimization_status"))||titleNeedsReview
                     ||Set.of("UNCERTAIN","TITLE_RECHECK").contains(creation.path("generationStatus").asText())?Status.REVIEW:Status.RUNNING;
         };

@@ -668,7 +668,7 @@ public class VideoRemakeService {
             }
             case "failed" -> complete(task, token, "FAILED", error(current, "复刻任务执行失败"), paid, false);
             case "needs_attention" -> store.update(task, token, paid ? "NEEDS_ATTENTION" : task.phase(), task.engine(),
-                    error(current, paid ? "生成结果待核对，积分仍在预占中" : "分析结果待核对"), 60);
+                    error(current, paid ? "生成结果待核对" : "分析结果待核对"), 60);
             case "review_queued", "review_processing" -> store.update(task, token,
                     paid ? "GENERATING" : "PLANNING", task.engine(), error(current, null), 8);
             default -> throw input("复刻任务状态待核对");
