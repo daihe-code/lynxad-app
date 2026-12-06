@@ -6,7 +6,7 @@ export interface Workspace { tenantId: string; name: string; membershipId: strin
 export interface ClientSpace { id: string; name: string; is_default: boolean }
 export interface Wallet { available: number; frozen: number; consumed: number }
 export interface WorkspaceOverview extends Workspace { accountLimit: number; accountsUsed: number; clientSpaces: ClientSpace[]; wallet?: Wallet }
-export interface AccountBinding { id: string; bound_user_id: string; client_space_id: string; status: string; advertiser_id: string; account_name: string; authorization_status: string; authorization_paths: number }
+export interface AccountBinding { id: string; bound_user_id: string; client_space_id: string; status: string; advertiser_id: string; account_name: string; authorization_status: string; authorization_paths: number; handoff_membership_id?: string; reusable_at?: string }
 const base = '/api/v1/tenant/workspaces';
 const teamPath = `${base}/current/team`;
 export const listWorkspaces = () => apiGet<Workspace[]>(base);
@@ -42,3 +42,15 @@ export const sendTeamJoinCode = (phone: string, role: FixedTeamRole) =>
 export const joinTeam = (id: string, phone: string, role: FixedTeamRole, code: string) =>
   apiPost<{ membershipId: string }>(`${teamPath}/join-codes/${encodeURIComponent(id)}/join`, { phone, role, code }, quietTeamRequest);
 export const cancelTeamJoinCode = (id: string) => apiDelete(`${teamPath}/join-codes/${encodeURIComponent(id)}`, quietTeamRequest);
+export const leaveTeam = () => apiPost(`${teamPath}/leave`, {}, quietTeamRequest);
+export interface PendingOwnership { id: string; canAccept: boolean; expiresAt: string }
+const ownershipPath = `${teamPath}/ownership`;
+export const pendingOwnership = () => apiGet<PendingOwnership | null>(ownershipPath, quietTeamRequest);
+export const sendOwnershipCode = (membershipId: string) => apiPost<{id: string}>(ownershipPath, { membershipId }, quietTeamRequest);
+export const confirmOwnership = (id: string, code: string) => apiPost(`${ownershipPath}/${encodeURIComponent(id)}/confirm`, { code }, quietTeamRequest);
+export const acceptOwnership = (id: string) => apiPost(`${ownershipPath}/${encodeURIComponent(id)}/accept`, {}, quietTeamRequest);
+export const cancelOwnership = (id: string) => apiDelete(`${ownershipPath}/${encodeURIComponent(id)}`, quietTeamRequest);
+export interface HandoffRecipient { membership_id: string; user_id: string; phone: string; nickname: string }
+export const handoffRecipients = () => apiGet<HandoffRecipient[]>(`${base}/current/accounts/handoff-recipients`, quietTeamRequest);
+export const requestHandoff = (id: string, membershipId: string) =>
+  apiPost(`${base}/current/accounts/${encodeURIComponent(id)}/handoff`, { membershipId }, quietTeamRequest);

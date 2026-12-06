@@ -115,7 +115,6 @@ class WorkspaceSecurityTest {
         var f = test.fixture(mode);
         var j = f.jdbc();
         j.execute("ALTER TABLE sys_user ADD COLUMN phone VARCHAR(32)");
-        j.execute("CREATE TABLE oauth_authorization_session(tenant_id VARCHAR(36),user_id VARCHAR(36),grant_id VARCHAR(36),status VARCHAR(32),created_at TIMESTAMP)");
         for (String id : List.of("manager","collaborator","legacy","other")) {
             j.update("INSERT INTO sys_user(id,status,phone) VALUES(?,'ACTIVE',?)",id,id);
         }
@@ -123,7 +122,7 @@ class WorkspaceSecurityTest {
         test.bind(f,"a","member-account","1042","ACTIVE","collaborator","original");
         test.bind(f,"a","owner-account","1043","ACTIVE","a","owner");
         var previousScope=f.bindings().executionScope("a","member-account","collaborator");
-        j.update("INSERT INTO oauth_authorization_session VALUES('a','collaborator','old','SELECTING',?)",Timestamp.from(Instant.now().minusSeconds(180)));
+        j.update("INSERT INTO oauth_authorization_session(tenant_id,user_id,grant_id,status,created_at) VALUES('a','collaborator','old','SELECTING',?)",Timestamp.from(Instant.now().minusSeconds(180)));
         var quotas = org.mockito.Mockito.mock(com.lynx.ad.modules.billing.application.EntitlementQueryService.class);
         var usage = org.mockito.Mockito.mock(com.lynx.ad.modules.billing.application.PointLedgerService.class);
         org.mockito.Mockito.when(quotas.childAccountLimit(new TenantId("a"))).thenReturn(4);
@@ -151,9 +150,9 @@ class WorkspaceSecurityTest {
         assertThrows(BizException.class,() -> f.bindings().validate(previousScope));
         TenantContext.set(new TenantPrincipal(new UserId("collaborator"),Optional.of(new TenantId("a")),Optional.of(MemberRole.MEMBER),SysRole.USER,Optional.empty()));
         assertThrows(BizException.class,() -> test.bind(f,"a","member-account","1042","ACTIVE","collaborator","old"));
-        j.update("INSERT INTO oauth_authorization_session VALUES('a','a','wrong-owner','SELECTING',?)",Timestamp.from(Instant.now().plusSeconds(2)));
+        j.update("INSERT INTO oauth_authorization_session(tenant_id,user_id,grant_id,status,created_at) VALUES('a','a','wrong-owner','SELECTING',?)",Timestamp.from(Instant.now().plusSeconds(2)));
         assertThrows(BizException.class,() -> test.bind(f,"a","member-account","1042","ACTIVE","collaborator","wrong-owner"));
-        j.update("INSERT INTO oauth_authorization_session VALUES('a','collaborator','new','SELECTING',?)",Timestamp.from(Instant.now().plusSeconds(2)));
+        j.update("INSERT INTO oauth_authorization_session(tenant_id,user_id,grant_id,status,created_at) VALUES('a','collaborator','new','SELECTING',?)",Timestamp.from(Instant.now().plusSeconds(2)));
         test.bind(f,"a","member-account","1042","ACTIVE","collaborator","new");
         assertNotNull(f.bindings().executionScope("a","member-account","collaborator"));
         assertThrows(BizException.class,() -> f.bindings().validate(previousScope));

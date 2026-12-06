@@ -47,11 +47,13 @@ public class IdentityOauthController {
 
     @GetMapping("/api/v1/identity/oauth/url")
     public ApiResponse<OauthUrlResponse> authorizeUrl(@RequestParam(defaultValue = "QIANCHUAN") String platform,
-            @RequestParam(defaultValue = "/campaigns") String returnPath) {
+            @RequestParam(defaultValue = "/campaigns") String returnPath,@RequestParam(required=false) String handoff) {
         if (properties.getOauth().getQianchuan().isLive()) {
             if (!"QIANCHUAN".equals(platform)) throw new com.lynx.ad.common.exception.BizException(1204, "该广告平台授权尚未开放");
-            return ApiResponse.ok(liveAuthorization.start(TenantContext.requireTenantId(), TenantContext.userId(), returnPath));
+            return ApiResponse.ok(handoff==null?liveAuthorization.start(TenantContext.requireTenantId(), TenantContext.userId(), returnPath)
+                    :liveAuthorization.start(TenantContext.requireTenantId(), TenantContext.userId(), returnPath,handoff));
         }
+        if (handoff!=null) throw new com.lynx.ad.common.exception.BizException(1211,"接手账户需要本人千川 OAuth 授权");
         return ApiResponse.ok(commandService.buildAuthorizeUrl(TenantContext.requireTenantId(), Platform.valueOf(platform)));
     }
 

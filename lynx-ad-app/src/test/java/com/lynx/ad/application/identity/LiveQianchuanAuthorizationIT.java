@@ -34,6 +34,7 @@ class LiveQianchuanAuthorizationIT extends AbstractContainerIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired QianchuanCredentialFacade credentials;
     @Autowired OauthQueryService queries;
+    @Autowired AccountBindingRegistry bindings;
     @MockitoBean LiveOauthTokenAdapter remote;
     @MockitoBean EntitlementQueryService entitlements;
     private TenantId tenant;
@@ -50,7 +51,9 @@ class LiveQianchuanAuthorizationIT extends AbstractContainerIT {
         when(remote.refreshToken(anyString(),anyString(),anyString())).thenReturn(new TokenBundle("rotated-access","rotated-refresh",Instant.now().plusSeconds(7200),Instant.now().plusSeconds(172800)));
     }
     private String start() {
-        var url=service.start(tenant,user,"/accounts?tab=oauth").url();
+        return state(service.start(tenant,user,"/accounts?tab=oauth").url());
+    }
+    private String state(String url) {
         assertTrue(url.contains("material_auth=1")); assertTrue(url.contains("fixture-qianchuan-app"));
         for(String part:URI.create(url).getRawQuery().split("&")) if(part.startsWith("state=")) return URLDecoder.decode(part.substring(6),StandardCharsets.UTF_8);
         throw new AssertionError("missing state");
@@ -128,7 +131,7 @@ class LiveQianchuanAuthorizationIT extends AbstractContainerIT {
             assertFalse(service.callback(code,state).ok()); release.countDown(); assertTrue(first.get(15,TimeUnit.SECONDS).ok());
         } finally { release.countDown(); }
     }
-    @Test void cancelledAccountCannotSupplyCredentialsAndReauthorizationRestoresSameAccount() {
+    @Test void cancelledAccountCannotSupplyCredentialsAndFreshReauthorizationAfterProtectionUsesNewBinding() {
         String id=accountId(authorize().sessionId());
         assertThrows(BizException.class,()->service.changeLocalStatus(tenant,new AccountId(id),true));
         service.changeLocalStatus(tenant,new AccountId(id),false);
@@ -136,8 +139,36 @@ class LiveQianchuanAuthorizationIT extends AbstractContainerIT {
         assertThrows(BizException.class,()->credentials.getUsableCredential(tenant,new AccountId(id)));
         service.changeLocalStatus(tenant,new AccountId(id),true);
         assertEquals("DELETED",jdbc.queryForObject("SELECT status FROM oauth_account WHERE id=?",String.class,id));
-        assertEquals(id,accountId(authorize().sessionId()));
-        assertEquals("fixture-access",credentials.getUsableCredential(tenant,new AccountId(id)).accessToken());
+        assertEquals("SELECTING",service.view(authorize().sessionId(),tenant,user).status());
+        jdbc.update("UPDATE ad_account_binding SET reusable_at=? WHERE id=?",java.sql.Timestamp.from(Instant.now().minusSeconds(1)),id);
+        String next=accountId(authorize().sessionId());
+        assertNotEquals(id,next);
+        assertEquals("fixture-access",credentials.getUsableCredential(tenant,new AccountId(next)).accessToken());
+        assertThrows(BizException.class,()->credentials.getUsableCredential(tenant,new AccountId(id)));
+    }
+    @Test void handoffAuthorizationOnlyBindsSelectedAdvertiserUnderRecipientGrant() {
+        final String advertiser="991990";
+        when(remote.discover(anyString())).thenReturn(List.of(new AuthorizedAdvertiser(advertiser,"Target","ADVERTISER",null)));
+        String old=accountId(authorize().sessionId());
+        var receiver=new UserId(UUID.randomUUID().toString());
+        jdbc.update("INSERT INTO sys_user(id,phone,status) VALUES(?,?,'ACTIVE')",receiver.value(),UUID.randomUUID().toString().substring(0,20));
+        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'MEMBER','fixture-successor')",tenant.value(),receiver.value());
+        bindings.requestHandoff(tenant.value(),old,user.value(),"fixture-successor");
+        assertThrows(BizException.class,()->service.start(tenant,receiver,"/accounts?tab=oauth",old));
+        jdbc.update("UPDATE ad_account_binding SET reusable_at=? WHERE id=?",java.sql.Timestamp.from(Instant.now().minusSeconds(1)),old);
+        assertThrows(BizException.class,()->service.start(tenant,user,"/accounts?tab=oauth",old));
+        when(remote.exchangeToken(anyString(),anyString(),anyString())).thenReturn(new TokenBundle("recipient-access","recipient-refresh",Instant.now().plusSeconds(3600),Instant.now().plusSeconds(86400)));
+        when(remote.discover(eq("recipient-access"))).thenReturn(List.of(new AuthorizedAdvertiser(advertiser,"Target","ADVERTISER",null),new AuthorizedAdvertiser("991987","Not requested","ADVERTISER",null)));
+        var redirect=state(service.start(tenant,receiver,"/accounts?tab=oauth",old).url());
+        var result=service.callback(UUID.randomUUID().toString(),redirect);
+        assertTrue(result.ok(),result.error());
+        var view=service.view(result.sessionId(),tenant,receiver);
+        assertEquals(List.of(advertiser),view.accounts().stream().map(AuthorizedAdvertiser::advertiserId).toList());
+        assertEquals("COMPLETED",view.status());
+        String next=view.boundAccountIds().getFirst();
+        assertNotEquals(old,next);
+        assertEquals("recipient-access",credentials.getUsableCredential(tenant,new AccountId(next)).accessToken());
+        assertThrows(BizException.class,()->credentials.getUsableCredential(tenant,new AccountId(old)));
     }
     @Test void concurrentRefreshCannotConsumeSameRefreshTokenTwice() throws Exception {
         String id=accountId(authorize().sessionId()); CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);

@@ -20,7 +20,12 @@ public class OauthAuthorizationStore {
         @Override public String toString() { return "OAuth application " + platform + "/" + appId; }
     }
     public record Session(String id, String tenantId, String userId, String applicationId, String grantId,
-            String status, String catalogJson, String selectedJson, String error, String returnPath, Instant expiresAt) {}
+            String status, String catalogJson, String selectedJson, String error, String returnPath, Instant expiresAt, String handoffBindingId) {
+        public Session(String id,String tenantId,String userId,String applicationId,String grantId,String status,
+                String catalogJson,String selectedJson,String error,String returnPath,Instant expiresAt) {
+            this(id,tenantId,userId,applicationId,grantId,status,catalogJson,selectedJson,error,returnPath,expiresAt,null);
+        }
+    }
     public record IdentityMetadata(String appId,String authorizedByName,String catalogJson) {}
     public IdentityMetadata identityMetadata(String tenant,String account) {
         return jdbc.query("SELECT app.app_id,p.nickname,(SELECT s.catalog_json FROM oauth_authorization_session s WHERE s.tenant_id=a.tenant_id AND s.grant_id=a.grant_id ORDER BY s.created_at DESC LIMIT 1) AS catalog_json FROM oauth_account a LEFT JOIN oauth_application app ON app.id=a.application_id LEFT JOIN user_profile p ON p.user_id=a.authorized_by_user_id WHERE a.tenant_id=? AND a.id=?",
@@ -53,15 +58,18 @@ public class OauthAuthorizationStore {
         return application(ids.getFirst());
     }
     public String createSession(String tenant, String user, String application, String stateHash, String returnPath) {
+        return createSession(tenant,user,application,stateHash,returnPath,null);
+    }
+    public String createSession(String tenant, String user, String application, String stateHash, String returnPath, String handoff) {
         String id = UUID.randomUUID().toString(); Instant now = Instant.now();
-        jdbc.update("INSERT INTO oauth_authorization_session(id,tenant_id,user_id,application_id,state_hash,status,return_path,expires_at,created_at) VALUES(?,?,?,?,?,'CREATED',?,?,?)",
-            id, tenant, user, application, stateHash, returnPath, Timestamp.from(now.plusSeconds(900)), Timestamp.from(now));
+        jdbc.update("INSERT INTO oauth_authorization_session(id,tenant_id,user_id,application_id,state_hash,status,return_path,expires_at,created_at,handoff_binding_id) VALUES(?,?,?,?,?,'CREATED',?,?,?,?)",
+            id, tenant, user, application, stateHash, returnPath, Timestamp.from(now.plusSeconds(900)), Timestamp.from(now),handoff);
         return id;
     }
     private Session session(ResultSet r, int i) throws SQLException {
         return new Session(r.getString("id"),r.getString("tenant_id"),r.getString("user_id"),r.getString("application_id"),
             r.getString("grant_id"),r.getString("status"),r.getString("catalog_json"),r.getString("selected_json"),
-            r.getString("error_message"),r.getString("return_path"),instant(r,"expires_at"));
+            r.getString("error_message"),r.getString("return_path"),instant(r,"expires_at"),r.getString("handoff_binding_id"));
     }
     public Session byState(String hash) {
         return jdbc.query("SELECT * FROM oauth_authorization_session WHERE state_hash=?", this::session, hash).stream().findFirst()

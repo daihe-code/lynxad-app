@@ -35,8 +35,8 @@ export function mockBind() {
   return apiPost<AccountVo>("/api/v1/identity/oauth/accounts/mock-bind");
 }
 
-export function oauthUrl(platform = "QIANCHUAN", returnPath = '/campaigns') {
-  return apiGet<{ url: string }>("/api/v1/identity/oauth/url", { params: { platform, returnPath } });
+export function oauthUrl(platform = "QIANCHUAN", returnPath = '/campaigns', handoff?: string) {
+  return apiGet<{ url: string }>("/api/v1/identity/oauth/url", { params: { platform, returnPath, handoff } });
 }
 
 export interface AuthorizationSession {

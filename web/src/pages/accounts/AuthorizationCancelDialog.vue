@@ -15,7 +15,7 @@
 
     <aside class="cancel-notice" aria-label="广告投放提醒">
       <AccountIcon name="warn-fill" />
-      <p><strong>取消授权不会自动停止广告投放。</strong><span>已在千川投放的广告仍可能产生费用，需要你自行查看和管理。</span></p>
+      <p><strong>取消授权不会自动停止广告投放。</strong><span>取消后 24 小时内不能重新绑定。已在千川投放的广告仍可能产生费用，需要你自行查看和管理。</span></p>
     </aside>
     <p class="cancel-recommendation">建议保留授权，让我继续帮你制作素材、盯住投放、及时提醒异常。</p>
     <p v-if="error" class="account-error cancel-error" role="alert">{{ error }}</p>

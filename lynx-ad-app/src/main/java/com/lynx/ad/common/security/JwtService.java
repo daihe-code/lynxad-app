@@ -26,6 +26,9 @@ public class JwtService {
 
     private final LynxAdProperties properties;
     private final UserRepository users;
+    private com.lynx.ad.modules.tenant.application.WorkspaceAccess memberships;
+
+    @Autowired public void memberships(com.lynx.ad.modules.tenant.application.WorkspaceAccess value) { memberships = value; }
 
     public JwtService(LynxAdProperties properties) {
         this(properties, null);
@@ -62,6 +65,7 @@ public class JwtService {
         }
         if (sysRole == SysRole.USER) {
             builder.claim("cv", version);
+            if (memberships != null) tenantId.ifPresent(id -> builder.claim("mid", memberships.sessionMembership(id.value(), userId.value()).id()));
         }
         return builder.compact();
     }
@@ -82,6 +86,12 @@ public class JwtService {
                 if (version == null || !MessageDigest.isEqual(version.getBytes(StandardCharsets.UTF_8),
                         credentialVersion(userId).getBytes(StandardCharsets.UTF_8))) {
                     throw new BizException(401, "未登录");
+                }
+                if (memberships != null && tenantId.isPresent()) {
+                    var membership = memberships.sessionMembership(tenantId.get().value(), userId.value());
+                    String issuedMembership = claims.get("mid", String.class);
+                    if (issuedMembership != null ? !issuedMembership.equals(membership.id()) : membership.previouslyLeft())
+                        throw new BizException(401, "工作空间会话已失效，请重新登录");
                 }
             }
             Optional<String> sessionId = Optional.ofNullable(claims.getId());

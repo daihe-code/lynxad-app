@@ -47,7 +47,8 @@ public class AccountSystemPersistenceTest {
         jdbc.execute("CREATE TABLE billing_order(id VARCHAR(36),tenant_id VARCHAR(36),plan_code VARCHAR(32),type VARCHAR(24),status VARCHAR(24),list_price_fen INT,paid_at TIMESTAMP)");
         jdbc.execute("CREATE TABLE sys_user(id VARCHAR(36) PRIMARY KEY,status VARCHAR(16))");
         jdbc.execute("CREATE TABLE tenant_member(tenant_id VARCHAR(36),user_id VARCHAR(36),member_role VARCHAR(16),created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,user_id))");
-        jdbc.execute("CREATE TABLE oauth_account(id VARCHAR(36) PRIMARY KEY,tenant_id VARCHAR(36),platform VARCHAR(24),advertiser_id VARCHAR(64),authorized_by_user_id VARCHAR(36),grant_id VARCHAR(36),status VARCHAR(24))");
+        jdbc.execute("CREATE TABLE oauth_account(id VARCHAR(36) PRIMARY KEY,tenant_id VARCHAR(36),platform VARCHAR(24),advertiser_id VARCHAR(64),authorized_by_user_id VARCHAR(36),grant_id VARCHAR(36),status VARCHAR(24),CONSTRAINT oauth_account_tenant_id_platform_advertiser_id_key UNIQUE(tenant_id,platform,advertiser_id))");
+        jdbc.execute("CREATE TABLE oauth_authorization_session(id VARCHAR(36), tenant_id VARCHAR(36),user_id VARCHAR(36),grant_id VARCHAR(36),status VARCHAR(24),created_at TIMESTAMP)");
         for(String t:List.of("a","b")) {
             jdbc.update("INSERT INTO sys_tenant(id,name,status) VALUES(?,?,'ACTIVE')",t,t);
             jdbc.update("INSERT INTO sys_user VALUES(?,'ACTIVE')",t);
@@ -65,10 +66,19 @@ public class AccountSystemPersistenceTest {
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V56__workspace_child_roles.sql"),
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V61__point_settlement_details.sql"),
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V64__ordinary_generation_points_overage.sql"),
-                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V65__workspace_member_grant_cutoff.sql")).execute(ds);
+                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V65__workspace_member_grant_cutoff.sql"),
+                new ClassPathResource("db/migration/V67__workspace_exit_and_handoff.sql")).execute(ds);
         var foundation=new WorkspaceFoundation(jdbc);var quotas=mock(EntitlementQueryService.class);when(quotas.adAccountLimit(any())).thenReturn(2);
         return new Fixture(jdbc,new TransactionTemplate(new DataSourceTransactionManager(ds)),new AccountBindingRegistry(jdbc,quotas,foundation),
                 new PointWalletService(jdbc, foundation, mock(PointActivityNotice.class), mock(ApplicationEventPublisher.class)));
+    }
+
+    private void lifecycleTables(Fixture f) {
+        f.jdbc.execute("CREATE TABLE oauth_grant(id VARCHAR(36),tenant_id VARCHAR(36),platform VARCHAR(24),status VARCHAR(24),created_at TIMESTAMP)");
+        f.jdbc.execute("CREATE TABLE delivery_publish_attempt(tenant_id VARCHAR(36),request_key VARCHAR(36),status VARCHAR(24))");
+        f.jdbc.execute("CREATE TABLE delivery_transfer_attempt(tenant_id VARCHAR(36),source_plan_id VARCHAR(36),status VARCHAR(24))");
+        f.jdbc.execute("CREATE TABLE delivery_plan_settings_edit(tenant_id VARCHAR(36),plan_id VARCHAR(36),status VARCHAR(24))");
+        f.jdbc.execute("CREATE TABLE ad_plan(tenant_id VARCHAR(36),id VARCHAR(36),oauth_account_id VARCHAR(36))");
     }
 
     @EnableTransactionManagement(proxyTargetClass = true)
@@ -295,10 +305,14 @@ public class AccountSystemPersistenceTest {
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void currentClaimCanRenewAfterOtherWorkspaceBindingIsRetired(String mode) throws Exception {
         var f=fixture(mode);bind(f,"a","x","1001","ACTIVE","a","direct");
+        lifecycleTables(f);
         f.jdbc.update("INSERT INTO ad_account_binding(id,tenant_id,real_account_id,bound_user_id,status) VALUES('legacy-b','b',?,'b','REVIEW_REQUIRED')",
                 f.bindings.find("a","x").orElseThrow().realAccountId());
         assertThrows(BizException.class,()->bind(f,"a","x","1001","ACTIVE","a","renewed"));
         f.tx.executeWithoutResult(s->f.bindings.release("b","legacy-b"));
+        assertEquals("RELEASING",f.bindings.find("b","legacy-b").orElseThrow().status());
+        f.jdbc.update("UPDATE ad_account_binding SET reusable_at=? WHERE id='legacy-b'",Timestamp.from(Instant.now().minusSeconds(20)));
+        f.tx.executeWithoutResult(s->f.bindings.releaseAndCount("b"));
         bind(f,"a","x","1001","ACTIVE","a","renewed");
         assertEquals("x",f.bindings.executionScope("a","x","a").bindingId());
         assertEquals("RELEASED",f.bindings.find("b","legacy-b").orElseThrow().status());
@@ -313,7 +327,7 @@ public class AccountSystemPersistenceTest {
         bind(f,"a","x","1001","UNBOUND","a",null);
         assertThrows(BizException.class,()->bind(f,"b","other","1001","ACTIVE","b",null)); // Release is not a cross-workspace handover.
         assertThrows(BizException.class,()->f.bindings.executionScope("a","x","a"));
-        bind(f,"a","x","1001","ACTIVE","a",null);
+        assertThrows(BizException.class,()->bind(f,"a","x","1001","ACTIVE","a",null));
     }
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void concurrentCrossTenantBindHasExactlyOneWinner(String mode) throws Exception {
@@ -323,6 +337,69 @@ public class AccountSystemPersistenceTest {
             start.countDown();int wins=0;for(var task:tasks)if(task.get(20,TimeUnit.SECONDS))wins++;
             assertEquals(1,wins);assertEquals(1,f.jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_claim",Integer.class));
         }
+    }
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void unbindImmediatelyRevokesButRetainsCapacityAndUncertainWriteUntilSafe(String mode) throws Exception {
+        var f=fixture(mode);
+        lifecycleTables(f);
+        bind(f,"a","x","1001","ACTIVE","a",null);
+        bind(f,"a","y","1002","ACTIVE","a",null);
+        var original=f.bindings.executionScope("a","x","a");
+        f.tx.executeWithoutResult(s->f.bindings.release("a","x"));
+        Timestamp until=f.jdbc.queryForObject("SELECT reusable_at FROM ad_account_binding WHERE id='x'",Timestamp.class);
+        assertTrue(until.toInstant().isAfter(Instant.now().plus(Duration.ofHours(23))));
+        f.tx.executeWithoutResult(s->f.bindings.release("a","x"));
+        assertEquals(until,f.jdbc.queryForObject("SELECT reusable_at FROM ad_account_binding WHERE id='x'",Timestamp.class));
+        assertThrows(BizException.class,()->f.bindings.validate(original));
+        assertEquals(2,f.tx.<Integer>execute(s->f.bindings.releaseAndCount("a")).intValue());
+        assertThrows(BizException.class,()->bind(f,"a","too-many","1003","ACTIVE","a",null));
+        f.jdbc.update("UPDATE ad_account_binding SET reusable_at=? WHERE id='x'",Timestamp.from(Instant.now().minusSeconds(30)));
+        f.jdbc.update("INSERT INTO delivery_publish_attempt VALUES('a','inflight','UNCERTAIN')");
+        f.jdbc.update("INSERT INTO workspace_publish_scope(tenant_id,request_key,scope_json) VALUES('a','inflight','{\"bindingId\":\"x\"}')");
+        assertEquals(2,f.tx.<Integer>execute(s->f.bindings.releaseAndCount("a")).intValue());
+        f.jdbc.update("UPDATE delivery_publish_attempt SET status='CREATED' WHERE request_key='inflight'");
+        assertEquals(1,f.tx.<Integer>execute(s->f.bindings.releaseAndCount("a")).intValue());
+        assertEquals("RELEASED",f.bindings.find("a","x").orElseThrow().status());
+        assertEquals(0,f.jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_claim WHERE binding_id='x'",Integer.class));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void handoffRequiresDesignatedMemberAndFreshProviderGrantAndCreatesNewBinding(String mode) throws Exception {
+        var f=fixture(mode);
+        lifecycleTables(f);
+        f.jdbc.update("INSERT INTO sys_user VALUES('successor','ACTIVE')");
+        f.jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES('a','successor','MEMBER','new-member')");
+        f.jdbc.update("INSERT INTO oauth_account(id,tenant_id,platform,advertiser_id,authorized_by_user_id,grant_id,status) VALUES('x','a','QIANCHUAN','1001','a','old-grant','ACTIVE')");
+        bind(f,"a","x","1001","ACTIVE","a","old-grant");
+        var oldScope=f.bindings.executionScope("a","x","a");
+        var handoff=f.tx.execute(s->f.bindings.requestHandoff("a","x","a","new-member"));
+        assertEquals(handoff.reusableAt(),f.tx.execute(s->f.bindings.requestHandoff("a","x","a","new-member")).reusableAt());
+        assertEquals("UNBOUND",f.jdbc.queryForObject("SELECT status FROM oauth_account WHERE id='x'",String.class));
+        assertThrows(BizException.class,()->f.bindings.validate(oldScope));
+        assertThrows(BizException.class,()->f.bindings.handoffAdvertiser("a","x","successor"));
+        assertThrows(BizException.class,()->f.bindings.handoffAdvertiser("a","x","a"));
+        assertThrows(BizException.class,()->bind(f,"a","bypass","1001","ACTIVE","successor","old-grant"));
+        Timestamp protectedUntil=Timestamp.from(Instant.now().minusSeconds(60));
+        Timestamp cutoff=Timestamp.from(Instant.now().minus(Duration.ofHours(25)));
+        f.jdbc.update("UPDATE ad_account_binding SET reusable_at=?,requires_grant_after=? WHERE id='x'",protectedUntil,cutoff);
+        f.jdbc.update("INSERT INTO oauth_grant VALUES('stale','a','QIANCHUAN','ACTIVE',?)",Timestamp.from(cutoff.toInstant().minusSeconds(60)));
+        f.jdbc.update("INSERT INTO oauth_authorization_session(id,tenant_id,user_id,grant_id,status,created_at) VALUES('stale','a','successor','stale','SELECTING',?)",Timestamp.from(cutoff.toInstant().minusSeconds(60)));
+        assertThrows(BizException.class,()->f.tx.execute(s->f.bindings.prepareLiveBinding("a","1001","successor","stale","stale")));
+        Timestamp fresh=Timestamp.from(Instant.now());
+        f.jdbc.update("INSERT INTO oauth_grant VALUES('new-grant','a','QIANCHUAN','ACTIVE',?)",fresh);
+        f.jdbc.update("INSERT INTO oauth_authorization_session(id,tenant_id,user_id,grant_id,status,created_at,handoff_binding_id) VALUES('new-session','a','successor','new-grant','SELECTING',?,'x')",fresh);
+        assertEquals("1001",f.bindings.handoffAdvertiser("a","x","successor"));
+        f.tx.executeWithoutResult(s->{
+            assertNull(f.bindings.prepareLiveBinding("a","1001","successor","new-grant","new-session"));
+            f.bindings.synchronize(account("a","new-binding","1001","ACTIVE","successor","new-grant"));
+            f.jdbc.update("INSERT INTO oauth_account(id,tenant_id,platform,advertiser_id,authorized_by_user_id,grant_id,status) VALUES('new-binding','a','QIANCHUAN','1001','successor','new-grant','ACTIVE')");
+        });
+        assertEquals("RELEASED",f.bindings.find("a","x").orElseThrow().status());
+        assertEquals("successor",f.bindings.executionScope("a","new-binding","successor").actorUserId());
+        assertThrows(BizException.class,()->f.bindings.executionScope("a","new-binding","a"));
+        assertEquals("new-grant",f.jdbc.queryForObject("SELECT grant_id FROM account_grant_path WHERE binding_id='new-binding'",String.class));
+        assertEquals("old-grant",f.jdbc.queryForObject("SELECT grant_id FROM account_grant_path WHERE binding_id='x'",String.class));
+        assertEquals(1,f.jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_claim WHERE tenant_id='a'",Integer.class));
     }
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void taskSnapshotCannotSurviveMembershipOrBindingVersionChange(String mode) throws Exception {

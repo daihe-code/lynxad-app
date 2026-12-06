@@ -17,6 +17,8 @@ public class WorkspaceController {
     private final WorkspaceTeamService team;
     private final WorkspaceTeamJoinService join;
     private final PointLedgerService pointLedger;
+    @org.springframework.beans.factory.annotation.Autowired private WorkspaceOwnerTransferService ownership;
+    @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.modules.identity.application.AccountBindingRegistry bindings;
     public WorkspaceController(WorkspaceQueryService service, WorkspaceAccess access, PointWalletService points,
                                ClientSpaceService clients, WorkspaceTeamService team, WorkspaceTeamJoinService join,
                                PointLedgerService pointLedger) {
@@ -32,6 +34,7 @@ public class WorkspaceController {
     @PostMapping("/{id}/switch") public ApiResponse<?> switchTo(@PathVariable String id) {return ApiResponse.ok(service.switchTo(id,TenantContext.userId().value()));}
     @GetMapping("/current") public ApiResponse<?> current() {return ApiResponse.ok(service.overview());}
     @GetMapping("/current/accounts") public ApiResponse<?> accounts() {return ApiResponse.ok(service.bindings());}
+    @GetMapping("/current/accounts/handoff-recipients") public ApiResponse<?> handoffRecipients() {return ApiResponse.ok(service.handoffRecipients());}
     @GetMapping("/current/points") public ApiResponse<?> ledger(@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize) {
         var member=access.require(MemberRole.OWNER,MemberRole.FINANCE);return ApiResponse.ok(points.ledger(member.tenantId(),page,pageSize));
     }
@@ -52,7 +55,27 @@ public class WorkspaceController {
     public record ChangeMember(MemberRole role, Boolean active, List<MemberRole> roles) {}
     public record JoinPhone(String phone, MemberRole role) {}
     public record JoinCode(String phone, MemberRole role, String code) {}
+    public record Recipient(String membershipId) {}
+    public record TransferCode(String code) {}
     @GetMapping("/current/team") public ApiResponse<?> team() { return ApiResponse.ok(team.list()); }
+    @PostMapping("/current/team/leave") public ApiResponse<?> leave() { team.leave(); return ApiResponse.ok(null); }
+    @GetMapping("/current/team/ownership") public ApiResponse<?> pendingOwnership() { return ApiResponse.ok(ownership.pending()); }
+    @PostMapping("/current/team/ownership") public ApiResponse<?> ownershipCode(@RequestBody Recipient body) {
+        return ApiResponse.ok(Map.of("id",ownership.send(body.membershipId())));
+    }
+    @PostMapping("/current/team/ownership/{id}/confirm") public ApiResponse<?> confirmOwnership(@PathVariable String id,@RequestBody TransferCode body) {
+        ownership.confirm(id,body.code()); return ApiResponse.ok(null);
+    }
+    @PostMapping("/current/team/ownership/{id}/accept") public ApiResponse<?> acceptOwnership(@PathVariable String id) {
+        ownership.accept(id); return ApiResponse.ok(null);
+    }
+    @DeleteMapping("/current/team/ownership/{id}") public ApiResponse<?> cancelOwnership(@PathVariable String id) {
+        ownership.cancel(id); return ApiResponse.ok(null);
+    }
+    @PostMapping("/current/accounts/{id}/handoff") public ApiResponse<?> handoff(@PathVariable String id,@RequestBody Recipient body) {
+        var member=access.current();
+        return ApiResponse.ok(bindings.requestHandoff(member.tenantId(),id,member.userId(),body.membershipId()));
+    }
     @PostMapping("/current/team/join-codes") public ApiResponse<?> sendJoinCode(@RequestBody JoinPhone body) {
         return ApiResponse.ok(join.send(new com.lynx.ad.common.domain.PhoneNumber(body.phone()),body.role()));
     }

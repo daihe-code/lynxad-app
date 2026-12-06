@@ -82,6 +82,8 @@ class AccountInitializationTest {
         jdbc.execute("CREATE TABLE point_ledger(id VARCHAR(36),tenant_id VARCHAR(36),event_key VARCHAR(160),event_type VARCHAR(16),amount NUMERIC(20,4),reservation_id VARCHAR(36),binding_id VARCHAR(36),actor_user_id VARCHAR(36),created_at TIMESTAMP)");
         jdbc.execute("CREATE TABLE workspace_session_revocation(session_id VARCHAR(64) PRIMARY KEY,expires_at TIMESTAMP)");
         jdbc.execute("CREATE TABLE ad_account_binding(id VARCHAR(36),tenant_id VARCHAR(36),bound_user_id VARCHAR(36),status VARCHAR(24),real_account_id VARCHAR(64),binding_version BIGINT DEFAULT 1,updated_at TIMESTAMP)");
+        jdbc.execute("CREATE TABLE oauth_account(id VARCHAR(36),tenant_id VARCHAR(36),platform VARCHAR(24),advertiser_id VARCHAR(32),CONSTRAINT oauth_account_tenant_id_platform_advertiser_id_key UNIQUE(tenant_id,platform,advertiser_id))");
+        jdbc.execute("CREATE TABLE oauth_authorization_session(id VARCHAR(36))");
         jdbc.execute("CREATE TABLE real_ad_account(id VARCHAR(64),advertiser_id VARCHAR(64))");
         jdbc.execute("CREATE TABLE ad_plan(tenant_id VARCHAR(36),status VARCHAR(24))");
         jdbc.execute("CREATE TABLE billing_order(tenant_id VARCHAR(36),status VARCHAR(24))");
@@ -93,7 +95,8 @@ class AccountInitializationTest {
                 new org.springframework.core.io.ClassPathResource("db/migration/V61__point_settlement_details.sql"),
                 new org.springframework.core.io.ClassPathResource("db/migration/V64__ordinary_generation_points_overage.sql"),
                 new org.springframework.core.io.ClassPathResource("db/migration/V65__workspace_member_grant_cutoff.sql"),
-                new org.springframework.core.io.ClassPathResource("db/" + ("MySQL".equals(mode) ? "migration-mysql" : "migration") + "/V66__team_join_sms.sql")).execute(ds);
+                new org.springframework.core.io.ClassPathResource("db/" + ("MySQL".equals(mode) ? "migration-mysql" : "migration") + "/V66__team_join_sms.sql"),
+                new org.springframework.core.io.ClassPathResource("db/migration/V67__workspace_exit_and_handoff.sql")).execute(ds);
         var config = new MybatisConfiguration();
         config.setMapUnderscoreToCamelCase(true);
         for (Class<?> mapper : List.of(UserMapper.class, UserProfileMapper.class, TenantMapper.class, TenantMemberMapper.class)) config.addMapper(mapper);
@@ -129,6 +132,7 @@ class AccountInitializationTest {
             return limits;
         });
         context.registerBean(WorkspaceTeamService.class);
+        context.registerBean(WorkspaceOwnerTransferService.class);
         context.registerBean(com.lynx.ad.modules.tenant.application.WorkspaceTeamJoinService.class);
         context.registerBean(PointLedgerService.class, () -> new PointLedgerService(jdbc, json));
         context.registerBean(UserRepository.class, () -> users);
@@ -156,14 +160,15 @@ class AccountInitializationTest {
         initialization = context.getBean(AccountInitializationService.class);
         auth = context.getBean(AuthCommandService.class);
         var queries = context.getBean(TenantQuerySupport.class);
+        var workspaces = new WorkspaceController(mock(WorkspaceQueryService.class), context.getBean(WorkspaceAccess.class),
+                mock(PointWalletService.class), mock(ClientSpaceService.class), context.getBean(WorkspaceTeamService.class),
+                context.getBean(WorkspaceTeamJoinService.class), context.getBean(PointLedgerService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(workspaces,"ownership",context.getBean(WorkspaceOwnerTransferService.class));
         mvc = MockMvcBuilders.standaloneSetup(
                 new TenantAuthController(auth, mock(UserLoginJournal.class)),
                 new TenantUserController(queries, mock(OnboardingCommandService.class), context.getBean(AccountCommandService.class), auth),
                 new AccountLegalController(new AccountLegalService(jdbc, queries, mock(AdminAuthService.class), mock(AdminAccountStore.class), mock(AuditRecorder.class))),
-                new WorkspaceController(mock(WorkspaceQueryService.class), context.getBean(WorkspaceAccess.class),
-                        mock(PointWalletService.class), mock(ClientSpaceService.class), context.getBean(WorkspaceTeamService.class),
-                        context.getBean(com.lynx.ad.modules.tenant.application.WorkspaceTeamJoinService.class),
-                        context.getBean(PointLedgerService.class)),
+                workspaces,
                 new WelcomeController(jdbc, context.getBean(PlatformTransactionManager.class)))
                 .setControllerAdvice(new GlobalExceptionHandler()).addFilters(new JwtAuthFilter(jwt)).build();
     }
@@ -428,6 +433,72 @@ class AccountInitializationTest {
         var body=json.createObjectNode().put("phone",phone).put("role",role);
         if (code != null) body.put("code",code);
         return json.writeValueAsString(body);
+    }
+
+    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
+    void leavingRevokesOnlyThatWorkspaceAndDoesNotPausePlans(String mode) throws Exception {
+        database(mode);
+        jwt.memberships(context.getBean(WorkspaceAccess.class));
+        String owner=login("13900008803").path("token").asText();
+        var tenant=jwt.parse(owner).tenantId().orElseThrow();
+        String phone="13900008804";
+        var user=User.register(new PhoneNumber(phone)); users.save(user);
+        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'MEMBER','leaver')",tenant.value(),user.id().value());
+        jdbc.update("INSERT INTO ad_account_binding(id,tenant_id,bound_user_id,status,binding_version) VALUES('basketball',?,?,'ACTIVE',1)",tenant.value(),user.id().value());
+        jdbc.update("INSERT INTO ad_plan(tenant_id,status) VALUES(?,'RUNNING')",tenant.value());
+        String member=jwt.issueForUser(user,Optional.of(tenant),MemberRole.MEMBER);
+        assertEquals(1911,call("POST","/api/v1/tenant/workspaces/current/team/leave","{}",owner).path("code").asInt());
+        assertEquals(0,call("POST","/api/v1/tenant/workspaces/current/team/leave","{}",member).path("code").asInt());
+        assertThrows(BizException.class,()->jwt.parse(member));
+        assertDoesNotThrow(()->jwt.parse(owner));
+        assertEquals("REMOVED",jdbc.queryForObject("SELECT status FROM tenant_member WHERE membership_id='leaver'",String.class));
+        assertEquals("MEMBER_SUSPENDED",jdbc.queryForObject("SELECT status FROM ad_account_binding WHERE id='basketball'",String.class));
+        assertEquals("RUNNING",jdbc.queryForObject("SELECT status FROM ad_plan WHERE tenant_id=?",String.class,tenant.value()));
+        String personal=login(phone).path("token").asText();
+        assertNotEquals(tenant,jwt.parse(personal).tenantId().orElseThrow());
+        jdbc.update("UPDATE tenant_member SET status='ACTIVE',membership_id='rejoined' WHERE membership_id='leaver'");
+        assertThrows(BizException.class,()->jwt.parse(member));
+        assertDoesNotThrow(()->jwt.parse(personal));
+        assertDoesNotThrow(()->jwt.parse(jwt.issueForUser(user,Optional.of(tenant),MemberRole.MEMBER)));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
+    void verifiedTransferRequiresRecipientAndKeepsBindingsAndBillingUntouched(String mode) throws Exception {
+        database(mode);
+        String ownerPhone="13900008803";
+        String owner=login(ownerPhone).path("token").asText();
+        var former=jwt.parse(owner);
+        var tenant=former.tenantId().orElseThrow();
+        // The recipient may own a personal workspace, but not a second team.
+        String personal=login("13900008804").path("token").asText();
+        var own=jwt.parse(personal);
+        var recipient=own.userId();
+        var user=users.findById(recipient).orElseThrow();
+        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'MEMBER','recipient')",tenant.value(),recipient.value());
+        jdbc.update("INSERT INTO ad_account_binding(id,tenant_id,bound_user_id,status,binding_version) VALUES('original',?,?,'ACTIVE',7)",tenant.value(),former.userId().value());
+        String recipientToken=jwt.issueForUser(user,Optional.of(tenant),MemberRole.MEMBER);
+        var path="/api/v1/tenant/workspaces/current/team/ownership";
+        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'MEMBER','another-team-member')",own.tenantId().orElseThrow().value(),former.userId().value());
+        assertEquals(1911,call("POST",path,"{\"membershipId\":\"recipient\"}",owner).path("code").asInt());
+        jdbc.update("DELETE FROM tenant_member WHERE membership_id='another-team-member' AND tenant_id=?",own.tenantId().orElseThrow().value());
+        var sent=call("POST",path,"{\"membershipId\":\"recipient\"}",owner);
+        assertEquals(0,sent.path("code").asInt(),sent.toString());
+        var id=sent.path("data").path("id").asText();
+        var code=org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(context.getBean(SmsGateway.class)).send(eq(new PhoneNumber(ownerPhone)),code.capture());
+        assertEquals(1911,call("POST",path+"/"+id+"/accept","{}",recipientToken).path("code").asInt());
+        String wrong=code.getValue().equals("000000")?"111111":"000000";
+        assertEquals(1911,call("POST",path+"/"+id+"/confirm","{\"code\":\""+wrong+"\"}",owner).path("code").asInt());
+        assertEquals(0,call("POST",path+"/"+id+"/confirm","{\"code\":\""+code.getValue()+"\"}",owner).path("code").asInt());
+        assertTrue(call("GET",path,null,recipientToken).path("data").path("canAccept").asBoolean());
+        assertEquals(403,call("POST",path+"/"+id+"/accept","{}",owner).path("code").asInt());
+        for(int retry=0;retry<2;retry++) assertEquals(0,call("POST",path+"/"+id+"/accept","{}",recipientToken).path("code").asInt());
+        assertEquals("OWNER",jdbc.queryForObject("SELECT member_role FROM tenant_member WHERE membership_id='recipient'",String.class));
+        assertEquals("ADMIN",jdbc.queryForObject("SELECT member_role FROM tenant_member WHERE tenant_id=? AND user_id=?",String.class,tenant.value(),former.userId().value()));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND member_role='OWNER'",Integer.class,tenant.value()));
+        assertEquals(former.userId().value(),jdbc.queryForObject("SELECT bound_user_id FROM ad_account_binding WHERE id='original'",String.class));
+        assertEquals(7L,jdbc.queryForObject("SELECT binding_version FROM ad_account_binding WHERE id='original'",Long.class));
+        assertEquals(2,count("billing_trial"));
     }
 
     @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})

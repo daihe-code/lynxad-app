@@ -98,6 +98,27 @@ public class WorkspaceTeamService {
         event(manager,id,"REMOVE_MEMBER");
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void leave() {
+        var actor = access.current();
+        lock(actor.tenantId());
+        var member = access.current();
+        if (member.role() == MemberRole.OWNER) throw new BizException(1911,"请先完成所有权转让，再退出团队");
+        jdbc.update("UPDATE tenant_member SET status='REMOVED',voluntarily_left_at=CURRENT_TIMESTAMP,permission_version=permission_version+1 WHERE tenant_id=? AND membership_id=? AND status='ACTIVE'",
+                member.tenantId(),member.id());
+        jdbc.update("UPDATE workspace_team_join_code SET status='REVOKED' WHERE tenant_id=? AND actor_membership_id=? AND status IN ('CREATED','SENT')",
+                member.tenantId(),member.id());
+        jdbc.update("UPDATE workspace_owner_transfer SET status='CANCELLED',code_hash=NULL WHERE tenant_id=? AND recipient_membership_id=? AND status IN ('SENDING','CHALLENGE','PENDING')",
+                member.tenantId(),member.id());
+        // Leave provider campaigns and already-accepted receipts alone; invalidate only local execution.
+        jdbc.update("""
+                UPDATE ad_account_binding SET status='MEMBER_SUSPENDED',binding_version=binding_version+1,
+                  updated_at=CURRENT_TIMESTAMP,requires_grant_after=CURRENT_TIMESTAMP
+                WHERE tenant_id=? AND bound_user_id=? AND status='ACTIVE'
+                """,member.tenantId(),member.userId());
+        event(member,member.id(),"LEAVE_TEAM");
+    }
+
     private record ManagedMember(String userId, MemberRole role, String status, List<MemberRole> roles) {}
 
     private ManagedMember managedMember(WorkspaceAccess.Membership manager,String id) {
@@ -132,7 +153,7 @@ public class WorkspaceTeamService {
         lock(manager.tenantId());
         return access.require(MemberRole.OWNER, MemberRole.ADMIN);
     }
-    private void lock(String tenant) {
+    void lock(String tenant) {
         if (jdbc.queryForList("SELECT id FROM sys_tenant WHERE id=? AND status='ACTIVE' FOR UPDATE",String.class,tenant).isEmpty()) throw invalid();
     }
     void event(WorkspaceAccess.Membership m, String id, String type) {

@@ -18,6 +18,7 @@ public class WorkspaceQueryService {
     private final UserRepository users; private final JwtService jwt; private final LynxAdProperties properties;
     private final EntitlementQueryService entitlements; private final PointWalletService points;
     @org.springframework.beans.factory.annotation.Autowired private WorkspacePointOrders pointOrders;
+    @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.modules.identity.application.AccountBindingRegistry bindingRegistry;
     public WorkspaceQueryService(JdbcTemplate jdbc,WorkspaceAccess access,WorkspaceFoundation foundation,UserRepository users,JwtService jwt,LynxAdProperties properties,EntitlementQueryService entitlements,PointWalletService points) {
         this.jdbc=jdbc;this.access=access;this.foundation=foundation;this.users=users;this.jwt=jwt;this.properties=properties;this.entitlements=entitlements;this.points=points;
     }
@@ -37,7 +38,7 @@ public class WorkspaceQueryService {
         result.put("tenantId",tenant);result.put("membershipId",member.id());result.put("role",member.role());
         result.put("name",jdbc.queryForObject("SELECT name FROM sys_tenant WHERE id=?",String.class,tenant));
         result.put("accountLimit",entitlements.adAccountLimit(new TenantId(tenant)));
-        result.put("accountsUsed",jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED')",Integer.class,tenant));
+        result.put("accountsUsed",bindingRegistry==null?jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED','RELEASING','HANDOFF_PENDING')",Integer.class,tenant):bindingRegistry.releaseAndCount(tenant));
         result.put("clientSpaces",jdbc.queryForList("SELECT id,name,is_default FROM client_space WHERE tenant_id=? ORDER BY is_default DESC,name",tenant));
         if(member.role()==MemberRole.OWNER||member.roles().contains(MemberRole.FINANCE)) {
             if (pointOrders != null) pointOrders.ensureCurrentGrant(tenant);
@@ -47,6 +48,21 @@ public class WorkspaceQueryService {
     }
     public List<Map<String,Object>> bindings() {
         var m=access.current();boolean governance=m.role()==MemberRole.OWNER||m.role()==MemberRole.ADMIN;
-        return jdbc.queryForList("SELECT b.id,b.bound_user_id,b.client_space_id,b.status,b.binding_version,a.platform,a.advertiser_id,a.account_name,a.status AS authorization_status,(SELECT COUNT(*) FROM account_grant_path p WHERE p.binding_id=b.id) AS authorization_paths FROM ad_account_binding b JOIN oauth_account a ON a.id=b.id AND a.tenant_id=b.tenant_id WHERE b.tenant_id=?"+(governance?"":" AND b.bound_user_id=?")+" ORDER BY a.authorized_at DESC",governance?new Object[]{m.tenantId()}:new Object[]{m.tenantId(),m.userId()});
+        return jdbc.queryForList("""
+                SELECT b.id,b.bound_user_id,b.client_space_id,b.status,b.binding_version,b.reusable_at,b.handoff_membership_id,
+                a.platform,a.advertiser_id,a.account_name,a.status AS authorization_status,
+                (SELECT COUNT(*) FROM account_grant_path p WHERE p.binding_id=b.id) AS authorization_paths
+                FROM ad_account_binding b JOIN oauth_account a ON a.id=b.id AND a.tenant_id=b.tenant_id WHERE b.tenant_id=?
+                """+(governance?"":" AND (b.bound_user_id=? OR b.handoff_membership_id=?)")+" ORDER BY a.authorized_at DESC",governance?new Object[]{m.tenantId()}:new Object[]{m.tenantId(),m.userId(),m.id()});
+    }
+    public List<Map<String,Object>> handoffRecipients() {
+        var m=access.require(MemberRole.OWNER,MemberRole.ADMIN,MemberRole.MEMBER,MemberRole.OPERATOR);
+        return jdbc.queryForList("""
+                SELECT m.membership_id,m.user_id,CONCAT(SUBSTRING(u.phone,1,3),'****',SUBSTRING(u.phone,8,4)) AS phone,
+                COALESCE(p.nickname,'') AS nickname FROM tenant_member m
+                JOIN sys_user u ON u.id=m.user_id AND u.status='ACTIVE' LEFT JOIN user_profile p ON p.user_id=u.id
+                WHERE m.tenant_id=? AND m.status='ACTIVE' AND m.member_role IN ('OWNER','ADMIN','MEMBER','OPERATOR')
+                ORDER BY m.created_at,m.membership_id
+                """,m.tenantId());
     }
 }

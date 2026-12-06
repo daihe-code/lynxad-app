@@ -21,6 +21,7 @@
       <el-table-column label="操作" min-width="220">
         <template #default="{ row }">
           <el-button v-if="isOwner" text type="primary" :disabled="actionsDisabled" @click="open(row)">设置权限</el-button>
+          <el-button v-if="isOwner && row.status === 'ACTIVE' && ['ADMIN', 'MEMBER'].includes(row.role)" text :disabled="actionsDisabled || transferring" @click="transfer(row)">转让所有权</el-button>
           <el-button text :disabled="actionsDisabled" @click="toggle(row)">{{ row.status === 'ACTIVE' ? '停用' : '启用' }}</el-button>
           <el-button v-if="row.status === 'DISABLED'" text type="danger" :disabled="actionsDisabled" @click="remove(row)">移除</el-button>
           <el-button v-if="row.userId" text type="primary" @click="ledgerAccount = row">积分明细</el-button>
@@ -82,10 +83,27 @@ import PointLedgerTable from '@/components/PointLedgerTable.vue';
 import { formatLedgerPoints } from '@/features/billing/pointLedger';
 import { isCnMobile } from '@/utils/phone';
 import { useUserStore } from '@/stores/user';
-import { workspacePointHistory, workspaceTeam, changeChild, removeChild, sendTeamJoinCode, joinTeam, cancelTeamJoinCode,
+import { workspacePointHistory, workspaceTeam, changeChild, removeChild, sendTeamJoinCode, joinTeam, cancelTeamJoinCode, sendOwnershipCode, confirmOwnership, cancelOwnership,
   workspaceRoles, childRoleDescriptions, type ChildRole, type FixedTeamRole, type WorkspaceChild, type WorkspaceTeam } from '@/features/tenant/workspaceApi';
 
 const user = useUserStore();
+const transferring = ref(false);
+async function transfer(row: WorkspaceChild) {
+  try {
+    await ElMessageBox.confirm('向该成员发起所有权转让？对方本人接受之前，你仍是所有者。广告账户、投放和账务归属不变。', '转让所有权', { type: 'warning', confirmButtonText: '发送验证短信' });
+  } catch { return; }
+  transferring.value = true;
+  let id: string | undefined;
+  try {
+    id = (await sendOwnershipCode(row.id)).id;
+    const { value } = await ElMessageBox.prompt('请输入发到你本人手机的验证码，本次验证码只用于发起转让。', '验证本人', { inputPattern: /^\d{6}$/, inputErrorMessage: '请输入 6 位验证码' });
+    await confirmOwnership(id, value);
+    ElMessage.success('已发起转让，等待接收人确认');
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') { if (id) await cancelOwnership(id).catch(() => {}); }
+    else ElMessage.error(requestFailure(error).message);
+  } finally { transferring.value = false; }
+}
 const isOwner = computed(() => user.me?.memberRole === 'OWNER');
 const team = ref<WorkspaceTeam>();
 const ledgerAccount = ref<WorkspaceChild>();

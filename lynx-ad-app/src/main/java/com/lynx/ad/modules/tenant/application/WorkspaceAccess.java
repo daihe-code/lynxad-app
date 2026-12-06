@@ -23,6 +23,14 @@ public class WorkspaceAccess {
         },tenant,user).stream().findFirst().orElseThrow(()->new BizException(403,"工作空间成员身份已失效"));
     }
     public Membership current() {return member(TenantContext.requireTenantId().value(),TenantContext.userId().value());}
+    public record SessionMembership(String id, boolean previouslyLeft) {}
+    public SessionMembership sessionMembership(String tenant, String user) {
+        return jdbc.query("""
+                SELECT m.membership_id,m.voluntarily_left_at FROM tenant_member m JOIN sys_tenant t ON t.id=m.tenant_id
+                WHERE m.tenant_id=? AND m.user_id=? AND m.status='ACTIVE' AND t.status='ACTIVE'
+                """, (r,i) -> new SessionMembership(r.getString(1),r.getTimestamp(2)!=null),tenant,user)
+                .stream().findFirst().orElseThrow(() -> new BizException(401,"工作空间会话已失效，请重新登录"));
+    }
     public boolean canReadBinding(String tenant,String binding) {
         return readableBindings(tenant).map(ids -> binding!=null && ids.contains(binding)).orElse(true);
     }
@@ -42,7 +50,7 @@ public class WorkspaceAccess {
     }
     /** Tenant-wide legacy list APIs cannot safely expose another responsible user's resources. */
     public boolean ownsBusinessScope(Membership member) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED') AND (bound_user_id IS NULL OR bound_user_id<>?)",Integer.class,member.tenantId(),member.userId())==0;
+        return jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED','RELEASING','HANDOFF_PENDING') AND (bound_user_id IS NULL OR bound_user_id<>?)",Integer.class,member.tenantId(),member.userId())==0;
     }
     public Membership require(MemberRole... roles) {
         var m=current();for(var role:roles)if(m.roles().contains(role))return m;

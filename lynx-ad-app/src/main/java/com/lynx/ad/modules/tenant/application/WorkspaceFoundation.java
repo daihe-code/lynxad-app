@@ -11,7 +11,7 @@ public class WorkspaceFoundation {
     public WorkspaceFoundation(JdbcTemplate jdbc) { this.jdbc=jdbc; }
 
     public boolean hasMembership(String userId) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM tenant_member WHERE user_id=?",Integer.class,userId) > 0;
+        return jdbc.queryForObject("SELECT COUNT(*) FROM tenant_member WHERE user_id=? AND NOT (status='REMOVED' AND voluntarily_left_at IS NOT NULL)",Integer.class,userId) > 0;
     }
 
     @Transactional

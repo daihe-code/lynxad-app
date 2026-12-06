@@ -94,7 +94,7 @@ public class AdminAccountModeration {
         }
         List<String> owned = jdbc.queryForList(
                 "SELECT tenant_id FROM tenant_member WHERE user_id=? AND member_role='OWNER'", String.class, userId);
-        if (exists("SELECT COUNT(*) FROM ad_account_binding WHERE bound_user_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED')", userId)) {
+        if (exists("SELECT COUNT(*) FROM ad_account_binding WHERE bound_user_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED','RELEASING','HANDOFF_PENDING')", userId)) {
             throw new BizException(1904, "请先处理该用户绑定的广告账户");
         }
         for (String tenant : owned) {
@@ -112,7 +112,7 @@ public class AdminAccountModeration {
                 || exists("SELECT COUNT(*) FROM workspace_child_invite WHERE tenant_id=? AND status='PENDING' AND expires_at>CURRENT_TIMESTAMP", tenant)) {
             throw new BizException(1904, "请先处理该工作空间的子账户和待接受邀请");
         }
-        if (exists("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED')", tenant)
+        if (exists("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED','RELEASING','HANDOFF_PENDING')", tenant)
                 || exists("SELECT COUNT(*) FROM ad_plan WHERE tenant_id=? AND status NOT IN ('DRAFT','FINISHED','DELETED','REJECTED')", tenant)) {
             throw new BizException(1904, "请先处理该工作空间的广告账户和未结束的计划");
         }
