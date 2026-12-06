@@ -195,7 +195,7 @@
             <div class="remake-actions">
               <el-button v-if="setupStep > 0" :disabled="busy" @click="goToStep(setupStep - 1)">上一步</el-button>
               <el-button native-type="submit" type="primary" class="remake-submit" :loading="busy"
-                :disabled="setupStep === 2 && portraitTermsRequired && !portraitTerms">{{ setupStep < 2 ? '下一步' : '开始复刻' }}</el-button>
+                :disabled="(setupStep === 0 && !rights) || (setupStep === 2 && portraitTermsRequired && !portraitTerms)">{{ setupStep < 2 ? '下一步' : '开始复刻' }}</el-button>
             </div>
           </form>
         </div>
