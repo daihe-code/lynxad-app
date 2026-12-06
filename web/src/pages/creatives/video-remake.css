@@ -212,6 +212,10 @@
 .remake-result-screen .remake-muted { color: #d0d5e8; }
 .remake-preview { display: block; width: 100%; max-height: 45vh; border-radius: 9px; }
 .remake-result-info { display: grid; gap: 10px; }
+.remake-cover-trigger { display: inline-flex; align-items: center; gap: 8px; justify-self: start; padding: 4px 9px 4px 4px; border: 1px solid var(--remake-border); border-radius: 8px; background: transparent; color: var(--remake-accent); cursor: pointer; font: inherit; }
+.remake-cover-trigger:is(:hover, :focus-visible) { border-color: var(--remake-accent); }
+.remake-cover-trigger img { width: 44px; height: 52px; border-radius: 4px; background: var(--remake-tint); object-fit: contain; }
+.remake-cover-full { display: block; max-width: 100%; max-height: 68vh; margin: 0 auto; object-fit: contain; }
 .remake-result-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .remake-saved { display: flex; align-items: center; color: #156747; gap: 5px; }
 .remake-progress-card {

@@ -1,6 +1,6 @@
 <template>
   <el-dialog :model-value="true" title="爆款复刻" width="min(1080px, calc(100vw - 32px))" append-to-body
-    class="remake-dialog" align-center :close-on-click-modal="false" :close-on-press-escape="!busy && !rightsAgreementOpen" :show-close="!busy"
+    class="remake-dialog" align-center :close-on-click-modal="false" :close-on-press-escape="!busy && !rightsAgreementOpen && !coverPreviewOpen" :show-close="!busy"
     @close="emit('close')">
     <div class="remake-workspace">
       <div class="remake-toolbar">
@@ -288,6 +288,15 @@
             <div class="remake-result-info">
               <h3>{{ task.plan?.title || '复刻成片' }}</h3>
               <p class="remake-muted">{{ formatDate(task.createdAt) }}<template v-if="task.outputSpec"> · {{ orientationLabel(task.outputSpec) }} · {{ task.outputSpec.duration_seconds }} 秒 · {{ resolutionLabel(task.outputSpec) }}</template></p>
+              <template v-if="task.coverUrl">
+                <button type="button" class="remake-cover-trigger" aria-haspopup="dialog" @click="coverPreviewOpen = true">
+                  <img :src="task.coverUrl" alt="" />
+                  <span>预览封面</span>
+                </button>
+                <el-dialog v-model="coverPreviewOpen" title="成片封面" width="min(760px, calc(100vw - 32px))" append-to-body align-center>
+                  <img v-if="coverPreviewOpen" class="remake-cover-full" :src="task.coverUrl" alt="复刻成片封面" />
+                </el-dialog>
+              </template>
               <p v-if="task.assetId" class="remake-saved"><AssetIcon name="check-circle" />已保存到素材库</p>
               <p v-if="previewFailed" class="remake-error" role="alert">预览加载失败，请刷新成片。</p>
               <div class="remake-result-actions">
@@ -488,7 +497,7 @@ const panel = ref<'new' | 'history' | 'task'>('new');
 const tasks = ref<RemakeTask[]>([]), historyError = ref(''), historyLoading = ref(false);
 const historyFilter = ref('all'), historyQuery = ref('');
 const task = ref<RemakeTask>(), taskId = ref(''), taskLoading = ref(false), taskError = ref('');
-const previewFailed = ref(false), previewVersion = ref(0), busy = ref(false);
+const previewFailed = ref(false), previewVersion = ref(0), coverPreviewOpen = ref(false), busy = ref(false);
 
 let productRequest = 0, taskRequest = 0, capabilityRequest = 0, alive = true;
 let poll: ReturnType<typeof setTimeout> | undefined;
@@ -787,6 +796,7 @@ function changePanel(next: typeof panel.value) {
   ++taskRequest;
   clearTimeout(poll);
   panel.value = next;
+  coverPreviewOpen.value = false;
   taskError.value = '';
   taskLoading.value = false;
   historyLoading.value = false;
