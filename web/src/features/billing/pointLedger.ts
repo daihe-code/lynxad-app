@@ -7,6 +7,7 @@ export const pointKinds = {
   REFUND: '积分退回',
   RESERVE: '预占',
   RELEASE: '释放预占',
+  EXPIRE: '积分到期',
   CREDIT: '其他入账',
   OTHER: '其他记录',
 };

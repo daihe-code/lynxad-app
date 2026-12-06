@@ -83,7 +83,7 @@ function accountLabel(item: PointLedgerAccount) {
 function sourceLabel(row: PointLedgerEntry) {
   if (row.account) return accountLabel(row.account);
   if (row.kind === 'ADMIN_CREDIT' || row.kind === 'ADMIN_DEBIT') return '平台管理员';
-  if (row.kind === 'GRANT') return '系统';
+  if (row.kind === 'GRANT' || row.kind === 'EXPIRE') return '系统';
   return '—';
 }
 

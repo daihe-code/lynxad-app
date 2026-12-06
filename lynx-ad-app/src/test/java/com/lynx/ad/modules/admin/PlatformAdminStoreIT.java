@@ -50,7 +50,8 @@ class PlatformAdminStoreIT {
         jdbc.update("INSERT INTO audit_record(id,user_id,actor_name,action_type,result,created_at) VALUES('legacy-login','legacy-user','旧用户','LOGIN','SUCCESS',?)",ts(Instant.now()));
         try (var c=ds.getConnection()) {
             for (String script : List.of("V7__api_oauth_operator_audit.sql", "V16__live_qianchuan_oauth.sql",
-                    "V32__platform_admin.sql", "V52__workspace_account_system.sql", "V64__ordinary_generation_points_overage.sql")) {
+                    "V32__platform_admin.sql", "V52__workspace_account_system.sql", "V53__workspace_team_and_points.sql",
+                    "V64__ordinary_generation_points_overage.sql", "V72__point_batches.sql")) {
                 ScriptUtils.executeSqlScript(c, new ClassPathResource("db/migration-mysql/" + script));
             }
         }
@@ -67,7 +68,7 @@ class PlatformAdminStoreIT {
     @AfterAll static void cleanup()throws Exception {if(created&&database.matches("lynxad_admin_verify_[a-zA-Z0-9_]+"))try(var c=DriverManager.getConnection(server,user,password);var s=c.createStatement()){s.execute("DROP DATABASE "+database);}}
     @BeforeEach void seed() throws Exception {
         TenantContext.clear();RequestMeta.clear();
-        for(String table:List.of("platform_admin_session","platform_admin_audit","platform_package_adjustment","user_login_record","audit_record","billing_payment","billing_order","billing_subscription","billing_trial","point_ledger","workspace_generation_admission","point_reservation","point_wallet","client_space","tenant_member","user_profile","sys_user","sys_tenant","platform_admin_account"))jdbc.update("DELETE FROM "+table);
+        for(String table:List.of("platform_admin_session","platform_admin_audit","platform_package_adjustment","user_login_record","audit_record","billing_payment","billing_order","billing_subscription","billing_trial","point_ledger","workspace_generation_admission","point_batch_allocation","point_batch","point_reservation","point_wallet","client_space","tenant_member","user_profile","sys_user","sys_tenant","platform_admin_account"))jdbc.update("DELETE FROM "+table);
         var now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);end=now.plusSeconds(10*86400L);
         for(String id:List.of("t1","t2"))jdbc.update("INSERT INTO sys_tenant(id,name,status,created_at) VALUES(?,?,'ACTIVE',?)",id,"账户"+id,ts(now));
         for(int i=1;i<=2;i++){jdbc.update("INSERT INTO sys_user(id,phone,status,created_at) VALUES(?,?,'ACTIVE',?)","u"+i,"1390000100"+i,ts(now));jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,created_at) VALUES(?,?,'OWNER',?)","t"+i,"u"+i,ts(now));}

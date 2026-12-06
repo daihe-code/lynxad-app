@@ -73,6 +73,7 @@ class AlipayPaymentAdapterTest {
         assertEquals(AlipayPaymentAdapter.Status.PAID, trade.status());
         assertEquals(9900, trade.amountFen());
         assertEquals("authenticated-trade", trade.tradeNo());
+        assertEquals(Instant.parse("2026-11-17T02:00:05Z"),trade.paidAt());
         fields.put("total_amount", "0.01");
         assertThrows(BizException.class, () -> adapter.notification(fields));
         assertThrows(BizException.class, () -> adapter.notification(signedForm("2088000000000001")));
@@ -80,7 +81,8 @@ class AlipayPaymentAdapterTest {
 
     private static Map<String, String> signedForm(String sellerId) throws Exception {
         var fields = new HashMap<>(Map.of("app_id", APP_ID, "seller_id", sellerId, "out_trade_no", PAYMENT_ID,
-                "trade_status", "TRADE_SUCCESS", "trade_no", "authenticated-trade", "total_amount", "99.00"));
+                "trade_status", "TRADE_SUCCESS", "trade_no", "authenticated-trade", "total_amount", "99.00",
+                "gmt_payment", "2026-11-17 10:00:05"));
         String sign = AlipaySignature.rsa256Sign(
                 AlipaySignature.getSignContent(fields), Base64.getEncoder().encodeToString(platform.getPrivate().getEncoded()), "UTF-8");
         fields.put("sign_type", "RSA2");

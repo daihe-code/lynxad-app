@@ -39,7 +39,8 @@ public class AccountSystemPersistenceTest {
     public static String md5(String value) throws Exception {return HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(value.getBytes(StandardCharsets.UTF_8)));}
     record Fixture(JdbcTemplate jdbc,TransactionTemplate tx,AccountBindingRegistry bindings,PointWalletService points) {}
     Fixture fixture(String mode) throws Exception { return fixture(mode,false); }
-    Fixture fixture(String mode,boolean duplicates) throws Exception {
+    Fixture fixture(String mode,boolean duplicates) throws Exception {return fixture(mode,duplicates,false);}
+    Fixture fixture(String mode,boolean duplicates,boolean oldWallet) throws Exception {
         var ds=new DriverManagerDataSource("jdbc:h2:mem:accounts_"+UUID.randomUUID()+";MODE="+mode+";DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000","sa","");
         var jdbc=new JdbcTemplate(ds);
         jdbc.execute("CREATE ALIAS HASH_MD5 FOR 'com.lynx.ad.application.identity.AccountSystemPersistenceTest.md5'");
@@ -68,9 +69,55 @@ public class AccountSystemPersistenceTest {
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V64__ordinary_generation_points_overage.sql"),
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V65__workspace_member_grant_cutoff.sql"),
                 new ClassPathResource("db/migration/V67__workspace_exit_and_handoff.sql")).execute(ds);
+        if(oldWallet) {
+            jdbc.update("UPDATE point_wallet SET available=75,frozen=25 WHERE tenant_id='a'");
+            jdbc.update("""
+                    INSERT INTO point_reservation(id,tenant_id,task_key,amount,status) VALUES('old-hold','a','in-flight',25,'HELD')
+                    """);
+            jdbc.update("UPDATE point_wallet SET debt=12 WHERE tenant_id='b'");
+        }
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V72__point_batches.sql")).execute(ds);
         var foundation=new WorkspaceFoundation(jdbc);var quotas=mock(EntitlementQueryService.class);when(quotas.adAccountLimit(any())).thenReturn(2);
         return new Fixture(jdbc,new TransactionTemplate(new DataSourceTransactionManager(ds)),new AccountBindingRegistry(jdbc,quotas,foundation),
                 new PointWalletService(jdbc, foundation, mock(PointActivityNotice.class), mock(ApplicationEventPublisher.class)));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void existingBalanceHeldTaskAndDebtSurviveMigrationWithoutNewExpiry(String mode) throws Exception {
+        var f=fixture(mode,false,true);
+        assertEquals(new BigDecimal("75.0000"),f.points.balance("a").available());
+        assertEquals(new BigDecimal("25.0000"),f.points.balance("a").frozen());
+        assertEquals(new BigDecimal("-12.0000"),f.points.balance("b").available());
+        f.tx.executeWithoutResult(s->{
+            f.points.settle("a","in-flight",new BigDecimal("15"));
+            f.points.credit("b","recharge:after-cutover",new BigDecimal("20"));
+        });
+        assertEquals(new BigDecimal("85.0000"),f.points.balance("a").available());
+        assertEquals(0,f.points.balance("a").frozen().signum());
+        assertEquals(new BigDecimal("8.0000"),f.points.balance("b").available());
+        assertEquals(2,f.jdbc.queryForObject("SELECT COUNT(*) FROM point_batch WHERE tenant_id='a' AND source_type='LEGACY' AND expires_at IS NULL",Integer.class));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void spendsByExpiryBeforeSourceAndBreaksATieInFavorOfSubscription(String mode) throws Exception {
+        var f=fixture(mode);
+        var now=Instant.now();
+        f.tx.executeWithoutResult(s->{
+            f.points.credit("a","old",BigDecimal.TEN);
+            f.points.creditRecharge("a","recharge:earliest",BigDecimal.TEN,null,now.plus(Duration.ofDays(1)));
+            f.points.creditRecharge("a","recharge:tie",BigDecimal.TEN,null,now.plus(Duration.ofDays(2)));
+            f.points.creditServiceMonth("a","contract-month:tie",BigDecimal.TEN,now.plus(Duration.ofDays(2)),now);
+            f.points.reserve("a","lot-order",null,"a",new BigDecimal("25"));
+        });
+        assertEquals(List.of("recharge:earliest","contract-month:tie","recharge:tie"),
+                f.jdbc.queryForList("""
+                        SELECT b.source_key FROM point_batch_allocation a JOIN point_batch b ON b.id=a.batch_id
+                        ORDER BY a.spend_order
+                        """,String.class));
+        assertEquals(new BigDecimal("15.0000"),f.points.balance("a").available());
+        f.tx.executeWithoutResult(s->f.points.release("a","lot-order"));
+        assertEquals(new BigDecimal("40.0000"),f.points.balance("a").available());
     }
 
     private void lifecycleTables(Fixture f) {
@@ -684,6 +731,7 @@ public class AccountSystemPersistenceTest {
         when(orders.findById(eq(tenant), anyString())).thenReturn(Optional.empty());
         f.tx.execute(s -> recharge.create("r99", "combined-recharge"));
         verify(orders).save(order.capture());
+        order.getValue().markPaid(Instant.now());
         var auth = mock(AdminAuthService.class);
         when(auth.require()).thenReturn(new AdminAccountStore.Account("admin", "operator", "平台管理员", "ACTIVE", null, null, false));
         var audit = mock(AdminAccountStore.class);
@@ -793,12 +841,16 @@ public class AccountSystemPersistenceTest {
                 .thenReturn(new PaymentPort.PaymentNotify(payment.id(),true,"wechat-trade",9899));
         assertThrows(BizException.class,() -> f.tx.execute(s -> checkout.wechatNotify("callback",Map.of())));
         assertEquals(0,f.points.balance("a").available().signum());
+        Instant paidByChannel=Instant.now().minus(Duration.ofDays(12)).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         when(paymentGateway.parseAndVerifyNotify(eq("callback"),anyMap()))
-                .thenReturn(new PaymentPort.PaymentNotify(payment.id(),true,"wechat-trade",9900));
+                .thenReturn(new PaymentPort.PaymentNotify(payment.id(),true,"wechat-trade",9900,paidByChannel));
         f.tx.execute(s -> checkout.wechatNotify("callback",Map.of()));
         f.tx.execute(s -> checkout.wechatNotify("callback",Map.of()));
         assertEquals(OrderStatus.PAID,order.status());
         assertEquals(0,new BigDecimal("1630").compareTo(f.points.balance("a").available()));
+        assertEquals(paidByChannel.atZone(java.time.ZoneId.of("Asia/Shanghai")).plusMonths(12).toInstant(),
+                f.jdbc.queryForObject("SELECT expires_at FROM point_batch WHERE tenant_id='a' AND source_key=?",
+                        Timestamp.class,"recharge:"+order.id()).toInstant());
         assertEquals(1,f.points.ledger("a",1,10).size());
         assertEquals(0,f.points.balance("b").available().signum());
     }

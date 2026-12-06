@@ -11,6 +11,9 @@ import com.wechat.pay.java.service.payments.model.Transaction;
 import com.wechat.pay.java.service.payments.nativepay.NativePayService;
 import com.wechat.pay.java.service.payments.nativepay.model.Amount;
 import com.wechat.pay.java.service.payments.nativepay.model.PrepayRequest;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 
@@ -63,11 +66,18 @@ public class WechatPaymentAdapter implements PaymentPort {
             if (!wx.getMchId().equals(tx.getMchid()) || !wx.getAppId().equals(tx.getAppid()) || tx.getAmount() == null
                     || !"CNY".equals(tx.getAmount().getCurrency()) || tx.getOutTradeNo() == null || tx.getTransactionId() == null)
                 throw new IllegalArgumentException();
-            return new PaymentNotify(tx.getOutTradeNo(),Transaction.TradeStateEnum.SUCCESS.equals(tx.getTradeState()),
-                    tx.getTransactionId(),tx.getAmount().getTotal());
+            var success=Transaction.TradeStateEnum.SUCCESS.equals(tx.getTradeState());
+            var paidAt=success?parsePaidAt(tx.getSuccessTime()):null;
+            return new PaymentNotify(tx.getOutTradeNo(),success,tx.getTransactionId(),tx.getAmount().getTotal(),paidAt);
         } catch (RuntimeException e) {
             throw new BizException(1606,"支付回调校验失败");
         }
+    }
+
+    private static Instant parsePaidAt(String value) {
+        if(value==null||value.isBlank())return null;
+        try { return OffsetDateTime.parse(value).toInstant(); }
+        catch(DateTimeException ignored) { return null; }
     }
 
     private synchronized RSAAutoCertificateConfig config() {

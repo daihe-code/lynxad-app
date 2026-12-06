@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class WorkspacePointOrders {
+    private static final int RECHARGE_VALIDITY_MONTHS = 12;
     @org.springframework.beans.factory.annotation.Autowired private PlanContractService contracts;
     private final WorkspacePricing pricing;
     private final WorkspaceAccess access;
@@ -107,16 +108,24 @@ public class WorkspacePointOrders {
         var order = new BillingOrder(id,tenant,subscription.planCode(),null,OrderType.POINT_RECHARGE,OrderStatus.PENDING_PAY,
                 sku.priceFen(),sku.priceFen(),"积分充值 · "+sku.points()+" 积分",Instant.now(),null);
         orders.save(order);
-        jdbc.update("INSERT INTO workspace_point_order(order_id,tenant_id,actor_user_id,sku,points) VALUES(?,?,?,?,?)",
-                id,tenant.value(),owner.userId(),code,sku.points());
+        jdbc.update("INSERT INTO workspace_point_order(order_id,tenant_id,actor_user_id,sku,points,validity_months) VALUES(?,?,?,?,?,?)",
+                id,tenant.value(),owner.userId(),code,sku.points(),RECHARGE_VALIDITY_MONTHS);
         return OrderView.from(order);
     }
 
     @Transactional
     public void settle(BillingOrder order) {
-        var record = jdbc.queryForMap("SELECT actor_user_id,points FROM workspace_point_order WHERE order_id=? AND tenant_id=?",order.id(),order.tenantId().value());
-        wallet.credit(order.tenantId().value(),"recharge:"+order.id(),BigDecimal.valueOf(((Number) record.get("points")).longValue()),
-                (String)record.get("actor_user_id"));
+        settle(order,order.paidAt());
+    }
+
+    @Transactional
+    public void settle(BillingOrder order,Instant paidAt) {
+        var record = jdbc.queryForMap("SELECT actor_user_id,points,validity_months FROM workspace_point_order WHERE order_id=? AND tenant_id=?",
+                order.id(),order.tenantId().value());
+        var validity=(Number)record.get("validity_months");
+        var expires=validity==null?null:ContractCatalog.monthBoundary(paidAt,ContractCatalog.anchor(paidAt),validity.intValue());
+        wallet.creditRecharge(order.tenantId().value(),"recharge:"+order.id(),BigDecimal.valueOf(((Number) record.get("points")).longValue()),
+                (String)record.get("actor_user_id"),expires);
     }
 
     /** Issue only the current entitlement. The period and tier form a stable key across logins and callbacks. */

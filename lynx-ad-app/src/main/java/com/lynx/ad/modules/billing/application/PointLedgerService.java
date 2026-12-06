@@ -28,7 +28,7 @@ public class PointLedgerService {
         this.json = json;
     }
 
-    public enum Kind { RECHARGE, GRANT, CREDIT, RESERVE, SETTLE, RELEASE, REFUND, ADMIN_CREDIT, ADMIN_DEBIT, OTHER }
+    public enum Kind { RECHARGE, GRANT, CREDIT, RESERVE, SETTLE, RELEASE, REFUND, EXPIRE, ADMIN_CREDIT, ADMIN_DEBIT, OTHER }
 
     public record Account(String userId, String name, String phoneSuffix, String role) {}
 
@@ -49,13 +49,15 @@ public class PointLedgerService {
         int current = Math.clamp(page, 1, 10000);
         var sql = new StringBuilder("""
                 WITH ledger AS (
-                    SELECT l.id, l.tenant_id, l.event_key, l.created_at, l.amount, COALESCE(r.funded_amount, r.amount) AS reserved_amount,
+                    SELECT l.id, l.tenant_id, l.event_key, l.created_at, l.amount, l.available_change,
+                        COALESCE(r.funded_amount, r.amount) AS reserved_amount,
                         r.task_key, COALESCE(l.actor_user_id, r.actor_user_id) AS actor_id,
                         COALESCE(l.binding_id, r.binding_id) AS binding_id,
                         CASE
                             WHEN l.event_type = 'CREDIT' AND l.event_key LIKE 'recharge:%' THEN 'RECHARGE'
-                            WHEN l.event_type = 'CREDIT' AND l.event_key LIKE 'subscription:%' THEN 'GRANT'
-                            WHEN l.event_type IN ('CREDIT','RESERVE','SETTLE','RELEASE','REFUND','ADMIN_CREDIT','ADMIN_DEBIT')
+                            WHEN l.event_type = 'CREDIT' AND (l.event_key LIKE 'subscription:%'
+                                OR l.event_key LIKE 'contract-month:%' OR l.event_key LIKE 'contract-upgrade:%') THEN 'GRANT'
+                            WHEN l.event_type IN ('CREDIT','RESERVE','SETTLE','RELEASE','REFUND','EXPIRE','ADMIN_CREDIT','ADMIN_DEBIT')
                                 THEN l.event_type
                             ELSE 'OTHER'
                         END AS kind
@@ -93,9 +95,10 @@ public class PointLedgerService {
             var type = Kind.valueOf(row.getString("kind"));
             var amount = row.getBigDecimal("amount");
             var reserved = row.getBigDecimal("reserved_amount");
-            BigDecimal available = switch (type) {
+            BigDecimal available = row.getBigDecimal("available_change");
+            if(available==null) available = switch (type) {
                 case RECHARGE, GRANT, CREDIT, RELEASE, REFUND, ADMIN_CREDIT -> amount;
-                case ADMIN_DEBIT, RESERVE -> amount.negate();
+                case ADMIN_DEBIT, RESERVE, EXPIRE -> amount.negate();
                 case SETTLE -> reserved == null ? null : reserved.subtract(amount);
                 case OTHER -> null;
             };

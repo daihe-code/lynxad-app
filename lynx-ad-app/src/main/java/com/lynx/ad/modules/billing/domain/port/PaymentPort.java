@@ -1,6 +1,7 @@
 package com.lynx.ad.modules.billing.domain.port;
 
 import com.lynx.ad.modules.billing.domain.model.PayChannel;
+import java.time.Instant;
 import java.util.Map;
 
 public interface PaymentPort {
@@ -10,7 +11,11 @@ public interface PaymentPort {
 
     record PaymentCreateResult(PayChannel channel, String channelTradeNo, String mockNonce, String codeUrl) {}
 
-    record PaymentNotify(String paymentId, boolean success, String channelTradeNo, Integer amountFen) {}
+    record PaymentNotify(String paymentId, boolean success, String channelTradeNo, Integer amountFen, Instant paidAt) {
+        public PaymentNotify(String paymentId, boolean success, String channelTradeNo, Integer amountFen) {
+            this(paymentId,success,channelTradeNo,amountFen,null);
+        }
+    }
 
     PaymentCreateResult create(PaymentCreateCommand command);
 

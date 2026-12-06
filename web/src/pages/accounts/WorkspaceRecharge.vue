@@ -57,7 +57,7 @@
           <h3>订单预览</h3>
           <dl aria-live="polite">
             <div><dt>应付金额</dt><dd>{{ selectedOption ? `¥${number(selectedOption.priceFen / 100)}` : '—' }}</dd></div>
-            <div><dt>到账积分</dt><dd class="summary-points">{{ selectedOption ? number(selectedOption.points) : '—' }}</dd></div>
+            <div><dt>充值积分（12 个月有效）</dt><dd class="summary-points">{{ selectedOption ? number(selectedOption.points) : '—' }}</dd></div>
           </dl>
           <div class="summary-action">
             <p v-if="order" class="payment-note">请先处理上方的待支付订单。</p>

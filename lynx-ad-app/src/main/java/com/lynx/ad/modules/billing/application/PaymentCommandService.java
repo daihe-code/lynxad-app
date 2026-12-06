@@ -280,7 +280,7 @@ public class PaymentCommandService {
                 throw new BizException(1609, "支付金额与订单应付不一致");
             }
             if (order.status() == OrderStatus.CLOSED&&!contractOrder(order)) throw new BizException(1603, "订单已关闭，请核对支付宝账单");
-            settleSuccess(order, payment, Instant.now(), trade.tradeNo());
+            settleSuccess(order, payment, Instant.now(), trade.tradeNo(),trade.paidAt());
         } else if (trade.status() == AlipayPaymentAdapter.Status.CLOSED) {
             closeAlipay(order, payment);
         }
@@ -357,12 +357,13 @@ public class PaymentCommandService {
         if (payment.amountFen() != order.payableFen() || (notify.success() && !java.util.Objects.equals(notify.amountFen(),order.payableFen()))) {
             throw new BizException(1609, "支付金额与订单应付不一致");
         }
-        if (notify.success() && order.status() != OrderStatus.PAID) settleSuccess(order, payment, Instant.now(),notify.channelTradeNo());
+        if (notify.success() && order.status() != OrderStatus.PAID)
+            settleSuccess(order,payment,Instant.now(),notify.channelTradeNo(),notify.paidAt());
         return "{\"code\":\"SUCCESS\",\"message\":\"成功\"}";
     }
 
     private void settleSuccess(BillingOrder order, BillingPayment payment, Instant now) {
-        settleSuccess(order,payment,now,payment.channelTradeNo());
+        settleSuccess(order,payment,now,payment.channelTradeNo(),null);
     }
 
     private void requireRechargeOwner(BillingOrder order) {
@@ -374,7 +375,7 @@ public class PaymentCommandService {
         if (!order.tenantId().value().equals(owner.tenantId())) throw new BizException(1604, "订单不存在");
     }
 
-    private void settleSuccess(BillingOrder order, BillingPayment payment, Instant now, String tradeNo) {
+    private void settleSuccess(BillingOrder order, BillingPayment payment, Instant now, String tradeNo,Instant providerPaidAt) {
         if (order.status() == OrderStatus.PAID) return;
         boolean paidAfterClose=order.status()==OrderStatus.CLOSED&&contractOrder(order);
         if (order.status() != OrderStatus.PENDING_PAY&&!paidAfterClose) {
@@ -397,7 +398,8 @@ public class PaymentCommandService {
             return;
         }
         if (order.type() == OrderType.POINT_RECHARGE) {
-            pointOrders.settle(order);
+            if(providerPaidAt!=null&&!providerPaidAt.isAfter(now))pointOrders.settle(order,providerPaidAt);
+            else pointOrders.settle(order);
             return;
         }
         PeriodPolicy periods = new PeriodPolicy(ZoneId.of(properties.getPayment().getTimezone()));

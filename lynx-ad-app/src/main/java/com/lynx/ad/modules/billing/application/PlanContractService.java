@@ -49,9 +49,9 @@ public class PlanContractService {
     public record ContractView(Sku sku,Term term,Instant startsAt,Instant endsAt,Instant nextGrantAt,
                                int monthsGranted,String status) {}
     public record State(ContractView current,ContractView next,Quote outstanding) {}
-    private record QuoteRow(Quote view,String tenant,String source,Integer anchor) {}
+    private record QuoteRow(Quote view,String tenant,String source,Integer anchor,boolean monthlyBatches) {}
     private record Contract(String id,String tenant,Sku sku,Term term,int annualBps,int anchor,Instant start,Instant end,
-                            String status,int granted,Instant nextGrant,long version,int cash,String method) {}
+                            String status,int granted,Instant nextGrant,long version,int cash,String method,boolean monthlyBatches) {}
     private record Source(Contract contract,Subscription legacy) {
         String key() {
             if(contract!=null)return "contract:"+contract.id+":"+contract.version;
@@ -98,8 +98,8 @@ public class PlanContractService {
             String id=UUID.randomUUID().toString();
             jdbc.update("""
                     INSERT INTO billing_contract_quote(id,tenant_id,action,sku_json,term,amount_fen,bonus_points,
-                      source_fingerprint,coverage_start,coverage_end,anchor_day,status,created_at,expires_at)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,'QUOTE',?,?)
+                      source_fingerprint,coverage_start,coverage_end,anchor_day,status,created_at,expires_at,monthly_point_batches)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,'QUOTE',?,?,TRUE)
                     """,id,tenant.value(),action.name(),encode(sku),term.name(),amount,bonus,source.key(),ts(start),ts(end),day,ts(now),ts(expires));
             return new Quote(id,sku,term,action,amount,bonus,start,end,expires,"QUOTE");
         });
@@ -190,6 +190,17 @@ public class PlanContractService {
         catch(RuntimeException e){LOG.warn("Contract fulfillment will retry for workspace {} ({})",tenant,e.getClass().getSimpleName());}
     }
 
+    @Scheduled(fixedDelayString="${lynx.ad.billing.point-expiry-poll-ms:60000}")
+    public void expireDuePoints() {
+        var due=jdbc.queryForList("""
+                SELECT b.tenant_id FROM point_batch b JOIN sys_tenant t ON t.id=b.tenant_id
+                WHERE b.expires_at<=? AND b.available>0 AND t.status IN ('ACTIVE','TERMINATING','TERMINATED')
+                GROUP BY b.tenant_id ORDER BY MIN(b.expires_at),b.tenant_id LIMIT 200
+                """,String.class,ts(now()));
+        for(String tenant:due)try{wallet.expire(tenant);}
+        catch(RuntimeException e){LOG.warn("Point expiry will retry for workspace {} ({})",tenant,e.getClass().getSimpleName());}
+    }
+
     // All payment processing, grant callbacks, expiry and custom-time integration fixtures share this lock.
     void fulfill(TenantId tenant,Instant asOf) {
         tx.executeWithoutResult(txStatus->{
@@ -200,11 +211,12 @@ public class PlanContractService {
                     ORDER BY o.paid_at,q.id
                     """,this::mapQuote,tenant.value()))applyPaid(q,tenant,asOf);
             for(Contract ending:contracts(tenant.value(),"ACTIVE","ends_at<=?",asOf)) {
-                grantThrough(ending,ending.end.minusSeconds(1));
+                grantThrough(ending,ending.end.minusMillis(1),asOf);
+                if(ending.monthlyBatches)wallet.expire(tenant.value(),asOf);
                 jdbc.update("UPDATE billing_contract SET status='ENDED',next_grant_at=NULL WHERE id=?",ending.id);
             }
             for(Contract queued:contracts(tenant.value(),"SCHEDULED','BLOCKED_CAPACITY","starts_at<=?",asOf))activate(queued,tenant,asOf);
-            for(Contract active:contracts(tenant.value(),"ACTIVE","starts_at<=?",asOf))if(asOf.isBefore(active.end))grantThrough(active,asOf);
+            for(Contract active:contracts(tenant.value(),"ACTIVE","starts_at<=?",asOf))if(asOf.isBefore(active.end))grantThrough(active,asOf,asOf);
         });
     }
 
@@ -225,8 +237,8 @@ public class PlanContractService {
                 setStatus(q.id,"REVIEW_REQUIRED");return;
             }
             // Catch up the old contract through the paid service month before applying the immutable bonus.
-            grantThrough(active,paid);
-            if(q.bonusPoints>0)wallet.credit(tenant.value(),"contract-upgrade:"+q.id,BigDecimal.valueOf(q.bonusPoints));
+            grantThrough(active,paid,asOf);
+            if(q.bonusPoints>0) grantContractPoints(active,"contract-upgrade:"+q.id,q.bonusPoints,q.endsAt,asOf);
             jdbc.update("UPDATE billing_contract SET sku_json=?,version=version+1,paid_fen=paid_fen+?,pay_method=? WHERE id=?",
                     encode(q.sku),q.amountFen,channel,active.id);
             project(tenant,contract(active.id),asOf);
@@ -239,9 +251,9 @@ public class PlanContractService {
         if(!end.isAfter(asOf)) {setStatus(q.id,"REVIEW_REQUIRED");return;}
         jdbc.update("""
                 INSERT INTO billing_contract(id,tenant_id,sku_json,term,annual_bps,anchor_day,starts_at,ends_at,status,
-                    months_granted,next_grant_at,version,paid_fen,pay_method)
-                VALUES(?,?,?,?,?,?,?,?,'SCHEDULED',0,?,1,?,?)
-                """,q.id,tenant.value(),encode(q.sku),q.term.name(),q.sku.annualBps(),day,ts(start),ts(end),ts(start),q.amountFen,channel);
+                    months_granted,next_grant_at,version,paid_fen,pay_method,monthly_point_batches)
+                VALUES(?,?,?,?,?,?,?,?,'SCHEDULED',0,?,1,?,?,?)
+                """,q.id,tenant.value(),encode(q.sku),q.term.name(),q.sku.annualBps(),day,ts(start),ts(end),ts(start),q.amountFen,channel,row.monthlyBatches);
         setStatus(q.id,"SCHEDULED");
     }
 
@@ -268,15 +280,21 @@ public class PlanContractService {
         setStatus(contract.id,"FULFILLED");
     }
 
-    private void grantThrough(Contract c,Instant asOf) {
-        if(asOf.isBefore(c.start)||c.granted>=c.term.months)return;
+    private void grantThrough(Contract c,Instant through,Instant asOf) {
+        if(through.isBefore(c.start)||c.granted>=c.term.months)return;
         int i=c.granted;
-        while(i<c.term.months&&!asOf.isBefore(monthBoundary(c.start,c.anchor,i))) {
-            wallet.credit(c.tenant,"contract-month:"+c.id+":"+(i+1),BigDecimal.valueOf(c.sku.monthlyPoints()));
+        while(i<c.term.months&&!through.isBefore(monthBoundary(c.start,c.anchor,i))) {
+            grantContractPoints(c,"contract-month:"+c.id+":"+(i+1),c.sku.monthlyPoints(),monthBoundary(c.start,c.anchor,i+1),asOf);
             i++;
         }
         if(i!=c.granted)jdbc.update("UPDATE billing_contract SET months_granted=?,next_grant_at=? WHERE id=?",i,
                 i<c.term.months?ts(monthBoundary(c.start,c.anchor,i)):null,c.id);
+    }
+
+    private void grantContractPoints(Contract c,String event,long points,Instant expires,Instant asOf) {
+        var value=BigDecimal.valueOf(points);
+        if(c.monthlyBatches)wallet.creditServiceMonth(c.tenant,event,value,expires,asOf);
+        else wallet.credit(c.tenant,event,value);
     }
 
     private void project(TenantId tenant,Contract c,Instant asOf) {
@@ -331,12 +349,13 @@ public class PlanContractService {
         return new QuoteRow(new Quote(r.getString("id"),decode(r.getString("sku_json")),Term.valueOf(r.getString("term")),
                 Action.valueOf(r.getString("action")),r.getInt("amount_fen"),r.getLong("bonus_points"),
                 instant(r,"coverage_start"),instant(r,"coverage_end"),instant(r,"expires_at"),r.getString("status")),
-                r.getString("tenant_id"),r.getString("source_fingerprint"),(Integer)r.getObject("anchor_day"));
+                r.getString("tenant_id"),r.getString("source_fingerprint"),(Integer)r.getObject("anchor_day"),r.getBoolean("monthly_point_batches"));
     }
     private Contract mapContract(ResultSet r,int i)throws SQLException {
         return new Contract(r.getString("id"),r.getString("tenant_id"),decode(r.getString("sku_json")),Term.valueOf(r.getString("term")),
                 r.getInt("annual_bps"),r.getInt("anchor_day"),instant(r,"starts_at"),instant(r,"ends_at"),r.getString("status"),
-                r.getInt("months_granted"),instant(r,"next_grant_at"),r.getLong("version"),r.getInt("paid_fen"),r.getString("pay_method"));
+                r.getInt("months_granted"),instant(r,"next_grant_at"),r.getLong("version"),r.getInt("paid_fen"),r.getString("pay_method"),
+                r.getBoolean("monthly_point_batches"));
     }
     private void setStatus(String id,String status){jdbc.update("UPDATE billing_contract_quote SET status=? WHERE id=?",status,id);}
     private String encode(Sku sku){try{return json.writeValueAsString(sku);}catch(java.io.IOException e){throw new IllegalStateException(e);}}

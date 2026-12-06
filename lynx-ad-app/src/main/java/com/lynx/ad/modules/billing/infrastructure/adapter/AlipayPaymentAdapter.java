@@ -40,7 +40,11 @@ public class AlipayPaymentAdapter {
 
     public enum Status { NOT_FOUND, WAITING, PAID, CLOSED }
 
-    public record Trade(String paymentId, Status status, String tradeNo, Integer amountFen) {}
+    public record Trade(String paymentId, Status status, String tradeNo, Integer amountFen, Instant paidAt) {
+        public Trade(String paymentId, Status status, String tradeNo, Integer amountFen) {
+            this(paymentId,status,tradeNo,amountFen,null);
+        }
+    }
 
     private final LynxAdProperties.Alipay config;
     private final boolean enabled;
@@ -106,10 +110,17 @@ public class AlipayPaymentAdapter {
                     ? AlipaySignature.rsaCertCheckV1(params, config.getAlipayCertPath(), CHARSET, SIGN_TYPE)
                     : AlipaySignature.rsaCheckV1(params, key(config.getPublicKey()), CHARSET, SIGN_TYPE);
             if (!verified) throw invalidNotification();
-            return trade(paymentId, fields.get("trade_status"), fields.get("trade_no"), fields.get("total_amount"));
+            return trade(paymentId, fields.get("trade_status"), fields.get("trade_no"), fields.get("total_amount"),
+                    parsePaidAt(fields.get("gmt_payment")));
         } catch (AlipayApiException | IllegalArgumentException | ArithmeticException ex) {
             throw invalidNotification();
         }
+    }
+
+    private static Instant parsePaidAt(String value) {
+        if(value==null||value.isBlank())return null;
+        try { return Instant.from(ALIPAY_TIME.parse(value)); }
+        catch(java.time.DateTimeException ignored) { return null; }
     }
 
     public Trade query(String paymentId) {
@@ -125,7 +136,9 @@ public class AlipayPaymentAdapter {
             throw new BizException(1610, "暂时无法核对支付宝订单，请稍后重试");
         }
         try {
-            return trade(paymentId, response.getTradeStatus(), response.getTradeNo(), response.getTotalAmount());
+            var paidAt=response.getSendPayDate();
+            return trade(paymentId, response.getTradeStatus(), response.getTradeNo(), response.getTotalAmount(),
+                    paidAt==null?null:paidAt.toInstant());
         } catch (IllegalArgumentException | ArithmeticException ex) {
             throw new BizException(1610, "支付宝订单状态暂无法核对");
         }
@@ -183,7 +196,7 @@ public class AlipayPaymentAdapter {
         return client;
     }
 
-    private static Trade trade(String paymentId, String rawStatus, String tradeNo, String amount) {
+    private static Trade trade(String paymentId, String rawStatus, String tradeNo, String amount, Instant paidAt) {
         if (rawStatus == null) throw new IllegalArgumentException("Missing trade status");
         Status status = switch (rawStatus) {
             case "TRADE_SUCCESS", "TRADE_FINISHED" -> Status.PAID;
@@ -195,7 +208,7 @@ public class AlipayPaymentAdapter {
         if (tradeNo == null || tradeNo.isBlank() || amount == null) {
             throw new IllegalArgumentException("Missing settlement data");
         }
-        return new Trade(paymentId, status, tradeNo, new BigDecimal(amount).movePointRight(2).intValueExact());
+        return new Trade(paymentId, status, tradeNo, new BigDecimal(amount).movePointRight(2).intValueExact(),paidAt);
     }
 
     private static URI httpsUrl(String value) {

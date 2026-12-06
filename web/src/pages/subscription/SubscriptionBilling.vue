@@ -58,7 +58,7 @@
           <button v-if="canManage" class="planbtn planbtn--primary" :disabled="busy || !!agreement.next || !!agreement.outstanding" @click="onPlan(p)">{{ actionLabel(p) }}</button>
         </article>
       </div>
-      <p class="acct-hint">套餐不含广告投放费用。旧合同及已购权益保持不变。</p>
+      <p class="acct-hint">新订阅及续订发放的积分在对应服务月内有效。旧合同及已购权益保持不变，套餐不含广告投放费用。</p>
     </section>
     <section v-if="canManage" class="acct-card"><div class="acct-card__hd"><h2 class="acct-card__t">账单记录</h2><button class="ltool__btn" :disabled="!bills.length" @click="exportCsv"><AccountIcon name="download" /> 导出账单</button></div><div class="acct-card__b overflow-x-auto"><table class="btable"><thead><tr><th scope="col">账单日期</th><th scope="col">套餐项目</th><th scope="col">金额</th><th scope="col">支付方式</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead><tbody><tr v-for="bill in bills" :key="bill.id"><td class="account-nowrap">{{ bill.billDate }}</td><td>{{ bill.title }}</td><td><span class="btable__num" :class="{ 'btable__num--off': !!bill.amountNote }">{{ money(bill.amountYuan) }}</span><span v-if="bill.amountNote" class="btable__note">{{ bill.amountNote }}</span></td><td>{{ payMethod(bill.payMethod) }}</td><td><span class="bstat" :class="bill.status === 'PAID' ? 'bstat--paid' : 'bstat--pending'">{{ bill.status === 'PAID' ? '已支付' : '待扣款' }}</span></td><td><button v-if="bill.canDownloadInvoice" class="obtn" @click="onInvoice">下载发票</button><span v-else>—</span></td></tr></tbody></table><div v-if="!bills.length" class="nodata"><p class="nodata__t">暂无账单记录</p><p class="nodata__d">完成订阅支付后将在此展示账单</p></div></div></section>
   </template>
