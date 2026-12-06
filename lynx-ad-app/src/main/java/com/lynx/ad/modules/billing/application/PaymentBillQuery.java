@@ -67,6 +67,10 @@ public class PaymentBillQuery {
                            MIN(CASE WHEN primary_order_id=order_id THEN paid_at END) AS primary_paid_at,
                            MIN(paid_at) AS first_paid_at,MIN(channel) AS receipt_channel
                     FROM billing_payment_receipt WHERE tenant_id=? GROUP BY order_id
+                ), approved_refunds AS (
+                    SELECT order_id,SUM(CASE WHEN status='SUCCEEDED' THEN amount_fen ELSE 0 END) AS refunded_fen,
+                           SUM(CASE WHEN status<>'SUCCEEDED' THEN amount_fen ELSE 0 END) AS pending_fen
+                    FROM billing_approved_refund WHERE tenant_id=? GROUP BY order_id
                 ), legacy_channels AS (
                     SELECT order_id,MIN(channel) AS channel FROM billing_payment
                     WHERE tenant_id=? AND status='SUCCEEDED' GROUP BY order_id
@@ -83,9 +87,11 @@ public class PaymentBillQuery {
                            -- but don't add it again when the verified primary receipt is now present.
                            COALESCE(r.receipts_fen,0)+CASE WHEN o.status='PAID' AND o.paid_at IS NOT NULL
                                AND r.primary_paid_at IS NULL THEN o.payable_fen ELSE 0 END AS gross_fen,
-                           COALESCE(r.refunded_fen,0) AS refunded_fen,COALESCE(r.refund_pending_fen,0) AS refund_pending_fen
+                           COALESCE(r.refunded_fen,0)+COALESCE(x.refunded_fen,0) AS refunded_fen,
+                           COALESCE(r.refund_pending_fen,0)+COALESCE(x.pending_fen,0) AS refund_pending_fen
                     FROM billing_order o
                     LEFT JOIN receipts r ON r.order_id=o.id
+                    LEFT JOIN approved_refunds x ON x.order_id=o.id
                     LEFT JOIN legacy_channels l ON l.order_id=o.id
                     LEFT JOIN billing_plan p ON p.code=o.plan_code
                     WHERE o.tenant_id=? AND (o.payable_fen>0 OR r.receipts_fen>0)
@@ -99,7 +105,7 @@ public class PaymentBillQuery {
                     FROM cash
                 ), filtered AS (SELECT * FROM normalized WHERE 1=1
                 """);
-        var args=new ArrayList<Object>(List.of(tenant.value(),tenant.value(),tenant.value()));
+        var args=new ArrayList<Object>(List.of(tenant.value(),tenant.value(),tenant.value(),tenant.value()));
         if(filter.project()!=null){sql.append(" AND project=?");args.add(filter.project().name());}
         if(filter.status()!=null){sql.append(" AND status=?");args.add(filter.status().name());}
         if(filter.from()!=null){sql.append(" AND bill_at>=?");args.add(start(filter.from()));}

@@ -130,3 +130,12 @@ export const submitRefundReview = (body: { requestId: string; orderId: string; f
   post<RefundReview>('/refund-reviews', body);
 export const decideRefundReview = (id: string, decision: 'APPROVE' | 'REJECT', note: string) =>
   post<RefundReview>(`/refund-reviews/${encodeURIComponent(id)}/decision`, { decision, note });
+export interface RefundExecution {
+  reviewId: string; refundId: string; orderId: string; amountFen: number; refundPoints?: string; cutoffAt?: string;
+  status: 'QUEUED' | 'PROCESSING' | 'REVIEW' | 'SUCCEEDED'; detail?: string; refundedAt?: string; providerReference?: string;
+}
+export const getRefundExecution = (id: string) => get<RefundExecution | null>(`/refund-reviews/${encodeURIComponent(id)}/execution`);
+export const executeRefund = (id: string) =>
+  post<{ execution: RefundExecution | null; quoteStale: boolean }>(`/refund-reviews/${encodeURIComponent(id)}/execution`, {});
+export const recheckRefundExecution = (id: string) =>
+  post<RefundExecution>(`/refund-reviews/${encodeURIComponent(id)}/execution/recheck`, {});

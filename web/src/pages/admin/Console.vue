@@ -154,6 +154,8 @@ actions.FINANCE_RECONCILIATION = '导入财务对账';
 actions.FINANCE_RECON_REVIEW = '记录财务核对结果';
 actions.REFUND_QUOTE_REQUEST = '提交退款报价审批';
 actions.REFUND_QUOTE_DECISION = '记录退款报价审批';
+actions.REFUND_EXECUTE = '发起原路退款';
+actions.REFUND_RECHECK = '重新核对原退款单';
 const overviewCards:{key:keyof AdminOverview;label:string}[]=[{key:'users',label:'注册用户'},{key:'accounts',label:'坤境账户'},{key:'activePackages',label:'生效套餐'},{key:'activeTrials',label:'试用中账户'},{key:'todayLogins',label:'今日成功登录'}];
 const blank=<T,>():AdminPage<T>=>({records:[],total:0,pageNum:1,pageSize:20});
 const overview=ref<AdminOverview>(),users=ref(blank<AdminUser>()),logins=ref(blank<AdminLoginLog>()),adjustments=ref(blank<PackageAdjustment>()),audit=ref(blank<AdminAudit>());

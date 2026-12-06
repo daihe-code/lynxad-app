@@ -4,6 +4,7 @@ import com.lynx.ad.common.api.ApiResponse;
 import com.lynx.ad.modules.admin.application.AdminRefundReviews;
 import com.lynx.ad.modules.admin.application.AdminRefundReviews.*;
 import com.lynx.ad.modules.billing.application.RefundQuoteQuery.Quote;
+import com.lynx.ad.modules.billing.application.ApprovedOriginalRefunds;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.*;
 
@@ -28,5 +29,20 @@ public class AdminRefundReviewsController {
     @PostMapping("/{id}/decision")
     public ApiResponse<Review> decide(@PathVariable UUID id,@RequestBody Resolution request) {
         return ApiResponse.ok(service.decide(id,request));
+    }
+
+    @GetMapping("/{id}/execution")
+    public ApiResponse<ApprovedOriginalRefunds.Execution> execution(@PathVariable UUID id) {
+        return ApiResponse.ok(service.execution(id));
+    }
+
+    @PostMapping("/{id}/execution")
+    public ApiResponse<ApprovedOriginalRefunds.Start> execute(@PathVariable UUID id) {
+        return ApiResponse.ok(service.execute(id));
+    }
+
+    @PostMapping("/{id}/execution/recheck")
+    public ApiResponse<ApprovedOriginalRefunds.Execution> recheck(@PathVariable UUID id) {
+        return ApiResponse.ok(service.recheck(id));
     }
 }

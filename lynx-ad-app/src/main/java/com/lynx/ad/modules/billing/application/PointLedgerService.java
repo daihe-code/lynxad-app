@@ -28,7 +28,7 @@ public class PointLedgerService {
         this.json = json;
     }
 
-    public enum Kind { RECHARGE, GRANT, CREDIT, RESERVE, SETTLE, RELEASE, REFUND, EXPIRE, ADMIN_CREDIT, ADMIN_DEBIT, OTHER }
+    public enum Kind { RECHARGE, GRANT, CREDIT, RESERVE, SETTLE, RELEASE, REFUND, EXPIRE, ADMIN_CREDIT, ADMIN_DEBIT, CASH_HOLD, CASH_REFUND, OTHER }
 
     public record Account(String userId, String name, String phoneSuffix, String role) {}
 
@@ -57,7 +57,7 @@ public class PointLedgerService {
                             WHEN l.event_type = 'CREDIT' AND l.event_key LIKE 'recharge:%' THEN 'RECHARGE'
                             WHEN l.event_type = 'CREDIT' AND (l.event_key LIKE 'subscription:%'
                                 OR l.event_key LIKE 'contract-month:%' OR l.event_key LIKE 'contract-upgrade:%') THEN 'GRANT'
-                            WHEN l.event_type IN ('CREDIT','RESERVE','SETTLE','RELEASE','REFUND','EXPIRE','ADMIN_CREDIT','ADMIN_DEBIT')
+                            WHEN l.event_type IN ('CREDIT','RESERVE','SETTLE','RELEASE','REFUND','EXPIRE','ADMIN_CREDIT','ADMIN_DEBIT','CASH_HOLD','CASH_REFUND')
                                 THEN l.event_type
                             ELSE 'OTHER'
                         END AS kind
@@ -98,12 +98,16 @@ public class PointLedgerService {
             BigDecimal available = row.getBigDecimal("available_change");
             if(available==null) available = switch (type) {
                 case RECHARGE, GRANT, CREDIT, RELEASE, REFUND, ADMIN_CREDIT -> amount;
-                case ADMIN_DEBIT, RESERVE, EXPIRE -> amount.negate();
+                case ADMIN_DEBIT, RESERVE, EXPIRE, CASH_HOLD -> amount.negate();
+                case CASH_REFUND -> BigDecimal.ZERO;
                 case SETTLE -> reserved == null ? null : reserved.subtract(amount);
                 case OTHER -> null;
             };
             String actor = row.getString("actor_id");
-            String reference = type == Kind.RECHARGE ? row.getString("event_key").substring("recharge:".length()) : row.getString("task_key");
+            String reference = switch(type) {
+                case RECHARGE, CASH_HOLD, CASH_REFUND -> row.getString("event_key").split(":",2)[1];
+                default -> row.getString("task_key");
+            };
             return new Entry(row.getString("id"), type, amount.toPlainString(), available == null ? null : available.toPlainString(),
                     actor == null ? null : new Account(actor, row.getString("nickname"), row.getString("phone_suffix"), row.getString("member_role")),
                     reference, row.getTimestamp("created_at").toInstant(), row.getString("advertiser_id"),

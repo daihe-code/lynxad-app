@@ -356,6 +356,9 @@ public class PlanContractService {
     }
     private void requireNoPaidChangePending(TenantId tenant) {
         if(count("""
+                SELECT COUNT(*) FROM billing_approved_refund WHERE tenant_id=? AND kind='ANNUAL_TERMINATION' AND active_payment_id IS NOT NULL
+                """,tenant.value())>0)throw new BizException(409,"年付原订单的终止退款正在处理，请先核对原退款单");
+        if(count("""
                 SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=?
                 AND status IN ('PAYMENT_RECORDED','SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED','REFUND_LOCKED')
                 """,tenant.value())>0)throw new BizException(409,"已有生效中的付款或下期方案，请先核对原订单");

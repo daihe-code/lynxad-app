@@ -87,6 +87,8 @@ public class RefundQuoteQuery {
             return result(id,o,k,p,p.paid,0,Eligibility.NO_REFUND,"原支付已全额退款",null,null);
         if (p.refundId!=null || p.refundedAt!=null)
             return info(id,o,k,p,null,Eligibility.MANUAL_REVIEW,"原支付已有退款记录待核对，不重复报价");
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM billing_approved_refund WHERE active_payment_id=?",Long.class,p.paymentId)>0)
+            return info(id,o,k,p,null,Eligibility.MANUAL_REVIEW,"原支付有退款在途，请查看原退款单");
         if (k==Kind.ANNUAL_TERMINATION) return annual(id,o,p,now);
         if (!"FULFILLED".equals(p.status))
             return info(id,o,k,p,0,Eligibility.MANUAL_REVIEW,"充值原单尚未履约，请走原支付异常处理");
@@ -144,11 +146,19 @@ public class RefundQuoteQuery {
         // Do not subtract holds twice, count an expired lot or perform an expiry sweep.
         boolean expired=lot.expires!=null&&!now.isBefore(lot.expires);
         var eligible=expired?BigDecimal.ZERO:lot.available;
-        int amount=proportional(p.paid,0,eligible,lot.issued);
+        var cumulative=jdbc.queryForObject("""
+                SELECT COALESCE(SUM(points),0),COALESCE(SUM(amount_fen),0) FROM billing_approved_refund
+                WHERE payment_id=? AND tenant_id=? AND order_id=? AND batch_id=? AND status='SUCCEEDED'
+                """,(r,i)->new Refunded(r.getBigDecimal(1),r.getInt(2)),p.paymentId,o.tenant,o.id,lot.id);
+        if (cumulative.fen>p.paid || cumulative.points.add(eligible).add(lot.held).compareTo(lot.issued)>0)
+            return info(id,o,k,p,null,Eligibility.MANUAL_REVIEW,"历史退款和原积分批次可退余额不一致");
+        int amount=eligible.signum()==0?0:proportional(p.paid,cumulative.fen,cumulative.points.add(eligible),lot.issued);
         var batch=new BatchBasis(lot.id,points(lot.issued),points(eligible),points(lot.held),lot.expires);
-        return result(id,o,k,p,0,amount,amount>0?Eligibility.AVAILABLE:Eligibility.NO_REFUND,
+        return result(id,o,k,p,cumulative.fen,amount,amount>0?Eligibility.AVAILABLE:Eligibility.NO_REFUND,
                 expired?"原充值批次已到期":amount>0?null:"原充值批次没有可退款的积分或折算不足一分",null,batch);
     }
+
+    private record Refunded(BigDecimal points,int fen) {}
 
     static int proportional(int paid,int alreadyRefunded,BigDecimal eligible,BigDecimal issued) {
         // Quote up to the currently refundable proportion; drop sub-cent fractions conservatively.

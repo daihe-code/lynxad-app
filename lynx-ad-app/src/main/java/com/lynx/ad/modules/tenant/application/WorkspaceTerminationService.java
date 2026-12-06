@@ -91,6 +91,8 @@ public class WorkspaceTerminationService {
                 return existing;
             }
             if(!"ACTIVE".equals(team.status)||!recordedTeam(tenant,owner))throw missing();
+            if(count("SELECT COUNT(*) FROM billing_approved_refund WHERE tenant_id=? AND active_payment_id IS NOT NULL",tenant)>0)
+                throw new BizException(409,"有原路退款正在核对，请先处理退款再终止团队");
             Instant now=Instant.now();
             var actor=TenantContext.require();
             if(!jwt.matchesCurrentSmsLogin(actor,now)||jdbc.queryForObject(

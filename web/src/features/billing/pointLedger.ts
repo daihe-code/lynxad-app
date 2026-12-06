@@ -4,6 +4,8 @@ export const pointKinds = {
   GRANT: '套餐赠送',
   ADMIN_CREDIT: '后台增加',
   ADMIN_DEBIT: '后台扣减',
+  CASH_HOLD: '退款锁定',
+  CASH_REFUND: '原路退款积分核销',
   REFUND: '积分退回',
   RESERVE: '预占',
   RELEASE: '释放预占',

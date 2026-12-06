@@ -87,6 +87,26 @@ public class PointWalletService {
         updateWallet(tenant,expired.negate(),ZERO,ZERO,ZERO);
         return readLocked(tenant);
     }
+
+    /** Called inside the refund execution transaction, with the workspace locked first. */
+    void earmarkCashRefund(String tenant,String order,String batch,String refund,BigDecimal value,Instant now) {
+        value=amount(value,false);
+        var locked=readLocked(tenant);
+        // This is a cash-refund hold, not a generation reservation. Do not modify generation holds.
+        if (locked.available().compareTo(value)<0 || jdbc.update("""
+                UPDATE point_batch SET available=available-? WHERE id=? AND tenant_id=? AND source_key=?
+                    AND source_type='RECHARGE' AND available>=? AND (expires_at IS NULL OR expires_at>?)
+                """,value,batch,tenant,"recharge:"+order,value,Timestamp.from(now))!=1)
+            throw new BizException(409,"原充值积分批次已变化，请重新报价");
+        updateWallet(tenant,value.negate(),ZERO,ZERO,ZERO);
+        ledger(tenant,"cash-refund-hold:"+refund,"CASH_HOLD",value,null,value.negate());
+    }
+
+    /** Finalizes the already-earmarked points; the wallet available balance was reduced once at execution. */
+    void finishCashRefund(String tenant,String refund,BigDecimal points) {
+        readLocked(tenant);
+        ledger(tenant,"cash-refund:"+refund,"CASH_REFUND",points,null,ZERO);
+    }
     @Transactional
     public void expire(String tenant) {
         expire(tenant,Instant.now());

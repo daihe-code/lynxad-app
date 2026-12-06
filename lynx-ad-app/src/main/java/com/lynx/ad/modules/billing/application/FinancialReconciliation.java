@@ -62,6 +62,8 @@ public class FinancialReconciliation {
                          Long bonus, String quotedSku, String contractStatus, int monthsGranted, Instant starts, Instant nextGrant,
                          boolean monthlyBatches) {}
     private record Credit(String type, BigDecimal amount, String batchType, BigDecimal issued) {}
+    private record ApprovedCash(String payment,String tenant,String order,String channel,String trade,long fen,
+                                String status,String reference,Instant refundedAt) {}
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ, propagation = Propagation.REQUIRES_NEW)
     public Scan inspect(Statement statement) {
@@ -204,6 +206,28 @@ public class FinancialReconciliation {
 
         void refund(Line line) {
             refunds++;
+            var approved=jdbc.query("""
+                    SELECT payment_id,tenant_id,order_id,channel,trade_no,amount_fen,status,provider_reference,refunded_at
+                    FROM billing_approved_refund WHERE refund_id=?
+                    """,(rs,i)->new ApprovedCash(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),
+                    rs.getString(5),rs.getLong(6),rs.getString(7),rs.getString(8),time(rs,"refunded_at")),
+                    line.refundId).stream().findFirst().orElse(null);
+            if(approved!=null) {
+                var original=receipt("payment_id",approved.payment);
+                var p=payment(approved.payment);
+                if(original==null || !approved.tenant.equals(original.tenant) || !approved.order.equals(original.order)
+                        || !approved.payment.equals(line.paymentId) || !approved.trade.equals(line.originalTradeNo)
+                        || !statement.channel.name().equals(approved.channel) || !consistent(original,p)) {
+                    add(line,Issue.PAYMENT_IDENTITY_MISMATCH,original,p,"审批退款与原支付单、渠道或交易号不一致",null,null);
+                    return;
+                }
+                if(approved.fen!=line.fen())add(line,Issue.REFUND_AMOUNT_MISMATCH,original,p,"审批退款与渠道退款金额不一致",approved.fen,line.fen());
+                if(!"SUCCEEDED".equals(approved.status)||approved.refundedAt==null)
+                    add(line,Issue.REFUND_NOT_CONFIRMED,original,p,"渠道退款成功，本地审批退款还未确认",null,null);
+                else if(!line.refundReference.equals(approved.reference))
+                    add(line,Issue.REFUND_REFERENCE_MISMATCH,original,p,"审批退款流水号与渠道账单不一致",null,null);
+                return; // A partial refund may legitimately coexist with billed months or spent points.
+            }
             var r = receipt("refund_id", line.refundId);
             var p = payment(line.paymentId);
             if (r == null) {

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.admin.infrastructure.AdminAccountStore;
 import com.lynx.ad.modules.billing.application.RefundQuoteQuery;
+import com.lynx.ad.modules.billing.application.ApprovedOriginalRefunds;
 import com.lynx.ad.modules.billing.application.RefundQuoteQuery.Eligibility;
 import com.lynx.ad.modules.billing.application.RefundQuoteQuery.Quote;
 import java.sql.ResultSet;
@@ -36,12 +37,31 @@ public class AdminRefundReviews {
     private final AdminAccountStore admins;
     private final RefundQuoteQuery quotes;
     private final ObjectMapper json;
+    private final ApprovedOriginalRefunds refunds;
 
-    public AdminRefundReviews(JdbcTemplate jdbc,AdminAuthService auth,AdminAccountStore admins,RefundQuoteQuery quotes,ObjectMapper json) {
-        this.jdbc=jdbc; this.auth=auth; this.admins=admins; this.quotes=quotes; this.json=json;
+    public AdminRefundReviews(JdbcTemplate jdbc,AdminAuthService auth,AdminAccountStore admins,RefundQuoteQuery quotes,ObjectMapper json,
+                              ApprovedOriginalRefunds refunds) {
+        this.jdbc=jdbc; this.auth=auth; this.admins=admins; this.quotes=quotes; this.json=json; this.refunds=refunds;
     }
 
     public Quote quote(UUID order) { auth.require(); return quotes.quote(order); }
+
+    public ApprovedOriginalRefunds.Execution execution(UUID id) { auth.require(); return refunds.status(id); }
+
+    public ApprovedOriginalRefunds.Start execute(UUID id) {
+        var actor=auth.require();
+        var result=refunds.start(id,actor.id());
+        admins.audit(actor,"REFUND_EXECUTE","SUCCESS",null,null,"退款审批 "+id
+                +(result.quoteStale()?" · 需重新报价":" · 原退款单 "+result.execution().refundId()));
+        return result;
+    }
+
+    public ApprovedOriginalRefunds.Execution recheck(UUID id) {
+        var actor=auth.require();
+        var result=refunds.recheck(id);
+        admins.audit(actor,"REFUND_RECHECK","SUCCESS",null,null,"重新核对原退款单 "+result.refundId());
+        return result;
+    }
 
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Review submit(Submission request) {

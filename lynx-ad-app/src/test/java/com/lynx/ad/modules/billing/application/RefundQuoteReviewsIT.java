@@ -35,7 +35,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @SpringBootTest(classes=LynxAdApplication.class,properties={"lynx.ad.billing.contract-poll-ms=3600000",
-        "lynx.ad.billing.receipt-poll-ms=3600000","lynx.ad.billing.refund-poll-ms=3600000","lynx.ad.workspace-pricing.enabled=true"})
+        "lynx.ad.billing.receipt-poll-ms=3600000","lynx.ad.billing.refund-poll-ms=3600000",
+        "lynx.ad.billing.approved-refund-initial-ms=3600000","lynx.ad.workspace-pricing.enabled=true"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class RefundQuoteReviewsIT extends AbstractContainerIT {
@@ -47,7 +48,10 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
     @Autowired AdminAccountStore admins;
     @Autowired PointWalletService wallet;
     @Autowired RefundQuoteQuery quotes;
+    @Autowired ApprovedOriginalRefunds executions;
+    @Autowired PaymentBillQuery bills;
     @MockitoSpyBean PaymentRefundGateway gateway;
+    @MockitoSpyBean ApprovedRefundChannel channel;
 
     @Test void annualUsesImmutableOrderPriceAndActualServiceMonthBoundaries() throws Exception {
         var f=owner("13900007601"); var manager=admin("13900007611");
@@ -160,6 +164,125 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
         assertTrue(quote(maker,original).at("/basis/reason").asText().contains("原支付凭证"));
         assertEquals(historical,snapshot(f));
     }
+
+    @Test void manualExecutionOnlyHoldsUnusedRechargeAndTimeoutQueriesTheSameRefundBeforeFinishing() throws Exception {
+        var f=owner("13900007606"); var maker=admin("13900007616"); var checker=admin("13900007626");
+        buy(f,"P0","MONTH");
+        hold(f,"spend-subscription",11000);
+        wallet.settle(f.tenant,"spend-subscription",BigDecimal.valueOf(11000));
+        var order=recharge(f,"approved-recharge-1");
+        hold(f,"generation-still-held",300);
+        var approved=approve(maker,checker,order);
+        assertEquals(0,scalar("SELECT COUNT(*) FROM billing_approved_refund WHERE order_id=?",order));
+        assertNotEquals(0,call(post(ADMIN+"/"+approved+"/execution"),f.token,null).path("code").asInt());
+        var exec=execute(checker,approved);
+        var same=execute(checker,approved);
+        var refund=exec.path("refundId").asText();
+        assertEquals(refund,same.path("refundId").asText());
+        assertEquals("1330",exec.path("refundPoints").asText());
+        assertEquals("QUEUED",exec.path("status").asText());
+        int amount=exec.path("amountFen").asInt();
+        assertEquals(8077,amount);
+        assertEquals(300,wallet.balance(f.tenant).frozen().intValueExact());
+        assertEquals(0,wallet.balance(f.tenant).available().intValueExact());
+        assertEquals(1,scalar("SELECT COUNT(*) FROM point_ledger WHERE event_key=?","cash-refund-hold:"+refund));
+        var sentAt=Instant.now().plusSeconds(1);
+        doThrow(new IllegalStateException("simulated network timeout")).when(channel).submit(argThat(r->r!=null&&refund.equals(r.id())));
+        executions.process(approved,sentAt);
+        assertEquals("PROCESSING",executions.status(UUID.fromString(approved)).status().name());
+        assertEquals(0,scalar("SELECT COUNT(*) FROM point_ledger WHERE event_key=?","cash-refund:"+refund));
+        var original=original(order);
+        // The external simulator accepted the request; the caller lost its response.
+        jdbc.update("INSERT INTO billing_mock_refund_provider(refund_id,payment_id,trade_no,original_fen,amount_fen) VALUES(?,?,?,?,?)",
+                refund,original.get("payment_id"),original.get("trade_no"),9900,amount);
+        executions.process(approved,sentAt.plusSeconds(120));
+        executions.process(approved,sentAt.plusSeconds(600));
+        assertEquals("SUCCEEDED",executions.status(UUID.fromString(approved)).status().name());
+        verify(channel,times(1)).submit(argThat(r->r!=null&&refund.equals(r.id())));
+        verify(channel,times(2)).query(argThat(r->r!=null&&refund.equals(r.id())));
+        assertEquals(1,scalar("SELECT COUNT(*) FROM point_ledger WHERE event_key=?","cash-refund:"+refund));
+        assertEquals(0,wallet.balance(f.tenant).available().intValueExact());
+        assertEquals(300,wallet.balance(f.tenant).frozen().intValueExact());
+        assertEquals(1,scalar("SELECT COUNT(*) FROM billing_mock_refund_provider WHERE refund_id=?",refund));
+        var bill=bills.list(new TenantId(f.tenant),new PaymentBillQuery.Filter(null,null,null,null,order),1,20).items().getFirst();
+        assertEquals(PaymentBillQuery.Status.PARTIAL_REFUND,bill.status());
+        assertEquals(amount,bill.refundedFen());
+        wallet.release(f.tenant,"generation-still-held");
+        var subsequent=quote(maker,order);
+        assertEquals("300",subsequent.at("/basis/batch/eligiblePoints").asText());
+        assertEquals(9900-amount,subsequent.at("/basis/estimatedRefundFen").asInt());
+    }
+
+    @Test void insufficientProviderBalanceOrStaleApprovalCannotTouchPoints() throws Exception {
+        var f=owner("13900007607"); var maker=admin("13900007617"); var checker=admin("13900007627");
+        buy(f,"P0","MONTH");
+        var order=recharge(f,"approved-recharge-2");
+        var approved=approve(maker,checker,order);
+        var original=original(order);
+        jdbc.update("INSERT INTO billing_mock_refund_provider(refund_id,payment_id,trade_no,original_fen,amount_fen) VALUES(?,?,?,?,?)",
+                UUID.randomUUID().toString(),original.get("payment_id"),original.get("trade_no"),9900,500);
+        var before=snapshot(f);
+        assertEquals(409,call(post(ADMIN+"/"+approved+"/execution"),checker,null).path("code").asInt());
+        assertEquals(0,scalar("SELECT COUNT(*) FROM billing_approved_refund WHERE order_id=?",order));
+        assertEquals(before,snapshot(f));
+        jdbc.update("UPDATE point_batch SET expires_at=? WHERE tenant_id=? AND source_key=?",
+                Timestamp.from(Instant.now().minusSeconds(2)),f.tenant,"recharge:"+order);
+        var newBalance=snapshot(f);
+        assertTrue(ok(call(post(ADMIN+"/"+approved+"/execution"),checker,null)).path("quoteStale").asBoolean());
+        assertEquals(newBalance,snapshot(f));
+        assertEquals(0,scalar("SELECT COUNT(*) FROM billing_approved_refund WHERE order_id=?",order));
+        assertFalse(channel.enabled(PayChannel.WECHAT));
+        assertFalse(channel.enabled(PayChannel.ALIPAY));
+    }
+
+    @Test void annualRefundWaitsForServiceMonthEndAndDoesNotGrantNextMonth() throws Exception {
+        var f=owner("13900007608"); var maker=admin("13900007618"); var checker=admin("13900007628");
+        var order=buy(f,"P0","YEAR");
+        var approved=approve(maker,checker,order);
+        var exec=execute(checker,approved); var refund=exec.path("refundId").asText();
+        Instant cutoff=Instant.parse(exec.path("cutoffAt").asText());
+        executions.process(approved,cutoff.minusMillis(1));
+        assertEquals(0,scalar("SELECT COUNT(*) FROM billing_mock_refund_provider WHERE refund_id=?",refund));
+        assertEquals("ACTIVE",jdbc.queryForObject("SELECT status FROM billing_contract WHERE id=?",String.class,order));
+        assertEquals(11000,wallet.balance(f.tenant).available().intValueExact());
+        executions.process(approved,cutoff);
+        assertEquals("ENDED",jdbc.queryForObject("SELECT status FROM billing_contract WHERE id=?",String.class,order));
+        assertEquals(1,scalar("SELECT months_granted FROM billing_contract WHERE id=?",order));
+        assertEquals(0,scalar("SELECT COUNT(*) FROM point_ledger WHERE event_key=?","contract-month:"+order+":2"));
+        assertEquals(1,scalar("SELECT COUNT(*) FROM billing_mock_refund_provider WHERE refund_id=?",refund));
+        assertEquals("SUCCEEDED",executions.status(UUID.fromString(approved)).status().name());
+        assertEquals("PAID",jdbc.queryForObject("SELECT status FROM billing_order WHERE id=?",String.class,order));
+    }
+
+    @Test void missingOriginalRefundIsQueriedBeforeRetryingTheSameNumber() throws Exception {
+        var f=owner("13900007609"); var maker=admin("13900007619"); var checker=admin("13900007629");
+        buy(f,"P0","MONTH"); var order=recharge(f,"approved-recharge-3");
+        var approved=approve(maker,checker,order); var refund=execute(checker,approved).path("refundId").asText();
+        doThrow(new IllegalStateException("before provider accepts"))
+                .doCallRealMethod().when(channel).submit(argThat(r->r!=null&&refund.equals(r.id())));
+        var first=Instant.now().plusSeconds(1);
+        executions.process(approved,first);
+        assertEquals(0,scalar("SELECT COUNT(*) FROM billing_mock_refund_provider WHERE refund_id=?",refund));
+        executions.process(approved,first.plusSeconds(120));
+        var sequence=inOrder(channel);
+        sequence.verify(channel).query(argThat(r->r!=null&&refund.equals(r.id())));
+        sequence.verify(channel).submit(argThat(r->r!=null&&refund.equals(r.id())));
+        sequence.verify(channel).query(argThat(r->r!=null&&refund.equals(r.id())));
+        sequence.verify(channel).submit(argThat(r->r!=null&&refund.equals(r.id())));
+        assertEquals("SUCCEEDED",executions.status(UUID.fromString(approved)).status().name());
+        assertEquals(1,scalar("SELECT COUNT(*) FROM point_ledger WHERE event_key=?","cash-refund-hold:"+refund));
+        assertEquals(1,scalar("SELECT COUNT(*) FROM billing_mock_refund_provider WHERE refund_id=?",refund));
+    }
+
+    private Map<String,Object> original(String order) {
+        return jdbc.queryForMap("SELECT payment_id,trade_no FROM billing_payment_receipt WHERE primary_order_id=?",order);
+    }
+    private int scalar(String sql,String key){return jdbc.queryForObject(sql,Integer.class,key);}
+    private String approve(String maker,String checker,String order)throws Exception {
+        var id=ok(call(post(ADMIN),maker,request(order,quote(maker,order)))).path("id").asText();
+        assertEquals("APPROVED",ok(decide(checker,id,"APPROVE")).path("status").asText());return id;
+    }
+    private JsonNode execute(String actor,String id)throws Exception {return ok(call(post(ADMIN+"/"+id+"/execution"),actor,null)).path("execution");}
 
     private record Fixture(String tenant,String user,String token) {}
     private Fixture owner(String phone) {

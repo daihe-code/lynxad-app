@@ -58,7 +58,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers(disabledWithoutDocker = true)
 class MysqlSchemaSmokeIT {
 
-    private static final String LATEST_VERSION = "78";
+    private static final String LATEST_VERSION = "79";
 
     @SuppressWarnings("resource")
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0")
@@ -108,6 +108,7 @@ class MysqlSchemaSmokeIT {
     @Autowired private com.lynx.ad.modules.billing.application.BillingExpiryReminders expiryReminders;
     @Autowired private com.lynx.ad.modules.billing.application.FinancialReconciliation reconciliation;
     @Autowired private com.lynx.ad.modules.billing.application.RefundQuoteQuery refundQuotes;
+    @Autowired private com.lynx.ad.modules.billing.application.ApprovedOriginalRefunds approvedRefunds;
 
     @Test
     void financialReconciliationUsesMysqlReadOnlySnapshot() {
@@ -121,6 +122,42 @@ class MysqlSchemaSmokeIT {
         assertEquals(1,report.captures());
         assertEquals(com.lynx.ad.modules.billing.application.FinancialReconciliation.Issue.CAPTURE_NOT_RECORDED,
                 report.differences().getFirst().issue());
+    }
+
+    @Test
+    void approvedRechargeRefundWritesSeparateCashAndPointRecordsOnMysql() {
+        var jdbc=jdbc(); String tenant=UUID.randomUUID().toString(),order=UUID.randomUUID().toString(),payment=UUID.randomUUID().toString();
+        String actor=UUID.randomUUID().toString(),trade="mock_"+payment;
+        var approval=UUID.randomUUID(); var now=Timestamp.from(Instant.now());
+        jdbc.update("INSERT INTO sys_tenant(id,name) VALUES(?,'MySQL 原路退款')",tenant);
+        jdbc.update("""
+                INSERT INTO billing_order(id,tenant_id,plan_code,type,status,list_price_fen,payable_fen,paid_at)
+                VALUES(?,?,'P0','POINT_RECHARGE','PAID',9900,9900,?)
+                """,order,tenant,now);
+        jdbc.update("""
+                INSERT INTO billing_payment(id,tenant_id,order_id,channel,status,amount_fen,channel_trade_no,completed_at)
+                VALUES(?,?,?,'MOCK','SUCCEEDED',9900,?,?)
+                """,payment,tenant,order,trade,now);
+        jdbc.update("""
+                INSERT INTO billing_payment_receipt(payment_id,tenant_id,order_id,primary_order_id,channel,trade_no,amount_fen,kind,status,paid_at,received_at)
+                VALUES(?,?,?,?,'MOCK',?,9900,'UNFULFILLED','FULFILLED',?,?)
+                """,payment,tenant,order,order,trade,now,now);
+        jdbc.update("INSERT INTO workspace_point_order(order_id,tenant_id,actor_user_id,sku,points) VALUES(?,?,?,'fen-9900',1630)",order,tenant,actor);
+        points.creditRecharge(tenant,"recharge:"+order,BigDecimal.valueOf(1630),actor,Instant.now().plusSeconds(86400));
+        points.reserve(tenant,"keep-generation-hold",null,actor,BigDecimal.valueOf(300));
+        var q=refundQuotes.quote(UUID.fromString(order));
+        jdbc.update("""
+                INSERT INTO billing_refund_review(id,tenant_id,order_id,payment_id,active_order_id,kind,amount_fen,basis_digest,
+                    snapshot_json,status,requested_by,request_note,requested_at)
+                VALUES(?,?,?,?,?,'POINT_RECHARGE',?,?,?,'APPROVED',?,?,?)
+                """,approval.toString(),tenant,order,payment,order,q.basis().estimatedRefundFen(),q.fingerprint(),"{}",actor,"模拟审批",now);
+        var refund=approvedRefunds.start(approval,actor).execution();
+        assertEquals("1330",refund.refundPoints());
+        approvedRefunds.tick();approvedRefunds.tick();
+        assertEquals("SUCCEEDED",approvedRefunds.status(approval).status().name());
+        assertEquals(300,points.balance(tenant).frozen().intValueExact());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM billing_mock_refund_provider WHERE refund_id=?",Integer.class,refund.refundId()));
+        assertEquals("FULFILLED",jdbc.queryForObject("SELECT status FROM billing_payment_receipt WHERE payment_id=?",String.class,payment));
     }
 
     @Test
