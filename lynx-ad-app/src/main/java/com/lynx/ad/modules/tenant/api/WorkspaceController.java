@@ -72,6 +72,7 @@ public class WorkspaceController {
         return ApiResponse.ok(Map.of("initialPasswordSet", auth.activateChild(id,body.code(),body.password())));
     }
     @DeleteMapping("/current/team/invitations/{id}") public ApiResponse<?> revoke(@PathVariable String id) { team.revoke(id); return ApiResponse.ok(null); }
+    @DeleteMapping("/current/team/members/{id}") public ApiResponse<?> removeMember(@PathVariable String id) { team.remove(id); return ApiResponse.ok(null); }
     @PutMapping("/current/team/members/{id}") public ApiResponse<?> member(@PathVariable String id,@RequestBody ChangeMember body) {
         if (body.roles() == null) team.update(id,body.role(),body.active());
         else team.updateRoles(id,body.roles(),body.active());

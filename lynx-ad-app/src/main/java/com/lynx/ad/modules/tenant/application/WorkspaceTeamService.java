@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -53,22 +54,25 @@ public class WorkspaceTeamService {
     private record Pending(String id, String tenant, String phone, List<MemberRole> roles, String status, Instant expiresAt) {}
 
     public Team list() {
-        String tenant = access.require(MemberRole.OWNER).tenantId();
-        var usage = pointLedger.netConsumptionByAccount(tenant);
+        var manager = access.require(MemberRole.OWNER, MemberRole.ADMIN);
+        String tenant = manager.tenantId();
+        boolean owner = manager.role() == MemberRole.OWNER;
+        var usage = owner ? pointLedger.netConsumptionByAccount(tenant) : java.util.Map.<String, String>of();
         return new Team(used(tenant), limits.childAccountLimit(new TenantId(tenant)),
-                jdbc.query("SELECT m.membership_id,u.phone,m.member_role,m.status,m.child_roles,m.user_id FROM tenant_member m JOIN sys_user u ON u.id=m.user_id WHERE m.tenant_id=? AND m.member_role<>'OWNER' AND m.status<>'REMOVED' ORDER BY m.created_at",
+                jdbc.query("SELECT m.membership_id,u.phone,m.member_role,m.status,m.child_roles,m.user_id FROM tenant_member m JOIN sys_user u ON u.id=m.user_id WHERE m.tenant_id=? AND m.status IN ('ACTIVE','DISABLED') AND "
+                                + (owner ? "m.member_role<>'OWNER'" : "m.member_role='MEMBER'") + " ORDER BY m.created_at,m.membership_id",
                         (r,i) -> new Child(r.getString(1),r.getString(2),r.getString(3),r.getString(4),null,
-                                readRoles(r.getString(5),r.getString(3)),r.getString(6),usage.getOrDefault(r.getString(6), "0")),tenant),
-                jdbc.query("SELECT id,phone,member_role,status,expires_at,child_roles FROM workspace_child_invite WHERE tenant_id=? AND status='PENDING' AND expires_at>CURRENT_TIMESTAMP ORDER BY created_at DESC",
-                        (r,i) -> new Child(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getTimestamp(5).toInstant(),readRoles(r.getString(6),r.getString(3))),tenant));
+                                readRoles(r.getString(5),r.getString(3)),owner ? r.getString(6) : null,owner ? usage.getOrDefault(r.getString(6), "0") : null),tenant),
+                owner ? jdbc.query("SELECT id,phone,member_role,status,expires_at,child_roles FROM workspace_child_invite WHERE tenant_id=? AND status='PENDING' AND expires_at>CURRENT_TIMESTAMP ORDER BY created_at DESC",
+                        (r,i) -> new Child(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getTimestamp(5).toInstant(),readRoles(r.getString(6),r.getString(3))),tenant) : List.of());
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Invitation invite(PhoneNumber phone, MemberRole role) {
         return inviteWithRoles(phone, role == null ? List.of() : List.of(role));
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Invitation inviteWithRoles(PhoneNumber phone, List<MemberRole> roles) {
         var owner = lockOwner();
         var selected = WorkspaceChildRoles.require(roles);
@@ -95,12 +99,12 @@ public class WorkspaceTeamService {
         return new Invitation(token, until, id);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void updateInviteRole(String id, MemberRole role) {
         updateInviteRoles(id, role == null ? List.of() : List.of(role));
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void updateInviteRoles(String id, List<MemberRole> roles) {
         var owner = lockOwner();
         var selected = WorkspaceChildRoles.require(roles);
@@ -114,44 +118,85 @@ public class WorkspaceTeamService {
         event(owner,id,"UPDATE_INVITE_ROLE");
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void revoke(String id) {
         var owner = lockOwner();
         if (jdbc.update("UPDATE workspace_child_invite SET status='REVOKED' WHERE id=? AND tenant_id=? AND status='PENDING'",id,owner.tenantId()) == 1)
             event(owner, id, "REVOKE");
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void update(String id, MemberRole role, Boolean active) {
         updateRoles(id, role == null ? null : List.of(role), active);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void updateRoles(String id, List<MemberRole> roles, Boolean active) {
-        var owner = lockOwner();
+        var manager = lockManager();
         if (roles == null && active == null) throw new BizException(1911,"请选择权限或账户状态");
-        var old = jdbc.query("SELECT member_role,status,child_roles FROM tenant_member WHERE tenant_id=? AND membership_id=? AND member_role<>'OWNER' AND status<>'REMOVED' FOR UPDATE",
-                (r,i) -> new Child(id,null,r.getString(1),r.getString(2),null,readRoles(r.getString(3),r.getString(1))),owner.tenantId(),id).stream().findFirst()
-                .orElseThrow(() -> new BizException(404,"子账户不存在"));
-        var selected = roles == null ? old.roles() : WorkspaceChildRoles.require(roles);
+        if (roles != null && manager.role() != MemberRole.OWNER) throw new BizException(403,"仅主账户可调整成员角色");
+        var old = managedMember(manager,id);
+        var selected = roles == null ? old.roles() : requireMemberRoles(roles, old.role());
         String status = active == null ? old.status() : active ? "ACTIVE" : "DISABLED";
         if (status.equals(old.status()) && selected.equals(old.roles())) return;
         if ("ACTIVE".equals(status) && !"ACTIVE".equals(old.status())) {
-            WorkspaceChildRoles.require(selected);
-            requireSeat(owner.tenantId());
+            if (!"ACTIVE".equals(jdbc.queryForObject("SELECT status FROM sys_user WHERE id=?",String.class,old.userId())))
+                throw new BizException(1911,"该用户身份不可用，不能恢复");
+            requireSeat(manager.tenantId());
         }
         if (roles == null) {
             jdbc.update("UPDATE tenant_member SET status=?,permission_version=permission_version+1 WHERE tenant_id=? AND membership_id=?",
-                    status,owner.tenantId(),id);
+                    status,manager.tenantId(),id);
         } else {
             jdbc.update("UPDATE tenant_member SET member_role=?,child_roles=?,status=?,permission_version=permission_version+1 WHERE tenant_id=? AND membership_id=?",
-                    selected.getFirst().name(),WorkspaceChildRoles.write(selected),status,owner.tenantId(),id);
+                    selected.getFirst().name(),fixedRole(selected.getFirst()) ? null : WorkspaceChildRoles.write(selected),status,manager.tenantId(),id);
         }
-        event(owner,id,status.equals(old.status()) || "ACTIVE".equals(status) ? "UPDATE_MEMBER" : "DISABLE_MEMBER");
+        if ("DISABLED".equals(status) && "ACTIVE".equals(old.status())) {
+            // Keep the claim, provider and history intact. Restoring membership cannot revive an old grant.
+            jdbc.update("UPDATE ad_account_binding SET status='MEMBER_SUSPENDED',binding_version=binding_version+1,updated_at=CURRENT_TIMESTAMP,requires_grant_after=CURRENT_TIMESTAMP WHERE tenant_id=? AND bound_user_id=? AND status='ACTIVE'",
+                    manager.tenantId(),old.userId());
+        } else if ("ACTIVE".equals(status) && "DISABLED".equals(old.status())) {
+            // Do not accept sessions started before this membership was restored.
+            jdbc.update("UPDATE ad_account_binding SET requires_grant_after=CURRENT_TIMESTAMP WHERE tenant_id=? AND bound_user_id=? AND requires_grant_after IS NOT NULL",
+                    manager.tenantId(),old.userId());
+        }
+        event(manager,id,status.equals(old.status()) ? "UPDATE_MEMBER" : "ACTIVE".equals(status) ? "RESTORE_MEMBER" : "DISABLE_MEMBER");
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void remove(String id) {
+        var manager = lockManager();
+        var target = managedMember(manager,id);
+        if (!"DISABLED".equals(target.status())) throw new BizException(1911,"请先停用该成员");
+        jdbc.update("UPDATE tenant_member SET status='REMOVED',permission_version=permission_version+1 WHERE tenant_id=? AND membership_id=?",manager.tenantId(),id);
+        event(manager,id,"REMOVE_MEMBER");
+    }
+
+    private record ManagedMember(String userId, MemberRole role, String status, List<MemberRole> roles) {}
+
+    private ManagedMember managedMember(WorkspaceAccess.Membership manager,String id) {
+        var target = jdbc.query("""
+                SELECT m.user_id,m.member_role,m.status,m.child_roles FROM tenant_member m
+                WHERE m.tenant_id=? AND m.membership_id=? AND m.status IN ('ACTIVE','DISABLED') FOR UPDATE
+                """, (r,i) -> new ManagedMember(r.getString(1),MemberRole.valueOf(r.getString(2)),r.getString(3),
+                        readRoles(r.getString(4),r.getString(2))),manager.tenantId(),id)
+                .stream().findFirst().orElseThrow(() -> new BizException(404,"子账户不存在"));
+        if (target.userId().equals(manager.userId()) || target.role() == MemberRole.OWNER
+                || (manager.role() == MemberRole.ADMIN && target.role() != MemberRole.MEMBER))
+            throw new BizException(403,"无权管理该成员");
+        return target;
+    }
+
+    private static boolean fixedRole(MemberRole role) { return role == MemberRole.ADMIN || role == MemberRole.MEMBER; }
+
+    private static List<MemberRole> requireMemberRoles(List<MemberRole> roles, MemberRole current) {
+        if (roles.size() == 1 && fixedRole(roles.getFirst())) return List.copyOf(roles);
+        if (fixedRole(current)) throw new BizException(1911,"请选择管理员或协作成员");
+        return WorkspaceChildRoles.require(roles);
     }
 
     /** Called after successful verification of this phone's OTP, in the login transaction. */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Activation activate(PhoneNumber phone, String token) {
         if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) throw invalid();
         return activate(phone, "token_hash=?", new Object[]{hash(token)}, false, null, null);
@@ -165,7 +210,7 @@ public class WorkspaceTeamService {
         return phone;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean activateFromWorkspace(String id, PhoneNumber phone, String password, PasswordHasher hasher) {
         String tenant = access.require(MemberRole.OWNER).tenantId();
         return activate(phone, "tenant_id=? AND id=?", new Object[]{tenant, id}, true, password, hasher).initialPasswordSet();
@@ -221,6 +266,11 @@ public class WorkspaceTeamService {
         var owner = access.require(MemberRole.OWNER);
         lock(owner.tenantId());
         return access.require(MemberRole.OWNER);
+    }
+    private WorkspaceAccess.Membership lockManager() {
+        var manager = access.require(MemberRole.OWNER, MemberRole.ADMIN);
+        lock(manager.tenantId());
+        return access.require(MemberRole.OWNER, MemberRole.ADMIN);
     }
     private void lock(String tenant) {
         if (jdbc.queryForList("SELECT id FROM sys_tenant WHERE id=? AND status='ACTIVE' FOR UPDATE",String.class,tenant).isEmpty()) throw invalid();

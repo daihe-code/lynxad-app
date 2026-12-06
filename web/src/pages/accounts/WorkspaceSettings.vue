@@ -73,8 +73,8 @@
           </el-table-column>
           <el-table-column label="授权" min-width="90">
             <template #default="{ row }">
-              <el-tag size="small" effect="light" :type="row.authorization_status === 'ACTIVE' ? 'success' : 'info'">
-                {{ row.authorization_status === 'ACTIVE' ? '已授权' : '未生效' }}
+              <el-tag size="small" effect="light" :type="row.authorization_status === 'ACTIVE' && row.status !== 'MEMBER_SUSPENDED' ? 'success' : 'info'">
+                {{ row.authorization_status === 'ACTIVE' && row.status !== 'MEMBER_SUSPENDED' ? '已授权' : '未生效' }}
               </el-tag>
             </template>
           </el-table-column>
@@ -124,6 +124,7 @@ const canManage = computed(() => ['OWNER', 'ADMIN'].includes(overview.value?.rol
 const bindingStatus: Record<string, { label: string; type: 'success' | 'warning' | 'info' }> = {
   ACTIVE: { label: '已绑定', type: 'success' },
   REVIEW_REQUIRED: { label: '待核验', type: 'warning' },
+  MEMBER_SUSPENDED: { label: '待本人重新授权', type: 'warning' },
   RELEASED: { label: '已解绑', type: 'info' },
 };
 const number = (value: number) => Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 4 });

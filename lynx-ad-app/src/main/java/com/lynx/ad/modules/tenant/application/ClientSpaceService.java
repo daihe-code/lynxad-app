@@ -34,7 +34,7 @@ public class ClientSpaceService {
         record(id,"删除客户分组");
     }
     @Transactional public void assign(String account,String client) {
-        var member=access.require(MemberRole.OWNER,MemberRole.MEMBER,MemberRole.OPERATOR);foundation.ensure(member.tenantId());
+        var member=access.require(MemberRole.OWNER,MemberRole.ADMIN,MemberRole.MEMBER,MemberRole.OPERATOR);foundation.ensure(member.tenantId());
         bindings.executionScope(member.tenantId(),account,member.userId());
         if(jdbc.queryForObject("SELECT COUNT(*) FROM client_space WHERE id=? AND tenant_id=?",Integer.class,client,member.tenantId())!=1)throw new BizException(1001,"分组不属于当前工作空间");
         jdbc.update("UPDATE ad_account_binding SET client_space_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?",client,account,member.tenantId());

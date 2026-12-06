@@ -18,7 +18,7 @@ export const workspacePointHistory = (params: PointLedgerQuery) =>
 export const saveClientSpace = (name: string, id?: string) => id ? apiPut(`${base}/current/clients/${encodeURIComponent(id)}`, { name }) : apiPost(`${base}/current/clients`, { name });
 export const deleteClientSpace = (id: string) => apiDelete(`${base}/current/clients/${encodeURIComponent(id)}`);
 export const assignClientSpace = (id: string, clientSpaceId: string) => apiPut(`${base}/current/accounts/${encodeURIComponent(id)}/client`, { clientSpaceId });
-export const workspaceRoles: Record<string, string> = { OWNER: '主账户', ADMIN: '团队管理员', FINANCE: '财务', OPERATOR: '运营', MEMBER: '成员', VIEWER: '查看者' };
+export const workspaceRoles: Record<string, string> = { OWNER: '主账户', ADMIN: '团队管理员', FINANCE: '财务', OPERATOR: '运营', MEMBER: '协作成员', VIEWER: '查看者' };
 export function workspaceAccountLabel(role?: string): string {
   if (!role || !Object.hasOwn(workspaceRoles, role)) return '';
   return role === 'OWNER' ? workspaceRoles.OWNER : `子账户 · ${workspaceRoles[role]}`;
@@ -29,13 +29,15 @@ export const childRoleDescriptions = {
   VIEWER: '查看投放计划与数据',
 };
 export type ChildRole = keyof typeof childRoleDescriptions;
-export interface WorkspaceChild { id: string; phone: string; role: string; roles?: ChildRole[]; status: string; expiresAt?: string; userId?: string | null; netConsumed?: string | null }
+export type FixedTeamRole = 'ADMIN' | 'MEMBER';
+export interface WorkspaceChild { id: string; phone: string; role: string; roles?: string[]; status: string; expiresAt?: string; userId?: string | null; netConsumed?: string | null }
 export interface WorkspaceTeam { used: number; limit: number; members: WorkspaceChild[]; invites: WorkspaceChild[] }
 const quietTeamRequest = { headers: { 'X-Quiet-Request': 'true' } };
 export const workspaceTeam = () => apiGet<WorkspaceTeam>(teamPath, quietTeamRequest);
 export const inviteChild = (phone: string, roles: ChildRole[]) => apiPost<{ id: string }>(`${teamPath}/invitations`, { phone, roles }, quietTeamRequest);
-export const changeChild = (id: string, change: { roles: ChildRole[] } | { active: boolean }) =>
+export const changeChild = (id: string, change: { roles: ChildRole[] } | { role: FixedTeamRole } | { active: boolean }) =>
   apiPut(`${teamPath}/members/${encodeURIComponent(id)}`, change, quietTeamRequest);
+export const removeChild = (id: string) => apiDelete(`${teamPath}/members/${encodeURIComponent(id)}`, quietTeamRequest);
 export const changeChildInviteRole = (id: string, roles: ChildRole[]) => apiPut(`${teamPath}/invitations/${encodeURIComponent(id)}`, { roles }, quietTeamRequest);
 export const revokeChildInvite = (id: string) => apiDelete(`${teamPath}/invitations/${encodeURIComponent(id)}`, quietTeamRequest);
 export const sendChildActivationSms = (id: string) =>

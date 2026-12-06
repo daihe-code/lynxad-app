@@ -81,7 +81,7 @@ class AccountInitializationTest {
         jdbc.execute("CREATE TABLE point_reservation(id VARCHAR(36),tenant_id VARCHAR(36),task_key VARCHAR(128),binding_id VARCHAR(36),actor_user_id VARCHAR(36),amount NUMERIC(20,4),status VARCHAR(16))");
         jdbc.execute("CREATE TABLE point_ledger(id VARCHAR(36),tenant_id VARCHAR(36),event_key VARCHAR(160),event_type VARCHAR(16),amount NUMERIC(20,4),reservation_id VARCHAR(36),binding_id VARCHAR(36),actor_user_id VARCHAR(36),created_at TIMESTAMP)");
         jdbc.execute("CREATE TABLE workspace_session_revocation(session_id VARCHAR(64) PRIMARY KEY,expires_at TIMESTAMP)");
-        jdbc.execute("CREATE TABLE ad_account_binding(id VARCHAR(36),tenant_id VARCHAR(36),bound_user_id VARCHAR(36),status VARCHAR(24),real_account_id VARCHAR(64))");
+        jdbc.execute("CREATE TABLE ad_account_binding(id VARCHAR(36),tenant_id VARCHAR(36),bound_user_id VARCHAR(36),status VARCHAR(24),real_account_id VARCHAR(64),binding_version BIGINT DEFAULT 1,updated_at TIMESTAMP)");
         jdbc.execute("CREATE TABLE real_ad_account(id VARCHAR(64),advertiser_id VARCHAR(64))");
         jdbc.execute("CREATE TABLE ad_plan(tenant_id VARCHAR(36),status VARCHAR(24))");
         jdbc.execute("CREATE TABLE billing_order(tenant_id VARCHAR(36),status VARCHAR(24))");
@@ -91,7 +91,8 @@ class AccountInitializationTest {
                 new org.springframework.core.io.ClassPathResource("db/" + ("MySQL".equals(mode) ? "migration-mysql" : "migration") + "/V54__platform_account_moderation.sql"),
                 new org.springframework.core.io.ClassPathResource("db/migration/V56__workspace_child_roles.sql"),
                 new org.springframework.core.io.ClassPathResource("db/migration/V61__point_settlement_details.sql"),
-                new org.springframework.core.io.ClassPathResource("db/migration/V64__ordinary_generation_points_overage.sql")).execute(ds);
+                new org.springframework.core.io.ClassPathResource("db/migration/V64__ordinary_generation_points_overage.sql"),
+                new org.springframework.core.io.ClassPathResource("db/migration/V65__workspace_member_grant_cutoff.sql")).execute(ds);
         var config = new MybatisConfiguration();
         config.setMapUnderscoreToCamelCase(true);
         for (Class<?> mapper : List.of(UserMapper.class, UserProfileMapper.class, TenantMapper.class, TenantMemberMapper.class)) config.addMapper(mapper);

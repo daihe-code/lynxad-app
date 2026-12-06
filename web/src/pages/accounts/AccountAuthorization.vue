@@ -71,7 +71,7 @@ const accounts = ref<AccountVo[]>([]), loading = ref(true), loadError = ref(''),
 const detailInfo = ref<AccountAuthorizationDetail | null>(null), detailLoading = ref(false), detailError = ref('');
 let detailRequest = 0;
 function active(account: AccountVo) { return account.credentialSource !== 'MOCK' && account.status === 'ACTIVE' && (!account.refreshExpiresAt || new Date(account.refreshExpiresAt).getTime() > Date.now()); }
-function status(account: AccountVo) { return account.credentialSource === 'MOCK' ? '演示账户' : account.status === 'UNBOUND' ? '已取消' : active(account) ? '授权有效' : account.status === 'ACTIVE' ? '已过期' : '已失效'; }
+function status(account: AccountVo) { return account.status === 'MEMBER_SUSPENDED' ? '待本人重新授权' : account.credentialSource === 'MOCK' ? '演示账户' : account.status === 'UNBOUND' ? '已取消' : active(account) ? '授权有效' : account.status === 'ACTIVE' ? '已过期' : '已失效'; }
 function scope(account: AccountVo) { return account.platform === 'LOCAL' ? '本地推' : '全域投放'; }
 const activeCount = computed(() => accounts.value.filter(active).length);
 const cancelledCount = computed(() => accounts.value.filter(a => a.credentialSource !== 'MOCK' && a.status === 'UNBOUND').length);

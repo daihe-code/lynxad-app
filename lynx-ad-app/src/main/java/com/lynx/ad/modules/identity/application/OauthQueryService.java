@@ -17,6 +17,14 @@ public class OauthQueryService {
     private boolean visible(TenantId tenantId,OauthAccount account) {
         return workspace==null||workspace.canReadBinding(tenantId.value(),account.id().value());
     }
+    @org.springframework.beans.factory.annotation.Autowired
+    private AccountBindingRegistry bindings;
+    private AccountVo visibleAccount(OauthAccount account) {
+        if (bindings != null && bindings.find(account.tenantId().value(),account.id().value())
+                .filter(binding -> "MEMBER_SUSPENDED".equals(binding.status())).isPresent())
+            return toVo(account,"MEMBER_SUSPENDED");
+        return toVo(account);
+    }
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.lynx.ad.common.config.LynxAdProperties properties;
     @org.springframework.beans.factory.annotation.Autowired
@@ -30,12 +38,12 @@ public class OauthQueryService {
     public List<AccountVo> list(TenantId tenantId) {
         return repository.findByTenant(tenantId).stream()
                 .filter(a -> !"DELETED".equals(a.status()) && visible(tenantId,a))
-                .map(OauthQueryService::toVo).toList();
+                .map(this::visibleAccount).toList();
     }
 
     public boolean hasBoundQianchuan(TenantId tenantId) {
         return repository.findByTenant(tenantId).stream().anyMatch(a -> a.platform() == com.lynx.ad.modules.identity.domain.model.Platform.QIANCHUAN
-                && "ACTIVE".equals(a.status()) && visible(tenantId,a)
+                && "ACTIVE".equals(a.status()) && visible(tenantId,a) && "ACTIVE".equals(visibleAccount(a).status())
                 && (properties == null || !properties.getOauth().getQianchuan().isLive() || a.grantId() != null)
                 && (a.refreshExpiresAt() == null || a.refreshExpiresAt().isAfter(java.time.Instant.now())));
     }
@@ -53,7 +61,7 @@ public class OauthQueryService {
                 throw new com.lynx.ad.common.exception.BizException(1205,"授权来源信息读取失败，请重试");
             }
         }
-        return new com.lynx.ad.modules.identity.api.dto.AccountAuthorizationDetailVo(toVo(account),tenantId.value(),metadata.appId(),role,parent,metadata.authorizedByName(),
+        return new com.lynx.ad.modules.identity.api.dto.AccountAuthorizationDetailVo(visibleAccount(account),tenantId.value(),metadata.appId(),role,parent,metadata.authorizedByName(),
             account.grantId()!=null && account.accessToken()!=null && !account.accessToken().cipherText().isBlank(),
             account.grantId()!=null && account.refreshToken()!=null && !account.refreshToken().cipherText().isBlank());
     }
@@ -62,12 +70,16 @@ public class OauthQueryService {
     }
 
     public static AccountVo toVo(OauthAccount account) {
+        return toVo(account,account.status());
+    }
+
+    private static AccountVo toVo(OauthAccount account,String status) {
         return new AccountVo(
                 account.id().value(),
                 account.advertiserId().value(),
                 account.accountName(),
                 account.platform().name(),
-                account.status(),
+                status,
                 account.awemes().stream()
                         .map(a -> new AwemeVo(
                                 a.awemeId().value(),

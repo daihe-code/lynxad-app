@@ -12,7 +12,8 @@ export const accountNavigation = [
 
 export function accountNavigationForRole(role?: string, roles?: string[]) {
   return accountNavigation.filter(item => {
-    if (item.key === 'team' || item.key === 'recharge') return role === 'OWNER';
+    if (item.key === 'team') return role === 'OWNER' || role === 'ADMIN';
+    if (item.key === 'recharge') return role === 'OWNER';
     if (item.key === 'billing') return !role || role === 'OWNER' || role === 'FINANCE' || roles?.includes('FINANCE');
     if (role === 'FINANCE') return ['workspace','billing','info'].includes(item.key);
     if (role === 'VIEWER') return ['workspace','info'].includes(item.key);

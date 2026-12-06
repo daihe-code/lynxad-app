@@ -110,16 +110,101 @@ class WorkspaceSecurityTest {
         assertThrows(BizException.class,()->f.tx().executeWithoutResult(s->service.assign("account","b")));
     }
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void teamLifecycleNeverRestoresAnOldGrantOrReleasesTheClaim(String mode) throws Exception {
+        var test = new AccountSystemPersistenceTest();
+        var f = test.fixture(mode);
+        var j = f.jdbc();
+        j.execute("ALTER TABLE sys_user ADD COLUMN phone VARCHAR(32)");
+        j.execute("CREATE TABLE oauth_authorization_session(tenant_id VARCHAR(36),user_id VARCHAR(36),grant_id VARCHAR(36),status VARCHAR(32),created_at TIMESTAMP)");
+        for (String id : List.of("manager","collaborator","legacy","other")) {
+            j.update("INSERT INTO sys_user(id,status,phone) VALUES(?,'ACTIVE',?)",id,id);
+        }
+        j.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES('a','manager','ADMIN','manager-id'),('a','collaborator','MEMBER','member-id'),('a','legacy','VIEWER','legacy-id'),('b','collaborator','MEMBER','other-identity'),('b','other','MEMBER','other-id')");
+        test.bind(f,"a","member-account","1042","ACTIVE","collaborator","original");
+        test.bind(f,"a","owner-account","1043","ACTIVE","a","owner");
+        var previousScope=f.bindings().executionScope("a","member-account","collaborator");
+        j.update("INSERT INTO oauth_authorization_session VALUES('a','collaborator','old','SELECTING',?)",Timestamp.from(Instant.now().minusSeconds(180)));
+        var quotas = org.mockito.Mockito.mock(com.lynx.ad.modules.billing.application.EntitlementQueryService.class);
+        var usage = org.mockito.Mockito.mock(com.lynx.ad.modules.billing.application.PointLedgerService.class);
+        org.mockito.Mockito.when(quotas.childAccountLimit(new TenantId("a"))).thenReturn(4);
+        org.mockito.Mockito.when(usage.netConsumptionByAccount("a")).thenReturn(Map.of("collaborator","100"));
+        var access = new WorkspaceAccess(j);
+        var team = new com.lynx.ad.modules.tenant.application.WorkspaceTeamService(j,access,quotas,null,usage);
+        TenantContext.set(new TenantPrincipal(new UserId("manager"),Optional.of(new TenantId("a")),Optional.of(MemberRole.OWNER),SysRole.USER,Optional.of("old-role")));
+        assertEquals(List.of("member-id"),team.list().members().stream().map(m -> m.id()).toList());
+        assertNull(team.list().members().getFirst().netConsumed());
+        assertThrows(BizException.class,() -> f.tx().executeWithoutResult(s -> team.update("manager-id",null,false)));
+        assertThrows(BizException.class,() -> f.tx().executeWithoutResult(s -> team.update("legacy-id",null,false)));
+        assertThrows(BizException.class,() -> f.tx().executeWithoutResult(s -> team.update("other-id",null,false)));
+        assertThrows(BizException.class,() -> f.tx().executeWithoutResult(s -> team.update("member-id",MemberRole.ADMIN,null)));
+        assertThrows(BizException.class,() -> f.tx().executeWithoutResult(s -> team.remove("member-id")));
+        f.tx().executeWithoutResult(s -> team.update("member-id",null,false));
+        assertEquals("MEMBER_SUSPENDED",f.bindings().find("a","member-account").orElseThrow().status());
+        assertEquals("ACTIVE",f.bindings().find("a","owner-account").orElseThrow().status());
+        assertEquals(1,j.queryForObject("SELECT COUNT(*) FROM ad_account_claim WHERE binding_id='member-account'",Integer.class));
+        assertThrows(BizException.class,() -> access.member("a","collaborator"));
+        assertEquals(MemberRole.MEMBER,access.member("b","collaborator").role());
+        org.mockito.Mockito.when(quotas.childAccountLimit(new TenantId("a"))).thenReturn(2);
+        assertEquals(1910,assertThrows(BizException.class,() -> f.tx().executeWithoutResult(s -> team.update("member-id",null,true))).code());
+        org.mockito.Mockito.when(quotas.childAccountLimit(new TenantId("a"))).thenReturn(4);
+        f.tx().executeWithoutResult(s -> team.update("member-id",null,true));
+        assertThrows(BizException.class,() -> f.bindings().validate(previousScope));
+        TenantContext.set(new TenantPrincipal(new UserId("collaborator"),Optional.of(new TenantId("a")),Optional.of(MemberRole.MEMBER),SysRole.USER,Optional.empty()));
+        assertThrows(BizException.class,() -> test.bind(f,"a","member-account","1042","ACTIVE","collaborator","old"));
+        j.update("INSERT INTO oauth_authorization_session VALUES('a','a','wrong-owner','SELECTING',?)",Timestamp.from(Instant.now().plusSeconds(2)));
+        assertThrows(BizException.class,() -> test.bind(f,"a","member-account","1042","ACTIVE","collaborator","wrong-owner"));
+        j.update("INSERT INTO oauth_authorization_session VALUES('a','collaborator','new','SELECTING',?)",Timestamp.from(Instant.now().plusSeconds(2)));
+        test.bind(f,"a","member-account","1042","ACTIVE","collaborator","new");
+        assertNotNull(f.bindings().executionScope("a","member-account","collaborator"));
+        assertThrows(BizException.class,() -> f.bindings().validate(previousScope));
+        principal("a","OWNER");
+        f.tx().executeWithoutResult(s -> team.update("member-id",MemberRole.ADMIN,null));
+        f.tx().executeWithoutResult(s -> team.update("member-id",null,false));
+        assertEquals("ADMIN",team.list().members().stream().filter(m -> m.id().equals("member-id")).findFirst().orElseThrow().role());
+        f.tx().executeWithoutResult(s -> team.remove("member-id"));
+        assertEquals("REMOVED",j.queryForObject("SELECT status FROM tenant_member WHERE membership_id='member-id'",String.class));
+        assertEquals(1,j.queryForObject("SELECT COUNT(*) FROM ad_account_claim WHERE binding_id='member-account'",Integer.class));
+        assertEquals(1,j.queryForObject("SELECT COUNT(*) FROM workspace_team_event WHERE event_type='REMOVE_MEMBER'",Integer.class));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void administratorsHaveScopedReadAndCannotActForAnotherBinding(String mode) throws Exception {
+        var test=new AccountSystemPersistenceTest();
+        var f=test.fixture(mode);
+        f.jdbc().update("INSERT INTO sys_user VALUES('manager','ACTIVE')");
+        f.jdbc().update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES('a','manager','ADMIN','manager-id')");
+        test.bind(f,"a","manager-account","1042","ACTIVE","manager","manager-grant");
+        test.bind(f,"a","owner-account","1043","ACTIVE","a","owner-grant");
+        var access=new WorkspaceAccess(f.jdbc());
+        var guard=new WorkspaceRequestGuard(access);
+        var response=new MockHttpServletResponse();
+        TenantContext.set(new TenantPrincipal(new UserId("manager"),Optional.of(new TenantId("a")),Optional.of(MemberRole.MEMBER),SysRole.USER,Optional.empty()));
+        assertTrue(guard.preHandle(new MockHttpServletRequest("GET","/api/v1/delivery/plans"),response,new Object()));
+        assertTrue(access.canReadBinding("a","owner-account"));
+        assertFalse(access.canReadBinding("b","foreign"));
+        assertTrue(guard.preHandle(new MockHttpServletRequest("GET","/api/v1/identity/oauth/accounts"),response,new Object()));
+        assertFalse(access.canReadBinding("a","owner-account"));
+        assertTrue(guard.preHandle(new MockHttpServletRequest("POST","/api/v1/identity/accounts/manager-account/refresh"),response,new Object()));
+        assertThrows(BizException.class,() -> guard.preHandle(new MockHttpServletRequest("POST","/api/v1/identity/accounts/owner-account/refresh"),response,new Object()));
+        assertThrows(BizException.class,() -> f.bindings().executionScope("a","owner-account","manager"));
+        assertNotNull(f.bindings().executionScope("a","manager-account","manager"));
+        assertThrows(BizException.class,() -> guard.preHandle(new MockHttpServletRequest("GET","/api/v1/billing/points/orders"),response,new Object()));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void fallbackSelectsOnlySameTenantVerifiedGrantWithoutChangingClaim(String mode) throws Exception {
         var test=new AccountSystemPersistenceTest();var f=test.fixture(mode);var j=f.jdbc();
         test.bind(f,"a","account","1001","ACTIVE","a","direct");test.bind(f,"a","account","1001","ACTIVE","a","agency");test.bind(f,"a","account","1001","ACTIVE","a","foreign-grant");
         j.execute("ALTER TABLE oauth_account ADD application_id VARCHAR(36)");j.execute("ALTER TABLE oauth_account ADD access_token_enc VARCHAR(255)");j.execute("ALTER TABLE oauth_account ADD refresh_token_enc VARCHAR(255)");j.execute("ALTER TABLE oauth_account ADD token_expires_at TIMESTAMP");j.execute("ALTER TABLE oauth_account ADD refresh_expires_at TIMESTAMP");
         j.execute("CREATE TABLE oauth_application(id VARCHAR(36) PRIMARY KEY,enabled BOOLEAN)");
-        j.execute("CREATE TABLE oauth_grant(id VARCHAR(36) PRIMARY KEY,tenant_id VARCHAR(36),platform VARCHAR(24),application_id VARCHAR(36),status VARCHAR(24),access_token_enc VARCHAR(255),refresh_token_enc VARCHAR(255),token_expires_at TIMESTAMP,refresh_expires_at TIMESTAMP)");
+        j.execute("CREATE TABLE oauth_grant(id VARCHAR(36) PRIMARY KEY,tenant_id VARCHAR(36),platform VARCHAR(24),application_id VARCHAR(36),status VARCHAR(24),access_token_enc VARCHAR(255),refresh_token_enc VARCHAR(255),token_expires_at TIMESTAMP,refresh_expires_at TIMESTAMP,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
         j.update("INSERT INTO oauth_application VALUES('app',TRUE)");
         j.update("INSERT INTO oauth_account(id,tenant_id,platform,advertiser_id,authorized_by_user_id,grant_id,status) VALUES('account','a','QIANCHUAN','1001','a','direct','UNUSABLE')");
-        for(String grant:List.of("agency","foreign-grant"))j.update("INSERT INTO oauth_grant VALUES(?,?,'QIANCHUAN','app','ACTIVE','encrypted','encrypted',?,?)",grant,grant.equals("agency")?"a":"b",Timestamp.from(Instant.now().plusSeconds(3600)),Timestamp.from(Instant.now().plusSeconds(7200)));
+        for(String grant:List.of("agency","foreign-grant"))j.update("INSERT INTO oauth_grant(id,tenant_id,platform,application_id,status,access_token_enc,refresh_token_enc,token_expires_at,refresh_expires_at) VALUES(?,?,'QIANCHUAN','app','ACTIVE','encrypted','encrypted',?,?)",grant,grant.equals("agency")?"a":"b",Timestamp.from(Instant.now().plusSeconds(3600)),Timestamp.from(Instant.now().plusSeconds(7200)));
         var selector=new AccountGrantSelector(j);
+        j.update("UPDATE ad_account_binding SET requires_grant_after=? WHERE id='account'",Timestamp.from(Instant.now().plusSeconds(60)));
+        assertFalse(Boolean.TRUE.equals(f.tx().execute(s->selector.activateAlternative("a","account","direct"))));
+        j.update("UPDATE ad_account_binding SET requires_grant_after=NULL WHERE id='account'");
         assertTrue(Boolean.TRUE.equals(f.tx().execute(s->selector.activateAlternative("a","account","direct"))));
         assertEquals("agency",j.queryForObject("SELECT grant_id FROM oauth_account WHERE id='account'",String.class));
         assertEquals("a",f.bindings().find("a","account").orElseThrow().boundUserId());

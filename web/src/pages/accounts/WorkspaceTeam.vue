@@ -5,7 +5,7 @@
         已用名额 {{ team.used }} / {{ team.limit }}
         <span v-if="team.limit === 0"> · 当前套餐无子账户名额</span>
       </span>
-      <el-button class="team-primary" type="primary" :disabled="!team || team.used >= team.limit || actionsDisabled" @click="open('create')">创建子账户</el-button>
+      <el-button v-if="isOwner" class="team-primary" type="primary" :disabled="!team || team.used >= team.limit || actionsDisabled" @click="open('create')">创建子账户</el-button>
     </div>
     <div v-if="loadError" class="load-error" role="status">
       {{ loadError }} <el-button text type="primary" :disabled="loading" @click="load">重试</el-button>
@@ -16,17 +16,18 @@
         <template #default="{ row }">{{ (row.roles || [row.role]).map((role: string) => workspaceRoles[role] || role).join('、') }}</template>
       </el-table-column>
       <el-table-column label="状态" width="110"><template #default="{ row }">{{ status[row.status] || row.status }}</template></el-table-column>
-      <el-table-column label="累计净消耗" min-width="140" align="right">
+      <el-table-column v-if="isOwner" label="累计净消耗" min-width="140" align="right">
         <template #default="{ row }">{{ formatLedgerPoints(row.netConsumed ?? null) }}</template>
       </el-table-column>
       <el-table-column label="操作" min-width="270">
         <template #default="{ row }">
-          <el-button class="team-action" text type="primary" :disabled="actionsDisabled" @click="open('permissions', row)">设置权限</el-button>
+          <el-button v-if="isOwner" class="team-action" text type="primary" :disabled="actionsDisabled" @click="open('permissions', row)">设置权限</el-button>
           <template v-if="row.status === 'PENDING'">
             <el-button class="team-action" text type="primary" :disabled="actionsDisabled" @click="open('activate', row)">激活</el-button>
             <el-button class="team-action" text type="primary" :disabled="actionsDisabled" @click="revoke(row)">撤销邀请</el-button>
           </template>
           <el-button v-else text :disabled="actionsDisabled" @click="toggle(row)">{{ row.status === 'ACTIVE' ? '停用' : '启用' }}</el-button>
+          <el-button v-if="row.status === 'DISABLED'" text type="danger" :disabled="actionsDisabled" @click="remove(row)">移除</el-button>
           <el-button v-if="row.userId" text type="primary" @click="ledgerAccount = row">积分明细</el-button>
         </template>
       </el-table-column>
@@ -69,10 +70,15 @@
           <section class="team-dialog-section" aria-labelledby="team-permissions-heading">
             <div class="team-section-heading">
               <h3 id="team-permissions-heading">权限设置</h3>
-              <span aria-live="polite">可多选 · 已选 {{ selectedRoles.length }} 项</span>
+              <span v-if="!fixedRole" aria-live="polite">可多选 · 已选 {{ selectedRoles.length }} 项</span>
             </div>
             <el-form-item :error="formError">
-              <el-checkbox-group v-model="selectedRoles" aria-label="子账户权限" class="team-permissions" :disabled="dialogBusy"
+              <el-select v-if="mode === 'permissions' && editing?.status !== 'PENDING'" v-model="fixedRole" :clearable="!isFixedMember"
+                placeholder="保留原权限，或改为固定团队角色" aria-label="团队角色" :disabled="dialogBusy">
+                <el-option label="团队管理员" value="ADMIN" />
+                <el-option label="协作成员" value="MEMBER" />
+              </el-select>
+              <el-checkbox-group v-if="!fixedRole" v-model="selectedRoles" aria-label="子账户权限" class="team-permissions" :disabled="dialogBusy"
                 @change="formError = selectedRoles.length ? '' : '请至少选择一项权限'">
                 <el-checkbox v-for="option in roles" :key="option" :value="option" class="team-permission-card">
                   <span class="team-permission-name">{{ workspaceRoles[option] }}</span>
@@ -110,7 +116,7 @@
       <template #footer>
         <el-button :disabled="dialogBusy" @click="dialog = false">取消</el-button>
         <el-button class="team-primary" type="primary" native-type="submit" form="workspace-team-form" :loading="busy"
-          :disabled="dialogBusy || (mode !== 'activate' && !selectedRoles.length) || (mode === 'permissions' ? !permissionsChanged : (!activationId || !code || !password))">
+          :disabled="dialogBusy || (mode === 'permissions' ? !permissionsChanged : ((mode === 'create' && !selectedRoles.length) || !activationId || !code || !password))">
           {{ mode === 'create' ? '创建并激活' : mode === 'permissions' ? '保存权限' : '激活' }}
         </el-button>
       </template>
@@ -127,8 +133,11 @@ import PointLedgerTable from '@/components/PointLedgerTable.vue';
 import { formatLedgerPoints } from '@/features/billing/pointLedger';
 import { workspacePointHistory } from '@/features/tenant/workspaceApi';
 import { isCnMobile } from '@/utils/phone';
-import { workspaceTeam, inviteChild, changeChild, changeChildInviteRole, revokeChildInvite, sendChildActivationSms, activateChild, workspaceRoles, childRoleDescriptions, type ChildRole, type WorkspaceChild, type WorkspaceTeam } from '@/features/tenant/workspaceApi';
+import { useUserStore } from '@/stores/user';
+import { workspaceTeam, inviteChild, changeChild, removeChild, changeChildInviteRole, revokeChildInvite, sendChildActivationSms, activateChild, workspaceRoles, childRoleDescriptions, type ChildRole, type FixedTeamRole, type WorkspaceChild, type WorkspaceTeam } from '@/features/tenant/workspaceApi';
 
+const user = useUserStore();
+const isOwner = computed(() => user.me?.memberRole === 'OWNER');
 const team = ref<WorkspaceTeam>();
 const ledgerAccount = ref<WorkspaceChild>();
 const dialog = ref(false), busy = ref(false), loading = ref(true);
@@ -147,7 +156,11 @@ const dialogBusy = computed(() => busy.value || sending.value);
 const editing = ref<WorkspaceChild>();
 const roles = Object.keys(childRoleDescriptions) as ChildRole[];
 const selectedRoles = ref<ChildRole[]>([]);
+const fixedRole = ref<FixedTeamRole | ''>('');
+const isFixedMember = computed(() => editing.value?.role === 'ADMIN' || editing.value?.role === 'MEMBER');
 const permissionsChanged = computed(() => {
+  if (fixedRole.value) return fixedRole.value !== editing.value?.role;
+  if (!selectedRoles.value.length || isFixedMember.value) return false;
   const saved = editing.value?.roles ?? [editing.value?.role];
   return selectedRoles.value.length !== saved.length || selectedRoles.value.some(role => !saved.includes(role));
 });
@@ -165,6 +178,7 @@ function open(nextMode: DialogMode, row?: WorkspaceChild) {
   clearForm();
   mode.value = nextMode;
   editing.value = row;
+  fixedRole.value = row?.role === 'ADMIN' || row?.role === 'MEMBER' ? row.role : '';
   phone.value = row?.phone || '';
   selectedRoles.value = row ? roles.filter(value => row.roles?.includes(value) ?? value === row.role) : ['OPERATOR'];
   if (nextMode === 'activate' && row) activationId.value = row.id;
@@ -187,12 +201,12 @@ function clearForm() {
 async function savePermissions() {
   const row = editing.value;
   const selected = [...selectedRoles.value];
-  if (dialogBusy.value || !row || !selected.length || !permissionsChanged.value) return;
+  if (dialogBusy.value || !row || !permissionsChanged.value) return;
   busy.value = true;
   formError.value = '';
   try {
     if (row.status === 'PENDING') await changeChildInviteRole(row.id, selected);
-    else await changeChild(row.id, { roles: selected });
+    else await changeChild(row.id, fixedRole.value ? { role: fixedRole.value } : { roles: selected });
     dialog.value = false;
     ElMessage.success('权限已保存');
     await load();
@@ -311,12 +325,17 @@ async function toggle(row: WorkspaceChild) {
   if (actionsDisabled.value) return;
   const active = row.status !== 'ACTIVE';
   if (!active) {
-    try { await ElMessageBox.confirm(`停用子账户 ${row.phone}？`, '停用子账户', { type: 'warning' }); } catch { return; }
+    try { await ElMessageBox.confirm(`停用 ${row.phone} 后，该成员不能操作本团队。已有投放不会暂停；恢复成员后，广告账户仍需本人重新授权。`, '停用子账户', { type: 'warning' }); } catch { return; }
   }
   await runAction(() => changeChild(row.id, { active }));
 }
 function revoke(row: WorkspaceChild) {
   return runAction(() => revokeChildInvite(row.id));
+}
+async function remove(row: WorkspaceChild) {
+  if (actionsDisabled.value || row.status !== 'DISABLED') return;
+  try { await ElMessageBox.confirm(`移除子账户 ${row.phone}？已有素材、账务和投放不会被删除。`, '移除子账户', { type: 'warning' }); } catch { return; }
+  await runAction(() => removeChild(row.id));
 }
 async function runAction(action: () => Promise<unknown>) {
   if (actionsDisabled.value) return;

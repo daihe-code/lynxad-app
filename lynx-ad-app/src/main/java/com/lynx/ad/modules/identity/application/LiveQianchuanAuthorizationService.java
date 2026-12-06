@@ -187,6 +187,8 @@ public class LiveQianchuanAuthorizationService {
         return g;
     }
     public void refresh(TenantId tenant,AccountId id,boolean force,boolean syncAwemes) {
+        if (bindings != null && bindings.find(tenant.value(),id.value()).filter(b -> "MEMBER_SUSPENDED".equals(b.status())).isPresent())
+            throw new BizException(1211,"请由广告账户责任人重新发起授权");
         OauthAccount account=accounts.findById(tenant,id).orElseThrow(()->new BizException(1201,"授权账户不存在"));
         if(!"ACTIVE".equals(account.status()) || account.grantId()==null) throw new BizException(1211,"请先完成真实千川授权");
         Grant g=store.grant(account.grantId(),tenant.value()); refreshGrant(g,force);
@@ -228,8 +230,7 @@ public class LiveQianchuanAuthorizationService {
             OauthAccount account=accounts.findById(tenant,id).orElseThrow(()->new BizException(1201,"授权账户不存在"));
             if(bindings!=null) {
                 String actor=TenantContext.tenantId().isPresent()?TenantContext.userId().value():account.authorizedByUserId().orElse(null);
-                var binding=bindings.find(tenant.value(),id.value()).orElseThrow(()->new BizException(1201,"账户绑定不存在"));
-                if(actor==null||!actor.equals(binding.boundUserId()))throw new BizException(403,"仅账户绑定责任人可操作");
+                bindings.requireRuleOperator(tenant.value(),id.value(),actor);
                 bindings.release(tenant.value(),id.value());
             }
             if(remove) {

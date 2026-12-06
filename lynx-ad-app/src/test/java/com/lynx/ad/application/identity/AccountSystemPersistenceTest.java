@@ -64,7 +64,8 @@ public class AccountSystemPersistenceTest {
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V53__workspace_team_and_points.sql"),
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V56__workspace_child_roles.sql"),
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V61__point_settlement_details.sql"),
-                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V64__ordinary_generation_points_overage.sql")).execute(ds);
+                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V64__ordinary_generation_points_overage.sql"),
+                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V65__workspace_member_grant_cutoff.sql")).execute(ds);
         var foundation=new WorkspaceFoundation(jdbc);var quotas=mock(EntitlementQueryService.class);when(quotas.adAccountLimit(any())).thenReturn(2);
         return new Fixture(jdbc,new TransactionTemplate(new DataSourceTransactionManager(ds)),new AccountBindingRegistry(jdbc,quotas,foundation),
                 new PointWalletService(jdbc, foundation, mock(PointActivityNotice.class), mock(ApplicationEventPublisher.class)));

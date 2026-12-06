@@ -63,15 +63,25 @@ public class AccountBindingRegistry {
                 throw new BizException(403,"重新授权不能变更账户责任人");
             var claim=jdbc.queryForList("SELECT binding_id FROM ad_account_claim WHERE real_account_id=?",String.class,real);
             if(!claim.isEmpty()&&!claim.getFirst().equals(id)) throw new BizException(1206,"该广告账户已有有效绑定，请先完成账户移交");
-            boolean renewingCurrentClaim=existing.filter(b->"ACTIVE".equals(b.status())).isPresent()
+            boolean suspended=existing.filter(b->"MEMBER_SUSPENDED".equals(b.status())).isPresent();
+            boolean needsFreshGrant=suspended || existing.filter(b->"RELEASED".equals(b.status())).isPresent()
+                    && jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE id=? AND tenant_id=? AND requires_grant_after IS NOT NULL",
+                    Integer.class,id,tenant)>0;
+            if (needsFreshGrant && (account.grantId() == null || jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM oauth_authorization_session s JOIN ad_account_binding b ON b.id=?
+                    WHERE b.tenant_id=? AND s.tenant_id=b.tenant_id AND s.user_id=? AND s.grant_id=?
+                      AND s.status='SELECTING' AND s.created_at>b.requires_grant_after
+                    """,Integer.class,id,tenant,responsible,account.grantId()) == 0))
+                throw new BizException(1211,"请由广告账户责任人重新发起授权");
+            boolean renewingCurrentClaim=existing.filter(b->List.of("ACTIVE","MEMBER_SUSPENDED").contains(b.status())).isPresent()
                     &&jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_claim WHERE real_account_id=? AND binding_id=? AND tenant_id=? AND bound_user_id=?",
                             Integer.class,real,id,tenant,responsible)==1;
             String historicalConflict="SELECT COUNT(*) FROM ad_account_binding WHERE real_account_id=? AND tenant_id<>?";
             if(renewingCurrentClaim) historicalConflict+=" AND status<>'RELEASED'";
             if(jdbc.queryForObject(historicalConflict,Integer.class,real,tenant)>0)
                 throw new BizException(1206,"该广告账户存在其他工作空间的绑定记录，请先完成账户移交核验");
-            boolean additional=existing.isEmpty()||!"ACTIVE".equals(existing.get().status());
-            int count=jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED')",Integer.class,tenant);
+            boolean additional=!renewingCurrentClaim;
+            int count=jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED')",Integer.class,tenant);
             if(additional&&count>=entitlements.adAccountLimit(account.tenantId())) throw new BizException(1206,"当前工作空间的广告账户容量不足");
         } else if(existing.isPresent()&&TenantContext.tenantId().isPresent()&&!Objects.equals(responsible,TenantContext.userId().value())) {
             throw new BizException(403,"仅账户绑定责任人可操作");
@@ -86,14 +96,14 @@ public class AccountBindingRegistry {
     }
     private ExecutionScope requireMember(String tenant,String user) {
         return jdbc.query("SELECT m.membership_id,m.permission_version,m.member_role FROM tenant_member m JOIN sys_tenant t ON t.id=m.tenant_id JOIN sys_user u ON u.id=m.user_id WHERE m.tenant_id=? AND m.user_id=? AND m.status='ACTIVE' AND t.status='ACTIVE' AND u.status='ACTIVE'",(r,i)-> {
-            if(!List.of("OWNER","MEMBER","OPERATOR").contains(r.getString("member_role"))) throw new BizException(403,"当前成员没有账户执行权限");
+            if(!List.of("OWNER","ADMIN","MEMBER","OPERATOR").contains(r.getString("member_role"))) throw new BizException(403,"当前成员没有账户执行权限");
             return new ExecutionScope(tenant,null,0,user,r.getString("membership_id"),r.getLong("permission_version"));
         },tenant,user).stream().findFirst().orElseThrow(()->new BizException(403,"工作空间成员身份已失效"));
     }
     /** Local rule changes may revoke authorization even when the provider cannot be reached. */
     public void requireRuleOperator(String tenant,String account,String actor) {
         var binding=find(tenant,account).orElseThrow(()->new BizException(403,"账户绑定不可用"));
-        if(!Objects.equals(actor,binding.boundUserId()))throw new BizException(403,"仅账户绑定责任人可操作");
+        if(actor==null||!Objects.equals(actor,binding.boundUserId()))throw new BizException(403,"仅账户绑定责任人可操作");
         requireMember(tenant,actor);
     }
 

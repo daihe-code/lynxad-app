@@ -42,7 +42,7 @@ public class WorkspaceAccess {
     }
     /** Tenant-wide legacy list APIs cannot safely expose another responsible user's resources. */
     public boolean ownsBusinessScope(Membership member) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED') AND (bound_user_id IS NULL OR bound_user_id<>?)",Integer.class,member.tenantId(),member.userId())==0;
+        return jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED') AND (bound_user_id IS NULL OR bound_user_id<>?)",Integer.class,member.tenantId(),member.userId())==0;
     }
     public Membership require(MemberRole... roles) {
         var m=current();for(var role:roles)if(m.roles().contains(role))return m;
