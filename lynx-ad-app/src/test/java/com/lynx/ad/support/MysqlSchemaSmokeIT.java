@@ -102,6 +102,28 @@ class MysqlSchemaSmokeIT {
     @Autowired private com.lynx.ad.modules.tenant.domain.port.UserRepository closureUsers;
     @Autowired private com.lynx.ad.modules.billing.application.PlanContractService contractService;
     @Autowired private com.lynx.ad.modules.billing.application.PaymentCommandService contractPayments;
+    @Autowired private com.lynx.ad.modules.billing.application.PaymentBillQuery paymentBills;
+
+    @Test
+    void paymentBillsUseSameCashAndBeijingDateFiltersOnMysql() {
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+        var tenant=new TenantId(UUID.randomUUID().toString());
+        var order=UUID.randomUUID().toString();
+        var boundary=Timestamp.from(Instant.parse("2026-04-10T16:00:00Z"));
+        jdbc.update("""
+                INSERT INTO billing_order(id,tenant_id,plan_code,type,status,list_price_fen,payable_fen,created_at,paid_at)
+                VALUES(?,?,'P1','FIRST_SUBSCRIBE','PAID',4900,4900,?,?)
+                """,order,tenant.value(),boundary,boundary);
+        jdbc.update("""
+                INSERT INTO billing_payment_receipt(payment_id,tenant_id,order_id,primary_order_id,channel,trade_no,amount_fen,kind,status,paid_at,received_at)
+                VALUES(?,?,?,?,'MOCK',?,4900,'UNFULFILLED','FULFILLED',?,?)
+                """,UUID.randomUUID().toString(),tenant.value(),order,order,UUID.randomUUID().toString(),boundary,boundary);
+        var day=java.time.LocalDate.of(2026,4,11);
+        var filter=new com.lynx.ad.modules.billing.application.PaymentBillQuery.Filter(null,null,day,day,order);
+        var page=paymentBills.list(tenant,filter,1,10);
+        assertEquals(4900,page.totals().netFen());
+        assertEquals(page.items(),paymentBills.export(tenant,filter));
+    }
 
     @Test
     void annualContractUsesTheOriginalPriceAndOnlyOneInitialGrantOnMysql() {

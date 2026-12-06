@@ -1,0 +1,113 @@
+<template>
+  <section class="acct-card">
+    <div class="acct-card__hd">
+      <h2 class="acct-card__t">支付账单</h2>
+      <button class="ltool__btn" :disabled="exporting || loading || !!failure || dirty || !result?.totals.count" @click="download">
+        <AccountIcon name="download" />{{ exporting ? '导出中…' : '导出账单' }}
+      </button>
+    </div>
+    <form class="bill-filters" aria-label="筛选支付账单" @submit.prevent="search">
+      <label>项目<select v-model="form.project"><option value="">全部项目</option><option v-for="(name,key) in billProjects" :key="key" :value="key">{{ name }}</option></select></label>
+      <label>状态<select v-model="form.status"><option value="">全部状态</option><option v-for="(name,key) in billStatuses" :key="key" :value="key">{{ name }}</option></select></label>
+      <label>开始日期<input v-model="form.from" type="date" /></label>
+      <label>结束日期<input v-model="form.to" type="date" /></label>
+      <label>搜索<input v-model="form.search" type="search" maxlength="100" placeholder="订单号 / 项目" /></label>
+      <button class="obtn" type="submit" :disabled="loading">查询</button>
+      <button class="obtn" type="button" @click="reset">重置</button>
+    </form>
+    <p v-if="filterError" class="account-error" role="alert">{{ filterError }}</p>
+    <p v-if="loading" class="acct-hint" role="status">正在加载账单…</p>
+    <p v-else-if="failure" class="account-error" role="alert">{{ failure }} <button class="link-act" @click="read(page)">重试</button></p>
+    <template v-else-if="result">
+      <p class="acct-hint bill-totals">{{ result.totals.count }} 笔 · 实付 {{ money(result.totals.paidFen) }} · 已退款 {{ money(result.totals.refundedFen) }} · 净支付 {{ money(result.totals.netFen) }}<span v-if="result.totals.refundPendingFen"> · 退款中 {{ money(result.totals.refundPendingFen) }}</span></p>
+      <div v-if="result.items.length" class="acct-card__b overflow-x-auto">
+        <table class="btable">
+          <thead><tr><th scope="col">支付 / 创建时间</th><th scope="col">订单 / 项目</th><th scope="col">应付</th><th scope="col">实付</th><th scope="col">已退款</th><th scope="col">支付方式</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+          <tbody><tr v-for="row in result.items" :key="row.id">
+            <td class="account-nowrap">{{ billTime(row.at) }}<span class="btable__note">{{ row.paymentTime ? '支付' : '创建' }}</span></td>
+            <td>{{ row.title }}<span class="btable__note">{{ row.id }}</span></td>
+            <td>{{ money(row.dueFen) }}</td><td>{{ money(row.paidFen) }}</td>
+            <td>{{ money(row.refundedFen) }}<span v-if="row.refundPendingFen" class="btable__note">{{ money(row.refundPendingFen) }} 退款中</span></td>
+            <td>{{ paymentMethodLabel(row.method) }}</td>
+            <td><span class="bstat" :class="row.status === 'PAID' ? 'bstat--paid' : 'bstat--pending'">{{ billStatuses[row.status] }}</span></td>
+            <td><router-link class="obtn" :to="{ path: '/subscription/payment-result', query: { order: row.id, detail: '1' } }">查看原单</router-link></td>
+          </tr></tbody>
+        </table>
+      </div>
+      <p v-else class="nodata">没有符合条件的支付账单</p>
+      <div v-if="result.totals.count > result.pageSize" class="bill-pages">
+        <button class="obtn" :disabled="page <= 1 || dirty" @click="read(page-1)">上一页</button>
+        <span>{{ page }} / {{ Math.ceil(result.totals.count / result.pageSize) }}</span>
+        <button class="obtn" :disabled="page * result.pageSize >= result.totals.count || dirty" @click="read(page+1)">下一页</button>
+      </div>
+    </template>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { ElMessage } from 'element-plus';
+import { requestFailure } from '@/api/apiErrors';
+import { useUserStore } from '@/stores/user';
+import { exportPaymentBills, listPaymentBills, type BillFilters, type BillPage, type BillProject, type BillStatus } from '@/features/billing/paymentBillsApi';
+import { billProjects, billStatuses, billTime, billYuan, defaultBillDates, paymentBillCsv, paymentMethodLabel } from '@/features/billing/paymentBillFormat';
+import AccountIcon from '@/pages/accounts/AccountIcon.vue';
+import { csvDownload } from '@/pages/accounts/accountFormat';
+
+const user=useUserStore();
+const defaults=() => ({ project: '' as BillProject | '', status: '' as BillStatus | '', search: '', ...defaultBillDates() });
+const form=reactive(defaults());
+const draft=(): BillFilters => ({ project: form.project || undefined, status: form.status || undefined, from: form.from || undefined,
+  to: form.to || undefined, search: form.search.trim() || undefined });
+const applied=ref(draft());
+const dirty=computed(() => JSON.stringify(applied.value)!==JSON.stringify(draft()));
+const result=ref<BillPage>(),page=ref(1),loading=ref(true),exporting=ref(false),failure=ref(''),filterError=ref('');
+const principal=() => [user.me?.tenantId,user.me?.userId,user.me?.memberRole].join('/');
+let request: AbortController | undefined;
+const lifetime=new AbortController();
+const money=(fen?: number | null) => { const value=billYuan(fen); return value ? `¥${value}` : '—'; };
+
+async function read(next: number) {
+  request?.abort();
+  const current=new AbortController();request=current;
+  const scope=principal();
+  loading.value=true;failure.value='';page.value=next;
+  try {
+    const response=await listPaymentBills(applied.value,next,current.signal);
+    if(!current.signal.aborted&&scope===principal())result.value=response;
+  } catch (error) {
+    if(!current.signal.aborted&&scope===principal()){result.value=undefined;failure.value=requestFailure(error).message;}
+  } finally {
+    if(request===current)loading.value=false;
+  }
+}
+function search() {
+  filterError.value='';
+  if(form.from&&form.to&&form.from>form.to){filterError.value='开始日期不能晚于结束日期';return;}
+  applied.value=draft();void read(1);
+}
+function reset(){Object.assign(form,defaults());search();}
+async function download() {
+  if(dirty.value||exporting.value||!result.value?.totals.count)return;
+  const filters=applied.value,scope=principal();
+  exporting.value=true;
+  try {
+    const rows=await exportPaymentBills(filters,lifetime.signal);
+    if(lifetime.signal.aborted||scope!==principal()||filters!==applied.value||dirty.value)return;
+    if(rows.length)csvDownload('支付账单.csv',paymentBillCsv(rows));
+    else ElMessage.info('没有可导出的支付账单');
+  } catch(error) {
+    if(!lifetime.signal.aborted&&scope===principal())ElMessage.error(requestFailure(error).message);
+  } finally {exporting.value=false;}
+}
+onMounted(()=>{void read(1);});
+onBeforeUnmount(()=>{request?.abort();lifetime.abort();});
+</script>
+
+<style scoped>
+.bill-filters,.bill-pages {display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:12px 0}
+.bill-filters label {display:grid;gap:4px}
+.bill-filters input,.bill-filters select {min-height:34px;padding:4px 8px;border:1px solid var(--el-border-color);border-radius:6px;background:var(--el-bg-color);color:var(--el-text-color-primary)}
+.bill-pages {justify-content:end;align-items:center}
+.bill-totals {margin:12px 0}
+</style>

@@ -30,6 +30,7 @@ import { ElMessageBox } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { checkOrderPayment, isBillingOrderId, paymentAfterSales, reconcileOriginalPayment, requestOriginalRefund,
   type OrderView, type PaymentAfterSales, type PaymentCase } from '@/features/billing/billingApi';
+import { getBillOrder } from '@/features/billing/paymentBillsApi';
 import { getContractOrder,refreshContracts,type ContractQuote } from '@/features/billing/contractApi';
 import { date } from '@/pages/accounts/accountFormat';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
@@ -79,6 +80,8 @@ async function checkOriginal() {
   working.value = true;
   actionError.value = '';
   try {
+    if (route.query.detail === '1' && order.value?.status !== 'PAID') await checkOrderPayment(id);
+    if (route.query.order !== id) return;
     const result = await reconcileOriginalPayment(id);
     if (route.query.order === id) { afterSales.value = result; retry(); }
   } catch (error) {
@@ -102,7 +105,7 @@ async function requestRefund(item: PaymentCase) {
   } finally { working.value = false; }
 }
 
-watch([() => route.query.order, retryToken], ([id], previous, onCleanup) => {
+watch([() => route.query.order, () => route.query.detail === '1', retryToken], ([id, detail], previous, onCleanup) => {
   if (id !== previous?.[0]) order.value = undefined;
   if (id !== previous?.[0]) contract.value=undefined;
   if (id !== previous?.[0]) { afterSales.value=undefined; actionError.value=''; }
@@ -118,13 +121,13 @@ watch([() => route.query.order, retryToken], ([id], previous, onCleanup) => {
 
   async function refresh(orderId: string, attempts: number) {
     try {
-      const result = await checkOrderPayment(orderId, signal);
+      const result = await (detail ? getBillOrder(orderId, signal) : checkOrderPayment(orderId, signal));
       const cases = await paymentAfterSales(orderId, signal);
       if (signal.aborted) return;
       order.value = result;
       afterSales.value = cases;
       if (result.status === 'PAID') {
-        if (route.query.detail === '1' || cases.cases.length) {
+        if (detail || cases.cases.length) {
           state.value = 'paid';
           if (attempts > 1 && cases.cases.some(item => ['RECORDED','REFUND_QUEUED','REFUND_PROCESSING'].includes(item.status))) {
             timer = setTimeout(() => void refresh(orderId, attempts - 1), 4000);
@@ -144,7 +147,7 @@ watch([() => route.query.order, retryToken], ([id], previous, onCleanup) => {
         void user.loadMe().catch(() => {});
       } else if (result.status === 'CLOSED') {
         state.value = 'closed';
-      } else if (attempts > 1) {
+      } else if (!detail && attempts > 1) {
         timer = setTimeout(() => void refresh(orderId, attempts - 1), 3000);
       } else {
         state.value = 'pending';
