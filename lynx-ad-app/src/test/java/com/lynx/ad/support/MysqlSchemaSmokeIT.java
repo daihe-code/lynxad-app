@@ -58,7 +58,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers(disabledWithoutDocker = true)
 class MysqlSchemaSmokeIT {
 
-    private static final String LATEST_VERSION = "77";
+    private static final String LATEST_VERSION = "78";
 
     @SuppressWarnings("resource")
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0")
@@ -107,6 +107,7 @@ class MysqlSchemaSmokeIT {
     @Autowired private com.lynx.ad.modules.billing.application.PointBatchQuery pointBatches;
     @Autowired private com.lynx.ad.modules.billing.application.BillingExpiryReminders expiryReminders;
     @Autowired private com.lynx.ad.modules.billing.application.FinancialReconciliation reconciliation;
+    @Autowired private com.lynx.ad.modules.billing.application.RefundQuoteQuery refundQuotes;
 
     @Test
     void financialReconciliationUsesMysqlReadOnlySnapshot() {
@@ -220,6 +221,11 @@ class MysqlSchemaSmokeIT {
             assertEquals("PAYMENT_RECORDED",contractService.orderStatus(tenant,order.orderId()).status());
             contractService.refresh(tenant);contractService.refresh(tenant);
             assertEquals("FULFILLED",contractService.orderStatus(tenant,order.orderId()).status());
+            assertEquals(450000,points.balance(tenant.value()).available().intValueExact());
+            var quoted=refundQuotes.quote(UUID.fromString(order.orderId())).basis();
+            assertEquals(com.lynx.ad.modules.billing.application.RefundQuoteQuery.Eligibility.AVAILABLE,quoted.eligibility());
+            assertEquals(649900,quoted.contract().lockedMonthFen());
+            assertEquals(7408860-649900,quoted.estimatedRefundFen());
             assertEquals(450000,points.balance(tenant.value()).available().intValueExact());
         } finally {TenantContext.clear();}
     }

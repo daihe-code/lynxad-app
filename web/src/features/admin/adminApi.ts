@@ -106,3 +106,27 @@ export const getFinanceCases = (params: { status?: FinanceCaseStatus; channel?: 
   get<AdminPage<FinanceCase>>('/financial-reconciliation/cases', params);
 export const reviewFinanceCase = (item: FinanceCase, note: string) =>
   post<FinanceCase>(`/financial-reconciliation/cases/${encodeURIComponent(item.id)}/review`, { version: item.version, note });
+export type RefundReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'STALE';
+export interface RefundQuote {
+  fingerprint: string;
+  basis: {
+    orderId: string; tenantId: string; kind: 'ANNUAL_TERMINATION' | 'POINT_RECHARGE' | 'OTHER';
+    paymentId?: string; channel?: FinanceChannel; originalPaidFen?: number; locallyRefundedFen?: number;
+    recordedChannelRemainingFen?: number; estimatedRefundFen: number;
+    eligibility: 'AVAILABLE' | 'NO_REFUND' | 'MANUAL_REVIEW'; reason?: string;
+    contract?: { planCode: string; skuVersion: string; termsVersion: string; startsAt: string; endsAt: string;
+      startedMonths: number; lockedMonthFen: number; startedServiceFen: number; currentServiceMonthEndsAt: string };
+    batch?: { batchId: string; issuedPoints: string; eligiblePoints: string; heldPoints: string; expiresAt?: string };
+  };
+}
+export interface RefundReview {
+  id: string; quote: RefundQuote; status: RefundReviewStatus; requestedBy: string; requestNote: string; requestedAt: string;
+  decidedBy?: string; decisionNote?: string; decidedAt?: string;
+}
+export const getRefundQuote = (orderId: string) => get<RefundQuote>(`/refund-reviews/quote/${encodeURIComponent(orderId)}`);
+export const getRefundReviews = (params: { status?: RefundReviewStatus; orderId?: string; pageNum: number }) =>
+  get<AdminPage<RefundReview>>('/refund-reviews', params);
+export const submitRefundReview = (body: { requestId: string; orderId: string; fingerprint: string; note: string }) =>
+  post<RefundReview>('/refund-reviews', body);
+export const decideRefundReview = (id: string, decision: 'APPROVE' | 'REJECT', note: string) =>
+  post<RefundReview>(`/refund-reviews/${encodeURIComponent(id)}/decision`, { decision, note });
