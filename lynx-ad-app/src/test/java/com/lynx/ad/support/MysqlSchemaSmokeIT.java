@@ -45,7 +45,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers(disabledWithoutDocker = true)
 class MysqlSchemaSmokeIT {
 
-    private static final String LATEST_VERSION = "64";
+    private static final String LATEST_VERSION = "66";
 
     @SuppressWarnings("resource")
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0")
@@ -165,6 +165,10 @@ class MysqlSchemaSmokeIT {
         try (Connection connection = dataSource.getConnection()) {
             assertEquals(LATEST_VERSION, latestVersion(connection));
             assertTrue(businessTableCount(connection) >= 24);
+            assertEquals("timestamp", scalar(connection,
+                    "SELECT data_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='ad_account_binding' AND column_name='requires_grant_after'"));
+            assertEquals("bigint", scalar(connection,
+                    "SELECT data_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='workspace_team_join_code' AND column_name='actor_permission_version'"));
             assertEquals("YES", scalar(connection,
                     "SELECT is_nullable FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='platform_material_catalog' AND column_name='created_at'"));
             for (String table : java.util.List.of("notification", "inbox_outbox")) {

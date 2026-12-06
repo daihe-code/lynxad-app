@@ -5,13 +5,22 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lynx.ad.application.billing.BillingItSupport;
+import com.lynx.ad.common.domain.Ids.AdvertiserId;
+import com.lynx.ad.common.domain.Ids.TenantId;
+import com.lynx.ad.modules.identity.domain.model.EncryptedToken;
+import com.lynx.ad.modules.identity.domain.model.OauthAccount;
+import com.lynx.ad.modules.identity.infrastructure.adapter.MockQianchuanClient;
 import com.lynx.ad.starter.LynxAdApplication;
 import com.lynx.ad.support.AbstractContainerIT;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
@@ -21,6 +30,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 class AccountLimitIT extends AbstractContainerIT {
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired com.lynx.ad.modules.billing.application.EntitlementQueryService entitlements;
+    @MockitoSpyBean MockQianchuanClient mockQianchuan;
 
     @Autowired
     private MockMvc mvc;
@@ -31,18 +41,24 @@ class AccountLimitIT extends AbstractContainerIT {
     @Test
     void unpaidTrialCannotBindAndPaidProfessionalRetainsThreeAccountQuota() throws Exception {
         String token = BillingItSupport.onboard(mvc, mapper, "13904000012");
-        String scope = BillingItSupport.tenantId(mapper,mvc,token);
-        assertEquals(0,entitlements.adAccountLimit(new com.lynx.ad.common.domain.Ids.TenantId(scope)));
+        var scope = new TenantId(BillingItSupport.tenantId(mapper,mvc,token));
+        assertEquals(0,entitlements.adAccountLimit(scope));
         JsonNode denied = BillingItSupport.json(mapper,mvc,MockMvcRequestBuilders.post("/api/v1/identity/oauth/accounts/mock-bind")
                 .header("Authorization","Bearer "+token));
         assertEquals(1904,denied.path("code").asInt());
         com.lynx.ad.application.billing.BillingFlowHelper.subscribeAndPay(mvc,mapper,token,"PROFESSIONAL");
+        // The shared integration database already contains other tenants' fixed demo advertiser.
+        // Use a unique one so this test exercises the quota rather than the exclusive-claim conflict.
+        var fixture=OauthAccount.authorize(scope,new AdvertiserId("quota-"+UUID.randomUUID().toString().substring(0,18)),"额度测试账户",
+                new EncryptedToken("fixture-access"),new EncryptedToken("fixture-refresh"),
+                Instant.now().plusSeconds(3600),Instant.now().plusSeconds(7200),List.of());
+        org.mockito.Mockito.doReturn(fixture).when(mockQianchuan).bindDemo(scope);
         JsonNode first = BillingItSupport.json(
                 mapper,
                 mvc,
                 MockMvcRequestBuilders.post("/api/v1/identity/oauth/accounts/mock-bind")
                         .header("Authorization", "Bearer " + token));
-        assertEquals(0, first.path("code").asInt());
+        assertEquals(0, first.path("code").asInt(), first.toString());
         String account = first.path("data").path("accountId").asText();
         String tenant = jdbc.queryForObject("SELECT tenant_id FROM oauth_account WHERE id=?",String.class,account);
         assertEquals(3,entitlements.adAccountLimit(new com.lynx.ad.common.domain.Ids.TenantId(tenant)));
@@ -53,6 +69,7 @@ class AccountLimitIT extends AbstractContainerIT {
                 mvc,
                 MockMvcRequestBuilders.post("/api/v1/identity/oauth/accounts/mock-bind")
                         .header("Authorization", "Bearer " + token));
-        assertEquals(1206, second.path("code").asInt());
+        assertEquals(1206, second.path("code").asInt(), second.toString());
+        org.mockito.Mockito.verify(mockQianchuan,org.mockito.Mockito.times(1)).bindDemo(scope);
     }
 }
