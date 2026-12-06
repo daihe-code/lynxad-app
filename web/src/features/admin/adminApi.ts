@@ -91,3 +91,18 @@ export const deleteAdminUser = (id: string, reason: string) => post<void>(`/user
 export interface Qualification { tenantId: string; companyName: string; creditCode: string; verificationStatus: string; revision: number; submittedAt: string; reviewedAt?: string; reviewReason?: string }
 export const getQualifications = (status: string, pageNum: number) => get<AdminPage<Qualification>>('/qualifications', { status, pageNum });
 export const reviewQualification = (item: Qualification, status: 'APPROVED' | 'REJECTED', reason: string) => post<Qualification>(`/qualifications/${encodeURIComponent(item.tenantId)}/review`, { revision: item.revision, status, reason });
+export type FinanceChannel = 'WECHAT' | 'ALIPAY' | 'MOCK';
+export type FinanceCaseStatus = 'OPEN' | 'REVIEWED';
+export interface FinanceCase {
+  id: string; channel: FinanceChannel; kind: 'CAPTURE' | 'REFUND'; reference: string; issue: string;
+  tenantId?: string; orderId?: string; paymentId?: string; statementDay: string; source: string;
+  evidence: string; status: FinanceCaseStatus; version: number; firstSeen: string; lastSeen: string;
+  reviewedBy?: string; reviewedAt?: string; reviewNote?: string;
+}
+export interface FinanceRun { captures: number; refunds: number; limitedLegacyChecks: number; issues: number; newCases: number }
+export const scanFinanceStatement = (body: { channel: FinanceChannel; day: string; source: string; completeCaptures: boolean; lines: unknown[] }) =>
+  post<FinanceRun>('/financial-reconciliation/scans', body);
+export const getFinanceCases = (params: { status?: FinanceCaseStatus; channel?: FinanceChannel; reference?: string; pageNum: number }) =>
+  get<AdminPage<FinanceCase>>('/financial-reconciliation/cases', params);
+export const reviewFinanceCase = (item: FinanceCase, note: string) =>
+  post<FinanceCase>(`/financial-reconciliation/cases/${encodeURIComponent(item.id)}/review`, { version: item.version, note });

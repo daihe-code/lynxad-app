@@ -58,7 +58,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers(disabledWithoutDocker = true)
 class MysqlSchemaSmokeIT {
 
-    private static final String LATEST_VERSION = "76";
+    private static final String LATEST_VERSION = "77";
 
     @SuppressWarnings("resource")
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0")
@@ -106,6 +106,21 @@ class MysqlSchemaSmokeIT {
     @Autowired private com.lynx.ad.modules.billing.application.PointTaskReport pointTasks;
     @Autowired private com.lynx.ad.modules.billing.application.PointBatchQuery pointBatches;
     @Autowired private com.lynx.ad.modules.billing.application.BillingExpiryReminders expiryReminders;
+    @Autowired private com.lynx.ad.modules.billing.application.FinancialReconciliation reconciliation;
+
+    @Test
+    void financialReconciliationUsesMysqlReadOnlySnapshot() {
+        var day=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).minusDays(1);
+        var line=new com.lynx.ad.modules.billing.application.FinancialReconciliation.Line(
+                com.lynx.ad.modules.billing.application.FinancialReconciliation.Kind.CAPTURE,UUID.randomUUID().toString(),
+                "mysql-fixture-"+UUID.randomUUID(),null,null,BigDecimal.valueOf(9900));
+        var statement=new com.lynx.ad.modules.billing.application.FinancialReconciliation.Statement(
+                com.lynx.ad.modules.billing.domain.model.PayChannel.MOCK,day,"MySQL 模拟对账",true,java.util.List.of(line));
+        var report=reconciliation.inspect(statement);
+        assertEquals(1,report.captures());
+        assertEquals(com.lynx.ad.modules.billing.application.FinancialReconciliation.Issue.CAPTURE_NOT_RECORDED,
+                report.differences().getFirst().issue());
+    }
 
     @Test
     void expiryRemindersUseSavedDatesAndDeduplicateOnMysql() {
