@@ -362,6 +362,42 @@ class AccountInitializationTest {
     }
 
     @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})
+    void usesExistingLiveSmsConfigurationWithoutSharingLoginChallenges(String mode) throws Exception {
+        database(mode);
+        String owner = login("13900008803").path("token").asText();
+        var smsConfig = context.getBean(LynxAdProperties.class).getSms();
+        smsConfig.setMode("live");
+        var live = smsConfig.getLive();
+        live.setVendor("aliyun");
+        live.setEndpoint("dysmsapi.aliyuncs.com");
+        live.setAccessKey("test-key");
+        live.setAccessSecret("test-secret");
+        live.setSignName("测试签名");
+        live.setTemplateCode("SMS_EXISTING_LOGIN");
+
+        String path = "/api/v1/tenant/workspaces/current/team/join-codes";
+        String phone = "13900008804";
+        var target = new PhoneNumber(phone);
+        clearInvocations(otp);
+        var send = call("POST", path, joinPayload(phone, "MEMBER", null), owner);
+        assertEquals(0, send.path("code").asInt(), send.toString());
+        var captor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(target), captor.capture());
+        String joinCode = captor.getValue();
+        String loginCode = joinCode.equals("123456") ? "654321" : "123456";
+        when(otp.verifyAndConsume(target, joinCode)).thenReturn(false);
+        when(otp.verifyAndConsume(target, loginCode)).thenReturn(true);
+
+        String join = path + "/" + send.path("data").path("id").asText() + "/join";
+        assertEquals(1101, call("POST", join, joinPayload(phone, "MEMBER", loginCode), owner).path("code").asInt());
+        assertTrue(users.findByPhone(target).isEmpty());
+        verifyNoInteractions(otp);
+        assertEquals(1101, assertThrows(BizException.class, () -> auth.smsLogin(target, joinCode)).code());
+        assertEquals(0, call("POST", join, joinPayload(phone, "MEMBER", joinCode), owner).path("code").asInt());
+        assertEquals(2, count("tenant_member"));
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})
     void administratorCannotInviteAdministratorsAndLastSeatIsCheckedAgainAtJoin(String mode) throws Exception {
         database(mode);
         String owner=login("13900008803").path("token").asText();

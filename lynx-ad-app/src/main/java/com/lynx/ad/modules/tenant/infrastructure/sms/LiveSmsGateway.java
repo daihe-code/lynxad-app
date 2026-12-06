@@ -49,11 +49,8 @@ public class LiveSmsGateway implements SmsGateway {
     }
 
     @Override public void sendTeamJoin(PhoneNumber phone,String code) {
-        if (!properties.getSms().isTeamJoinConfigured()) throw new BizException(1114,"团队加入短信未配置");
         if (code == null || !code.matches("[0-9]{6}")) throw new BizException(1113,"团队加入验证码格式错误");
-        var live = properties.getSms().getLive();
-        sendRequest(new SendSmsRequest().setPhoneNumbers(phone.value()).setSignName(live.getSignName())
-                .setTemplateCode(live.getTeamJoinTemplateCode()).setTemplateParam("{\"code\":\"" + code + "\"}"));
+        send(phone, code);
     }
 
     private void sendRequest(SendSmsRequest request) {

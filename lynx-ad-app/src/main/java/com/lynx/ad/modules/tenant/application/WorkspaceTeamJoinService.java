@@ -55,7 +55,7 @@ public class WorkspaceTeamJoinService {
         requireRole(initial,role);
         var config = properties.getSms();
         if (config.isOff()) throw new BizException(1112,"短信网关已关闭");
-        if (config.isLive() && !config.isTeamJoinConfigured()) throw new BizException(1114,"团队加入短信未配置");
+        if (config.isLive() && !config.isLiveConfigured()) throw new BizException(1114,"短信服务未配置");
         String id = UUID.randomUUID().toString();
         String code = String.format(Locale.ROOT,"%06d",RANDOM.nextInt(1_000_000));
         String hash = hasher.hash(id + ":" + code);

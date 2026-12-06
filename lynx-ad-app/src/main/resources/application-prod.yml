@@ -15,7 +15,6 @@ lynx:
         access-secret: ${SMS_ACCESS_SECRET:}
         sign-name: ${SMS_SIGN_NAME:}
         template-code: ${SMS_TEMPLATE_CODE:}
-        team-join-template-code: ${SMS_TEAM_JOIN_TEMPLATE_CODE:}
     contact:
       phone: ${LYNX_CONTACT_PHONE:}
       email: ${LYNX_CONTACT_EMAIL:}

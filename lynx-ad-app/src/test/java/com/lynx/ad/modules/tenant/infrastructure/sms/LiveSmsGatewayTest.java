@@ -36,23 +36,21 @@ class LiveSmsGatewayTest {
     }
 
     @Test
-    void teamJoinNeverFallsBackToLoginTemplate() {
+    void teamJoinReusesConfiguredLoginTemplateAndSignButRequiresSixDigits() {
         var properties = configured();
         var calls = new AtomicInteger();
         var gateway = new LiveSmsGateway(properties, request -> {
             calls.incrementAndGet();
-            assertEquals("SMS_TEAM_JOIN_TEST",request.getTemplateCode());
+            assertEquals(properties.getSms().getLive().getTemplateCode(),request.getTemplateCode());
             assertEquals(PHONE.value(),request.getPhoneNumbers());
             assertEquals("灵投",request.getSignName());
             assertEquals("{\"code\":\"056031\"}",request.getTemplateParam());
             return response("OK");
         });
-        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"056031")).code());
-        properties.getSms().getLive().setTeamJoinTemplateCode(properties.getSms().getLive().getTemplateCode());
-        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"056031")).code());
-        properties.getSms().getLive().setTeamJoinTemplateCode("SMS_TEAM_JOIN_TEST");
         assertEquals(1113,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"12345")).code());
         gateway.sendTeamJoin(PHONE,"056031");
+        properties.getSms().getLive().setTemplateCode("");
+        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"056031")).code());
         assertEquals(1,calls.get());
     }
 

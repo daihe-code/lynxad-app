@@ -238,11 +238,6 @@ public class LynxAdProperties {
                     && notBlank(l.getTemplateCode());
         }
 
-        public boolean isTeamJoinConfigured() {
-            return isLiveConfigured() && notBlank(live.getTeamJoinTemplateCode())
-                    && !live.getTeamJoinTemplateCode().trim().equals(live.getTemplateCode().trim());
-        }
-
         private static boolean notBlank(String s) {
             return s != null && !s.isBlank() && !"EMPTY".equalsIgnoreCase(s.trim());
         }
@@ -255,9 +250,6 @@ public class LynxAdProperties {
         private String accessSecret = "";
         private String signName = "";
         private String templateCode = "";
-        private String teamJoinTemplateCode = "";
-        public String getTeamJoinTemplateCode() { return teamJoinTemplateCode; }
-        public void setTeamJoinTemplateCode(String value) { teamJoinTemplateCode = value; }
 
         public String getVendor() {
             return vendor;
