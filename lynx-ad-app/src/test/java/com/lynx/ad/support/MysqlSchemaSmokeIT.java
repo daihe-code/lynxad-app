@@ -1,17 +1,25 @@
 package com.lynx.ad.support;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.lynx.ad.common.domain.Ids.TenantId;
+import com.lynx.ad.common.domain.Ids.UserId;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.common.persistence.DbVendorFlywayConfig;
 import com.lynx.ad.common.persistence.JsonbStringTypeHandler;
+import com.lynx.ad.common.security.MemberRole;
+import com.lynx.ad.common.security.SysRole;
+import com.lynx.ad.common.security.TenantContext;
+import com.lynx.ad.common.security.TenantPrincipal;
 import com.lynx.ad.modules.billing.application.PointWalletService;
 import com.lynx.ad.modules.dataops.infrastructure.persistence.MetricSnapshotMapper;
 import com.lynx.ad.modules.dataops.infrastructure.persistence.MetricSnapshotPo;
+import com.lynx.ad.modules.tenant.application.AccountClosurePreviewService;
 import com.lynx.ad.starter.LynxAdApplication;
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -22,6 +30,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -77,7 +86,30 @@ class MysqlSchemaSmokeIT {
     private PointWalletService points;
 
     @Autowired
+    private AccountClosurePreviewService closurePreview;
+
+    @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Test
+    void closurePreviewIsReadOnlyOnMysqlWithoutCreatingBillingOrWalletRows() {
+        var tenant=new TenantId(UUID.randomUUID().toString());
+        var user=new UserId(UUID.randomUUID().toString());
+        jdbc().update("INSERT INTO sys_tenant(id,name) VALUES(?,?)",tenant.value(),"注销预检测试");
+        jdbc().update("INSERT INTO sys_user(id,phone,status) VALUES(?,?,'ACTIVE')",user.value(),"13900009908");
+        jdbc().update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'OWNER',?)",tenant.value(),user.value(),UUID.randomUUID().toString());
+        TenantContext.set(new TenantPrincipal(user,Optional.of(tenant),Optional.of(MemberRole.OWNER),SysRole.USER));
+        try {
+            var preview=closurePreview.preview();
+            assertEquals("139****9908",preview.maskedPhone());
+            assertEquals(1,preview.services().size());
+            assertEquals(AccountClosurePreviewService.Kind.PERSONAL,preview.services().getFirst().kind());
+            assertNull(preview.services().getFirst().personalBilling());
+            assertEquals(0,jdbc().queryForObject("SELECT COUNT(*) FROM billing_subscription WHERE tenant_id=?",Integer.class,tenant.value()));
+            assertEquals(0,jdbc().queryForObject("SELECT COUNT(*) FROM point_wallet WHERE tenant_id=?",Integer.class,tenant.value()));
+            assertEquals("ACTIVE",jdbc().queryForObject("SELECT status FROM sys_user WHERE id=?",String.class,user.value()));
+        } finally { TenantContext.clear(); }
+    }
 
     @Test
     void sharedWalletChecksCurrentBalanceEvenWithAnOlderMysqlSnapshot() {
