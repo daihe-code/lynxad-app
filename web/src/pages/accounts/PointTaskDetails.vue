@@ -1,0 +1,109 @@
+<template>
+  <section class="acct-card" aria-labelledby="point-task-heading">
+    <header class="acct-card__hd">
+      <h2 id="point-task-heading" class="acct-card__t">积分明细</h2>
+      <button class="ltool__btn" type="button" :disabled="loading || exporting || dirty || !!failure || !data?.totals.count" @click="download">
+        <AccountIcon name="download" />{{ exporting ? '导出中…' : '导出明细' }}
+      </button>
+    </header>
+    <form class="task-filters" aria-label="积分任务筛选" @submit.prevent="search">
+      <label>广告账户<select v-model="form.binding"><option value="">全部账户</option><option v-for="item in data?.accounts" :key="item.id" :value="item.id">{{ choiceLabel(item) }}</option></select></label>
+      <label v-if="canChooseActor">使用人<select v-model="form.actor"><option value="">全部使用人</option><option v-for="item in data?.actors" :key="item.id" :value="item.id">{{ item.label }}</option></select></label>
+      <label v-else>使用人<input type="text" value="本人" readonly /></label>
+      <label>任务类型<select v-model="form.type"><option value="">全部类型</option><option v-for="(label,key) in pointTypes" :key="key" :value="key">{{ label }}</option></select></label>
+      <label>状态<select v-model="form.status"><option value="">全部状态</option><option v-for="(label,key) in pointStatuses" :key="key" :value="key">{{ label }}</option></select></label>
+      <label>开始日期<input v-model="form.from" type="date" /></label>
+      <label>结束日期<input v-model="form.to" type="date" /></label>
+      <button class="obtn" :disabled="loading" type="submit">查询</button>
+      <button class="obtn" type="button" @click="reset">重置</button>
+    </form>
+    <p v-if="filterError" class="account-error" role="alert">{{ filterError }}</p>
+    <p v-if="loading" class="acct-hint" role="status">正在加载积分明细…</p>
+    <p v-else-if="failure" class="account-error" role="alert">{{ failure }} <button class="link-act" @click="read(page)">重试</button></p>
+    <template v-else-if="data">
+      <p class="acct-hint task-totals">{{ data.totals.count }} 项任务 · 已使用 {{ data.totals.used }} · 暂占 {{ data.totals.held }} · 已退回 / 冲抵 {{ data.totals.returned }}</p>
+      <div v-if="data.items.length" class="overflow-x-auto">
+        <table class="btable">
+          <thead><tr><th scope="col">入账 / 提交时间</th><th scope="col">任务 / 类型</th><th scope="col">广告账户</th><th scope="col">使用人</th><th scope="col">状态</th><th scope="col">已使用</th><th scope="col">暂占</th><th scope="col">退回 / 冲抵</th></tr></thead>
+          <tbody><tr v-for="row in data.items" :key="row.id">
+            <td class="account-nowrap">{{ pointTaskTime(row.reportAt) || '—' }}<span class="btable__note">{{ pointBasis[row.basis] }}</span></td>
+            <td>{{ row.name }}<span class="btable__note">{{ pointTaskTypes(row) }}</span><span class="btable__note task-id">{{ row.taskKey }}</span></td>
+            <td>{{ pointTaskAccount(row) }}<span v-if="row.advertiserId" class="btable__note">ID {{ row.advertiserId }}</span></td>
+            <td>{{ row.actor }}</td><td>{{ pointStatuses[row.status] }}</td><td>{{ row.used }}</td><td>{{ row.held }}</td><td>{{ row.returned }}</td>
+          </tr></tbody>
+        </table>
+      </div>
+      <p v-else class="nodata">没有符合条件的积分明细</p>
+      <div v-if="data.totals.count>data.pageSize" class="task-pages">
+        <button class="obtn" :disabled="page<=1 || dirty" @click="read(page-1)">上一页</button><span>{{ page }} / {{ Math.ceil(data.totals.count/data.pageSize) }}</span>
+        <button class="obtn" :disabled="page*data.pageSize>=data.totals.count || dirty" @click="read(page+1)">下一页</button>
+      </div>
+    </template>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { ElMessage } from 'element-plus';
+import { requestFailure } from '@/api/apiErrors';
+import { useUserStore } from '@/stores/user';
+import { exportPointTasks,readPointTasks,type PointTaskChoice,type PointTaskFilters,type PointTaskPage,type PointTaskStatus,type PointTaskType } from '@/features/billing/pointTaskReportApi';
+import { pointBasis,pointStatuses,pointTaskAccount,pointTasksCsv,pointTaskTime,pointTaskTypes,pointTypes } from '@/features/billing/pointTaskReportFormat';
+import AccountIcon from './AccountIcon.vue';
+import { csvDownload } from './accountFormat';
+
+const props=defineProps<{ owner: boolean; refreshKey: number }>();
+const user=useUserStore();
+const empty=()=>({ binding:'',actor:'',type:'' as PointTaskType | '',status:'' as PointTaskStatus | '',from:'',to:'' });
+const form=reactive(empty()),applied=ref<PointTaskFilters>({});
+const data=ref<PointTaskPage>(),page=ref(1),loading=ref(true),exporting=ref(false),failure=ref(''),filterError=ref('');
+const canChooseActor=computed(()=>props.owner&&!data.value?.ownOnly);
+const draft=(): PointTaskFilters=>({ binding:form.binding||undefined,actor:canChooseActor.value&&form.actor||undefined,
+  type:form.type||undefined,status:form.status||undefined,from:form.from||undefined,to:form.to||undefined });
+const dirty=computed(()=>JSON.stringify(applied.value)!==JSON.stringify(draft()));
+const principal=()=>[user.me?.tenantId,user.me?.userId,user.me?.memberRole,props.owner].join('/');
+const choiceLabel=(item: PointTaskChoice)=>item.suffix?`${item.label} · ${item.suffix}`:item.label;
+const lifetime=new AbortController();
+let activeRead: AbortController | undefined;
+
+async function read(next: number) {
+  activeRead?.abort();const current=new AbortController();activeRead=current;
+  const scope=principal();loading.value=true;failure.value='';page.value=next;
+  try {
+    const result=await readPointTasks(applied.value,next,current.signal);
+    if(!current.signal.aborted&&scope===principal())data.value=result;
+  } catch(error) {
+    if(!current.signal.aborted&&scope===principal()){data.value=undefined;failure.value=requestFailure(error).message;}
+  } finally {if(activeRead===current)loading.value=false;}
+}
+function search(){
+  filterError.value='';
+  if(form.from&&form.to&&form.from>form.to){filterError.value='开始日期不能晚于结束日期';return;}
+  applied.value=draft();void read(1);
+}
+function reset(){Object.assign(form,empty());search();}
+async function download(){
+  if(dirty.value||!data.value?.totals.count||exporting.value)return;
+  const filters=applied.value,scope=principal();exporting.value=true;
+  try {
+    const rows=await exportPointTasks(filters,lifetime.signal);
+    if(lifetime.signal.aborted||scope!==principal()||filters!==applied.value||dirty.value)return;
+    if(rows.length)csvDownload('积分明细.csv',pointTasksCsv(rows));else ElMessage.info('没有可导出的积分明细');
+  } catch(error){if(!lifetime.signal.aborted&&scope===principal())ElMessage.error(requestFailure(error).message);}
+  finally {exporting.value=false;}
+}
+watch(()=>props.owner,()=>{data.value=undefined;reset();});
+watch(()=>props.refreshKey,()=>{void read(page.value);});
+onMounted(()=>{void read(1);});
+onBeforeUnmount(()=>{activeRead?.abort();lifetime.abort();});
+</script>
+
+<style scoped>
+.task-filters,.task-pages{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:12px 0}
+.task-filters label{display:grid;gap:4px}
+.task-filters select,.task-filters input{min-height:34px;max-width:230px;padding:4px 8px;border:1px solid var(--el-border-color);border-radius:6px;background:var(--el-bg-color);color:var(--el-text-color-primary)}
+.task-filters input[readonly]{max-width:92px}
+.task-pages{justify-content:end;align-items:center}
+.task-totals{margin:12px 0}
+.task-id{max-width:200px;overflow-wrap:anywhere}
+</style>

@@ -50,8 +50,10 @@ public class CreationWorkflowService {
     @org.springframework.beans.factory.annotation.Autowired
     public void generationCharges(com.lynx.ad.modules.billing.application.GenerationCharges value) { charges=value; regeneration.generationCharges(value); }
 
-    private void holdGeneration(CreationState s, String key, Map<String,Integer> counts) {
+    private void holdGeneration(CreationState s, String key, Map<String,Integer> counts, java.util.Collection<String> reportTypes) {
+        var submitted=key.startsWith("initial:")&&s.generationReportSubmittedAt!=null?s.generationReportSubmittedAt:java.time.Instant.now();
         if (charges == null || !charges.hold(s.tenantId,key,s.accountId,s.userId,counts)) return;
+        charges.describeTask(s.tenantId,key,submitted,reportTypes);
         s.generationChargeKey=key;
         s.generationChargeBaseline=s.materials.stream().map(m->m.id).toList();
     }
@@ -79,6 +81,10 @@ public class CreationWorkflowService {
         if (delivered.stream().anyMatch(m->"VIDEO".equals(m.type)&&m.actualVideoDuration))
             charges.finishActualVideo(s.tenantId,s.generationChargeKey,usage);
         else charges.finish(s.tenantId,s.generationChargeKey,usage);
+        boolean batch=s.generationChargeKey.startsWith("initial:")||s.generationChargeKey.startsWith("planned:");
+        if(!usage.isEmpty()&&!rejected && ("partial_failed".equals(s.engineTerminalStatus)
+                ||batch&&s.generationCounts.stream().anyMatch(c->c.failed()>0)))
+            charges.describePartialDelivery(s.tenantId,s.generationChargeKey);
         s.generationChargeKey=null;s.generationChargeBaseline=new ArrayList<>();
     }
 
@@ -107,6 +113,7 @@ public class CreationWorkflowService {
                                     frozen.requested(),s.generationAdmissionKey);
                     if(!held)
                         throw new BizException(1904,"未能完成生成积分预占");
+                    charges.describeTask(s.tenantId,chargeKey,s.generationReportSubmittedAt,s.generationReportTypes);
                     s.generationChargeKey=chargeKey;
                     s.generationChargeBaseline=s.materials.stream().map(m->m.id).toList();
                     s.generationBudgetId=frozen.id();
@@ -613,6 +620,10 @@ public class CreationWorkflowService {
                     .mapToInt(product->ProductTitlePool.availableBatchSlots(ProductTitlePool.of(s,product))).sum()
                     :counts.fixedTitles()*products;
             if(titleReservation>0)requested.put("title",titleReservation);
+            s.generationReportSubmittedAt=java.time.Instant.now();
+            s.generationReportTypes=new ArrayList<>();
+            media.forEach((type,count)->{if(count>0)s.generationReportTypes.add(type);});
+            if(titleReservation>0)s.generationReportTypes.add("TITLE");
             if(s.generationPlanFirst&&plannedGenerationOverageEnabled) {
                 // Use the same non-video units as the final hold, and estimate a typical video until Muse plans it.
                 requested.put(WorkspacePricing.VIDEO_SECOND,
@@ -621,7 +632,7 @@ public class CreationWorkflowService {
                 charges.admitPlanning(s.tenantId,admission,s.accountId,s.generationPlanningActor,requested);
                 s.generationAdmissionKey=admission;
             } else if(s.generationPlanFirst)charges.requirePlanningAccess(s.tenantId,s.accountId,s.generationPlanningActor);
-            else holdGeneration(s,"initial:"+id+":"+s.revision,requested);
+            else holdGeneration(s,"initial:"+id+":"+s.revision,requested,s.generationReportTypes);
             s.generationGroupProducts.clear();for(int n=0;n<s.products.size();n++)s.generationGroupProducts.put("group-"+(n+1),s.products.get(n).qcProductId());
             s.generationRetry=null;s.regeneration=null;s.generationProductIds=new ArrayList<>(new LinkedHashSet<>(g.productIds));s.generationStatus="QUEUED";s.generationMessage="等待 AI 引擎生成";s.previousEngineJobId=s.engineJobId;s.engineJobId=null;s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.pendingRegenerationId=null;s.progress=0;s.changed();
             s.generationStage="queued";s.generationCounts.clear();s.generationIssues.clear();s.generationImportedTitles.clear();s.resetGenerationReconciliation();
@@ -662,7 +673,7 @@ public class CreationWorkflowService {
             var product=s.products.stream().filter(p->Objects.equals(p.qcProductId(),request.productId)).findFirst().orElseThrow(()->new BizException(1503,"商品不属于当前计划"));
             if(product.imageUrl()==null||product.imageUrl().isBlank())throw new BizException(1503,"商品主图缺失，无法生成素材");
             if(s.activeMaterials().size()>=100)throw new BizException(1503,"每个计划最多使用100个素材");
-            holdGeneration(s,"addition:"+id+":"+request.requestId,MaterialPointUsage.reserve(request.type,1));
+            holdGeneration(s,"addition:"+id+":"+request.requestId,MaterialPointUsage.reserve(request.type,1),List.of(request.type));
             var body=new LinkedHashMap<String,Object>();body.put("store_id",s.tenantId);body.put("ai_plan_task_id",s.enginePlanId);body.put("request_id",request.requestId);
             String actor=TenantContext.current().map(p->p.userId().value()).orElse(s.userId);
             if(actor!=null&&!actor.isBlank())body.put("generation_actor",Map.of("user_id",actor,"delivery_plan_id",id));
@@ -716,7 +727,7 @@ public class CreationWorkflowService {
             retry.targets=failed.stream().map(i->new CreationState.GenerationRetryTarget(i.productId(),i.slotId())).distinct().toList();
             if(retry.targets.isEmpty()&&s.dismissedGenerationIssues.stream().anyMatch(d->Objects.equals(s.engineJobId,d.jobId())))throw new BizException(1503,"当前没有可重试的失败项，请刷新后重试");
             int count=retry.targets.isEmpty()?s.generationCounts.stream().filter(c->c.type().equals(request.type)).mapToInt(CreationState.GenerationCount::failed).sum():retry.targets.size();
-            holdGeneration(s,"retry:"+id+":"+retry.requestId,MaterialPointUsage.reserve(request.type,count));
+            holdGeneration(s,"retry:"+id+":"+retry.requestId,MaterialPointUsage.reserve(request.type,count),List.of(request.type));
             s.generationRetry=retry;
             s.generationStatus="UNCERTAIN";s.generationMessage="正在提交失败项重试，成功素材已保留";s.changed();
         });
@@ -979,7 +990,7 @@ public class CreationWorkflowService {
             String materialPlan=m.enginePlanId==null?state.enginePlanId:m.enginePlanId;
             if(materialPlan==null||m.groupId==null||!Set.of("VIDEO","IMAGE","CAROUSEL").contains(Objects.toString(m.type,"")))throw new BizException(1503,"素材生成归属信息不完整，请先核查原任务");
             com.lynx.ad.modules.delivery.domain.service.RegenerationPolicy.reserve(state,System.currentTimeMillis());
-            holdGeneration(state,"regenerate:"+id+":"+state.revision,MaterialPointUsage.reserve(m.type,1));
+            holdGeneration(state,"regenerate:"+id+":"+state.revision,MaterialPointUsage.reserve(m.type,1),List.of(m.type));
             if(published)publishedMaterials.reserve(tenant,requestedId,state,m,"regenerate");
             recordFeedback(state,material,"regenerate",feedback);
             var r=new CreationState.Regeneration();r.requestId=UUID.randomUUID().toString();r.sourceId=m.id;r.parentId=m.engineMaterialId;r.jobId=m.engineJobId;r.planTaskId=materialPlan;r.groupId=m.groupId;r.target=additionTarget(m.type);r.instruction=instruction;

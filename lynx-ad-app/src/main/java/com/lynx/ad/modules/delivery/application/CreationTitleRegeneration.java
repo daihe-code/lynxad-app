@@ -44,7 +44,9 @@ public class CreationTitleRegeneration {
         var existing=new ArrayList<>(before);if(existing.isEmpty())existing.add(reference);
         var reserved=store.mutate(s.tenantId,s.planId,s.revision,current->{
             if(current.titleGenerationPending())throw new BizException(1404,"标题正在生成，请等待本次结果");
-            if(charges!=null)charges.hold(current.tenantId,chargeKey(current,request),current.accountId,current.userId,Map.of("title",1));
+            var submitted=java.time.Instant.now();
+            if(charges!=null&&charges.hold(current.tenantId,chargeKey(current,request),current.accountId,current.userId,Map.of("title",1)))
+                charges.describeTask(current.tenantId,chargeKey(current,request),submitted,List.of("TITLE"));
             var r=new CreationState.TitleGeneration();r.requestId=request;r.productId=product;r.kind=kind;r.index=index;r.original=reference;r.before=before;r.addition=addition;r.sentAt=System.currentTimeMillis();r.message=addition?"正在生成新增标题":"正在重新生成标题";
             current.titleGeneration=r;current.changed();
         });

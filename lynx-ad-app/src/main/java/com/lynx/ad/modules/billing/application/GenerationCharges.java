@@ -42,6 +42,23 @@ public class GenerationCharges {
     public record Access(boolean enabled, BalanceStatus balanceStatus, BigDecimal availablePoints) {}
     public record SettledItem(String unit, int quantity, String unitPoints, String points) {}
 
+    /** Reporting facts only; the original quote, wallet and settlement rules are unchanged. */
+    public void describeTask(String tenant,String task,Instant submitted,java.util.Collection<String> types) {
+        var names=(types==null?java.util.List.<String>of():types).stream().filter(java.util.Objects::nonNull)
+                .filter(java.util.Set.of("VIDEO","IMAGE","CAROUSEL","TITLE")::contains)
+                .distinct().sorted().collect(java.util.stream.Collectors.joining(","));
+        jdbc.update("""
+                UPDATE workspace_generation_charge SET report_submitted_at=COALESCE(report_submitted_at,?),
+                     report_types=COALESCE(report_types,?) WHERE tenant_id=? AND task_key=?
+                """,submitted==null?null:java.sql.Timestamp.from(submitted),names.isEmpty()?null:names,tenant,task);
+    }
+
+    public void describePartialDelivery(String tenant,String task) {
+        jdbc.update("""
+                UPDATE workspace_generation_charge SET report_outcome='PARTIAL' WHERE tenant_id=? AND task_key=?
+                """,tenant,task);
+    }
+
     public Access access(String tenant) {
         return access(tenant, null);
     }

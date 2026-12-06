@@ -105,6 +105,7 @@
         </el-table>
       </section>
 
+      <PointTaskDetails :key="`${overview.tenantId}:${overview.membershipId}`" :owner="isOwner" :refresh-key="ledgerRefresh" />
       <section v-if="overview.wallet" class="acct-card workspace-ledger">
         <header class="section-heading"><h2 class="acct-card__t">积分流水</h2></header>
         <PointLedgerTable :key="overview.tenantId" :fetch-page="workspacePointHistory" :refresh-key="ledgerRefresh" show-date-filter />
@@ -138,6 +139,7 @@ import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useUserStore } from '@/stores/user';
 import PointLedgerTable from '@/components/PointLedgerTable.vue';
+import PointTaskDetails from './PointTaskDetails.vue';
 import AccountIcon from './AccountIcon.vue';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
 import { getGenerationAccess, pointsBalanceWarning } from '@/features/billing/billingApi';

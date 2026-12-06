@@ -58,7 +58,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers(disabledWithoutDocker = true)
 class MysqlSchemaSmokeIT {
 
-    private static final String LATEST_VERSION = "75";
+    private static final String LATEST_VERSION = "76";
 
     @SuppressWarnings("resource")
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0")
@@ -103,6 +103,34 @@ class MysqlSchemaSmokeIT {
     @Autowired private com.lynx.ad.modules.billing.application.PlanContractService contractService;
     @Autowired private com.lynx.ad.modules.billing.application.PaymentCommandService contractPayments;
     @Autowired private com.lynx.ad.modules.billing.application.PaymentBillQuery paymentBills;
+    @Autowired private com.lynx.ad.modules.billing.application.PointTaskReport pointTasks;
+
+    @Test
+    void pointTaskDatesAndExportWorkOnMysql() {
+        var jdbc=new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+        var tenant=UUID.randomUUID().toString();
+        var task="planned:"+UUID.randomUUID()+":demo";
+        var submitted=Instant.parse("2026-04-10T15:59:00Z");
+        var posted=Timestamp.from(Instant.parse("2026-04-10T16:00:00Z"));
+        jdbc.update("INSERT INTO sys_tenant(id,name) VALUES(?,'MySQL 测试积分明细')",tenant);
+        points.credit(tenant,"fixture:point-report",BigDecimal.TEN);
+        var hold=points.reserve(tenant,task,null,null,BigDecimal.TEN);
+        jdbc.update("""
+                INSERT INTO workspace_generation_charge(tenant_id,task_key,rates_json,report_submitted_at,report_types)
+                VALUES(?,?,'{}',?,'CAROUSEL')
+                """,tenant,task,Timestamp.from(submitted));
+        points.settle(tenant,task,BigDecimal.valueOf(8));
+        jdbc.update("UPDATE point_ledger SET created_at=? WHERE reservation_id=? AND event_type='SETTLE'",posted,hold.id());
+        var date=java.time.LocalDate.of(2026,4,11);
+        var scope=new com.lynx.ad.modules.billing.application.PointTaskReport.Scope(tenant,null);
+        var filter=new com.lynx.ad.modules.billing.application.PointTaskReport.Filter("UNBOUND",null,
+                com.lynx.ad.modules.billing.application.PointTaskReport.Type.CAROUSEL,null,date,date);
+        var page=pointTasks.list(scope,filter,1,10);
+        assertEquals("8",page.totals().used());
+        assertEquals("2",page.totals().returned());
+        assertEquals(submitted,page.items().getFirst().submittedAt());
+        assertEquals(page.items(),pointTasks.export(scope,filter));
+    }
 
     @Test
     void paymentBillsUseSameCashAndBeijingDateFiltersOnMysql() {

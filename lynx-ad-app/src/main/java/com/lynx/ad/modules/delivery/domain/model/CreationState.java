@@ -60,6 +60,8 @@ public class CreationState {
     @com.fasterxml.jackson.annotation.JsonIgnore public Boolean publishedMaterialsCurrent;
     public String generationStatus = "NONE", generationMessage, engineTerminalStatus, engineTerminalJobId, pendingRegenerationId;
     public String generationChargeKey;
+    public java.time.Instant generationReportSubmittedAt;
+    public List<String> generationReportTypes = new ArrayList<>();
     public List<String> generationChargeBaseline = new ArrayList<>();
     public long regenerationRetryAt;
     /** Internal dispatch receipt. A source job ID alone never proves a revision was accepted. */

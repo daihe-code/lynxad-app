@@ -1,0 +1,54 @@
+package com.lynx.ad.modules.tenant.api;
+
+import com.lynx.ad.common.api.ApiResponse;
+import com.lynx.ad.common.exception.BizException;
+import com.lynx.ad.common.security.MemberRole;
+import com.lynx.ad.common.security.TenantContext;
+import com.lynx.ad.modules.billing.application.PointTaskReport;
+import com.lynx.ad.modules.billing.application.PointTaskReport.*;
+import com.lynx.ad.modules.tenant.application.WorkspaceAccess;
+import java.time.LocalDate;
+import java.util.List;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/v1/tenant/workspaces/current/points/tasks")
+public class PointTaskReportController {
+    private final PointTaskReport report;
+    private final WorkspaceAccess access;
+    public PointTaskReportController(PointTaskReport report,WorkspaceAccess access){this.report=report;this.access=access;}
+
+    @GetMapping
+    public ResponseEntity<ApiResponse<Page>> list(@RequestParam(required=false) String binding,@RequestParam(required=false) String actor,
+            @RequestParam(required=false) Type type,@RequestParam(required=false) Status status,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="10") int pageSize) {
+        var member=access.current();
+        var result=report.list(scope(member),new Filter(binding,actor,type,status,from,to),page,pageSize);
+        verify(member);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(result));
+    }
+
+    @GetMapping("/export")
+    public ResponseEntity<ApiResponse<List<Row>>> export(@RequestParam(required=false) String binding,@RequestParam(required=false) String actor,
+            @RequestParam(required=false) Type type,@RequestParam(required=false) Status status,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to) {
+        var member=access.current();
+        var rows=report.export(scope(member),new Filter(binding,actor,type,status,from,to));
+        verify(member);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(rows));
+    }
+
+    private static Scope scope(WorkspaceAccess.Membership member){
+        return new Scope(member.tenantId(),member.role()==MemberRole.OWNER?null:member.userId());
+    }
+    private void verify(WorkspaceAccess.Membership member){
+        if(!member.equals(access.current())||access.revoked(TenantContext.require().sessionId().orElse(null)))
+            throw new BizException(403,"工作空间权限已变化，请重新查询");
+    }
+}
