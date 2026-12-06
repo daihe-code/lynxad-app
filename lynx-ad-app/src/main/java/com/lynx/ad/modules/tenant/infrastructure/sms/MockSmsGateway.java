@@ -14,7 +14,7 @@ public class MockSmsGateway implements SmsGateway {
         log.info("sms mock skipped for {} (dev no-send)", mask(phone.value()));
     }
 
-    @Override public void sendTeamJoin(PhoneNumber phone,String code,String team,String role,String operator) {
+    @Override public void sendTeamJoin(PhoneNumber phone,String code) {
         send(phone,code);
     }
 

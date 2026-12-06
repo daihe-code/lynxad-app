@@ -48,7 +48,6 @@ public class WorkspaceTeamJoinService {
     }
 
     public record Sent(String id,int ttlSec,int cooldownSec) {}
-    private record Message(String tenantName,String operator) {}
     private record Challenge(long version,String hash,int attempts,Instant expiresAt,String status) {}
 
     public Sent send(PhoneNumber phone,MemberRole role) {
@@ -60,7 +59,7 @@ public class WorkspaceTeamJoinService {
         String id = UUID.randomUUID().toString();
         String code = String.format(Locale.ROOT,"%06d",RANDOM.nextInt(1_000_000));
         String hash = hasher.hash(id + ":" + code);
-        var message = tx.execute(s -> {
+        tx.executeWithoutResult(s -> {
             phones.lockAllowed(phone);
             var manager = team.lockManager();
             requireRole(manager,role);
@@ -81,12 +80,9 @@ public class WorkspaceTeamJoinService {
                     VALUES(?,?,?,?,?,?,?,?,'CREATED',?,?)
                     """,id,manager.tenantId(),manager.userId(),manager.id(),manager.version(),phone.value(),role.name(),hash,
                     Timestamp.from(now),Timestamp.from(now.plusSeconds(TTL)));
-            String teamName = jdbc.queryForObject("SELECT name FROM sys_tenant WHERE id=?",String.class,manager.tenantId());
-            String actorPhone = jdbc.queryForObject("SELECT phone FROM sys_user WHERE id=?",String.class,manager.userId());
-            return new Message(teamName,actorPhone.substring(0,3)+"****"+actorPhone.substring(7));
         });
         try {
-            sms.sendTeamJoin(phone,code,message.tenantName(),role == MemberRole.ADMIN ? "团队管理员" : "协作成员",message.operator());
+            sms.sendTeamJoin(phone,code);
         } catch (RuntimeException error) {
             jdbc.update("UPDATE workspace_team_join_code SET status='REVOKED' WHERE id=? AND status='CREATED'",id);
             throw error;

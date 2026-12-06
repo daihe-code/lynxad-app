@@ -342,7 +342,7 @@ class AccountInitializationTest {
         assertEquals(0,send.path("code").asInt(),send.toString());
         assertEquals(0,call("GET",path,null,owner).path("data").path("used").asInt());
         var captor=org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(phone)),captor.capture(),anyString(),eq("协作成员"),anyString());
+        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(phone)),captor.capture());
         String code=captor.getValue();
         var join=path+"/join-codes/"+send.path("data").path("id").asText()+"/join";
         assertEquals(1101,call("POST",join,joinPayload(phone,"ADMIN",code),owner).path("code").asInt());
@@ -372,14 +372,14 @@ class AccountInitializationTest {
         String adminPhone="13900008804", memberPhone="13900008805";
         var sent=call("POST",path+"/join-codes",joinPayload(adminPhone,"ADMIN",null),owner);
         assertEquals(0,sent.path("code").asInt(),sent.toString());
-        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(adminPhone)),cap.capture(),anyString(),eq("团队管理员"),anyString());
+        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(adminPhone)),cap.capture());
         var join=path+"/join-codes/"+sent.path("data").path("id").asText()+"/join";
         assertEquals(0,call("POST",join,joinPayload(adminPhone,"ADMIN",cap.getValue()),owner).path("code").asInt());
         var admin=login(adminPhone).path("token").asText();
         assertEquals(403,call("POST",path+"/join-codes",joinPayload(memberPhone,"ADMIN",null),admin).path("code").asInt());
         sent=call("POST",path+"/join-codes",joinPayload(memberPhone,"MEMBER",null),admin);
         assertEquals(0,sent.path("code").asInt(),sent.toString());
-        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(memberPhone)),cap.capture(),anyString(),eq("协作成员"),anyString());
+        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(memberPhone)),cap.capture());
         join=path+"/join-codes/"+sent.path("data").path("id").asText()+"/join";
         when(limits.childAccountLimit(any())).thenReturn(1);
         assertEquals(1910,call("POST",join,joinPayload(memberPhone,"MEMBER",cap.getValue()),admin).path("code").asInt());

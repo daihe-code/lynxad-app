@@ -48,13 +48,12 @@ public class LiveSmsGateway implements SmsGateway {
         sendRequest(request);
     }
 
-    @Override public void sendTeamJoin(PhoneNumber phone,String code,String team,String role,String operator) {
+    @Override public void sendTeamJoin(PhoneNumber phone,String code) {
         if (!properties.getSms().isTeamJoinConfigured()) throw new BizException(1114,"团队加入短信未配置");
-        var params = new com.fasterxml.jackson.databind.node.JsonNodeFactory(false).objectNode()
-                .put("code",code).put("team",team).put("role",role).put("operator",operator);
+        if (code == null || !code.matches("[0-9]{6}")) throw new BizException(1113,"团队加入验证码格式错误");
         var live = properties.getSms().getLive();
         sendRequest(new SendSmsRequest().setPhoneNumbers(phone.value()).setSignName(live.getSignName())
-                .setTemplateCode(live.getTeamJoinTemplateCode()).setTemplateParam(params.toString()));
+                .setTemplateCode(live.getTeamJoinTemplateCode()).setTemplateParam("{\"code\":\"" + code + "\"}"));
     }
 
     private void sendRequest(SendSmsRequest request) {

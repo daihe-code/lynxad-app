@@ -42,18 +42,17 @@ class LiveSmsGatewayTest {
         var gateway = new LiveSmsGateway(properties, request -> {
             calls.incrementAndGet();
             assertEquals("SMS_TEAM_JOIN_TEST",request.getTemplateCode());
-            var parameters = new com.fasterxml.jackson.databind.ObjectMapper().readTree(request.getTemplateParam());
-            assertEquals("056031",parameters.path("code").asText());
-            assertEquals("品牌\"团队",parameters.path("team").asText());
-            assertEquals("协作成员",parameters.path("role").asText());
-            assertEquals("139****2003",parameters.path("operator").asText());
+            assertEquals(PHONE.value(),request.getPhoneNumbers());
+            assertEquals("灵投",request.getSignName());
+            assertEquals("{\"code\":\"056031\"}",request.getTemplateParam());
             return response("OK");
         });
-        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"056031","品牌\"团队","协作成员","139****2003")).code());
+        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"056031")).code());
         properties.getSms().getLive().setTeamJoinTemplateCode(properties.getSms().getLive().getTemplateCode());
-        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"056031","品牌\"团队","协作成员","139****2003")).code());
+        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"056031")).code());
         properties.getSms().getLive().setTeamJoinTemplateCode("SMS_TEAM_JOIN_TEST");
-        gateway.sendTeamJoin(PHONE,"056031","品牌\"团队","协作成员","139****2003");
+        assertEquals(1113,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"12345")).code());
+        gateway.sendTeamJoin(PHONE,"056031");
         assertEquals(1,calls.get());
     }
 
