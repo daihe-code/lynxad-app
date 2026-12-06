@@ -16,6 +16,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class LibraryMaterialStatisticsService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lynx.ad.modules.delivery.infrastructure.persistence.BindingUsageStore usage;
     private final AssetUploadRepository assets;
     private final CarouselRepository carousels;
     private final CarouselPlatformService carouselPlatform;
@@ -43,7 +45,10 @@ public class LibraryMaterialStatisticsService {
         String material=target.material();
         if(!numeric(material) && present(target.object()))material=materialId(tenant,c,target);
         if(!numeric(material))return empty("NO_DATA",target.account());
-        var report=reports.libraryMaterialReport(c,target.type(),material,range.startDate(),range.endDate());
+        var window=usage==null?null:usage.window(tenant,target.account());
+        var scoped=usage==null?range:usage.platformRange(window,range);
+        var report=reports.libraryMaterialReport(c,target.type(),material,scoped.startDate(),scoped.endDate());
+        if(usage!=null)usage.verify(tenant,window);
         return new Result(report.hasData()?"READY":"NO_DATA",target.account(),material,report.summary(),report.trend(),report.trendAvailable(),Instant.now());
     }
     private Target resolve(TenantId tenant,String id,String account) {

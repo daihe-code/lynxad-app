@@ -29,6 +29,7 @@ public class PlanSyncService {
     private final AdManagementPort management;
     private final PlanRemoteStore store;
     private final TransactionTemplate transaction;
+    @org.springframework.beans.factory.annotation.Autowired private PlanStatisticsService statistics;
     private boolean live;
     private com.lynx.ad.modules.delivery.infrastructure.persistence.PlanOriginStore origins;
     @org.springframework.beans.factory.annotation.Autowired public void originStore(com.lynx.ad.modules.delivery.infrastructure.persistence.PlanOriginStore value) { origins=value; }
@@ -126,7 +127,20 @@ public class PlanSyncService {
                     }); } catch(RuntimeException ex) { warnings.add("保障状态："+failure(ex)); }
                     try {
                         LocalDate day=LocalDate.now(ZoneId.of("Asia/Shanghai"));
-                        var today=reports(management.report(credential,day)); var yesterday=reports(management.report(credential,day.minusDays(1)));
+                        var window=statistics==null?null:statistics.usageWindow(tenant,account.id().value());
+                        var today=window==null||window.live()&&window.day(day)?reports(management.report(credential,day)):Map.<String,JsonNode>of();
+                        var yesterday=window==null||window.live()&&window.day(day.minusDays(1))
+                                ?reports(management.report(credential,day.minusDays(1))):Map.<String,JsonNode>of();
+                        if(window!=null&&!Objects.equals(window,statistics.usageWindow(tenant,account.id().value())))
+                            throw new com.lynx.ad.common.exception.BizException(1406,"账户绑定已变化，本次报表未保存");
+                        if(window!=null)statistics.rememberDaily(tenant,window,day.minusDays(1),yesterday,Instant.now());
+                        if(window!=null&&window.live())try {
+                            statistics.captureSyncedHours(tenant,window,day,credential);
+                            var prior=day.minusDays(1);
+                            if(!window.day(prior)&&window.overlaps(prior))statistics.captureSyncedHours(tenant,window,prior,credential);
+                        } catch(RuntimeException ex) { warnings.add("分时用量："+failure(ex)); }
+                        if(window!=null&&!Objects.equals(window,statistics.usageWindow(tenant,account.id().value())))
+                            throw new com.lynx.ad.common.exception.BizException(1406,"账户绑定已变化，本次报表未保存");
                         Instant now=Instant.now(); ids.forEach((qc,id)->{
                             if(rebuilds==null)store.report(tenant,id,today.get(qc),yesterday.get(qc),day,now);
                             else store.reportInstance(tenant,account.id(),id,qc,today.get(qc),yesterday.get(qc),day,now);

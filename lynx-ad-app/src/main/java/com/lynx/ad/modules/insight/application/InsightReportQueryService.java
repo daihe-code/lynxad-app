@@ -6,6 +6,9 @@ import com.lynx.ad.modules.dataops.domain.model.MetricSnapshot;
 import com.lynx.ad.modules.dataops.domain.port.MetricSnapshotRepository;
 import com.lynx.ad.modules.delivery.domain.model.AdPlan;
 import com.lynx.ad.modules.delivery.domain.port.AdPlanRepository;
+import com.lynx.ad.modules.delivery.application.PlanStatisticsService;
+import com.lynx.ad.modules.delivery.domain.model.PlanMetricTemplate;
+import com.lynx.ad.modules.delivery.domain.model.PlanStatisticsRange;
 import com.lynx.ad.modules.identity.domain.model.OauthAccount;
 import com.lynx.ad.modules.identity.domain.port.OauthAccountRepository;
 import com.lynx.ad.modules.insight.api.InsightReportController.ReportRowVo;
@@ -26,6 +29,8 @@ public class InsightReportQueryService {
     private final MetricSnapshotRepository snapshotRepository;
     private final AdPlanRepository planRepository;
     private final OauthAccountRepository oauthAccountRepository;
+    @org.springframework.beans.factory.annotation.Autowired private PlanStatisticsService scopedReports;
+    @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.modules.tenant.application.WorkspaceAccess scope;
 
     public InsightReportQueryService(
             MetricSnapshotRepository snapshotRepository,
@@ -37,6 +42,9 @@ public class InsightReportQueryService {
     }
 
     public List<ReportRowVo> query(TenantId tenantId, String dim, List<String> adIds) {
+        return query(tenantId,dim,adIds,null);
+    }
+    public List<ReportRowVo> query(TenantId tenantId,String dim,List<String> adIds,PlanStatisticsRange range) {
         String normalized = dim == null || dim.isBlank() ? "plan" : dim.toLowerCase();
         if (!normalized.equals("plan") && !normalized.equals("account")) {
             throw new BizException(400, "不支持的维度");
@@ -49,7 +57,33 @@ public class InsightReportQueryService {
                     .toList();
         }
         Map<String, AdPlan> plans = planRepository.findByTenant(tenantId).stream()
+                .filter(p->scope==null||scope.canReadBinding(tenantId.value(),p.accountId().value()))
                 .collect(Collectors.toMap(p -> p.id().value(), p -> p, (a, b) -> a));
+        if(scope!=null)snapshots=snapshots.stream().filter(s->s.planId()!=null&&plans.containsKey(s.planId().value())).toList();
+        if(scopedReports!=null) {
+            var requests=adIds==null||adIds.isEmpty()?Set.<String>of():Set.copyOf(adIds);
+            var reportRange=range!=null?range:new PlanStatisticsRange(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")),
+                    java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")));
+            var verified=new LinkedHashMap<String,List<ReportRowVo>>();
+            var reports=new LinkedHashMap<String,PlanStatisticsService.Snapshot>();
+            for(var p:plans.values()) {
+                if(p.qcPlanId().isEmpty()||!requests.isEmpty()&&!requests.contains(p.id().value()))continue;
+                var binding=p.accountId().value();
+                if(scopedReports.usageWindow(tenantId,binding)==null)continue;
+                var snapshot=reports.computeIfAbsent(binding,id->scopedReports.report(tenantId,id,reportRange,false,PlanMetricTemplate.PAYMENT));
+                var m=snapshot.forPlan(p.qcPlanId().orElseThrow().value());
+                verified.computeIfAbsent(binding,id->new ArrayList<>()).add(new ReportRowVo(p.id().value(),p.name().text(),
+                        m==null?null:m.cost(),m==null?null:m.gmv(),m==null?null:m.roi(),null,null,m==null?null:m.orders(),snapshot.fetchedAt()));
+            }
+            if(!verified.isEmpty()) {
+                // Never mix dated, binding-scoped readings with an unscoped latest snapshot.
+                if("plan".equals(normalized))return verified.values().stream().flatMap(List::stream).toList();
+                var names=oauthAccountRepository.findByTenant(tenantId).stream()
+                        .collect(Collectors.toMap(a->a.id().value(),a->a.accountName()==null?a.id().value():a.accountName(),(a,b)->a));
+                return verified.entrySet().stream().map(group-> scopedAccount(group.getKey(),
+                        names.getOrDefault(group.getKey(),group.getKey()),group.getValue())).toList();
+            }
+        }
         if (normalized.equals("plan")) {
             List<ReportRowVo> rows = new ArrayList<>();
             for (MetricSnapshot snap : snapshots) {
@@ -81,6 +115,16 @@ public class InsightReportQueryService {
             rows.add(aggregate(e.getKey(), names.getOrDefault(e.getKey(), e.getKey()), e.getValue()));
         }
         return rows;
+    }
+
+    private static ReportRowVo scopedAccount(String id,String name,List<ReportRowVo> rows) {
+        var values=rows.stream().filter(row->row.cost()!=null).toList();
+        var cost=values.isEmpty()?null:values.stream().map(ReportRowVo::cost).reduce(BigDecimal.ZERO,BigDecimal::add);
+        if(cost!=null&&cost.signum()==0&&values.size()!=rows.size())cost=null;
+        var gmv=rows.stream().anyMatch(r->r.gmv()==null)?null:rows.stream().map(ReportRowVo::gmv).reduce(BigDecimal.ZERO,BigDecimal::add);
+        Long orders=rows.stream().anyMatch(r->r.convert()==null)?null:rows.stream().mapToLong(ReportRowVo::convert).sum();
+        var ts=values.stream().map(ReportRowVo::snapshotTs).filter(java.util.Objects::nonNull).max(Instant::compareTo).orElse(null);
+        return new ReportRowVo(id,name,cost,gmv,gmv==null||cost==null||cost.signum()==0?null:gmv.divide(cost,4,RoundingMode.HALF_UP),null,null,orders,ts);
     }
 
     private static ReportRowVo toRow(String id, String name, MetricSnapshot snap) {

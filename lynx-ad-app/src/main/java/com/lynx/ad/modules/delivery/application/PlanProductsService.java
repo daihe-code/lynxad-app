@@ -24,6 +24,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class PlanProductsService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lynx.ad.modules.delivery.infrastructure.persistence.BindingUsageStore usage;
     public record Product(String id,String name,String imageUrl,String auditStatus,Map<String,BigDecimal> metrics,boolean deletable,
             com.lynx.ad.modules.catalog.domain.model.PlatformProductPrice priceInfo) {}
     private com.lynx.ad.modules.catalog.application.ProductPriceService prices;
@@ -100,12 +102,16 @@ public class PlanProductsService {
         var quotes=prices==null?Map.<String,com.lynx.ad.modules.catalog.domain.model.PlatformProductPrice>of():prices.prices(tenant,a.credential(),a.plan().awemeId().value(),refs,refreshPrices);
         var rows=new HashMap<String,JsonNode>();String warning=null;
         try {
-            for(var row:port.products(a.credential(),qcId,range.startDate(),range.endDate())) {
+            var window=usage==null?null:usage.window(tenant,a.plan().accountId().value());
+            var scoped=usage==null?range:usage.platformRange(window,range);
+            if(!range.equals(scoped))warning=com.lynx.ad.modules.delivery.infrastructure.persistence.BindingUsageStore.UNAVAILABLE;
+            for(var row:port.products(a.credential(),qcId,scoped.startDate(),scoped.endDate())) {
                 String product=row.path("product_id").asText(row.path("product_info").path("product_id").asText());
                 if(row.path("product_info").hasNonNull("product_id") && !product.equals(row.path("product_info").path("product_id").asText()))throw new BizException(1406,"千川商品报表的商品ID不一致");
                 if(row.path("is_del").asBoolean(false) || !bound.containsKey(product))continue;
                 if(rows.putIfAbsent(product,row)!=null)throw new BizException(1406,"千川商品报表含重复商品，请重试");
             }
+            if(usage!=null)usage.verify(tenant,window);
         } catch(BizException ex) { rows.clear();warning="商品统计暂不可用："+ex.getMessage(); }
         var pending=group==null || group.requestKey()==null?null:changes.get(tenant,group.requestKey()).filter(c->"PENDING".equals(c.status())).map(this::view).orElse(null);
         if(selectionLocked)warning=(warning==null?"":warning+"；")+"素材正在生成或处理中，暂不能调整商品，请完成后再试";

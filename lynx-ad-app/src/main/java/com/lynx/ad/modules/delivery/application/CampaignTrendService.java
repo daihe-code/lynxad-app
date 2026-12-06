@@ -2,6 +2,7 @@ package com.lynx.ad.modules.delivery.application;
 
 import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.modules.delivery.domain.model.*;
+import com.lynx.ad.modules.delivery.infrastructure.persistence.BindingUsageStore;
 import java.math.*;
 import java.time.*;
 import java.util.*;
@@ -43,6 +44,10 @@ public class CampaignTrendService {
         reports.values().stream().map(PlanStatisticsService.TrendSnapshot::warning).filter(Objects::nonNull).forEach(warnings::add);
         boolean available=reports.values().stream().allMatch(r->r.timeDimension()!=null);
         Map<String,Map<String,List<PlanStatisticsService.Metrics>>> buckets=new LinkedHashMap<>();
+        Map<String,BindingUsageStore.Window> periods=new HashMap<>();
+        reports.forEach((account,report)->{
+            if(report.scoped())periods.put(account,statistics.usageWindow(tenant,account));
+        });
         if(available)for(var entry:reports.entrySet())for(var point:entry.getValue().points())
             if(scope.get(entry.getKey()).contains(point.planId()))buckets.computeIfAbsent(entry.getKey(),key->new TreeMap<>())
                     .computeIfAbsent(point.time(),key->new ArrayList<>()).add(point.metrics());
@@ -53,20 +58,33 @@ public class CampaignTrendService {
             for(int hour=0;hour<count;hour++) {
                 String time=daily?date.toString():date+String.format(" %02d:00:00",hour);
                 List<PlanStatisticsService.Metrics> values=new ArrayList<>();
+                boolean intervalMissing=false;
                 if(available)for(var entry:reports.entrySet()) {
                     var rows=buckets.getOrDefault(entry.getKey(),Map.of()).getOrDefault(time,List.of());
                     // Completed sparse reports omit inactive buckets. Unsupported/missing metrics remain null.
-                    if(rows.isEmpty())values.add(PlanStatisticsService.noActivity(entry.getValue().metricFields()));
+                    if(rows.isEmpty()&&!entry.getValue().scoped())values.add(PlanStatisticsService.noActivity(entry.getValue().metricFields()));
                     else values.addAll(rows);
+                    var period=periods.get(entry.getKey());
+                    var from=date.atTime(hour,0).atZone(BindingUsageStore.ZONE).toInstant();
+                    if(period!=null&&(daily?period.overlaps(date):period.bucket(from,from.plusSeconds(3600)))
+                            &&rows.size()<scope.get(entry.getKey()).size())intervalMissing=true;
                 }
+                Map<String,BigDecimal> metrics;
                 if(archivedDays.containsKey(time)) {
                     var all=new ArrayList<>(archivedDays.get(time));
                     if(!values.isEmpty())all.add(aggregate(values));
-                    points.add(new PlanInsightsService.Point(time,TransferReportTotals.combine(all)));
-                } else points.add(new PlanInsightsService.Point(time,aggregate(values)));
+                    metrics=TransferReportTotals.combine(all);
+                } else metrics=aggregate(values);
+                if(intervalMissing) {
+                    var partial=new LinkedHashMap<>(metrics);
+                    partial.replaceAll((key,value)->value!=null&&value.signum()==0?null:value);
+                    metrics=Collections.unmodifiableMap(partial);
+                    warnings.add(BindingUsageStore.UNAVAILABLE);
+                }
+                points.add(new PlanInsightsService.Point(time,metrics));
             }
         }
-        Instant fetchedAt=reports.values().stream().map(PlanStatisticsService.TrendSnapshot::fetchedAt).min(Comparator.naturalOrder()).orElse(Instant.now());
+        Instant fetchedAt=reports.values().stream().map(PlanStatisticsService.TrendSnapshot::fetchedAt).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
         return new Statistics(List.copyOf(points),dimension,range,template,fetchedAt,warnings.isEmpty()?null:String.join("；",warnings));
     }
     static Map<String,BigDecimal> aggregate(List<PlanStatisticsService.Metrics> rows) {

@@ -93,7 +93,8 @@ public class AccountBindingRegistry {
                             Integer.class,real,id,tenant,responsible)==1;
             String historicalConflict="SELECT COUNT(*) FROM ad_account_binding WHERE real_account_id=? AND tenant_id<>?";
             if(renewingCurrentClaim) historicalConflict+=" AND status<>'RELEASED'";
-            if(jdbc.queryForObject(historicalConflict,Integer.class,real,tenant)>0)
+            if(jdbc.queryForObject(historicalConflict,Integer.class,real,tenant)>0
+                    && !releasedForeignBindingVerified(real,tenant,responsible,account.grantId()))
                 throw new BizException(1206,"该广告账户存在其他工作空间的绑定记录，请先完成账户移交核验");
             boolean additional=!renewingCurrentClaim;
             int count=occupied(tenant);
@@ -102,7 +103,10 @@ public class AccountBindingRegistry {
             throw new BizException(403,"仅账户绑定责任人可操作");
         }
         String status=release?"RELEASED":"ACTIVE";
-        if(existing.isEmpty()) jdbc.update("INSERT INTO ad_account_binding(id,tenant_id,real_account_id,bound_user_id,client_space_id,status) VALUES(?,?,?,?,?,?)",id,tenant,real,responsible,tenant,status);
+        if(existing.isEmpty()) jdbc.update("""
+                INSERT INTO ad_account_binding(id,tenant_id,real_account_id,bound_user_id,client_space_id,status,usage_started_at)
+                VALUES(?,?,?,?,?,?,?)
+                """,id,tenant,real,responsible,tenant,status,release?null:Timestamp.from(Instant.now()));
         else if(!status.equals(existing.get().status())) jdbc.update("UPDATE ad_account_binding SET status=?,binding_version=binding_version+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?",status,id,tenant);
         if(release) jdbc.update("DELETE FROM ad_account_claim WHERE real_account_id=? AND binding_id=? AND tenant_id=?",real,id,tenant);
         else jdbc.update("INSERT INTO ad_account_claim(real_account_id,binding_id,tenant_id,bound_user_id) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM ad_account_claim WHERE real_account_id=?)",real,id,tenant,responsible,real);
@@ -150,8 +154,11 @@ public class AccountBindingRegistry {
         lockReal(b.realAccountId());
         if (List.of("RELEASING","RELEASED","HANDOFF_PENDING").contains(b.status())) return;
         Instant now=Instant.now();
-        jdbc.update("UPDATE ad_account_binding SET status='RELEASING',reusable_at=?,requires_grant_after=?,binding_version=binding_version+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?",
-                Timestamp.from(now.plus(PROTECTION)),Timestamp.from(now),b.id(),b.tenantId());
+        jdbc.update("""
+                UPDATE ad_account_binding SET status='RELEASING',reusable_at=?,requires_grant_after=?,
+                 usage_ended_at=COALESCE(usage_ended_at,?),binding_version=binding_version+1,updated_at=CURRENT_TIMESTAMP
+                WHERE id=? AND tenant_id=?
+                """,Timestamp.from(now.plus(PROTECTION)),Timestamp.from(now),Timestamp.from(now),b.id(),b.tenantId());
     }
 
     @Transactional
@@ -176,8 +183,10 @@ public class AccountBindingRegistry {
         Instant now=Instant.now();
         jdbc.update("""
                 UPDATE ad_account_binding SET status='HANDOFF_PENDING',handoff_membership_id=?,reusable_at=?,requires_grant_after=?,
+                  usage_ended_at=COALESCE(usage_ended_at,?),
                   binding_version=binding_version+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?
-                """,recipientMembershipId,Timestamp.from(pending||"RELEASING".equals(old.status())?transition(old).reusableAt():now.plus(PROTECTION)),Timestamp.from(now),account,tenant);
+                """,recipientMembershipId,Timestamp.from(pending||"RELEASING".equals(old.status())?transition(old).reusableAt():now.plus(PROTECTION)),
+                Timestamp.from(now),Timestamp.from(now),account,tenant);
         jdbc.update("UPDATE oauth_account SET status='UNBOUND' WHERE tenant_id=? AND id=?",tenant,account);
         jdbc.update("INSERT INTO workspace_team_event(id,tenant_id,actor_user_id,target_id,event_type) VALUES(?,?,?,?,?)",UUID.randomUUID().toString(),tenant,actor,account,"ACCOUNT_HANDOFF");
         return transition(old);
@@ -201,7 +210,19 @@ public class AccountBindingRegistry {
         var real=realId("QIANCHUAN",advertiser);
         lockReal(real);
         var current=jdbc.queryForList("SELECT id FROM oauth_account WHERE tenant_id=? AND platform='QIANCHUAN' AND advertiser_id=? AND binding_slot='CURRENT'",String.class,tenant,advertiser);
-        if (current.isEmpty()) return null;
+        if (current.isEmpty()) {
+            // Reclaim only a matured, explicitly released foreign claim. An assigned handoff cannot
+            // be taken by another team, and outstanding platform writes retain the old claim.
+            if(grant!=null)
+                jdbc.query("SELECT tenant_id,binding_id FROM ad_account_claim WHERE real_account_id=? AND tenant_id<>? FOR UPDATE",
+                        (r,i)->find(r.getString(1),r.getString(2)).orElseThrow(),real,tenant).stream().findFirst()
+                    .filter(b->"RELEASING".equals(b.status())).ifPresent(b->{
+                        var release=transition(b);
+                        if(release.reusableAt()!=null&&!release.reusableAt().isAfter(Instant.now())&&release.grantAfter()!=null
+                                &&freshGrant(tenant,actor,grant,session,release.grantAfter())&&!hasUnresolvedWrites(b))finishRelease(b);
+                    });
+            return null;
+        }
         var old=find(tenant,current.getFirst()).orElseThrow(()->new BizException(1211,"广告账户绑定需核验"));
         Transition state=transition(old);
         if (!List.of("RELEASING","HANDOFF_PENDING","RELEASED").contains(old.status()) || state.reusableAt()==null) return old.id();
@@ -220,6 +241,30 @@ public class AccountBindingRegistry {
         if ("HANDOFF_PENDING".equals(old.status()))
             jdbc.update("INSERT INTO workspace_team_event(id,tenant_id,actor_user_id,target_id,event_type) VALUES(?,?,?,?,?)",UUID.randomUUID().toString(),tenant,actor,old.id(),"ACCEPT_HANDOFF");
         return null; // A new row gives the new grant its own binding ID; old plans retain the old ID.
+    }
+
+    private boolean releasedForeignBindingVerified(String real,String tenant,String actor,String grant) {
+        if(grant==null)return false;
+        var cutoff=jdbc.query("""
+                SELECT status,reusable_at,requires_grant_after,usage_ended_at FROM ad_account_binding
+                WHERE real_account_id=? AND tenant_id<>?
+                """,(r,i)->{
+                    var reusable=r.getTimestamp(2);var after=r.getTimestamp(3);var end=r.getTimestamp(4);
+                    return "RELEASED".equals(r.getString(1))&&reusable!=null&&!reusable.toInstant().isAfter(Instant.now())
+                            &&after!=null&&end!=null?after.toInstant():Instant.MAX;
+                },real,tenant).stream().max(Comparator.naturalOrder()).orElse(Instant.MAX);
+        return !Instant.MAX.equals(cutoff)&&freshGrant(tenant,actor,grant,null,cutoff);
+    }
+
+    private boolean freshGrant(String tenant,String actor,String grant,String session,Instant after) {
+        if(grant==null)return false;
+        return jdbc.queryForObject("""
+                SELECT COUNT(*) FROM oauth_authorization_session s JOIN oauth_grant g ON g.id=s.grant_id
+                WHERE s.tenant_id=? AND s.user_id=? AND s.grant_id=? AND s.status='SELECTING'
+                  AND s.created_at>? AND g.tenant_id=s.tenant_id AND g.status='ACTIVE' AND g.created_at>? AND g.platform='QIANCHUAN'
+                """+(session==null?"":" AND s.id=?"),Integer.class,
+                session==null?new Object[]{tenant,actor,grant,Timestamp.from(after),Timestamp.from(after)}:
+                        new Object[]{tenant,actor,grant,Timestamp.from(after),Timestamp.from(after),session})>0;
     }
 
     @Transactional

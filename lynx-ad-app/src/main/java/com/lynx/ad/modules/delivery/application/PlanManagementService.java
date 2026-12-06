@@ -31,6 +31,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class PlanManagementService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lynx.ad.modules.delivery.infrastructure.persistence.BindingUsageStore usage;
     public record Material(String id,String name,String coverUrl,String auditStatus,String materialStatus,boolean eligible,String reason,Long impressions) {}
     public record ControlResult(String taskId,String status) {}
     public record ControlTaskPoint(String time,Map<String,BigDecimal> metrics) {}
@@ -470,7 +472,12 @@ public class PlanManagementService {
         if(plan.status()==PlanStatus.DELETED)throw new BizException(1405,"计划不存在");
         if(plan.qcPlanId().isEmpty())return List.of();
         var credential=credentials.getUsableCredential(tenant,plan.accountId());String qcId=plan.qcPlanId().get().value();
-        return range==null?port.controls(credential,qcId,scene):port.controls(credential,qcId,scene,range.startDate(),range.endDate());
+        if(range==null)return port.controls(credential,qcId,scene);
+        var window=usage==null?null:usage.window(tenant,plan.accountId().value());
+        var scoped=usage==null?range:usage.platformRange(window,range);
+        var tasks=port.controls(credential,qcId,scene,scoped.startDate(),scoped.endDate());
+        if(usage!=null)usage.verify(tenant,window);
+        return tasks;
     }
     private String taskScene(String kind) {
         return switch(kind==null?"":kind) {case "一键起量"->"SMART_BOOST";case "素材追投"->"MATERIAL_ADD_BUDGET";default->throw new BizException(1402,"调控类型不正确");};
@@ -510,21 +517,25 @@ public class PlanManagementService {
         if(!Set.of("HOUR","DAY").contains(granularity==null?"":granularity))throw new BizException(1402,"报表时间维度不正确");
         if("HOUR".equals(granularity) && java.time.temporal.ChronoUnit.DAYS.between(range.startDate(),range.endDate())>=7)throw new BizException(1402,"分时报表区间最长7天，请改用分日报表");
         AdPlan plan=require(tenant,id);if(plan.status()==PlanStatus.DELETED || plan.qcPlanId().isEmpty())throw new BizException(1405,"计划不存在或尚未发布");
+        var window=usage==null?null:usage.window(tenant,plan.accountId().value());
+        var scoped=usage==null?range:usage.platformRange(window,range);
         var c=credentials.getUsableCredential(tenant,plan.accountId());String qcId=plan.qcPlanId().orElseThrow().value();
-        JsonNode current=task(port.controls(c,qcId,scene,range.startDate(),range.endDate()),taskId);
-        var report=port.controlReport(c,qcId,taskId,scene,range.startDate(),range.endDate(),granularity);
+        JsonNode current=task(port.controls(c,qcId,scene,scoped.startDate(),scoped.endDate()),taskId);
+        var report=port.controlReport(c,qcId,taskId,scene,scoped.startDate(),scoped.endDate(),granularity);
         if(report.summary().has("dimensions") && !taskId.equals(PlanInsightsService.dimension(report.summary(),"assist_aid")))throw new BizException(1406,"千川任务报表ID不匹配");
         Map<String,BigDecimal> summary=taskMetrics(report.summary().has("metrics")?report.summary().path("metrics"):current.path("metrics"),report.metricFields());
         Set<String> times=new HashSet<>();List<ControlTaskPoint> trend=new ArrayList<>();
         for(JsonNode row:report.trend()) {
             if(!taskId.equals(PlanInsightsService.dimension(row,"assist_aid")))throw new BizException(1406,"千川任务趋势ID不匹配");
-            String time=PlanInsightsService.reportTime(PlanInsightsService.dimension(row,report.timeDimension()),report.timeDimension(),range);
+            String time=PlanInsightsService.reportTime(PlanInsightsService.dimension(row,report.timeDimension()),report.timeDimension(),scoped);
             if(!times.add(time))throw new BizException(1406,"千川任务趋势含重复时间，请重试");
             trend.add(new ControlTaskPoint(time,taskMetrics(row.path("metrics"),report.metricFields())));
         }
         trend.sort(Comparator.comparing(ControlTaskPoint::time));
         var metadata=json.createObjectNode();for(String field:List.of("id","name","scene","task_status","budget","duration","create_time"))if(current.has(field))metadata.set(field,current.get(field));
-        return new ControlTaskReport(metadata,summary,List.copyOf(trend),granularity,Instant.now(),report.warning());
+        if(usage!=null)usage.verify(tenant,window);
+        return new ControlTaskReport(metadata,summary,List.copyOf(trend),granularity,Instant.now(),range.equals(scoped)?report.warning():
+                com.lynx.ad.modules.delivery.infrastructure.persistence.BindingUsageStore.UNAVAILABLE);
     }
     private Map<String,BigDecimal> taskMetrics(JsonNode values,Map<String,String> fields) {
         Map<String,BigDecimal> result=new LinkedHashMap<>();fields.forEach((key,field)->result.put(key,QianchuanPlanMapping.number(values,field)));return Collections.unmodifiableMap(result);

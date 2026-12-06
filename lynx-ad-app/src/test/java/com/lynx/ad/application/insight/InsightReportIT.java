@@ -6,16 +6,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.lynx.ad.modules.dataops.application.AuditPollJob;
+import com.lynx.ad.application.billing.BillingFlowHelper;
 import com.lynx.ad.modules.dataops.application.MetricSnapshotJob;
 import com.lynx.ad.starter.LynxAdApplication;
 import com.lynx.ad.support.AbstractContainerIT;
 import java.math.BigDecimal;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -36,12 +38,14 @@ class InsightReportIT extends AbstractContainerIT {
     private MetricSnapshotJob job;
 
     @Autowired
-    private AuditPollJob auditPollJob;
+    private JdbcTemplate jdbc;
 
     @Test
     void planAndAccountDimsExportAndIsolation() throws Exception {
         String token = onboard("13900002003", "报表店");
-        String planId = publishDelivering(token, "报表计划");
+        var purchase = BillingFlowHelper.subscribeAndPay(mvc, mapper, token, "PROFESSIONAL");
+        assertEquals(0, purchase.path("code").asInt(), purchase.path("message").asText());
+        String planId = seedDelivering(token, "报表计划");
         job.snapshot();
 
         JsonNode planRows = mapper.readTree(get("/api/v1/insight/reports?dim=PLAN", token)).path("data");
@@ -89,38 +93,18 @@ class InsightReportIT extends AbstractContainerIT {
                 "gmvYuan",first.path("gmv").decimalValue(),"otherTenantRows",isolated.size(),"exportCode",export.path("code").asInt()));
     }
 
-    private String publishDelivering(String token, String name) throws Exception {
-        JsonNode bind = json(post("/api/v1/identity/oauth/accounts/mock-bind", "{}", token)).path("data");
+    private String seedDelivering(String token, String name) throws Exception {
+        JsonNode response = json(post("/api/v1/identity/oauth/accounts/mock-bind", "{}", token));
+        assertEquals(0,response.path("code").asInt(),response.path("message").asText());
+        JsonNode bind = response.path("data");
         String accountId = bind.path("accountId").asText();
         String awemeId = bind.path("awemes").get(0).path("awemeId").asText();
-        post("/api/v1/catalog/products/select", "{\"awemeId\":\"" + awemeId + "\",\"productIds\":[\"qp01\",\"qp02\"]}", token);
-        String planId = json(post(
-                        "/api/v1/delivery/plans",
-                        "{\"accountId\":\""
-                                + accountId
-                                + "\",\"awemeId\":\""
-                                + awemeId
-                                + "\",\"name\":\""
-                                + name
-                                + "\",\"smartBidType\":\"SMART_BID_CONSERVATIVE\",\"dailyBudget\":300,\"productIds\":[\"qp01\",\"qp02\"]}",
-                        token))
-                .path("data")
-                .path("plan")
-                .path("planId")
-                .asText();
-        String taskId = json(post(
-                        "/api/v1/creative/creatives/generate",
-                        "{\"planId\":\"" + planId + "\",\"productIds\":[\"qp01\",\"qp02\"],\"mode\":\"STANDARD\"}",
-                        token))
-                .path("data")
-                .path("taskId")
-                .asText();
-        String packageId = com.lynx.ad.support.CreativeTaskSupport.awaitSucceeded(mvc, mapper, taskId, token)
-                .path("packageId")
-                .asText();
-        assertEquals(0,json(post("/api/v1/creative/packages/" + packageId + "/confirm", "{}", token)).path("code").asInt());
-        assertEquals(0,json(post("/api/v1/delivery/plans/" + planId + "/publish", "{\"idempotencyKey\":\"insight-1\"}", token)).path("code").asInt());
-        auditPollJob.pollPendingAudits();
+        String planId=UUID.randomUUID().toString();
+        // Report coverage needs a delivering fixture, not the retired creative and publish entry points.
+        assertEquals(1,jdbc.update("""
+                INSERT INTO ad_plan(id,tenant_id,oauth_account_id,aweme_id,name,status,qc_plan_id)
+                SELECT ?,tenant_id,id,?,?,'DELIVERING','701001' FROM oauth_account WHERE id=?
+                """,planId,awemeId,name,accountId));
         return planId;
     }
 

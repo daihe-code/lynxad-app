@@ -97,9 +97,12 @@ export interface PlanListVo {
 export type PlanMetricTemplate = 'PAYMENT' | 'NET';
 export interface PlanMetricValues { cost?: number | null; gmv?: number | null; roi?: number | null; orders?: number | null; netGmv?: number | null; netRoi?: number | null; refundRate?: number | null }
 
+export interface BindingStatisticsPeriod { bindingId: string; startedAt: string | null; endedAt: string | null; live: boolean; known: boolean }
 export interface PageResult<T> {
   metricTemplate?: PlanMetricTemplate;
   statisticsRange?: { startDate: string; endDate: string } | null;
+  bindingPeriods?: Record<string, BindingStatisticsPeriod>;
+  incompleteBindings?: string[];
   records: T[];
   total: number;
   pageNum: number;

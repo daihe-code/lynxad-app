@@ -31,8 +31,8 @@ public class InsightReportController {
             @RequestParam(required = false) String from,
             @RequestParam(required = false) String to,
             @RequestParam(required = false) List<String> adIds) {
-        // from/to ignored in v0.1 — latest snapshot per entity
-        return ApiResponse.ok(queryService.query(TenantContext.requireTenantId(), dim, adIds));
+        return ApiResponse.ok(queryService.query(TenantContext.requireTenantId(), dim, adIds,
+                com.lynx.ad.modules.delivery.domain.model.PlanStatisticsRange.optional(from,to)));
     }
 
     @PostMapping("/api/v1/insight/reports/export")
@@ -51,8 +51,8 @@ public class InsightReportController {
             BigDecimal cost,
             BigDecimal gmv,
             BigDecimal roi,
-            long impression,
-            long click,
-            long convert,
+            Long impression,
+            Long click,
+            Long convert,
             Instant snapshotTs) {}
 }

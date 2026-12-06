@@ -7,6 +7,7 @@ import com.lynx.ad.modules.delivery.domain.model.PlanStatisticsRange;
 import com.lynx.ad.modules.delivery.domain.model.PlanMetricTemplate;
 import com.lynx.ad.modules.delivery.domain.port.AdManagementPort;
 import com.lynx.ad.modules.delivery.infrastructure.adapter.QianchuanPlanMapping;
+import com.lynx.ad.modules.delivery.infrastructure.persistence.BindingUsageStore;
 import com.lynx.ad.modules.identity.application.QianchuanCredentialFacade;
 import com.lynx.ad.modules.identity.domain.model.Platform;
 import com.lynx.ad.modules.identity.domain.port.OauthAccountRepository;
@@ -22,13 +23,17 @@ public class PlanStatisticsService {
         public Metrics(BigDecimal cost,BigDecimal gmv,BigDecimal roi,Long orders) {this(cost,gmv,roi,orders,null,null,null);}
     }
     private static final Set<String> PAYMENT_FIELDS=Set.of("cost","gmv","roi","orders");
-    public record Snapshot(Map<String,Metrics> plans,Instant fetchedAt,Set<String> metricFields) {
+    public record Snapshot(Map<String,Metrics> plans,Instant fetchedAt,Set<String> metricFields,boolean scoped,String warning) {
+        public Snapshot(Map<String,Metrics> plans,Instant fetchedAt,Set<String> fields){this(plans,fetchedAt,fields,false,null);}
         public Snapshot(Map<String,Metrics> plans,Instant fetchedAt) {this(plans,fetchedAt,knownFields(plans.values()));}
         /** A complete successful report omits plans with no activity; a present row may still lack a metric. */
-        public Metrics forPlan(String id) {return plans.getOrDefault(id,noActivity(metricFields));}
+        public Metrics forPlan(String id) {return scoped?plans.get(id):plans.getOrDefault(id,noActivity(metricFields));}
     }
     public record TrendPoint(String planId,String time,Metrics metrics) {}
-    public record TrendSnapshot(List<TrendPoint> points,String timeDimension,Instant fetchedAt,String warning,Set<String> metricFields) {
+    public record TrendSnapshot(List<TrendPoint> points,String timeDimension,Instant fetchedAt,String warning,Set<String> metricFields,boolean scoped) {
+        public TrendSnapshot(List<TrendPoint> points,String timeDimension,Instant fetchedAt,String warning,Set<String> fields) {
+            this(points,timeDimension,fetchedAt,warning,fields,false);
+        }
         public TrendSnapshot(List<TrendPoint> points,String timeDimension,Instant fetchedAt,String warning) {
             this(points,timeDimension,fetchedAt,warning,knownFields(points.stream().map(TrendPoint::metrics).toList()));
         }
@@ -52,6 +57,18 @@ public class PlanStatisticsService {
     private final OauthAccountRepository accounts;
     private final QianchuanCredentialFacade credentials;
     private final AdManagementPort management;
+    private record HourlySync(String tenant,String binding,LocalDate day) {}
+    private final Map<HourlySync,Instant> hourlySyncAttempts=new java.util.concurrent.ConcurrentHashMap<>();
+    @org.springframework.beans.factory.annotation.Autowired private BindingUsageStore usage;
+    @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.modules.tenant.application.WorkspaceAccess scope;
+    @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.common.config.LynxAdProperties configuration;
+    public BindingUsageStore.Window usageWindow(TenantId tenant,String account){
+        if(scope!=null)scope.requireReadableBinding(tenant.value(),account);
+        // Explicit local mock-bind plans are backed by synthetic snapshots, not a provider grant.
+        if(configuration!=null&&configuration.getMock().isQianchuan()
+                &&accounts.findById(tenant,new AccountId(account)).filter(a->a.grantId()==null).isPresent())return null;
+        return usage==null?null:usage.window(tenant,account);
+    }
     public PlanStatisticsService(OauthAccountRepository accounts,QianchuanCredentialFacade credentials,AdManagementPort management) {
         this.accounts=accounts;this.credentials=credentials;this.management=management;
     }
@@ -60,7 +77,13 @@ public class PlanStatisticsService {
         return report(tenant,accountId,range,refresh,PlanMetricTemplate.PAYMENT);
     }
     public synchronized Snapshot report(TenantId tenant,String accountId,PlanStatisticsRange range,boolean refresh,PlanMetricTemplate template) {
+        var window=usageWindow(tenant,accountId);
+        if(window!=null)return scopedReport(tenant,window,range,refresh,template);
         var credential=credential(tenant,accountId);
+        return liveReport(tenant,accountId,range,refresh,template,credential);
+    }
+    private Snapshot liveReport(TenantId tenant,String accountId,PlanStatisticsRange range,boolean refresh,PlanMetricTemplate template,
+                                com.lynx.ad.modules.identity.domain.model.Credential credential) {
         Key key=new Key(tenant.value(),accountId,credential.advertiserId().value(),range,template);
         Instant now=Instant.now();
         cache.entrySet().removeIf(e->e.getValue().fetchedAt().plusSeconds(60).isBefore(now));
@@ -87,6 +110,10 @@ public class PlanStatisticsService {
         return credentials.getUsableCredential(tenant,id);
     }
     public TrendSnapshot trend(TenantId tenant,String accountId,PlanStatisticsRange range,PlanMetricTemplate template,boolean daily,boolean refresh) {
+        var window=usageWindow(tenant,accountId);
+        if(window!=null) {
+            synchronized(trendCache){return scopedTrend(tenant,window,range,template,daily,refresh);}
+        }
         // A slow trend query must not hold the monitor used by ordinary list reports.
         synchronized(trendCache) { return cachedTrend(tenant,accountId,range,template,daily,refresh); }
     }
@@ -95,6 +122,11 @@ public class PlanStatisticsService {
         var key=new TrendKey(new Key(tenant.value(),accountId,credential.advertiserId().value(),range,template),daily);
         trendCache.entrySet().removeIf(e->e.getValue().fetchedAt().plusSeconds(60).isBefore(Instant.now()));
         var cached=trendCache.get(key);if(!refresh && cached!=null)return cached;
+        var result=fetchTrend(credential,range,template,daily);
+        if(trendCache.size()>=32)trendCache.remove(trendCache.keySet().iterator().next());
+        trendCache.put(key,result);return result;
+    }
+    private TrendSnapshot fetchTrend(com.lynx.ad.modules.identity.domain.model.Credential credential,PlanStatisticsRange range,PlanMetricTemplate template,boolean daily) {
         var report=management.planTrendReport(credential,range.startDate(),range.endDate(),template==PlanMetricTemplate.NET,daily);
         if(report.timeDimension()!=null && !Set.of("stat_time_hour","stat_time_day").contains(report.timeDimension()))throw new BizException(1406,"千川趋势报表的时间维度不正确");
         List<TrendPoint> points=new ArrayList<>();Set<String> seen=new HashSet<>();
@@ -103,15 +135,173 @@ public class PlanStatisticsService {
             if(ad.isBlank() || report.timeDimension()==null)throw new BizException(1406,"千川趋势报表缺少计划或时间维度");
             String time=PlanInsightsService.reportTime(PlanInsightsService.dimension(row,report.timeDimension()),report.timeDimension(),range);
             try {
-                time="stat_time_day".equals(report.timeDimension())?LocalDate.parse(time.substring(0,10)).toString():
-                        LocalDateTime.parse(time.replace(' ','T')).withMinute(0).withSecond(0).withNano(0).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+                if("stat_time_day".equals(report.timeDimension()))time=LocalDate.parse(time.substring(0,10)).toString();
+                else {
+                    var hour=LocalDateTime.parse(time.replace(' ','T'));
+                    if(hour.getMinute()!=0||hour.getSecond()!=0||hour.getNano()!=0)throw new IllegalArgumentException();
+                    time=hour.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+                }
             } catch(RuntimeException invalid){throw new BizException(1406,"千川趋势报表的时间不正确");}
             if(!seen.add(ad+"/"+time))throw new BizException(1406,"千川趋势报表包含重复计划和时间，请重试");
             points.add(new TrendPoint(ad,time,metrics(row.path("metrics"),report.metricFields())));
         }
-        var result=new TrendSnapshot(List.copyOf(points),report.timeDimension(),Instant.now(),report.warning(),Set.copyOf(report.metricFields().keySet()));
-        if(trendCache.size()>=32)trendCache.remove(trendCache.keySet().iterator().next());
-        trendCache.put(key,result);return result;
+        return new TrendSnapshot(List.copyOf(points),report.timeDimension(),Instant.now(),report.warning(),Set.copyOf(report.metricFields().keySet()));
+    }
+
+    private Snapshot scopedReport(TenantId tenant,BindingUsageStore.Window window,PlanStatisticsRange range,boolean refresh,PlanMetricTemplate template) {
+        var complete=window.completeDays(range);
+        var pieces=new LinkedHashMap<String,List<Metrics>>();
+        Instant time=null;
+        String warning=!range.equals(complete)?BindingUsageStore.UNAVAILABLE:null;
+        if(window.live()&&window.known())try {
+            var cred=credential(tenant,window.bindingId());
+            if(complete!=null) {
+                var base=liveReport(tenant,window.bindingId(),complete,refresh,template,cred);
+                base.plans.forEach((id,value)->pieces.computeIfAbsent(id,k->new ArrayList<>()).add(value));
+                time=base.fetchedAt;
+                if(template==PlanMetricTemplate.PAYMENT&&complete.startDate().equals(complete.endDate())
+                        &&complete.endDate().isBefore(LocalDate.now(BindingUsageStore.ZONE)))
+                    remember(tenant,window,complete.startDate(),base);
+            }
+            for(var day:edges(window,range)) {
+                TrendSnapshot hours;
+                try{hours=fetchTrend(cred,new PlanStatisticsRange(day,day),template,false);}
+                catch(BizException unavailable){continue;}
+                if(!"stat_time_hour".equals(hours.timeDimension))continue;
+                for(var p:hours.points)if(owned(window,p.time,false))pieces.computeIfAbsent(p.planId,k->new ArrayList<>()).add(p.metrics);
+                if(template==PlanMetricTemplate.PAYMENT)rememberHours(tenant,window,hours);
+                time=hours.fetchedAt;
+            }
+            if(same(tenant,window))return new Snapshot(totals(pieces),time,Set.of(),true,warning);
+        } catch(BizException unavailable) {warning=BindingUsageStore.UNAVAILABLE;}
+        var archive=archived(tenant,window,range);
+        var local=new LinkedHashMap<String,List<Metrics>>();
+        archive.points.forEach(p->local.computeIfAbsent(p.planId,k->new ArrayList<>()).add(p.metrics));
+        return new Snapshot(totals(local),archive.time,Set.of(),true,BindingUsageStore.UNAVAILABLE);
+    }
+
+    private TrendSnapshot scopedTrend(TenantId tenant,BindingUsageStore.Window window,PlanStatisticsRange range,
+                                      PlanMetricTemplate template,boolean daily,boolean refresh) {
+        var complete=window.completeDays(range);
+        var points=new ArrayList<TrendPoint>();
+        String dimension=daily?"stat_time_day":"stat_time_hour";
+        Instant time=null;
+        String warning=range.equals(complete)?null:BindingUsageStore.UNAVAILABLE;
+        if(window.live()&&window.known())try {
+            var cred=credential(tenant,window.bindingId());
+            if(complete!=null) {
+                var base=cachedTrend(tenant,window.bindingId(),complete,template,daily,refresh);
+                if(base.timeDimension!=null) {
+                    dimension=base.timeDimension;
+                    boolean days="stat_time_day".equals(dimension);
+                    for(var p:base.points)if(owned(window,p.time,days))points.add(p);
+                    if(days&&template==PlanMetricTemplate.PAYMENT)rememberPoints(tenant,window,base.points,base.fetchedAt);
+                    if(!days&&template==PlanMetricTemplate.PAYMENT)rememberHours(tenant,window,base);
+                }
+                time=base.fetchedAt;
+                if(base.warning!=null)warning=base.warning;
+            }
+            for(var day:edges(window,range)) {
+                TrendSnapshot hours;
+                try{hours=fetchTrend(cred,new PlanStatisticsRange(day,day),template,false);}
+                catch(BizException unavailable){continue;}
+                if(!"stat_time_hour".equals(hours.timeDimension))continue;
+                if(template==PlanMetricTemplate.PAYMENT)rememberHours(tenant,window,hours);
+                var owned=hours.points.stream().filter(p->owned(window,p.time,false)).toList();
+                if("stat_time_day".equals(dimension)){
+                    var pieces=new LinkedHashMap<String,List<Metrics>>();
+                    for(var p:owned)pieces.computeIfAbsent(p.planId,k->new ArrayList<>()).add(p.metrics);
+                    totals(pieces).forEach((id,value)->points.add(new TrendPoint(id,day.toString(),value)));
+                } else points.addAll(owned);
+                time=hours.fetchedAt;
+            }
+            if(same(tenant,window))return new TrendSnapshot(List.copyOf(points),dimension,time,warning,Set.of(),true);
+        } catch(BizException unavailable) { /* Use only previously captured, correctly attributed history. */ }
+        var archive=archived(tenant,window,range);
+        return new TrendSnapshot(archive.points,"stat_time_day",archive.time,BindingUsageStore.UNAVAILABLE,Set.of(),true);
+    }
+
+    public void rememberDaily(TenantId tenant,BindingUsageStore.Window window,LocalDate day,Map<String,JsonNode> data,Instant captured) {
+        if(usage!=null)usage.rememberDay(tenant,window,day,data,captured);
+    }
+    public void captureSyncedHours(TenantId tenant,BindingUsageStore.Window window,LocalDate day,
+                                   com.lynx.ad.modules.identity.domain.model.Credential credential) {
+        if(usage==null||window==null||!window.live()||!window.overlaps(day))return;
+        Instant now=Instant.now();
+        // Sync may run every five minutes. Recheck only twice an hour, and retain completed hours only.
+        var recent=now.minusSeconds(1800);
+        hourlySyncAttempts.entrySet().removeIf(e->e.getValue().isBefore(recent));
+        if(hourlySyncAttempts.putIfAbsent(new HourlySync(tenant.value(),window.bindingId(),day),now)!=null)return;
+        var hourly=fetchTrend(credential,new PlanStatisticsRange(day,day),PlanMetricTemplate.PAYMENT,false);
+        if("stat_time_hour".equals(hourly.timeDimension))rememberHours(tenant,window,hourly);
+    }
+    private void remember(TenantId tenant,BindingUsageStore.Window window,LocalDate day,Snapshot snap) {
+        var rows=new LinkedHashMap<String,JsonNode>();
+        snap.plans.forEach((id,m)->rows.put(id,raw(m)));
+        if(snap.metricFields.contains("netGmv")||snap.metricFields.contains("netRoi"))return;
+        rememberDaily(tenant,window,day,rows,snap.fetchedAt);
+    }
+    private void rememberPoints(TenantId tenant,BindingUsageStore.Window window,List<TrendPoint> points,Instant fetchedAt) {
+        var days=new LinkedHashMap<LocalDate,Map<String,JsonNode>>();
+        for(var p:points)days.computeIfAbsent(LocalDate.parse(p.time),k->new LinkedHashMap<>()).put(p.planId,raw(p.metrics));
+        days.forEach((day,data)->rememberDaily(tenant,window,day,data,fetchedAt));
+    }
+    private void rememberHours(TenantId tenant,BindingUsageStore.Window window,TrendSnapshot report) {
+        usage.rememberHours(tenant,window,report.points.stream().map(p->new BindingUsageStore.Hour(
+                p.planId,hourStart(p.time),raw(p.metrics),report.fetchedAt)).toList());
+    }
+    private JsonNode raw(Metrics m) {
+        var json=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
+        if(m.cost()!=null)json.put("stat_cost",m.cost());
+        if(m.gmv()!=null)json.put("total_pay_order_gmv_include_coupon_for_roi2",m.gmv());
+        if(m.roi()!=null)json.put("total_prepay_and_pay_order_roi2",m.roi());
+        if(m.orders()!=null)json.put("total_pay_order_count_for_roi2",m.orders());
+        return json;
+    }
+    private boolean same(TenantId tenant,BindingUsageStore.Window expected){return Objects.equals(expected,usageWindow(tenant,expected.bindingId()));}
+    private record Archive(List<TrendPoint> points,Instant time) {}
+    private Archive archived(TenantId tenant,BindingUsageStore.Window requested,PlanStatisticsRange range) {
+        var current=usageWindow(tenant,requested.bindingId());
+        if(current==null)return new Archive(List.of(),null);
+        var days=usage.history(tenant,current,range);
+        var points=new ArrayList<TrendPoint>();Set<String> dailyKeys=new HashSet<>();
+        for(var row:days){
+            dailyKeys.add(row.planId()+"/"+row.date());
+            points.add(new TrendPoint(row.planId(),row.date().toString(),metrics(row.row(),Map.of())));
+        }
+        var hourly=usage.hourHistory(tenant,current,range);
+        var hoursByDay=new TreeMap<LocalDate,Map<String,List<Metrics>>>();
+        for(var h:hourly) {
+            var day=h.start().atZone(BindingUsageStore.ZONE).toLocalDate();
+            if(!dailyKeys.contains(h.planId()+"/"+day))hoursByDay.computeIfAbsent(day,k->new LinkedHashMap<>())
+                    .computeIfAbsent(h.planId(),k->new ArrayList<>()).add(metrics(h.row(),Map.of()));
+        }
+        hoursByDay.forEach((day,rows)->totals(rows).forEach((id,m)->points.add(new TrendPoint(id,day.toString(),m))));
+        return new Archive(List.copyOf(points),java.util.stream.Stream.concat(days.stream().map(BindingUsageStore.Day::fetchedAt),
+                hourly.stream().map(BindingUsageStore.Hour::fetchedAt)).max(Comparator.naturalOrder()).orElse(null));
+    }
+    private static List<LocalDate> edges(BindingUsageStore.Window binding,PlanStatisticsRange range) {
+        Set<LocalDate> dates=new TreeSet<>();
+        if(binding.startedAt()!=null)dates.add(binding.startedAt().atZone(BindingUsageStore.ZONE).toLocalDate());
+        if(binding.endedAt()!=null)dates.add(binding.endedAt().atZone(BindingUsageStore.ZONE).toLocalDate());
+        return dates.stream().filter(d->!d.isBefore(range.startDate())&&!d.isAfter(range.endDate())&&binding.overlaps(d)&&!binding.day(d)).toList();
+    }
+    private static boolean owned(BindingUsageStore.Window binding,String time,boolean daily) {
+        if(daily)return binding.day(LocalDate.parse(time));
+        Instant start=hourStart(time);
+        return binding.bucket(start,start.plusSeconds(3600));
+    }
+    private static Instant hourStart(String time){return LocalDateTime.parse(time.replace(' ','T')).atZone(BindingUsageStore.ZONE).toInstant();}
+    static Map<String,Metrics> totals(Map<String,List<Metrics>> values) {
+        var result=new LinkedHashMap<String,Metrics>();
+        values.forEach((id,rows)->{
+            if(rows.size()==1){result.put(id,rows.getFirst());return;}
+            var sum=CampaignTrendService.aggregate(rows);
+            var orders=sum.get("orders");
+            result.put(id,new Metrics(sum.get("cost"),sum.get("gmv"),sum.get("roi"),orders==null?null:orders.longValue(),
+                    sum.get("netGmv"),sum.get("netRoi"),sum.get("refundRate")));
+        });
+        return Map.copyOf(result);
     }
     private static Metrics metrics(JsonNode m,Map<String,String> fields) {
         BigDecimal cost=QianchuanPlanMapping.number(m,fields.getOrDefault("cost","stat_cost")),gmv=QianchuanPlanMapping.number(m,fields.getOrDefault("gmv","total_pay_order_gmv_include_coupon_for_roi2"));

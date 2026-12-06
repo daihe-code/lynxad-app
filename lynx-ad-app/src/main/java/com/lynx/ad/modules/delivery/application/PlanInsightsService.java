@@ -8,6 +8,7 @@ import com.lynx.ad.modules.delivery.domain.model.*;
 import com.lynx.ad.modules.delivery.domain.port.*;
 import com.lynx.ad.modules.delivery.infrastructure.adapter.QianchuanPlanMapping;
 import com.lynx.ad.modules.delivery.infrastructure.persistence.PlanInsightsStore;
+import com.lynx.ad.modules.delivery.infrastructure.persistence.BindingUsageStore;
 import com.lynx.ad.modules.identity.application.QianchuanCredentialFacade;
 import com.lynx.ad.modules.identity.domain.model.*;
 import com.lynx.ad.modules.identity.domain.port.OauthAccountRepository;
@@ -87,6 +88,9 @@ public class PlanInsightsService {
         } catch(RuntimeException ex) { throw new BizException(1406,"千川趋势报表日期不正确（"+value.substring(0,Math.min(32,value.length()))+"）"); }
     }
     public Statistics data(TenantId tenant,PlanId id,PlanStatisticsRange range,boolean refresh) {
+        var plan=plans.findById(tenant,id).filter(p->p.status()!=PlanStatus.DELETED).orElseThrow(()->new BizException(1405,"计划不存在"));
+        var window=statistics.usageWindow(tenant,plan.accountId().value());
+        if(window!=null&&(!window.live()||!range.equals(window.completeDays(range))))return scopedData(tenant,plan,range,refresh);
         Access access=access(tenant,id);String qcId=qcId(access);Key key=new Key(tenant.value(),id.value(),qcId,range);
         LocalDate today = LocalDate.now(SHANGHAI);
         boolean todayOnly = today.equals(range.startDate()) && today.equals(range.endDate());
@@ -95,6 +99,7 @@ public class PlanInsightsService {
         AdManagementPort.InsightReport report;
         try { report=port.insightReport(access.credential(),qcId,range.startDate(),range.endDate()); }
         catch(BizException ex) {
+            if(window!=null)return scopedData(tenant,plan,range,refresh);
             var snapshot=statistics.report(tenant,access.plan().accountId().value(),range,refresh);
             var value=todayOnly?snapshot.forPlan(qcId):snapshot.plans().get(qcId);Map<String,BigDecimal> summary=new LinkedHashMap<>();
             summary.put("cost",value==null?null:value.cost());summary.put("orders",value==null || value.orders()==null?null:BigDecimal.valueOf(value.orders()));
@@ -115,7 +120,8 @@ public class PlanInsightsService {
             // A successful filtered report may still omit the aggregate. Check the same plan in the account report.
             try {
                 var snapshot = statistics.report(tenant,access.plan().accountId().value(),range,refresh);
-                var cost = snapshot.forPlan(qcId).cost();
+                var m=snapshot.forPlan(qcId);
+                var cost=m==null?null:m.cost();
                 if (cost != null && cost.signum() >= 0 && (cost.signum() > 0 || points.stream().noneMatch(PlanInsightsService::hasSpend))) {
                     var combined = new LinkedHashMap<>(summary);
                     combined.put("cost",cost);
@@ -127,8 +133,31 @@ public class PlanInsightsService {
                 // Keep the available metrics. Spend-dependent callers will reject the missing value.
             }
         }
+        if(window!=null&&!Objects.equals(window,statistics.usageWindow(tenant,plan.accountId().value())))
+            return scopedData(tenant,plan,range,refresh);
         Statistics result=new Statistics(summary,List.copyOf(points),report.timeDimension(),fetchedAt,report.warning(),report.metricFields());
         if(cache.size()>=256)cache.clear();cache.put(key,result);return result;
+    }
+
+    private Statistics scopedData(TenantId tenant,AdPlan plan,PlanStatisticsRange range,boolean refresh) {
+        var qc=plan.qcPlanId().map(QcPlanId::value).orElse(null);
+        if(qc==null)return new Statistics(Map.of(),List.of(),null,null,BindingUsageStore.UNAVAILABLE);
+        var binding=plan.accountId().value();
+        var report=statistics.report(tenant,binding,range,refresh,PlanMetricTemplate.NET);
+        var trend=statistics.trend(tenant,binding,range,PlanMetricTemplate.NET,!range.startDate().equals(range.endDate()),refresh);
+        var data=trend.points().stream().filter(p->qc.equals(p.planId()))
+                .sorted(java.util.Comparator.comparing(PlanStatisticsService.TrendPoint::time))
+                .map(p->new Point(p.time(),metricMap(p.metrics()))).toList();
+        return new Statistics(metricMap(report.forPlan(qc)),data,trend.timeDimension(),report.fetchedAt(),
+                report.warning()!=null?report.warning():trend.warning());
+    }
+    private static Map<String,BigDecimal> metricMap(PlanStatisticsService.Metrics m) {
+        if(m==null)return Map.of();
+        Map<String,BigDecimal> fields=new LinkedHashMap<>();
+        fields.put("cost",m.cost());fields.put("orders",m.orders()==null?null:BigDecimal.valueOf(m.orders()));
+        fields.put("gmv",m.gmv());fields.put("roi",m.roi());fields.put("netGmv",m.netGmv());fields.put("netRoi",m.netRoi());
+        fields.put("refundRate",m.refundRate());
+        return Collections.unmodifiableMap(fields);
     }
 
     public Statistics logicalData(TenantId tenant,PlanId id,PlanStatisticsRange range,boolean refresh) {
@@ -136,7 +165,10 @@ public class PlanInsightsService {
         var history=transferRebuilds==null?List.<com.lynx.ad.modules.delivery.infrastructure.persistence.PlanTransferRebuildStore.ArchivedReport>of():
                 transferRebuilds.reports(tenant,Set.of(id.value())).getOrDefault(id.value(),List.of());
         if(history.isEmpty() && !plan.transferArchived())return data(tenant,id,range,refresh);
-        var archived=TransferReportTotals.archived(history,plan.qcPlanId().map(QcPlanId::value).orElse(null),range);
+        var window=statistics.usageWindow(tenant,plan.accountId().value());
+        var archivedRange=window==null?range:window.completeDays(range);
+        if(archivedRange==null)return scopedData(tenant,plan,range,refresh);
+        var archived=TransferReportTotals.archived(history,plan.qcPlanId().map(QcPlanId::value).orElse(null),archivedRange);
         Statistics live=null;
         String warning=archived.partial()?"部分历史报表仅保留了已同步数据。":null;
         if(plan.qcPlanId().isPresent()) {
@@ -195,6 +227,18 @@ public class PlanInsightsService {
         return new GuaranteeView(status,reason,url,Instant.now(),warning,store.guarantees(tenant,id.value(),range,page));
     }
     public DailySpending dailySpending(TenantId tenant,PlanId id,PlanStatisticsRange range) {
+        var plan=plans.findById(tenant,id).filter(p->p.status()!=PlanStatus.DELETED).orElseThrow(()->new BizException(1405,"计划不存在"));
+        var window=statistics.usageWindow(tenant,plan.accountId().value());
+        if(window!=null) {
+            var series=statistics.trend(tenant,plan.accountId().value(),range,PlanMetricTemplate.PAYMENT,true,false);
+            var qc=plan.qcPlanId().map(QcPlanId::value).orElse(null);
+            Map<LocalDate,BigDecimal> costs=new HashMap<>();
+            for(var p:series.points())if(p.planId().equals(qc))costs.put(LocalDate.parse(p.time()),p.metrics().cost());
+            var days=range.startDate().datesUntil(range.endDate().plusDays(1)).map(day->new SpendingDay(day,costs.get(day))).toList();
+            var costsKnown=days.stream().map(SpendingDay::cost).filter(Objects::nonNull).toList();
+            return new DailySpending(range.startDate(),range.endDate(),costsKnown.isEmpty()?null:costsKnown.stream().reduce(BigDecimal.ZERO,BigDecimal::add),
+                    days,series.fetchedAt(),series.warning());
+        }
         Access access=access(tenant,id);String qcId=qcId(access);
         var report=port.insightReport(access.credential(),qcId,range.startDate(),range.endDate(),true);
         if(!report.summary().isEmpty())verifyId(report.summary(),qcId);

@@ -46,6 +46,8 @@ public class PlanMaterialsService {
     private final PlanTransferStore transfers;
     @org.springframework.beans.factory.annotation.Autowired
     private TransferMaterialConfig transferMaterials;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lynx.ad.modules.delivery.infrastructure.persistence.BindingUsageStore usage;
     private com.lynx.ad.modules.delivery.infrastructure.persistence.PlanMaterialPresentationStore labels;
     @org.springframework.beans.factory.annotation.Autowired public void presentationStore(com.lynx.ad.modules.delivery.infrastructure.persistence.PlanMaterialPresentationStore value) {labels=value;}
     public PlanMaterialsService(AdPlanRepository plans,OauthAccountRepository accounts,QianchuanCredentialFacade credentials,
@@ -76,10 +78,21 @@ public class PlanMaterialsService {
             QianchuanCreativeBindings.groups(current);
         }
         List<Material> result=new ArrayList<>();List<String> warnings=new ArrayList<>();
+        var window=usage==null?null:usage.window(tenant,plan.accountId().value());
+        PlanStatisticsRange scoped;
+        try {scoped=usage==null?range:usage.platformRange(window,range);}
+        catch(BizException noData) {
+            if(currentOnly)return configuredMaterials(tenant,plan.accountId(),current,type);
+            return new Result(List.of(),null,noData.getMessage());
+        }
+        if(!range.equals(scoped))warnings.add(com.lynx.ad.modules.delivery.infrastructure.persistence.BindingUsageStore.UNAVAILABLE);
         var nativeTypes="AIGC".equals(type)?List.of("VIDEO","IMAGE","CAROUSEL"):List.of("OTHER".equals(type)?"LIVE_ROOM":type);
         for(String nativeType:nativeTypes) {
             List<JsonNode> rows;
-            try {rows=port.materialReport(credential,qcId,range.startDate(),range.endDate(),nativeType);}
+            try {
+                rows=port.materialReport(credential,qcId,scoped.startDate(),scoped.endDate(),nativeType);
+                if(usage!=null)usage.verify(tenant,window);
+            }
             catch(BizException ex) {
                 if("OTHER".equals(type) && ex.getMessage().contains("商品全域投放不支持直播间画面"))return new Result(List.of(),Instant.now(),"当前计划为商品全域投放，千川不支持查询直播间画面素材。");
                 throw ex;

@@ -78,6 +78,8 @@ public class AccountSystemPersistenceTest {
         }
         new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V72__point_batches.sql")).execute(ds);
+        jdbc.execute("ALTER TABLE ad_account_binding ADD COLUMN usage_started_at TIMESTAMP");
+        jdbc.execute("ALTER TABLE ad_account_binding ADD COLUMN usage_ended_at TIMESTAMP");
         var foundation=new WorkspaceFoundation(jdbc);var quotas=mock(EntitlementQueryService.class);when(quotas.adAccountLimit(any())).thenReturn(2);
         return new Fixture(jdbc,new TransactionTemplate(new DataSourceTransactionManager(ds)),new AccountBindingRegistry(jdbc,quotas,foundation),
                 new PointWalletService(jdbc, foundation, mock(PointActivityNotice.class), mock(ApplicationEventPublisher.class)));

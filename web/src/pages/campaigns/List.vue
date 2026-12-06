@@ -109,7 +109,7 @@
                 </template>
                 <button type="button" v-if="!readOnlyRole && !isDeleted(row)" class="delete-action" :disabled="!canDelete(row) || !!deletingId || !!actingId || !!transferringId" :aria-label="`删除 ${row.name}`" @click="onDelete(row)">{{ deletingId === row.planId ? '删除中…' : '删除' }}</button>
               </td>
-              <td v-for="column in metricColumns" :key="column.field" class="number-cell"><strong :class="{ 'roi-good': column.kind === 'roi' && (row[column.field] ?? 0) > 0 }">{{ metricText(row[column.field], column.kind, true) }}</strong><small v-if="column.field === 'costYuan' && row.historicalMetrics && row.statisticsDate" class="statistics-date">{{ row.statisticsDate }} 数据</small><div v-if="(row[column.field] != null || row.comparison) && !row.historicalMetrics" class="metric-change-line"><MetricDelta v-bind="metricDelta(row, column)" :label="column.label" /></div></td>
+              <td v-for="column in metricColumns" :key="column.field" class="number-cell"><strong :class="{ 'roi-good': column.kind === 'roi' && (row[column.field] ?? 0) > 0 }">{{ column.field === 'costYuan' && row.qcPlanId && row.costYuan == null ? '未同步' : metricText(row[column.field], column.kind, true) }}</strong><small v-if="column.field === 'costYuan' && row.historicalMetrics && row.statisticsDate" class="statistics-date">{{ row.statisticsDate }} 数据</small><small v-else-if="column.field === 'costYuan' && row.costYuan != null && usageStatus(row) === '仅已同步部分'" class="statistics-date">仅已同步部分</small><div v-if="(row[column.field] != null || row.comparison) && !row.historicalMetrics" class="metric-change-line"><MetricDelta v-bind="metricDelta(row, column)" :label="column.label" /></div></td>
             </tr>
             <tr v-if="!pagedRows.length && !loading"><td :colspan="tableColumns.length" class="empty-state"><el-icon><Search /></el-icon><p>{{ loadFailed ? '计划加载失败，请刷新重试' : keyword || status || deliveryPlatform || bidType || createdWithin ? '没有符合条件的投放计划' : '暂无投放计划' }}</p></td></tr>
           </tbody>
@@ -132,6 +132,7 @@
 </template>
 
 <script setup lang="ts">
+import { attributionTime, bindingPeriodFingerprint, bindingUsageLabel } from '@/features/delivery/bindingUsage';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { campaignTableColumns, columnWidthsPreferenceKey, maximumColumnWidth } from '@/features/delivery/campaignTableColumns';
 import { useCampaignColumnResize } from '@/features/delivery/useCampaignColumnResize';
@@ -240,6 +241,10 @@ function selectMetricTemplate(value: PlanMetricTemplate) {
 }
 const sortField = ref<SortField | 'name' | ''>(''), sortDescending = ref(true);
 const summary = ref<PageResult<PlanListVo>['summary']>();
+const bindingPeriods = ref<NonNullable<PageResult<PlanListVo>['bindingPeriods']>>({});
+const incompleteBindings = ref<string[]>([]);
+const usageStatus = (row: PlanListVo) => bindingUsageLabel(row.costYuan,bindingPeriods.value[row.accountId || ''],
+  ...displayedRange.value,incompleteBindings.value.includes(row.accountId || ''));
 const displayedFilters = ref<PlanFilters>();
 const campaignTrend = ref<CampaignStatisticsTrend>(), trendLoading = ref(false), trendError = ref(''), trendVersion = ref(0);
 let trendSerial = 0, trendLoadedAt = 0, trendNeedsRefresh = false;
@@ -402,6 +407,8 @@ async function load(refreshStatistics = false, signal?: AbortSignal) {
       if (!displayedFilters.value || campaignTrendScope(displayedFilters.value) !== campaignTrendScope(filters) || refreshStatistics) clearCampaignTrend(refreshStatistics);
       displayedFilters.value = filters;
       records.value = result.records; total.value = result.total; summary.value = result.summary;
+      bindingPeriods.value = result.bindingPeriods || {};
+      incompleteBindings.value = result.incompleteBindings || [];
       loadFailed.value = false;
       displayedMetricTemplate.value = requestedTemplate;
       try { if (templateStorageKey.value) localStorage.setItem(templateStorageKey.value, requestedTemplate); } catch { /* Storage is optional. */ }
@@ -574,24 +581,36 @@ async function onTransfer(row: PlanListVo) {
 async function exportRows() {
   if (loading.value || metricTemplate.value !== displayedMetricTemplate.value) return;
   const template = displayedMetricTemplate.value;
-  const exportFilters = { ...queryFilters(), startDate: displayedRange.value[0], endDate: displayedRange.value[1], metricTemplate: template };
+  const exportPrincipal = [user.me?.tenantId,user.me?.userId].join('/');
+  const exportFilters = { ...(displayedFilters.value || queryFilters()), startDate: displayedRange.value[0], endDate: displayedRange.value[1], metricTemplate: template };
   let rows: PlanListVo[];
+  let periods: NonNullable<PageResult<PlanListVo>['bindingPeriods']>;
+  let incomplete: string[];
   {
     try {
       const first = await listPlans(1, 100, exportFilters);
       if ((first.metricTemplate || 'PAYMENT') !== template) throw new Error('导出指标模板不匹配');
+      periods = first.bindingPeriods || {};
+      incomplete = (first.incompleteBindings || []).slice().sort();
+      const fingerprint = bindingPeriodFingerprint(periods);
       rows = [...first.records];
       for (let page = 2; page <= Math.ceil(first.total / 100); page++) {
         const next = await listPlans(page, 100, exportFilters);
-        if ((next.metricTemplate || 'PAYMENT') !== template) throw new Error('导出指标模板不匹配');
+        if ((next.metricTemplate || 'PAYMENT') !== template || next.total !== first.total ||
+            bindingPeriodFingerprint(next.bindingPeriods) !== fingerprint ||
+            JSON.stringify((next.incompleteBindings || []).slice().sort()) !== JSON.stringify(incomplete)) throw new Error('导出范围已变化');
         rows.push(...next.records);
       }
-    } catch { return; }
+      if (new Set(rows.map(row => row.planId)).size !== first.total) throw new Error('导出范围已变化');
+      if (exportPrincipal !== [user.me?.tenantId,user.me?.userId].join('/')) throw new Error('工作空间已变化');
+    } catch { ElMessage.warning('导出范围已变化或数据暂未同步，请刷新后重试。'); return; }
   }
   // Neutralize spreadsheet formulas in names and IDs before producing CSV.
   const cell = (value: unknown) => { let s = value == null ? '' : String(value); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return `"${s.replaceAll('"', '""')}"`; };
-  const header = ['计划名称', '计划ID', '状态', '投放方式', '每日预算', '净成交ROI目标', '投放开始日期', '投放结束日期', ...metricTemplates[template].columns.map(column => column.kind === 'rate' ? `${column.label}(%)` : column.label), '统计开始日期', '统计结束日期', '数据同步时间'];
-  const csv = [header, ...rows.map(r => [r.name, r.qcPlanId || r.planId, planStatusLabel(r.status,r.qcStatus), BID_TYPE[r.smartBidType || ''], r.budget, r.roi2Goal, r.startDate, r.endDate, ...metricRowValues(r, template), exportFilters.startDate, exportFilters.endDate, r.snapshotTs])].map(row => row.map(cell).join(',')).join('\r\n');
+  const header = ['计划名称', '计划ID', '状态', '投放方式', '每日预算', '净成交ROI目标', '投放开始日期', '投放结束日期', ...metricTemplates[template].columns.map(column => column.kind === 'rate' ? `${column.label}(%)` : column.label), '统计开始日期', '统计结束日期', '数据同步时间','绑定编号','绑定起点（北京时间）','绑定截止（北京时间）','数据状态'];
+  const csv = [header, ...rows.map(r => [r.name, r.qcPlanId || r.planId, planStatusLabel(r.status,r.qcStatus), BID_TYPE[r.smartBidType || ''], r.budget, r.roi2Goal, r.startDate, r.endDate, ...metricRowValues(r, template), exportFilters.startDate, exportFilters.endDate, r.snapshotTs,
+    r.accountId, attributionTime(periods[r.accountId || '']?.startedAt), attributionTime(periods[r.accountId || '']?.endedAt),
+    bindingUsageLabel(r.costYuan,periods[r.accountId || ''],exportFilters.startDate,exportFilters.endDate,incomplete.includes(r.accountId || ''))])].map(row => row.map(cell).join(',')).join('\r\n');
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' }));
   const link = document.createElement('a'); link.href = url; link.download = `投放计划-${new Date().toLocaleDateString('sv-SE')}.csv`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   ElMessage.success(`已导出 ${rows.length} 条计划`);

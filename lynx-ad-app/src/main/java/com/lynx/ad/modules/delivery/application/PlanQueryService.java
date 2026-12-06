@@ -78,7 +78,11 @@ public class PlanQueryService {
         public Summary(BigDecimal cost,BigDecimal gmv,Long orders,BigDecimal roi,int covered,int plans,Instant snapshotTs,BigDecimal netGmv,BigDecimal netRoi,BigDecimal refundRate) {this(cost,gmv,orders,roi,covered,plans,snapshotTs,netGmv,netRoi,refundRate,null);}
         public Summary(BigDecimal cost,BigDecimal gmv,Long orders,BigDecimal roi,int covered,int plans,Instant snapshotTs) {this(cost,gmv,orders,roi,covered,plans,snapshotTs,null,null,null);}
     }
-    public record PageResult<T>(List<T> records,long total,int pageNum,int pageSize,Summary summary,PlanStatisticsRange statisticsRange,PlanMetricTemplate metricTemplate) {
+    public record PageResult<T>(List<T> records,long total,int pageNum,int pageSize,Summary summary,PlanStatisticsRange statisticsRange,PlanMetricTemplate metricTemplate,
+                                Map<String,BindingUsageStore.Window> bindingPeriods,Set<String> incompleteBindings) {
+        public PageResult(List<T> records,long total,int pageNum,int pageSize,Summary summary,PlanStatisticsRange range,PlanMetricTemplate template) {
+            this(records,total,pageNum,pageSize,summary,range,template,Map.of(),Set.of());
+        }
         public PageResult(List<T> records,long total,int pageNum,int pageSize,Summary summary,PlanStatisticsRange range) {this(records,total,pageNum,pageSize,summary,range,PlanMetricTemplate.PAYMENT);}
         public PageResult(List<T> records,long total,int pageNum,int pageSize) { this(records,total,pageNum,pageSize,null); }
         public PageResult(List<T> records,long total,int pageNum,int pageSize,Summary summary) { this(records,total,pageNum,pageSize,summary,null); }
@@ -97,8 +101,12 @@ public class PlanQueryService {
         var selected=rows(tenant,null,com.lynx.ad.modules.delivery.domain.service.PlanStatusPolicy.includesDeleted(filter.status()))
                 .stream().filter(row->matches(row,filter)).toList();
         var archived=transferRebuilds.reports(tenant,selected.stream().map(PlanListVo::planId).collect(java.util.stream.Collectors.toSet()));
-        return selected.stream().filter(row->archived.containsKey(row.planId()))
-                .map(row->TransferReportTotals.archived(archived.get(row.planId()),row.qcPlanId(),range)).toList();
+        var windows=windows(tenant,selected);
+        return selected.stream().filter(row->archived.containsKey(row.planId())).flatMap(row->{
+            var scoped=complete(windows.get(row.accountId()),range);
+            return scoped==null?java.util.stream.Stream.empty():
+                    java.util.stream.Stream.of(TransferReportTotals.archived(archived.get(row.planId()),row.qcPlanId(),scoped));
+        }).toList();
     }
     public PageResult<PlanListVo> list(TenantId tenant,int pageNum,int pageSize,Filters filter) {
         if(pageNum<1 || pageSize<1 || pageSize>200) throw new BizException(1402,"分页参数不正确");
@@ -110,13 +118,35 @@ public class PlanQueryService {
             LocalDate today=LocalDate.now(ZoneId.of("Asia/Shanghai"));range=new PlanStatisticsRange(today,today);
         }
         List<PlanListVo> all=rows(tenant,null,com.lynx.ad.modules.delivery.domain.service.PlanStatusPolicy.includesDeleted(status)).stream().filter(row->matches(row,filter)).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
-        if(range!=null)all=rangeRows(tenant,all,range,filter!=null && filter.refreshStatistics(),template);
+        var incomplete=new HashSet<String>();
+        if(range!=null)all=rangeRows(tenant,all,range,filter!=null && filter.refreshStatistics(),template,incomplete);
+        var windows=windows(tenant,all);
         sort(all,filter);
         long from=(long)(pageNum-1)*pageSize;
         return new PageResult<>(from>=all.size()?List.of():List.copyOf(all.subList((int)from,(int)Math.min(all.size(),from+pageSize))),
-                all.size(),pageNum,pageSize,overviewSummary(all,template,range),range,template);
+                all.size(),pageNum,pageSize,avoidFalseZero(overviewSummary(all,template,range),all,windows,incomplete),range,template,windows,Set.copyOf(incomplete));
     }
-    private List<PlanListVo> rangeRows(TenantId tenant,List<PlanListVo> rows,PlanStatisticsRange range,boolean refresh,PlanMetricTemplate template) {
+    private static Summary avoidFalseZero(Summary value,List<PlanListVo> rows,Map<String,BindingUsageStore.Window> windows,Set<String> incomplete) {
+        if(rows.stream().noneMatch(row->row.qcPlanId()!=null&&windows.containsKey(row.accountId())
+                &&(row.costYuan()==null||incomplete.contains(row.accountId()))))return value;
+        return new Summary(unknownIfZero(value.cost()),unknownIfZero(value.gmv()),Objects.equals(0L,value.orders())?null:value.orders(),
+                unknownIfZero(value.roi()),value.covered(),value.plans(),value.snapshotTs(),
+                unknownIfZero(value.netGmv()),unknownIfZero(value.netRoi()),unknownIfZero(value.refundRate()),null);
+    }
+    private static BigDecimal unknownIfZero(BigDecimal value){return value==null||value.signum()==0?null:value;}
+    private Map<String,BindingUsageStore.Window> windows(TenantId tenant,List<PlanListVo> rows) {
+        var result=new LinkedHashMap<String,BindingUsageStore.Window>();
+        if(statisticsService!=null)for(String id:rows.stream().map(PlanListVo::accountId).filter(Objects::nonNull).distinct().toList()){
+            var window=statisticsService.usageWindow(tenant,id);
+            if(window!=null)result.put(id,window);
+        }
+        return Map.copyOf(result);
+    }
+    private static PlanStatisticsRange complete(BindingUsageStore.Window window,PlanStatisticsRange range) {
+        return window==null?range:window.completeDays(range);
+    }
+    private List<PlanListVo> rangeRows(TenantId tenant,List<PlanListVo> rows,PlanStatisticsRange range,boolean refresh,PlanMetricTemplate template,
+                                       Set<String> incomplete) {
         Map<String,PlanStatisticsService.Snapshot> reports=new HashMap<>();
         Map<String,PlanStatisticsService.Snapshot> previousReports=new HashMap<>();
         Set<String> comparisonFailed=new HashSet<>();
@@ -124,8 +154,12 @@ public class PlanQueryService {
         var previousRange=new PlanStatisticsRange(range.startDate().minusDays(days),range.endDate().minusDays(days));
         var archived=transferRebuilds==null?Map.<String,List<PlanTransferRebuildStore.ArchivedReport>>of():
                 transferRebuilds.reports(tenant,rows.stream().map(PlanListVo::planId).collect(java.util.stream.Collectors.toSet()));
+        var windows=windows(tenant,rows);
         for(var row:rows) if(row.qcPlanId()!=null && !reports.containsKey(row.accountId())) {
-            reports.put(row.accountId(),template==PlanMetricTemplate.PAYMENT?statisticsService.report(tenant,row.accountId(),range,refresh):statisticsService.report(tenant,row.accountId(),range,refresh,template));
+            var report=template==PlanMetricTemplate.PAYMENT?statisticsService.report(tenant,row.accountId(),range,refresh):
+                    statisticsService.report(tenant,row.accountId(),range,refresh,template);
+            reports.put(row.accountId(),report);
+            if(report.scoped()&&report.warning()!=null)incomplete.add(row.accountId());
             try { previousReports.put(row.accountId(),template==PlanMetricTemplate.PAYMENT?statisticsService.report(tenant,row.accountId(),previousRange,refresh):statisticsService.report(tenant,row.accountId(),previousRange,refresh,template)); }
             catch(BizException unavailable) { comparisonFailed.add(row.accountId()); }
         }
@@ -136,13 +170,17 @@ public class PlanQueryService {
             var previousReport=previousReports.get(row.accountId());
             var previous=previousReport==null || row.qcPlanId()==null?null:previousReport.forPlan(row.qcPlanId());
             var history=archived.getOrDefault(row.planId(),List.of());
-            m=includeArchived(history,row.qcPlanId(),range,m);
-            previous=includeArchived(history,row.qcPlanId(),previousRange,previous);
-            if(AdPlan.TRANSFER_ARCHIVED.equals(row.qcStatus())) {
+            var scoped=complete(windows.get(row.accountId()),range);
+            var scopedPrevious=complete(windows.get(row.accountId()),previousRange);
+            if(scoped!=null)m=includeArchived(history,row.qcPlanId(),scoped,m);
+            if(scopedPrevious!=null)previous=includeArchived(history,row.qcPlanId(),scopedPrevious,previous);
+            if(AdPlan.TRANSFER_ARCHIVED.equals(row.qcStatus())&&!windows.containsKey(row.accountId())) {
                 if(m==null)m=TransferReportTotals.noActivityInArchive(history,range);
                 if(previous==null)previous=TransferReportTotals.noActivityInArchive(history,previousRange);
             }
-            var comparison=row.qcPlanId()==null && history.isEmpty()?null:rangeComparison(m,previous,range,previousRange,
+            boolean incompleteComparison=incomplete.contains(row.accountId())
+                    ||previousReport!=null&&previousReport.scoped()&&previousReport.warning()!=null;
+            var comparison=row.qcPlanId()==null && history.isEmpty()||incompleteComparison?null:rangeComparison(m,previous,range,previousRange,
                     row.qcPlanId()!=null && comparisonFailed.contains(row.accountId()));
             result.add(new PlanListVo(row.planId(),row.name(),row.status(),row.source(),row.qcPlanId(),row.lingtou(),row.coverUrl(),row.guarantee(),
                     m==null?null:m.cost(),m==null?null:m.gmv(),m==null?null:m.roi(),row.smartBidType(),row.budget(),row.roi2Goal(),row.startDate(),row.endDate(),
@@ -264,8 +302,10 @@ public class PlanQueryService {
                 (account.refreshExpiresAt()==null || account.refreshExpiresAt().isAfter(Instant.now()))) authorized.add(account.id().value());
         }
         List<PlanListVo> result=new ArrayList<>();
+        Map<String,BindingUsageStore.Window> periods=new HashMap<>();
         for(var plan:local) {
             var group=groups.get(plan.id().value());String logicalId=group==null?plan.id().value():group.root();
+            if(allowed.isPresent()&&!allowed.get().contains(plan.accountId().value()))continue;
             if(liveAuthorization && !realAccounts.contains(plan.accountId().value())) continue;
             var metadata=meta.get(plan.id().value()); var pair=latest.get(plan.id().value()); var snap=pair==null?null:pair.current();
             var r=cached.get(plan.id().value()); JsonNode info=r==null?null:QianchuanPlanMapping.info(r.payload());
@@ -301,7 +341,10 @@ public class PlanQueryService {
                         .map(p->new PlanListVo.ProductSummary(pid,p.name(),p.imageUrl())).orElse(new PlanListVo.ProductSummary(pid,pid,null)));
             }
             LocalDate today=LocalDate.now(ZoneId.of("Asia/Shanghai"));
-            var statistics=statistics(r,today);
+            var period=statisticsService==null?null:periods.computeIfAbsent(plan.accountId().value(),
+                    id->statisticsService.usageWindow(tenant,id));
+            if(period!=null)snap=null; // The generic snapshot has no verified provider reporting day.
+            var statistics=statistics(r,today,period);
             boolean current=statistics!=null && today.equals(statistics.day()) && today.equals(r.reportDate());
             var report=statistics==null?null:statistics.data();
             BigDecimal cost=r==null?(snap==null?null:snap.cost().amount()):metric(report,"stat_cost");
@@ -309,12 +352,14 @@ public class PlanQueryService {
             BigDecimal roi=r==null?(snap==null || snap.roi()==null?null:snap.roi().value()):metric(report,"total_prepay_and_pay_order_roi2");
             BigDecimal orders=metric(report,"total_pay_order_count_for_roi2");
             Long convert=r==null?(snap==null?null:snap.convert()):orders==null?null:orders.longValue();
-            PlanListVo.MetricComparison comparison=r==null?comparison(pair):current?comparison(report,r.yesterdayReport(),r.reportDate()):null;
+            PlanListVo.MetricComparison comparison=r==null?(period==null?comparison(pair):null):
+                    current&&(period==null||period.historicalCapture(r.reportDate().minusDays(1),r.reportTs()))
+                            ?comparison(report,r.yesterdayReport(),r.reportDate()):null;
             var history=archived.getOrDefault(plan.id().value(),List.of());
             if(!history.isEmpty()) {
                 LocalDate day=statistics==null?today:statistics.day();
-                var period=new PlanStatisticsRange(day,day);
-                var withHistory=includeArchived(history,plan.qcPlanId().map(QcPlanId::value).orElse(null),period,
+                var dayRange=complete(period,new PlanStatisticsRange(day,day));
+                var withHistory=dayRange==null?null:includeArchived(history,plan.qcPlanId().map(QcPlanId::value).orElse(null),dayRange,
                         plan.transferArchived()?null:new PlanStatisticsService.Metrics(cost,gmv,roi,convert));
                 if(withHistory!=null) {
                     cost=withHistory.cost();gmv=withHistory.gmv();roi=withHistory.roi();convert=withHistory.orders();
@@ -347,7 +392,7 @@ public class PlanQueryService {
         return result;
     }
     private record Statistics(JsonNode data,LocalDate day,Instant ts) {}
-    private static Statistics statistics(PlanRemoteStore.Remote remote,LocalDate today) {
+    private static Statistics statistics(PlanRemoteStore.Remote remote,LocalDate today,BindingUsageStore.Window period) {
         if(remote==null)return null;
         List<Statistics> candidates=new ArrayList<>();
         if(remote.reportDate()!=null) {
@@ -355,7 +400,8 @@ public class PlanQueryService {
             candidates.add(new Statistics(remote.yesterdayReport(),remote.reportDate().minusDays(1),remote.reportTs()));
         }
         candidates.add(new Statistics(remote.lastReport(),remote.lastReportDate(),remote.lastReportTs()));
-        return candidates.stream().filter(s->s.day()!=null && !s.day().isAfter(today) && PlanRemoteStore.validReport(s.data()))
+        return candidates.stream().filter(s->s.day()!=null && !s.day().isAfter(today) && PlanRemoteStore.validReport(s.data())
+                &&(period==null||period.historicalCapture(s.day(),s.ts())))
                 .max(Comparator.comparing(Statistics::day).thenComparing(Statistics::ts,Comparator.nullsFirst(Comparator.naturalOrder()))).orElse(null);
     }
     private static PlanListVo.RoiEstimate roiEstimate(JsonNode setting,CreationStore.PlanSummary summary,BigDecimal budget) {
