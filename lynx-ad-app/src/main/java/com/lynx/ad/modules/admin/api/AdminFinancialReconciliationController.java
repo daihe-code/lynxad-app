@@ -5,6 +5,7 @@ import com.lynx.ad.modules.admin.application.AdminFinancialReconciliation;
 import com.lynx.ad.modules.admin.application.AdminFinancialReconciliation.*;
 import com.lynx.ad.modules.billing.application.FinancialReconciliation.Statement;
 import com.lynx.ad.modules.billing.domain.model.PayChannel;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.*;
 
@@ -17,6 +18,11 @@ public class AdminFinancialReconciliationController {
     @PostMapping("/scans")
     public ApiResponse<Run> scan(@RequestBody Statement statement) {
         return ApiResponse.ok(recon.scan(statement));
+    }
+
+    @GetMapping("/runs")
+    public ApiResponse<List<ChannelRun>> runs() {
+        return ApiResponse.ok(recon.recentChannelRuns());
     }
 
     @GetMapping("/cases")

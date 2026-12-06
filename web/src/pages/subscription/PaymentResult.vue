@@ -12,6 +12,16 @@
         <el-button v-if="item.canRequestRefund" link type="primary" :disabled="working" @click="requestRefund(item)">申请原路退款</el-button>
       </li>
     </ul>
+    <section v-if="reconciliation.length" class="reconciliation" aria-labelledby="order-reconciliation-title">
+      <h2 id="order-reconciliation-title">财务核对进度</h2>
+      <ul class="case-list">
+        <li v-for="ticket in reconciliation" :key="ticket.id">
+          {{ reconCategories[ticket.category] }} · {{ ticket.status === 'OPEN' ? '待财务核对' : '已记录核对结果' }}
+          <small>{{ ticket.reviewedAt ? '核对于' : '发现于' }} {{ date(ticket.reviewedAt ?? ticket.openedAt) }}</small>
+        </li>
+      </ul>
+    </section>
+    <p v-if="reconciliationUnavailable" role="status">暂时无法读取财务核对进度。</p>
     <p v-if="actionError" role="alert">{{ actionError }}</p>
     <p v-if="state === 'error'" role="alert">暂时无法核对支付结果，请重试。</p>
     <div class="payment-actions">
@@ -32,7 +42,7 @@ import { ElMessageBox } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { checkOrderPayment, isBillingOrderId, paymentAfterSales, reconcileOriginalPayment, requestOriginalRefund,
   type OrderView, type PaymentAfterSales, type PaymentCase } from '@/features/billing/billingApi';
-import { getBillOrder } from '@/features/billing/paymentBillsApi';
+import { getBillOrder, getOrderReconciliation, type ReconciliationTicket } from '@/features/billing/paymentBillsApi';
 import { getContractOrder,refreshContracts,type ContractQuote } from '@/features/billing/contractApi';
 import { date } from '@/pages/accounts/accountFormat';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
@@ -42,6 +52,11 @@ import { useUserStore } from '@/stores/user';
 const route = useRoute(), router = useRouter(), user = useUserStore();
 const order = ref<OrderView>();
 const afterSales = ref<PaymentAfterSales>();
+const reconciliation = ref<ReconciliationTicket[]>([]);
+const reconciliationUnavailable = ref(false);
+const reconCategories: Record<ReconciliationTicket['category'],string> = {
+  PAYMENT: '收款核对', REFUND: '退款核对', FULFILLMENT: '权益开通核对', POINTS: '积分入账核对',
+};
 const working = ref(false);
 const actionError = ref('');
 const contract=ref<ContractQuote>();
@@ -125,6 +140,9 @@ async function requestRefund(item: PaymentCase) {
 watch([() => route.query.order, () => route.query.detail === '1', retryToken], ([id, detail], previous, onCleanup) => {
   if (id !== previous?.[0]) order.value = undefined;
   if (id !== previous?.[0]) contract.value=undefined;
+  if (id !== previous?.[0] || detail !== previous?.[1]) {
+    reconciliation.value=[]; reconciliationUnavailable.value=false;
+  }
   if (id !== previous?.[0]) { afterSales.value=undefined; actionError.value=''; }
   if (!isBillingOrderId(id)) {
     state.value = 'invalid';
@@ -135,6 +153,12 @@ watch([() => route.query.order, () => route.query.detail === '1', retryToken], (
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => { controller.abort(); clearTimeout(timer); });
   state.value = 'checking';
+
+  if (detail) {
+    void getOrderReconciliation(id,signal).then(tickets => {
+      if (!signal.aborted) { reconciliation.value=tickets; reconciliationUnavailable.value=false; }
+    }).catch(() => { if (!signal.aborted) reconciliationUnavailable.value=true; });
+  }
 
   async function refresh(orderId: string, attempts: number) {
     try {
@@ -188,4 +212,7 @@ watch([() => route.query.order, () => route.query.detail === '1', retryToken], (
 .case-list { margin: 16px 0; padding-left: 18px; color: #595f79; }
 .case-list li { margin: 8px 0; }
 .case-list small { display: block; overflow-wrap: anywhere; }
+.reconciliation { margin-top: 18px; }
+.reconciliation h2 { margin: 0; font-size: 15px; }
+.reconciliation .case-list { margin: 8px 0 0; }
 </style>

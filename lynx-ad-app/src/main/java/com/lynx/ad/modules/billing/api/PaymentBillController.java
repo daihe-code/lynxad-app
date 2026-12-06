@@ -5,6 +5,7 @@ import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.common.security.MemberRole;
 import com.lynx.ad.modules.billing.api.dto.OrderView;
+import com.lynx.ad.modules.billing.application.OrderReconciliationProgress;
 import com.lynx.ad.modules.billing.application.PaymentBillQuery;
 import com.lynx.ad.modules.billing.application.PaymentBillQuery.*;
 import com.lynx.ad.modules.billing.domain.port.OrderRepository;
@@ -22,8 +23,9 @@ public class PaymentBillController {
     private final PaymentBillQuery query;
     private final WorkspaceAccess workspace;
     private final OrderRepository orders;
-    public PaymentBillController(PaymentBillQuery query,WorkspaceAccess workspace,OrderRepository orders){
-        this.query=query;this.workspace=workspace;this.orders=orders;
+    private final OrderReconciliationProgress progress;
+    public PaymentBillController(PaymentBillQuery query,WorkspaceAccess workspace,OrderRepository orders,OrderReconciliationProgress progress){
+        this.query=query;this.workspace=workspace;this.orders=orders;this.progress=progress;
     }
 
     @GetMapping("/history")
@@ -48,9 +50,19 @@ public class PaymentBillController {
     @GetMapping("/orders/{id}")
     public ResponseEntity<ApiResponse<OrderView>> order(@PathVariable String id) {
         var tenant=owner();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(findOrder(tenant,id)));
+    }
+
+    @GetMapping("/orders/{id}/reconciliation")
+    public ResponseEntity<ApiResponse<List<OrderReconciliationProgress.Ticket>>> reconciliation(@PathVariable String id) {
+        var tenant=owner();
+        findOrder(tenant,id);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(progress.list(tenant,id)));
+    }
+
+    private OrderView findOrder(TenantId tenant,String id) {
         if(!id.matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"))throw new BizException(1604,"原订单不存在");
-        var view=orders.findById(tenant,id).map(OrderView::from).orElseThrow(()->new BizException(1604,"原订单不存在"));
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(view));
+        return orders.findById(tenant,id).map(OrderView::from).orElseThrow(()->new BizException(1604,"原订单不存在"));
     }
 
     private TenantId owner() {

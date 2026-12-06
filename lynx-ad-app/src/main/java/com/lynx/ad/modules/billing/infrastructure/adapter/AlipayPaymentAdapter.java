@@ -8,12 +8,14 @@ import com.alipay.api.AlipayResponse;
 import com.alipay.api.DefaultAlipayClient;
 import com.alipay.api.domain.AlipayTradeCloseModel;
 import com.alipay.api.domain.AlipayDataBillSellQueryModel;
+import com.alipay.api.domain.AlipayDataDataserviceBillDownloadurlQueryModel;
 import com.alipay.api.domain.AlipayTradePagePayModel;
 import com.alipay.api.domain.AlipayTradePrecreateModel;
 import com.alipay.api.domain.AlipayTradeQueryModel;
 import com.alipay.api.internal.util.AlipaySignature;
 import com.alipay.api.request.AlipayTradeCloseRequest;
 import com.alipay.api.request.AlipayDataBillSellQueryRequest;
+import com.alipay.api.request.AlipayDataDataserviceBillDownloadurlQueryRequest;
 import com.alipay.api.request.AlipayTradePagePayRequest;
 import com.alipay.api.request.AlipayTradePrecreateRequest;
 import com.alipay.api.request.AlipayTradeQueryRequest;
@@ -25,16 +27,19 @@ import com.lynx.ad.common.config.LynxAdProperties;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.domain.model.BillingPayment;
 import com.lynx.ad.modules.billing.domain.port.OriginalRefund;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import jakarta.annotation.PostConstruct;
+import javax.net.ssl.HttpsURLConnection;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -307,6 +312,32 @@ public class AlipayPaymentAdapter {
         } catch (AlipayApiException ex) {
             throw new BizException(1610, "暂时无法连接支付宝，请稍后重试");
         }
+    }
+
+    byte[] downloadTradeBill(LocalDate day) throws IOException {
+        var model = new AlipayDataDataserviceBillDownloadurlQueryModel();
+        model.setBillType("trade");
+        model.setBillDate(day.toString());
+        // Ask for an HTTPS URL even if the merchant's default bill links use HTTP.
+        model.setSecure("true");
+        var request = new AlipayDataDataserviceBillDownloadurlQueryRequest();
+        request.setBizModel(model);
+        var response = execute(request);
+        if (!signedBody(response,"alipay_data_dataservice_bill_downloadurl_query_response") || !response.isSuccess())
+            throw ChannelBills.unavailable();
+        var link=response.getBillDownloadUrl();
+        // Some responses still spell the link as HTTP. Try TLS with the same signed host/path/token, never plaintext.
+        if(link!=null&&link.startsWith("http://"))link="https://"+link.substring(7);
+        var uri = ChannelBills.downloadUri(link, Set.of("dwbillcenter.alipay.com","download.alipay.com"));
+        if (!"/downloadBillFile.resource".equalsIgnoreCase(uri.getPath())) throw ChannelBills.invalid();
+        var connection = (HttpsURLConnection)uri.toURL().openConnection();
+        connection.setInstanceFollowRedirects(false);
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(10000);
+        try {
+            if (connection.getResponseCode() != 200) throw ChannelBills.unavailable();
+            try (var body = connection.getInputStream()) { return ChannelBills.read(body); }
+        } finally { connection.disconnect(); }
     }
 
     private synchronized AlipayClient client() throws AlipayApiException {

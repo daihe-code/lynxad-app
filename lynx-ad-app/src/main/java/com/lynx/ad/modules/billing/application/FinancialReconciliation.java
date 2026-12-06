@@ -30,6 +30,7 @@ public class FinancialReconciliation {
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final Duration DELIVERY_GRACE = Duration.ofMinutes(30);
     private static final int ROW_LIMIT = 2000;
+    public static final int CHANNEL_ROW_LIMIT = 20000;
     private static final BigDecimal MAX_FEN = BigDecimal.valueOf(Integer.MAX_VALUE);
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
@@ -44,9 +45,14 @@ public class FinancialReconciliation {
         CAPTURE_NOT_RECORDED, LOCAL_CAPTURE_NOT_IN_STATEMENT, PAYMENT_IDENTITY_MISMATCH,
         CAPTURE_AMOUNT_MISMATCH, ORDER_NOT_FOUND, ORDER_NOT_PAID, ORDER_AMOUNT_MISMATCH,
         REFUND_NOT_RECORDED, REFUND_NOT_CONFIRMED, REFUND_AMOUNT_MISMATCH, REFUND_REFERENCE_MISMATCH,
+        REFUND_CHANNEL_UNCONFIRMED,
         REFUND_WITH_FULFILLMENT, FULFILLMENT_MISSING, POINTS_NOT_POSTED, POINT_AMOUNT_MISMATCH, POINT_BATCH_MISMATCH
     }
-    public record Line(Kind kind, String paymentId, String originalTradeNo, String refundId, String refundReference, BigDecimal amountFen) {
+    public record Line(Kind kind, String paymentId, String originalTradeNo, String refundId, String refundReference,
+                       BigDecimal amountFen, boolean refundPendingOnBill) {
+        public Line(Kind kind, String paymentId, String originalTradeNo, String refundId, String refundReference, BigDecimal amountFen) {
+            this(kind,paymentId,originalTradeNo,refundId,refundReference,amountFen,false);
+        }
         String reference() { return kind == Kind.REFUND ? refundId : paymentId; }
         long fen() { return amountFen.longValueExact(); }
     }
@@ -67,34 +73,44 @@ public class FinancialReconciliation {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ, propagation = Propagation.REQUIRES_NEW)
     public Scan inspect(Statement statement) {
+        return inspect(statement, ROW_LIMIT, false);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ, propagation = Propagation.REQUIRES_NEW)
+    public Scan inspectChannelStatement(Statement statement) {
+        return inspect(statement, CHANNEL_ROW_LIMIT, true);
+    }
+
+    private Scan inspect(Statement statement, int rowLimit, boolean verifiedArtifact) {
         Instant now = Instant.now();
-        validate(statement, now);
+        validate(statement, now, rowLimit, verifiedArtifact);
         var scan = new Inspection(statement, now);
         for (Line line : statement.lines) {
             if (line.kind == Kind.CAPTURE) scan.capture(line);
             else scan.refund(line);
         }
-        if (statement.completeCaptures) scan.checkUnlistedCaptures();
+        if (statement.completeCaptures) scan.checkUnlistedCaptures(rowLimit);
         return new Scan(scan.captures, scan.refunds, scan.limited, List.copyOf(scan.differences));
     }
 
-    private void validate(Statement statement, Instant now) {
+    private void validate(Statement statement, Instant now, int rowLimit, boolean verifiedArtifact) {
         if (statement == null || statement.channel == null || statement.day == null) invalid("请选择渠道和账单日期");
         var today = now.atZone(ZONE).toLocalDate();
         if (statement.day.getYear() < 2000 || statement.day.isAfter(today)
                 || (statement.completeCaptures && !statement.day.isBefore(today)))
             invalid("完整收款账单只能核对已结束的自然日");
         if (statement.source == null || statement.source.isBlank() || statement.source.length() > 100
-                || statement.lines == null || statement.lines.size() > ROW_LIMIT
-                || (statement.lines.isEmpty() && !statement.completeCaptures))
-            invalid("请填写账单来源并提供流水明细，单次最多 2000 条");
+                || statement.lines == null || statement.lines.size() > rowLimit
+                || (!verifiedArtifact && statement.lines.isEmpty() && !statement.completeCaptures))
+            invalid("请填写账单来源并提供流水明细，单次最多 " + rowLimit + " 条");
         var references = new HashSet<List<String>>();
         var trades = new HashSet<String>();
         for (Line line : statement.lines) {
             if (line == null || line.kind == null || !ref(line.paymentId, 36) || !ref(line.originalTradeNo, 64)
                     || line.amountFen == null || line.amountFen.signum() <= 0
                     || line.amountFen.compareTo(MAX_FEN) > 0 || line.amountFen.stripTrailingZeros().scale() > 0
-                    || (line.kind == Kind.REFUND && (!ref(line.refundId, 36) || !ref(line.refundReference, 64)))
+                    || (line.kind == Kind.REFUND && (!ref(line.refundId, verifiedArtifact ? 64 : 36) || !ref(line.refundReference, 64)))
+                    || (line.refundPendingOnBill && (!verifiedArtifact || line.kind != Kind.REFUND))
                     || (line.kind == Kind.CAPTURE && (line.refundId != null || line.refundReference != null)))
                 invalid("流水缺少有效的支付单号、渠道流水号、退款编号或分金额");
             if (!references.add(List.of(line.kind.name(), line.reference()))
@@ -222,6 +238,12 @@ public class FinancialReconciliation {
                     return;
                 }
                 if(approved.fen!=line.fen())add(line,Issue.REFUND_AMOUNT_MISMATCH,original,p,"审批退款与渠道退款金额不一致",approved.fen,line.fen());
+                if(line.refundPendingOnBill) {
+                    // A known in-flight local refund is not a missing refund merely because the channel snapshot is not final.
+                    if ("SUCCEEDED".equals(approved.status) && !line.refundReference.equals(approved.reference))
+                        add(line,Issue.REFUND_REFERENCE_MISMATCH,original,p,"审批退款流水号与渠道账单不一致",null,null);
+                    return;
+                }
                 if(!"SUCCEEDED".equals(approved.status)||approved.refundedAt==null)
                     add(line,Issue.REFUND_NOT_CONFIRMED,original,p,"渠道退款成功，本地审批退款还未确认",null,null);
                 else if(!line.refundReference.equals(approved.reference))
@@ -235,6 +257,8 @@ public class FinancialReconciliation {
                 // Do not link a refund just because a similarly named payment exists in another channel.
                 if (original != null && (!statement.channel.name().equals(original.channel) || !line.originalTradeNo.equals(original.trade))) {
                     add(line, Issue.PAYMENT_IDENTITY_MISMATCH, original, p, "退款的原支付单或原渠道交易号不一致", null, null);
+                } else if (line.refundPendingOnBill) {
+                    add(line,Issue.REFUND_CHANNEL_UNCONFIRMED,original,p,"渠道已受理退款，本地无对应退款单，最终结果待核对",null,null);
                 } else {
                     add(line, Issue.REFUND_NOT_RECORDED, original, p, "渠道退款成功，本地没有对应的退款单", null, null);
                     if (original != null && original.primary && consistent(original,p) && original.fen == line.fen())
@@ -249,6 +273,11 @@ public class FinancialReconciliation {
             }
             if (r.fen != line.fen())
                 add(line, Issue.REFUND_AMOUNT_MISMATCH, r, p, "渠道退款金额与本地原路退款金额不一致", r.fen, line.fen());
+            if (line.refundPendingOnBill) {
+                if ("REFUNDED".equals(r.status) && !line.refundReference.equals(r.refundReference))
+                    add(line,Issue.REFUND_REFERENCE_MISMATCH,r,p,"本地退款流水号与渠道账单不一致",null,null);
+                return;
+            }
             if (!"REFUNDED".equals(r.status) || r.refundedAt == null)
                 add(line, Issue.REFUND_NOT_CONFIRMED, r, p, "渠道退款成功，本地尚未确认退款完成：" + r.status, null, null);
             else if (!line.refundReference.equals(r.refundReference))
@@ -269,7 +298,7 @@ public class FinancialReconciliation {
             }
         }
 
-        void checkUnlistedCaptures() {
+        void checkUnlistedCaptures(int rowLimit) {
             var start = Timestamp.from(statement.day.atStartOfDay(ZONE).toInstant());
             var end = Timestamp.from(statement.day.plusDays(1).atStartOfDay(ZONE).toInstant());
             var local = jdbc.query("""
@@ -280,8 +309,8 @@ public class FinancialReconciliation {
                     FROM billing_payment p WHERE p.channel=? AND p.status='SUCCEEDED' AND p.completed_at>=? AND p.completed_at<?
                         AND NOT EXISTS(SELECT 1 FROM billing_payment_receipt r WHERE r.payment_id=p.id)
                     LIMIT ?
-                    """, FinancialReconciliation.this::mapPayment, statement.channel.name(), start, end, statement.channel.name(), start, end, ROW_LIMIT + 1);
-            if (local.size() > ROW_LIMIT) invalid("本地当日收款超过 2000 条，请按非完整账单分批核对");
+                    """, FinancialReconciliation.this::mapPayment, statement.channel.name(), start, end, statement.channel.name(), start, end, rowLimit + 1);
+            if (local.size() > rowLimit) invalid("本地当日收款超出完整账单核对上限");
             for (var p : local) {
                 if (!captureIds.contains(p.id) && !captureTrades.contains(p.trade)) {
                     var reference = new Line(Kind.CAPTURE, p.id, p.trade, null, null, BigDecimal.valueOf(p.fen));

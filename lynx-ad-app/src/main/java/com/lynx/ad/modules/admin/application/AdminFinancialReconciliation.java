@@ -39,6 +39,8 @@ public class AdminFinancialReconciliation {
 
     public enum Status { OPEN, REVIEWED }
     public record Run(int captures, int refunds, int limitedLegacyChecks, int issues, int newCases) {}
+    public record ChannelRun(PayChannel channel, LocalDate day, String status, int attempts, Instant updatedAt,
+                             Instant retryAt, Integer captures, Integer refunds, Integer issues, Integer newCases) {}
     public record Case(String id, PayChannel channel, Kind kind, String reference, Issue issue, String tenantId, String orderId,
                        String paymentId, LocalDate statementDay, String source, String evidence, Status status, long version,
                        Instant firstSeen, Instant lastSeen, String reviewedBy, Instant reviewedAt, String reviewNote) {}
@@ -49,11 +51,26 @@ public class AdminFinancialReconciliation {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Run scan(Statement statement) {
         var admin = auth.require();
+        var result = scan(statement, admin.id(), false);
+        admins.audit(admin,"FINANCE_RECONCILIATION","SUCCESS",null,null,
+                statement.channel().name() + " · " + statement.day() + " · 收款 " + result.captures() + " / 退款 "
+                        + result.refunds() + " · 差异 " + result.issues() + " · 新工单 " + result.newCases());
+        return result;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Run scanChannelStatement(Statement statement) {
+        if (statement == null || (statement.channel() != PayChannel.WECHAT && statement.channel() != PayChannel.ALIPAY))
+            throw new IllegalArgumentException("Unsupported automatic reconciliation channel");
+        return scan(statement, "SYSTEM_DAILY_RECON", true);
+    }
+
+    private Run scan(Statement statement, String actor, boolean automatic) {
         if (statement == null || statement.channel() == null) throw new BizException(1001, "请选择渠道");
         // Serialize scans for each statement channel without locking any order, payment or wallet.
         jdbc.queryForObject("SELECT channel FROM billing_recon_channel WHERE channel=? FOR UPDATE",
                 String.class, statement.channel().name());
-        var scan = inspector.inspect(statement);
+        var scan = automatic ? inspector.inspectChannelStatement(statement) : inspector.inspect(statement);
         var groups = new LinkedHashMap<Key,List<Difference>>();
         for (var issue : scan.differences())
             groups.computeIfAbsent(new Key(issue.kind(), issue.reference(), issue.issue()), key -> new ArrayList<>()).add(issue);
@@ -73,7 +90,7 @@ public class AdminFinancialReconciliation {
                             statement_day,source_label,evidence,status,first_seen_at,last_seen_at,first_seen_by)
                         VALUES(?,?,?,?,?,?,?,?,?,?,?,'OPEN',?,?,?)
                         """, UUID.randomUUID().toString(),statement.channel().name(),first.kind().name(),first.reference(),first.issue().name(),
-                        first.tenantId(),first.orderId(),first.paymentId(),statement.day(),statement.source().strip(),evidence,now,now,admin.id());
+                        first.tenantId(),first.orderId(),first.paymentId(),statement.day(),statement.source().strip(),evidence,now,now,actor);
                 created++;
             } else {
                 jdbc.update("""
@@ -86,10 +103,22 @@ public class AdminFinancialReconciliation {
                             """, previous.id());
             }
         }
-        admins.audit(admin,"FINANCE_RECONCILIATION","SUCCESS",null,null,
-                statement.channel().name() + " · " + statement.day() + " · 收款 " + scan.captures() + " / 退款 "
-                        + scan.refunds() + " · 差异 " + groups.size() + " · 新工单 " + created);
         return new Run(scan.captures(),scan.refunds(),scan.limitedLegacyChecks(),groups.size(),created);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ChannelRun> recentChannelRuns() {
+        auth.require();
+        return jdbc.query("""
+                SELECT channel,statement_day,status,attempts,updated_at,next_attempt_at,captures,refunds,differences,new_cases
+                FROM billing_recon_run ORDER BY statement_day DESC,channel LIMIT 14
+                """, (r,i) -> {
+                    var next=r.getTimestamp("next_attempt_at");
+                    return new ChannelRun(PayChannel.valueOf(r.getString("channel")),r.getObject("statement_day",LocalDate.class),
+                            r.getString("status"),r.getInt("attempts"),r.getTimestamp("updated_at").toInstant(),
+                            next==null?null:next.toInstant(),r.getObject("captures",Integer.class),r.getObject("refunds",Integer.class),
+                            r.getObject("differences",Integer.class),r.getObject("new_cases",Integer.class));
+                });
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

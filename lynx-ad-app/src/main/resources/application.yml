@@ -50,6 +50,10 @@ lynx:
     billing:
       approved-refund-wechat-mch-id: ${LYNXAD_APPROVED_REFUND_WECHAT_MCH_ID:}
       approved-refund-alipay-seller-id: ${LYNXAD_APPROVED_REFUND_ALIPAY_SELLER_ID:}
+      reconciliation:
+        enabled: ${LYNXAD_DAILY_RECONCILIATION_ENABLED:false}
+        # Set only when every local WeChat payment belongs to the one configured merchant/app scope.
+        complete-wechat-scope: ${LYNXAD_DAILY_RECONCILIATION_COMPLETE_WECHAT_SCOPE:false}
     payment:
       wechat:
         api-v2-key: ${WECHAT_PAY_API_V2_KEY:}

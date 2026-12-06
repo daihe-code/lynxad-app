@@ -18,3 +18,12 @@ export const exportPaymentBills = (filters: BillFilters,signal?: AbortSignal) =>
   apiGet<PaymentBill[]>(`${path}/export`, { params: filters, signal, headers: quiet });
 export const getBillOrder = (id: string,signal?: AbortSignal) =>
   apiGet<OrderView>(`${path}/orders/${encodeURIComponent(id)}`, { signal, headers: quiet });
+export interface ReconciliationTicket {
+  id: string;
+  category: 'PAYMENT' | 'REFUND' | 'FULFILLMENT' | 'POINTS';
+  status: 'OPEN' | 'REVIEWED';
+  openedAt: string;
+  reviewedAt?: string | null;
+}
+export const getOrderReconciliation = (id: string,signal?: AbortSignal) =>
+  apiGet<ReconciliationTicket[]>(`${path}/orders/${encodeURIComponent(id)}/reconciliation`, { signal, headers: quiet });

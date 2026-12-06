@@ -7,6 +7,8 @@ import com.lynx.ad.modules.billing.domain.port.PaymentPort;
 import com.lynx.ad.modules.billing.domain.port.OriginalRefund;
 import com.wechat.pay.java.core.RSAAutoCertificateConfig;
 import com.wechat.pay.java.core.exception.ServiceException;
+import com.wechat.pay.java.core.http.DefaultHttpClientBuilder;
+import com.wechat.pay.java.core.http.HttpHeaders;
 import com.wechat.pay.java.core.notification.NotificationParser;
 import com.wechat.pay.java.core.notification.RequestParam;
 import com.wechat.pay.java.service.payments.model.Transaction;
@@ -20,17 +22,24 @@ import com.wechat.pay.java.service.refund.model.AmountReq;
 import com.wechat.pay.java.service.refund.model.CreateRequest;
 import com.wechat.pay.java.service.refund.model.QueryByOutRefundNoRequest;
 import com.wechat.pay.java.service.refund.model.Refund;
+import java.io.IOException;
 import java.time.DateTimeException;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import okhttp3.OkHttpClient;
 import org.springframework.stereotype.Component;
 
 @Component
 public class WechatPaymentAdapter implements PaymentPort {
 
     private final LynxAdProperties properties;
+    private final OkHttpClient billTransport = new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .callTimeout(Duration.ofSeconds(30)).build();
     private RSAAutoCertificateConfig config;
 
     public WechatPaymentAdapter(LynxAdProperties properties) {
@@ -185,6 +194,31 @@ public class WechatPaymentAdapter implements PaymentPort {
 
     private void requireWechat() {
         if(!properties.getPayment().isLiveConfigured())throw new BizException(1610,"当前未配置原微信支付商户");
+    }
+
+    byte[] downloadTradeBill(LocalDate day) throws IOException {
+        requireWechat();
+        var http = new DefaultHttpClientBuilder().config(config()).okHttpClient(billTransport).build();
+        var headers = new HttpHeaders();
+        headers.addHeader("Accept", "application/json");
+        var metadata = http.get(headers, "https://api.mch.weixin.qq.com/v3/bill/tradebill?bill_date=" + day + "&bill_type=ALL",
+                TradeBillLink.class).getServiceResponse();
+        if (metadata == null || !"SHA1".equalsIgnoreCase(metadata.hash_type) || metadata.hash_value == null
+                || !metadata.hash_value.matches("(?i)[0-9a-f]{40}")) throw ChannelBills.invalid();
+        var uri = ChannelBills.downloadUri(metadata.download_url, Set.of("api.mch.weixin.qq.com","api2.mch.weixin.qq.com"));
+        if (!"/v3/billdownload/file".equals(uri.getPath())) throw ChannelBills.invalid();
+        try (var body = http.download(uri.toASCIIString())) {
+            byte[] data = ChannelBills.read(body);
+            if (!ChannelBills.digest("SHA-1",data).equalsIgnoreCase(metadata.hash_value)) throw ChannelBills.invalid();
+            return data;
+        }
+    }
+
+    // SDK JSON uses the provider's field names for this signed response.
+    private static final class TradeBillLink {
+        String download_url;
+        String hash_type;
+        String hash_value;
     }
 
     private synchronized RSAAutoCertificateConfig config() {
