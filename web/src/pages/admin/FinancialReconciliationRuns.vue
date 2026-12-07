@@ -1,14 +1,22 @@
 <template>
   <section class="run-panel" aria-labelledby="finance-runs-title">
     <header class="run-header">
-      <h3 id="finance-runs-title">每日渠道对账 <small>近 7 天 · 北京时间</small></h3>
+      <h3 id="finance-runs-title">每日渠道对账 <small>近 7 天及最近补拉 · 北京时间</small></h3>
       <div class="run-actions">
         <el-tag v-if="overview && !overview.enabled" type="info">自动拉取未启用</el-tag>
         <el-button :loading="loading" @click="load">刷新记录</el-button>
       </div>
     </header>
+    <el-form v-if="overview?.enabled" inline class="run-actions" @submit.prevent="pull">
+      <el-form-item label="渠道"><el-select v-model="channel" aria-label="补拉渠道" style="width:125px">
+        <el-option label="微信支付" value="WECHAT" /><el-option label="支付宝" value="ALIPAY" />
+      </el-select></el-form-item>
+      <el-form-item label="账单日"><el-date-picker v-model="day" type="date" value-format="YYYY-MM-DD" aria-label="账单日期" /></el-form-item>
+      <el-form-item><el-button native-type="submit" :disabled="!day" :loading="pulling">补拉账单</el-button></el-form-item>
+      <small v-if="requestStatus" role="status">{{ requestStatus }}</small>
+    </el-form>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <el-table v-loading="loading" :data="overview?.rows ?? []" :row-key="rowKey" max-height="348"
+    <el-table v-loading="loading" :data="[...(overview?.historical ?? []),...(overview?.rows ?? [])]" :row-key="rowKey" max-height="348"
       :empty-text="error ? '无法读取运行记录' : '暂无运行记录'">
       <el-table-column label="账单日期" prop="day" min-width="116" />
       <el-table-column label="渠道" min-width="92">
@@ -45,12 +53,13 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { getFinanceRuns, type FinanceChannelRun, type FinanceRunFailure, type FinanceRunOverview } from '@/features/admin/adminApi';
+import { getFinanceRuns, pullFinanceStatement, type FinanceChannelRun, type FinanceRunFailure, type FinanceRunOverview } from '@/features/admin/adminApi';
 
 const overview = ref<FinanceRunOverview>();
 const loading = ref(false), error = ref('');
+const channel=ref<FinanceChannelRun['channel']>('WECHAT'),day=ref(''),pulling=ref(false),requestStatus=ref('');
 const labels = {
-  WAITING: '未到拉取时间', NOT_STARTED: '未开始', DISABLED: '未启用', RUNNING: '核对中',
+  WAITING: '未到拉取时间', NOT_STARTED: '未开始', DISABLED: '未启用', REQUESTED: '补拉排队中', RUNNING: '核对中',
   RETRY_PENDING: '待重试', UNAVAILABLE: '未完成', CHECKED: '已对账',
 };
 const failures: Record<FinanceRunFailure, string> = {
@@ -69,6 +78,16 @@ async function load() {
   try { overview.value = await getFinanceRuns(); }
   catch (failure) { error.value = failure instanceof Error ? failure.message : '无法读取运行记录，请重试'; }
   finally { loading.value = false; }
+}
+async function pull(){
+  if(!day.value||pulling.value)return;
+  pulling.value=true;error.value='';requestStatus.value='';
+  try{
+    const result=await pullFinanceStatement(channel.value,day.value);
+    requestStatus.value=`${result.day} · ${labels[result.status]}`;
+    await load();
+  }catch(failure){error.value=failure instanceof Error?failure.message:'暂无法提交补拉';}
+  finally{pulling.value=false;}
 }
 onMounted(load);
 </script>

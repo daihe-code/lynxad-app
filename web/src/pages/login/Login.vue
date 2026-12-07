@@ -257,6 +257,7 @@
           </form>
 
           <router-link v-if="hasClosureReceipt" class="auth-forgot" to="/account-closure-progress">查看账号注销进度</router-link>
+          <router-link class="auth-forgot" to="/account-access-appeal">原手机号无法使用</router-link>
           <router-link v-if="hasTerminationReceipt" class="auth-forgot" to="/team-termination-progress">查看团队终止进度</router-link>
         </div>
       </div>

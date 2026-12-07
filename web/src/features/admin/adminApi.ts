@@ -57,6 +57,14 @@ export const getAdminUser = (id: string, tenantId?: string) => get<AdminUserDeta
 export const getAdminLogins = (params: Record<string, unknown>) => get<AdminPage<AdminLoginLog>>('/login-logs', params);
 export const getPackageAdjustments = (params: Record<string, unknown>) => get<AdminPage<PackageAdjustment>>('/package-adjustments', params);
 export const getAdminAudit = (params: Record<string, unknown>) => get<AdminPage<AdminAudit>>('/audit-logs', params);
+export type AccountAppealStatus='RECEIVED'|'REVIEW_PENDING'|'VERIFIED'|'CLOSED';
+export interface AccountAppeal {
+  id:string;subjectId?:string;maskedPhone:string;purpose:'ACCESS'|'CLOSURE';status:AccountAppealStatus;
+  version:number;proposer?:string;evidenceRef?:string;updatedAt:string;
+}
+export const listAccountAppeals=(status:AccountAppealStatus)=>get<AccountAppeal[]>('/account-appeals',{status});
+export const decideAccountAppeal=(item:AccountAppeal,action:'PROPOSE'|'CONFIRM'|'DECLINE',evidenceRef?:string)=>
+  post<AccountAppeal>(`/account-appeals/${encodeURIComponent(item.id)}/decision`,{version:item.version,action,evidenceRef});
 export interface SupportDeskRow { ticket:SupportTicket; tenantId:string }
 export interface SupportDeskEvent {
   version:number; actorId:string; side:'CUSTOMER'|'SUPPORT'; action:string; publicNote:string; internalNote?:string|null;
@@ -118,18 +126,20 @@ export interface FinanceCase {
   assigneeId?: string | null; assignedAt?: string | null; resolution?: FinanceResolution | null;
 }
 export interface FinanceRun { captures: number; refunds: number; limitedLegacyChecks: number; issues: number; newCases: number }
-export type FinanceRunStatus = 'WAITING' | 'NOT_STARTED' | 'DISABLED' | 'RUNNING' | 'RETRY_PENDING' | 'UNAVAILABLE' | 'CHECKED';
+export type FinanceRunStatus = 'WAITING' | 'NOT_STARTED' | 'DISABLED' | 'REQUESTED' | 'RUNNING' | 'RETRY_PENDING' | 'UNAVAILABLE' | 'CHECKED';
 export type FinanceRunFailure = 'BILL_NOT_READY' | 'CHANNEL_ACCESS' | 'CHANNEL_UNAVAILABLE' | 'DOWNLOAD_FAILED' | 'INVALID_STATEMENT' | 'CHECK_FAILED';
 export interface FinanceChannelRun {
   channel: Exclude<FinanceChannel, 'MOCK'>; day: string; status: FinanceRunStatus; attempts: number;
   updatedAt?: string | null; nextAttemptAt?: string | null; failureReason?: FinanceRunFailure | null;
   captures?: number | null; refunds?: number | null; issues?: number | null; newCases?: number | null;
 }
-export interface FinanceRunOverview { enabled: boolean; rows: FinanceChannelRun[] }
+export interface FinanceRunOverview { enabled: boolean; rows: FinanceChannelRun[]; historical?: FinanceChannelRun[] }
 export interface FinanceHandler { id: string; name: string }
 const financePath = '/financial-reconciliation';
 const financeCasePath = (id: string) => `${financePath}/cases/${encodeURIComponent(id)}`;
 export const getFinanceRuns = () => get<FinanceRunOverview>(`${financePath}/runs`);
+export const pullFinanceStatement = (channel:FinanceChannelRun['channel'],day:string) =>
+  post<Pick<FinanceChannelRun,'channel'|'day'|'status'>>(`${financePath}/runs/pull`,{channel,day});
 export const getFinanceHandlers = () => get<FinanceHandler[]>(`${financePath}/handlers`);
 export const getFinanceCase = (id: string) => get<FinanceCase>(financeCasePath(id));
 export const scanFinanceStatement = (body: { channel: FinanceChannel; day: string; source: string; completeCaptures: boolean; lines: unknown[] }) =>
@@ -158,6 +168,11 @@ export interface RefundReview {
   decidedBy?: string; decisionNote?: string; decidedAt?: string;
 }
 export const getRefundQuote = (orderId: string) => get<RefundQuote>(`/refund-reviews/quote/${encodeURIComponent(orderId)}`);
+export interface AnnualBreakdown {
+  contractId?:string;cutoffAt?:string;estimatedUnperformedFen?:number;reason?:string;
+  lines:{orderId:string;paymentId:string;channel:FinanceChannel;sku:string;paidAt:string;startsAt:string;paidFen:number;serviceFen:number;estimatedUnperformedFen:number}[];
+}
+export const getAnnualBreakdown=(orderId:string) => get<AnnualBreakdown>(`/refund-reviews/quote/${encodeURIComponent(orderId)}/annual-breakdown`);
 export const getRefundReviews = (params: { status?: RefundReviewStatus; orderId?: string; pageNum: number }) =>
   get<AdminPage<RefundReview>>('/refund-reviews', params);
 export const submitRefundReview = (body: { requestId: string; orderId: string; fingerprint: string; note: string }) =>

@@ -3,6 +3,7 @@ package com.lynx.ad.modules.delivery.infrastructure.persistence;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.common.security.SysRole;
+import com.lynx.ad.common.security.MemberRole;
 import com.lynx.ad.common.security.TenantContext;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
 import com.lynx.ad.modules.identity.application.AccountBindingRegistry;
@@ -63,9 +64,11 @@ public class CreationStore {
     }
     /** The separately authorized aftercare command may enqueue on the original member's unchanged scope. */
     public CreationState enqueueSupportRedo(String tenant,String id,AccountBindingRegistry.ExecutionScope scope,Consumer<CreationState> enqueue) {
-        var admin=TenantContext.require();
-        if(admin.sysRole()!=SysRole.ADMIN||admin.tenantId().isPresent()||executionBindings==null)
-            throw new BizException(403,"仅平台售后可提交已审批的补做");
+        var principal=TenantContext.require();
+        boolean admin=principal.sysRole()==SysRole.ADMIN&&principal.tenantId().isEmpty();
+        boolean originalOwner=principal.sysRole()==SysRole.USER&&principal.tenantId().filter(t->tenant.equals(t.value())).isPresent()
+                &&principal.memberRole().orElse(null)==MemberRole.OWNER&&scope.actorUserId().equals(principal.userId().value());
+        if(!(admin||originalOwner)||executionBindings==null)throw new BizException(403,"只能使用原广告账户的已审批补做资格");
         return mutateChecked(tenant,id,null,enqueue,state->{
             if(!tenant.equals(scope.tenantId())||!tenant.equals(state.tenantId)||!Objects.equals(scope.bindingId(),state.accountId))
                 throw new BizException(403,"原广告账户归属已变化，不能补做");

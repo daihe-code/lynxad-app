@@ -8,6 +8,7 @@ export interface ApiEnvelope<T> { code: number; message: string; data: T; reason
 export interface ApiRequestConfig extends AxiosRequestConfig { readRetry?: boolean }
 const http = axios.create({ baseURL: import.meta.env.VITE_API_BASE || '/lynx-ad', timeout:20000 });
 const publicAuth = (url: string) => /\/tenant\/auth\/(sms|password)\//.test(url)
+  || /^\/api\/v1\/tenant\/auth\/account-recovery\/(requests|progress)$/.test(url)
   || /^\/api\/v1\/tenant\/(?:account\/closure|team-termination)\/[0-9a-f-]{36}\/progress$/.test(url);
 function sessionIdentity(): string { try { return localStorage.getItem('lynx.token') || ''; } catch { return ''; } }
 

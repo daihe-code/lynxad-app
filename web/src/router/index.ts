@@ -27,6 +27,7 @@ const router = createRouter({
     { path: "/", component: () => import("@/pages/landing/Index.vue"), meta: { public: true } },
     { path: "/login", component: () => import("@/pages/login/Login.vue"), meta: { public: true } },
     { path: "/account-closure-progress", component: () => import("@/pages/accounts/AccountClosureProgress.vue"), meta: { public: true } },
+    { path: "/account-access-appeal", component: () => import("@/pages/accounts/AccountAccessAppeal.vue"), meta: { public: true } },
     { path: "/team-termination-progress", component: () => import("@/pages/accounts/WorkspaceTerminationProgress.vue"), meta: { public: true } },
     { path: "/onboarding", redirect: "/welcome" },
     { path: "/welcome", component: () => import("@/pages/onboarding/Welcome.vue"), meta: { auth: true } },

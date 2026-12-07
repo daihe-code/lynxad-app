@@ -5,6 +5,7 @@ import com.lynx.ad.modules.admin.application.AdminRefundReviews;
 import com.lynx.ad.modules.admin.application.AdminRefundReviews.*;
 import com.lynx.ad.modules.billing.application.RefundQuoteQuery.Quote;
 import com.lynx.ad.modules.billing.application.ApprovedOriginalRefunds;
+import com.lynx.ad.modules.billing.application.AnnualContractBreakdown;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.*;
 
@@ -12,10 +13,16 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1/admin/refund-reviews")
 public class AdminRefundReviewsController {
     private final AdminRefundReviews service;
-    public AdminRefundReviewsController(AdminRefundReviews service) { this.service=service; }
+    private final AnnualContractBreakdown breakdown;
+    public AdminRefundReviewsController(AdminRefundReviews service,AnnualContractBreakdown breakdown) { this.service=service;this.breakdown=breakdown; }
 
     @GetMapping("/quote/{orderId}")
     public ApiResponse<Quote> quote(@PathVariable UUID orderId) { return ApiResponse.ok(service.quote(orderId)); }
+
+    @GetMapping("/quote/{orderId}/annual-breakdown")
+    public ApiResponse<AnnualContractBreakdown.Breakdown> annualBreakdown(@PathVariable UUID orderId){
+        return ApiResponse.ok(breakdown.inspect(orderId));
+    }
 
     @GetMapping("/execution/channels")
     public ApiResponse<java.util.List<com.lynx.ad.modules.billing.domain.model.PayChannel>> enabledChannels() {

@@ -32,6 +32,18 @@
         <el-button :loading="quoting" :disabled="submitting || !isOrder(order)" @click="lookup">计算报价</el-button>
       </div>
       <RefundQuoteDetails v-if="quote" class="space" :basis="quote.basis" />
+      <template v-if="quote?.basis.eligibility === 'MANUAL_REVIEW' && quote.basis.kind === 'ANNUAL_TERMINATION'">
+        <el-button class="space" :loading="checkingBreakdown" @click="inspectBreakdown">核对原合同与分段收款</el-button>
+        <p v-if="breakdown?.reason" class="muted">{{ breakdown.reason }}</p>
+        <template v-else-if="breakdown">
+          <p>截至 {{ date(breakdown.cutoffAt) }} 的未履约试算：{{ money(breakdown.estimatedUnperformedFen ?? 0) }}。仅作核对，不可发起退款。</p>
+          <el-table :data="breakdown.lines" row-key="orderId">
+            <el-table-column label="原订单／支付单" min-width="203"><template #default="{row}">{{ row.orderId }}<small>{{ row.paymentId }}</small></template></el-table-column>
+            <el-table-column label="档位" prop="sku" width="70" />
+            <el-table-column label="实付／未履约试算" min-width="155"><template #default="{row}">{{ money(row.paidFen) }}／{{ money(row.estimatedUnperformedFen) }}</template></el-table-column>
+          </el-table>
+        </template>
+      </template>
       <el-form-item v-if="quote?.basis.eligibility === 'AVAILABLE'" class="space" label="提交备注">
         <el-input v-model="requestNote" type="textarea" maxlength="300" show-word-limit />
       </el-form-item>
@@ -82,9 +94,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { ElMessageBox } from 'element-plus';
-import { adminSession, decideRefundReview, getRefundQuote, getRefundReviews, submitRefundReview,
+import { adminSession, decideRefundReview, getRefundQuote, getAnnualBreakdown, getRefundReviews, submitRefundReview,
   executeRefund,getRefundExecution,getRefundExecutionChannels,recheckRefundExecution,
-  type RefundQuote, type RefundReview, type RefundReviewStatus,type RefundExecution,type FinanceChannel } from '@/features/admin/adminApi';
+  type RefundQuote, type RefundReview, type RefundReviewStatus,type RefundExecution,type FinanceChannel,type AnnualBreakdown } from '@/features/admin/adminApi';
 import RefundQuoteDetails from './RefundQuoteDetails.vue';
 const kindLabels: Record<RefundQuote['basis']['kind'],string> = {
   POINT_RECHARGE:'充值积分',ANNUAL_TERMINATION:'年付提前终止',FUTURE_CANCELLATION:'撤销未开通预约',OTHER:'其他',
@@ -98,6 +110,7 @@ const isOrder = (id: string) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const orderFilter = ref(''), status = ref<RefundReviewStatus | ''>('');
 const page = ref(1), total = ref(0), rows = ref<RefundReview[]>([]), loading = ref(false), error = ref('');
 const quoteOpen = ref(false), quote = ref<RefundQuote>(), order = ref(''), quoteError = ref(''), quoting = ref(false);
+const breakdown=ref<AnnualBreakdown>(),checkingBreakdown=ref(false);
 const submitting = ref(false), requestNote = ref(''), requestId = ref('');
 const review = ref<RefundReview>(), decisionNote = ref(''), decisionError = ref(''), deciding = ref(false);
 const execution = ref<RefundExecution>(), executionBusy = ref(false), executionLoaded = ref(false);
@@ -118,7 +131,15 @@ async function load() {
   finally { if (n === listRequest) loading.value = false; }
 }
 function search() { page.value = 1; void load(); }
-watch(order, () => { quote.value = undefined; quoteError.value = ''; requestId.value = ''; requestNote.value = ''; });
+watch(order, () => { quote.value = undefined; breakdown.value=undefined; quoteError.value = ''; requestId.value = ''; requestNote.value = ''; });
+async function inspectBreakdown(){
+  const id=order.value;
+  if(checkingBreakdown.value||!isOrder(id))return;
+  checkingBreakdown.value=true;quoteError.value='';
+  try{const value=await getAnnualBreakdown(id);if(order.value===id)breakdown.value=value;}
+  catch(e){if(order.value===id)quoteError.value=message(e);}
+  finally{checkingBreakdown.value=false;}
+}
 async function lookup() {
   if (quoting.value || submitting.value || !isOrder(order.value)) return;
   const id = order.value;

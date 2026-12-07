@@ -41,6 +41,7 @@
           </template>
         </p>
         <p v-if="active.ticket.taskKey">原任务：{{ active.ticket.taskKey }}</p>
+        <p v-if="active.redeemRedoUntil">一次性补做资格有效至 {{ formatTime(active.redeemRedoUntil) }}。</p>
         <ol class="support-timeline">
           <li v-for="event in active.events" :key="event.version">
             <strong>{{ supportEventLabel(event.action) }}</strong> · {{ formatTime(event.at) }}
@@ -54,6 +55,7 @@
       <p v-if="error" class="support-error" role="alert">{{ error }}</p>
       <template #footer>
         <el-button :disabled="busy" @click="visible = false">关闭</el-button>
+        <el-button v-if="!editing&&active?.redeemRedoUntil" type="primary" :loading="busy" @click="redeem">领取免积分补做</el-button>
         <el-button v-if="editing || active?.ticket.status === 'NEED_INFO'" type="primary" :loading="busy"
           :disabled="message.trim().length < 2 || (editing && needsTask && !taskKey)" @click="save">
           {{ editing ? '提交申请' : '提交补充资料' }}
@@ -66,7 +68,7 @@
 <script setup lang="ts">
 import { computed,onBeforeUnmount,onMounted,ref } from 'vue';
 import { requestFailure } from '@/api/apiErrors';
-import { compensationNames,createOrderSupport,getOrderSupport,listOrderSupport,replyOrderSupport,supportEventLabel,supportKinds,supportOutcomes,supportRedoStatuses,supportStatuses,
+import { compensationNames,createOrderSupport,getOrderSupport,listOrderSupport,redeemOrderRedo,replyOrderSupport,supportEventLabel,supportKinds,supportOutcomes,supportRedoStatuses,supportStatuses,
   type CustomerSupportView,type SupportKind,type SupportTicket } from '@/features/billing/orderSupportApi';
 
 const props=defineProps<{orderId:string;paid:boolean}>();
@@ -100,6 +102,15 @@ async function refreshProgress(){
   try{active.value=await getOrderSupport(props.orderId,active.value.ticket.id,signal);}
   catch(failure){if(!signal.aborted)error.value=requestFailure(failure).message;}
   finally{busy.value=false;}
+}
+async function redeem(){
+  if(busy.value||!active.value?.redeemRedoUntil)return;
+  const ticket=active.value.ticket;busy.value=true;error.value='';
+  try{active.value=await redeemOrderRedo(props.orderId,ticket,signal);void load();}
+  catch(failure){
+    if(!signal.aborted){error.value=requestFailure(failure).message;
+      try{active.value=await getOrderSupport(props.orderId,ticket.id,signal);}catch{ /* Preserve the original operation error. */ }}
+  }finally{busy.value=false;}
 }
 async function save(){
   if(busy.value||message.value.trim().length<2)return;

@@ -4,12 +4,13 @@
     <div class="admin-content">
       <div class="overview"><article v-for="card in overviewCards" :key="card.key"><span>{{ card.label }}</span><strong>{{ overview?.[card.key] ?? '—' }}</strong></article></div>
       <section class="admin-panel">
-        <el-tabs v-model="tab"><el-tab-pane label="注册用户" name="users" /><el-tab-pane label="手机号黑名单" name="blacklist" /><el-tab-pane label="用户登录日志" name="logins" /><el-tab-pane label="套餐调整记录" name="adjustments" /><el-tab-pane label="管理员操作记录" name="audit" /><el-tab-pane label="企业资质审核" name="qualifications" /><el-tab-pane label="财务对账" name="finance" /><el-tab-pane label="退款报价与审批" name="refunds" /><el-tab-pane label="售后工单" name="support" /></el-tabs>
+        <el-tabs v-model="tab"><el-tab-pane label="注册用户" name="users" /><el-tab-pane label="手机号黑名单" name="blacklist" /><el-tab-pane label="用户登录日志" name="logins" /><el-tab-pane label="套餐调整记录" name="adjustments" /><el-tab-pane label="管理员操作记录" name="audit" /><el-tab-pane label="企业资质审核" name="qualifications" /><el-tab-pane label="财务对账" name="finance" /><el-tab-pane label="退款报价与审批" name="refunds" /><el-tab-pane label="售后工单" name="support" /><el-tab-pane label="账号申诉" name="appeals" /></el-tabs>
         <QualificationQueue v-if="tab === 'qualifications'" />
         <PhoneBlacklist v-else-if="tab === 'blacklist'" />
         <FinancialReconciliationPanel v-else-if="tab === 'finance'" />
         <RefundReviewsPanel v-else-if="tab === 'refunds'" />
         <OrderSupportDesk v-else-if="tab === 'support'" />
+        <AccountAppealDesk v-else-if="tab === 'appeals'" />
         <div v-else class="filters"><template v-if="['users','logins'].includes(tab)"><el-input v-model="q" clearable :placeholder="tab === 'users' ? '搜索手机号、昵称、公司或账户名称' : '搜索手机号或昵称'" aria-label="搜索用户" @keyup.enter="search" @clear="search" /><el-select v-if="tab === 'users'" v-model="status" clearable placeholder="全部套餐状态" @change="search"><el-option v-for="(label,key) in packageStates" :key="key" :label="label" :value="key" /></el-select><el-select v-else v-model="result" clearable placeholder="全部登录结果" @change="search"><el-option label="登录成功" value="SUCCESS" /><el-option label="登录失败" value="FAILURE" /></el-select><el-date-picker v-if="tab === 'logins'" v-model="range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" @change="search" /><el-button type="primary" @click="search">搜索</el-button></template><el-button :loading="loading" @click="load">刷新</el-button></div>
         <p v-if="filterUser" class="filter-hint">当前只查看用户 {{ filterName || filterUser }} 的{{ tab === 'logins' ? '登录记录' : '套餐调整记录' }} <el-button link type="primary" @click="clearUserFilter">查看全部用户</el-button></p>
         <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
@@ -141,6 +142,7 @@ import QualificationQueue from './QualificationQueue.vue';
 import FinancialReconciliationPanel from './FinancialReconciliationPanel.vue';
 import RefundReviewsPanel from './RefundReviewsPanel.vue';
 import OrderSupportDesk from './OrderSupportDesk.vue';
+import AccountAppealDesk from './AccountAppealDesk.vue';
 import PhoneBlacklist from './PhoneBlacklist.vue';
 import PointAdjustmentDialog from './PointAdjustmentDialog.vue';
 import PointLedgerTable from '@/components/PointLedgerTable.vue';

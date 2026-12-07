@@ -4,10 +4,14 @@ import com.lynx.ad.common.api.ApiResponse;
 import com.lynx.ad.modules.admin.application.AdminFinancialReconciliation;
 import com.lynx.ad.modules.admin.application.AdminFinancialReconciliation.*;
 import com.lynx.ad.modules.admin.application.ReconciliationRunOverview;
+import com.lynx.ad.modules.admin.application.AutomaticFinancialReconciliation;
+import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.application.FinancialReconciliation.Statement;
 import com.lynx.ad.modules.billing.domain.model.PayChannel;
 import java.util.List;
+import java.time.LocalDate;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -15,8 +19,9 @@ import org.springframework.web.bind.annotation.*;
 public class AdminFinancialReconciliationController {
     private final AdminFinancialReconciliation recon;
     private final ReconciliationRunOverview runs;
-    public AdminFinancialReconciliationController(AdminFinancialReconciliation recon,ReconciliationRunOverview runs) {
-        this.recon=recon;this.runs=runs;
+    private final ObjectProvider<AutomaticFinancialReconciliation> pulls;
+    public AdminFinancialReconciliationController(AdminFinancialReconciliation recon,ReconciliationRunOverview runs,ObjectProvider<AutomaticFinancialReconciliation> pulls) {
+        this.recon=recon;this.runs=runs;this.pulls=pulls;
     }
 
     @PostMapping("/scans")
@@ -27,6 +32,14 @@ public class AdminFinancialReconciliationController {
     @GetMapping("/runs")
     public ApiResponse<ReconciliationRunOverview.Overview> runs() {
         return ApiResponse.ok(runs.recent());
+    }
+
+    public record PullStatement(PayChannel channel,LocalDate day) {}
+    @PostMapping("/runs/pull")
+    public ApiResponse<AutomaticFinancialReconciliation.Pull> pull(@RequestBody PullStatement body){
+        var service=pulls.getIfAvailable();
+        if(service==null)throw new BizException(409,"渠道账单拉取未启用");
+        return ApiResponse.ok(service.request(body.channel(),body.day()));
     }
 
     @GetMapping("/cases")

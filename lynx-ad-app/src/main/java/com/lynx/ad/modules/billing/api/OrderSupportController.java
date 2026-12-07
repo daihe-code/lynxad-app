@@ -25,6 +25,11 @@ public class OrderSupportController {
     public ResponseEntity<?> reply(@PathVariable UUID order,@PathVariable UUID id,@RequestBody OrderSupportCases.Reply form){
         return response(service.reply(order,id,form));
     }
+    public record Redeem(long version) {}
+    @PostMapping("/{id}/redeem-redo")
+    public ResponseEntity<?> redeemRedo(@PathVariable UUID order,@PathVariable UUID id,@RequestBody Redeem body){
+        return response(service.redeemRedo(order,id,body.version));
+    }
     private static <T> ResponseEntity<ApiResponse<T>> response(T value) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(value));
     }

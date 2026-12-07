@@ -43,7 +43,7 @@ public class OrderSupportCases {
     public record CompensationView(String effect,String phase,String points,Instant beforeEnd,Instant afterEnd,
                                    Instant incidentFrom,Instant incidentTo,Instant executedAt,String redoStatus,String redoType,String redoSlot,
                                    boolean redoNeedsReview,Boolean redoCanCheck,Instant redoCheckedAt,String redoCheckResult) {}
-    public record CustomerView(Ticket ticket,List<PublicEvent> events,CompensationView compensation) {}
+    public record CustomerView(Ticket ticket,List<PublicEvent> events,CompensationView compensation,Instant redeemRedoUntil) {}
     public record DeskRow(Ticket ticket,String tenantId) {}
     public record DeskView(DeskRow item,List<InternalEvent> events,List<Action> actions,CompensationView compensation,List<SupportRedoQueue.Choice> redoChoices) {}
     public record DeskPage(List<DeskRow> items,long total) {}
@@ -230,7 +230,26 @@ public class OrderSupportCases {
         if(item.view.outcome==Outcome.COMPENSATION_EXECUTED)return deskView(item,admin.id());
         checkVersion(item,version);
         if(!actions(item,admin.id()).contains(Action.EXECUTE_COMPENSATION))throw new BizException(409,"没有已批准的可执行方案");
-        var result=compensation.execute(id,item.tenant,item.view.orderId,item.view.kind,item.view.taskKey,admin.id());
+        applyCompensation(item,admin.id(),"SUPPORT",Action.EXECUTE_COMPENSATION.name());
+        admins.audit(admin,"ORDER_SUPPORT_EXECUTE","SUCCESS",null,item.tenant,"售后工单 "+id+" · "+item.view.kind.name());
+        return deskView(required(id,false),admin.id());
+    }
+
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    public CustomerView redeemRedo(UUID order,UUID caseId,long version){
+        var owner=lockedOwner();
+        var item=customerCase(owner,order,caseId,true);
+        if(item.view.kind!=Kind.SAME_SPEC_REDO)throw missing();
+        if(item.view.outcome==Outcome.COMPENSATION_EXECUTED)return publicView(item);
+        checkVersion(item,version);
+        if(redeemUntil(item,owner.userId())==null)throw new BizException(409,"没有有效的原任务补做资格，请联系售后核对");
+        applyCompensation(item,owner.userId(),"CUSTOMER","REDEEM_REDO");
+        return publicView(required(item.view.id,false));
+    }
+
+    private void applyCompensation(Case item,String actor,String side,String action){
+        String id=item.view.id;
+        var result=compensation.execute(id,item.tenant,item.view.orderId,item.view.kind,item.view.taskKey,actor);
         var now=Timestamp.from(result.executedAt());
         if(jdbc.update("""
                 UPDATE billing_support_case SET outcome='COMPENSATION_EXECUTED',version=version+1,updated_at=?
@@ -241,9 +260,7 @@ public class OrderSupportCases {
             case SAME_SPEC_REDO -> "已安排免积分补做，仅处理原任务指定的失败素材，成功素材保留。";
             default -> "原订单对应的有效期已顺延，未重新发放积分。";
         };
-        event(id,item.view.version+1,admin.id(),"SUPPORT",Action.EXECUTE_COMPENSATION.name(),note,null,now);
-        admins.audit(admin,"ORDER_SUPPORT_EXECUTE","SUCCESS",null,item.tenant,"售后工单 "+id+" · "+result.spec().effect().name());
-        return deskView(required(id,false),admin.id());
+        event(id,item.view.version+1,actor,side,action,note,null,now);
     }
 
     private List<Action> actions(Case item,String admin) {
@@ -312,7 +329,20 @@ public class OrderSupportCases {
                 WHERE case_id=? ORDER BY case_version
                 """,(r,i)->new PublicEvent(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getTimestamp(5).toInstant()),item.view.id);
         return new CustomerView(item.view,events,item.view.outcome==Outcome.COMPENSATION_EXECUTED
-                ?view(item,compensation.load(item.view.id),false):null);
+                ?view(item,compensation.load(item.view.id),false):null,redeemUntil(item,owner().userId()));
+    }
+    private Instant redeemUntil(Case item,String user){
+        if(item.view.kind!=Kind.SAME_SPEC_REDO||item.view.status!=Status.CLOSED||item.view.outcome!=Outcome.COMPENSATION_APPROVED
+                ||!user.equals(item.requestBy))return null;
+        var plan=compensation.load(item.view.id);
+        if(plan==null||plan.phase()!=OrderSupportCompensation.Phase.APPROVED||plan.spec().redoTarget()==null
+                ||!user.equals(plan.spec().redoTarget().scope().actorUserId()))return null;
+        var approved=jdbc.query("""
+                SELECT happened_at FROM billing_support_event WHERE case_id=? AND case_version=? AND action='APPROVE'
+                """,(r,i)->r.getTimestamp(1).toInstant(),item.view.id,item.view.version).stream().findFirst().orElse(null);
+        if(approved==null)return null;
+        var end=approved.plus(java.time.Duration.ofDays(7));
+        return Instant.now().isBefore(end)?end:null;
     }
     private DeskView deskView(Case item,String admin){
         var events=jdbc.query("""

@@ -17,7 +17,7 @@ export const supportActions = {
   REJECT:'驳回补偿', CLOSE_NO_ACTION:'仅记录核对结论', REFER_REFUND:'标记需另行退款核对',
   REOPEN_COMPENSATION:'重新核对补偿方案', EXECUTE_COMPENSATION:'执行已审批补偿', END_REDO_WAIT:'结束补做等待',
 } as const;
-export const supportEventLabel = (action: string) => ({ SUBMIT:'提交申请', REPLY:'补充资料', ...supportActions }[action as 'SUBMIT'|'REPLY'|SupportAction] || '记录处理');
+export const supportEventLabel = (action: string) => ({ SUBMIT:'提交申请', REPLY:'补充资料', REDEEM_REDO:'领取补做', ...supportActions }[action as 'SUBMIT'|'REPLY'|'REDEEM_REDO'|SupportAction] || '记录处理');
 export type SupportKind = keyof typeof supportKinds;
 export type SupportStatus = keyof typeof supportStatuses;
 export type SupportOutcome = keyof typeof supportOutcomes;
@@ -53,7 +53,7 @@ export const supportRedoCheckResults = {
 } as const;
 export const supportRedoTypes = { VIDEO:'视频', IMAGE:'商品卡片', CAROUSEL:'图文' } as const;
 export interface SupportRedoChoice { id:string; productName:string; title:string; type:keyof typeof supportRedoTypes; slotId:string }
-export interface CustomerSupportView { ticket:SupportTicket; events:SupportEvent[]; compensation?:SupportCompensation|null }
+export interface CustomerSupportView { ticket:SupportTicket; events:SupportEvent[]; compensation?:SupportCompensation|null; redeemRedoUntil?:string }
 const path = (order: string) => `/api/v1/billing/bills/orders/${encodeURIComponent(order)}/support`;
 const config = (signal?:AbortSignal) => ({ headers:{ 'X-Quiet-Request':'true' },signal });
 export const listOrderSupport = (order:string,signal?:AbortSignal) => apiGet<SupportTicket[]>(path(order),config(signal));
@@ -63,3 +63,5 @@ export const createOrderSupport = (order:string,body:{requestId:string; kind:Sup
   apiPost<CustomerSupportView>(path(order),body,config(signal));
 export const replyOrderSupport = (order:string,ticket:SupportTicket,message:string,signal?:AbortSignal) =>
   apiPost<CustomerSupportView>(`${path(order)}/${encodeURIComponent(ticket.id)}/reply`,{version:ticket.version,message},config(signal));
+export const redeemOrderRedo=(order:string,ticket:SupportTicket,signal?:AbortSignal)=>
+  apiPost<CustomerSupportView>(`${path(order)}/${encodeURIComponent(ticket.id)}/redeem-redo`,{version:ticket.version},config(signal));
