@@ -731,7 +731,7 @@ public class AccountSystemPersistenceTest {
         var recharge = new WorkspacePointOrders(pricing, access, foundation, orders, f.points, f.jdbc, subscriptions);
         var order = org.mockito.ArgumentCaptor.forClass(BillingOrder.class);
         when(orders.findById(eq(tenant), anyString())).thenReturn(Optional.empty());
-        f.tx.execute(s -> recharge.create("r99", "combined-recharge"));
+        f.tx.execute(s -> recharge.create("T300", "combined-recharge"));
         verify(orders).save(order.capture());
         order.getValue().markPaid(Instant.now());
         var auth = mock(AdminAuthService.class);
@@ -772,7 +772,7 @@ public class AccountSystemPersistenceTest {
             charges.finishAll("a", "child-video-one");
         });
         var shared = f.tx.execute(s -> admin.balance("child-one", "a"));
-        assertEquals(new BigDecimal("1690.0000"), shared.available());
+        assertEquals(new BigDecimal("3060.0000"), shared.available());
         assertEquals(new BigDecimal("240.0000"), shared.consumed());
         assertEquals(0, shared.frozen().signum());
         assertEquals(shared, f.tx.execute(s -> admin.balance("a", "a")));
@@ -805,8 +805,8 @@ public class AccountSystemPersistenceTest {
         assertTrue(recharge.options().isEmpty());
         assertEquals(WorkspacePointOrders.RechargeAvailability.PAID_SUBSCRIPTION_REQUIRED, recharge.catalog().availability());
         assertEquals(pricing.options(), recharge.catalog().options());
-        assertEquals(pricing.rechargeQuote(100_000), recharge.quote(100_000));
-        assertThrows(BizException.class, () -> f.tx.execute(s -> recharge.create("r99","recharge-request")));
+        assertEquals(pricing.rechargeQuote(9_900), recharge.quote(9_900));
+        assertThrows(BizException.class, () -> f.tx.execute(s -> recharge.create("T300","recharge-request")));
         when(subscriptions.effective(eq(tenant), any())).thenReturn(Optional.of(activeSubscription(tenant, 9900)));
         assertEquals(WorkspacePointOrders.RechargeAvailability.AVAILABLE, recharge.catalog().availability());
         Instant now = Instant.now();
@@ -816,8 +816,10 @@ public class AccountSystemPersistenceTest {
         assertEquals(WorkspacePointOrders.RechargeAvailability.AVAILABLE, recharge.catalog().availability());
         assertEquals(pricing.options(), recharge.options());
         assertEquals(recharge.options(), recharge.catalog().options());
-        assertEquals(pricing.rechargeQuote(500_000), recharge.quote(500_000));
-        var created=f.tx.execute(s -> recharge.create("r99","recharge-request"));
+        assertEquals(pricing.rechargeQuote(89_900), recharge.quote(89_900));
+        assertThrows(BizException.class, () -> f.tx.execute(s -> recharge.create("fen-9900","legacy-fresh")));
+        assertThrows(BizException.class, () -> f.tx.execute(s -> recharge.create("r99","legacy-fresh")));
+        var created=f.tx.execute(s -> recharge.create("T300","recharge-request"));
         assertNotNull(created);
         assertEquals(PlanCode.PROFESSIONAL.name(), created.planCode());
         var order=orderState.get();
@@ -827,10 +829,10 @@ public class AccountSystemPersistenceTest {
         assertEquals(WorkspacePointOrders.RechargeAvailability.DISABLED, disabledCatalog.availability());
         assertTrue(disabledCatalog.options().isEmpty());
         assertEquals(created, disabledCatalog.pending());
-        assertThrows(BizException.class, () -> recharge.quote(100_000));
+        assertThrows(BizException.class, () -> recharge.quote(9_900));
         pricing.setEnabled(true);
-        doReturn(new WorkspacePricing.RechargeOption("fen-9900", 9900, 2000)).when(pricing).rechargeQuote(9900);
-        assertEquals(created,f.tx.execute(s -> recharge.create("r99","recharge-request")));
+        assertEquals(created,f.tx.execute(s -> recharge.create("T300","recharge-request")));
+        assertEquals(1902,assertThrows(BizException.class,()->f.tx.execute(s->recharge.create("T1000","recharge-request"))).code());
         var payment=new BillingPayment("wechat-payment",tenant,order.id(),PayChannel.WECHAT,PaymentStatus.CREATED,
                 9900,null,null,Instant.now(),null);
         when(payments.findByIdOnly(payment.id())).thenReturn(Optional.of(payment));
@@ -849,7 +851,7 @@ public class AccountSystemPersistenceTest {
         f.tx.execute(s -> checkout.wechatNotify("callback",Map.of()));
         f.tx.execute(s -> checkout.wechatNotify("callback",Map.of()));
         assertEquals(OrderStatus.PAID,order.status());
-        assertEquals(0,new BigDecimal("1630").compareTo(f.points.balance("a").available()));
+        assertEquals(0,new BigDecimal("3000").compareTo(f.points.balance("a").available()));
         assertEquals(paidByChannel.atZone(java.time.ZoneId.of("Asia/Shanghai")).plusMonths(12).toInstant(),
                 f.jdbc.queryForObject("SELECT expires_at FROM point_batch WHERE tenant_id='a' AND source_key=?",
                         Timestamp.class,"recharge:"+order.id()).toInstant());

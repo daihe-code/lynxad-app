@@ -17,9 +17,11 @@ public class WorkspacePricing {
     public static final String IMAGE_UNIT = "image_unit";
     public static final String REMAKE_720P_SECOND = "remake_720p_second";
     public static final String REMAKE_1080P_SECOND = "remake_1080p_second";
-    private static final int MIN_RECHARGE_FEN = 9_900;
-    private static final int PAYMENT_FEE_BPS = 60;
-    private static final int POINT_COST_FEN = 3;
+    // Stable product IDs. Only new orders use this catalog; previous orders keep their original snapshots.
+    private static final List<RechargeOption> RECHARGE_OPTIONS = List.of(
+            new RechargeOption("T300",9_900,3_000,12),
+            new RechargeOption("T1000",29_900,10_000,12),
+            new RechargeOption("T3100",89_900,31_000,12));
 
     private boolean enabled;
     private Map<String, Integer> childSeats = new LinkedHashMap<>(Map.of("trial", 2, "basic", 0, "professional", 3, "flagship", 10));
@@ -28,7 +30,7 @@ public class WorkspacePricing {
             "native_image_text", 60L, "title", 1L, VIDEO_SECOND, 65L, IMAGE_UNIT, 15L,
             REMAKE_720P_SECOND, 40L, REMAKE_1080P_SECOND, 60L));
 
-    public record RechargeOption(String code, int priceFen, long points) {}
+    public record RechargeOption(String code, int priceFen, long points, int validityMonths) {}
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
     public Map<String, Integer> getChildSeats() { return childSeats; }
@@ -48,28 +50,19 @@ public class WorkspacePricing {
         return BigDecimal.valueOf(rate);
     }
     public List<RechargeOption> options() {
-        return List.of(9_900, 100_000, 500_000, 1_000_000, 2_000_000).stream()
-                .map(this::rechargeQuote).toList();
+        return RECHARGE_OPTIONS;
     }
 
     public RechargeOption rechargeQuote(int priceFen) {
-        if (priceFen < MIN_RECHARGE_FEN) throw new BizException(1001, "单笔充值至少 ¥99");
-        int marginBps = priceFen >= 2_000_000 ? 3_000 : priceFen >= 1_000_000 ? 3_500
-                : priceFen >= 500_000 ? 4_000 : 5_000;
-        long points = (long) priceFen * (10_000 - PAYMENT_FEE_BPS - marginBps) / (10_000 * POINT_COST_FEN);
-        return new RechargeOption("fen-" + priceFen, priceFen, points);
+        return RECHARGE_OPTIONS.stream().filter(sku -> sku.priceFen() == priceFen).findFirst().orElseThrow(WorkspacePricing::invalidRecharge);
     }
 
     RechargeOption rechargeOption(String code) {
-        // Older clients can still send their fixed price codes.
-        if ("r99".equals(code)) return rechargeQuote(9_900);
-        if ("r299".equals(code)) return rechargeQuote(29_900);
-        if ("r999".equals(code)) return rechargeQuote(99_900);
-        if (code != null && code.matches("fen-[0-9]{1,10}")) {
-            long amount = Long.parseLong(code.substring(4));
-            if (amount <= Integer.MAX_VALUE && code.equals("fen-" + amount)) return rechargeQuote((int) amount);
-        }
-        throw new BizException(1001, "充值金额无效，请重新报价");
+        return RECHARGE_OPTIONS.stream().filter(sku -> sku.code().equals(code)).findFirst().orElseThrow(WorkspacePricing::invalidRecharge);
+    }
+
+    private static BizException invalidRecharge() {
+        return new BizException(1001,"请选择当前积分包：¥99、¥299 或 ¥899");
     }
 
     long pointsForLegacyPrice(PlanCode code, int listPriceFen) {

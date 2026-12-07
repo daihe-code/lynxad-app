@@ -1,6 +1,8 @@
 package com.lynx.ad.application.billing;
 
 import com.lynx.ad.modules.billing.application.WorkspacePricing;
+import com.lynx.ad.common.exception.BizException;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -11,18 +13,23 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import java.util.List;
 import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class WorkspacePricingTest {
     @ParameterizedTest
-    @CsvSource({
-            "9900, 1630", "100000, 16466", "499999, 82333",
-            "500000, 99000", "999999, 197999",
-            "1000000, 214666", "1999999, 429333", "2000000, 462666"
-    })
-    void appliesOneMarginToTheFullAmountAndRoundsPointsDown(int amountFen, long points) {
+    @CsvSource({"T300,9900,3000","T1000,29900,10000","T3100,89900,31000"})
+    void quotesOnlyTheVersionedFixedRechargePacks(String code,int amountFen,long points) {
         var quote = new WorkspacePricing().rechargeQuote(amountFen);
+        assertEquals(code, quote.code());
         assertEquals(amountFen, quote.priceFen());
         assertEquals(points, quote.points());
+        assertEquals(12,quote.validityMonths());
+    }
+    @Test void excludesCustomAmountsAndPreviouslyOfferedPackages(){
+        var pricing=new WorkspacePricing();
+        assertEquals(List.of("T300","T1000","T3100"),pricing.options().stream().map(WorkspacePricing.RechargeOption::code).toList());
+        for(int amount:List.of(9899,9901,100000,2_000_000))
+            assertEquals(1001,assertThrows(BizException.class,()->pricing.rechargeQuote(amount)).code());
     }
 
     @ParameterizedTest

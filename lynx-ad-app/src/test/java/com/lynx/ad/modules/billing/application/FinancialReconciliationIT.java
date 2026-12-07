@@ -190,10 +190,10 @@ class FinancialReconciliationIT extends AbstractContainerIT {
         return pay;
     }
     private String recharge(Fixture f,String key)throws Exception {
-        return ok(call(post(BILLING+"/points/orders").header("Idempotency-Key",key),f.token,Map.of("code","fen-9900"))).path("orderId").asText();
+        return ok(call(post(BILLING+"/points/orders").header("Idempotency-Key",key),f.token,Map.of("code","T300"))).path("orderId").asText();
     }
     private JsonNode checkout(Fixture f,String order)throws Exception {
-        return ok(call(post(BILLING+"/payments"),f.token,Map.of("orderId",order)));
+        return ok(call(post(BILLING+"/checkout/orders/"+order+"/prepare"),f.token,Map.of("version",PaymentCommandService.CASHIER_AGREEMENT))).path("payment");
     }
     private void complete(Fixture f,JsonNode payment)throws Exception {
         ok(call(post(BILLING+"/payments/"+id(payment)+"/mock-complete"),f.token,

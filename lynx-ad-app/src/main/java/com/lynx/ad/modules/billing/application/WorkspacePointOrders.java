@@ -21,7 +21,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class WorkspacePointOrders {
-    private static final int RECHARGE_VALIDITY_MONTHS = 12;
     @org.springframework.beans.factory.annotation.Autowired private PlanContractService contracts;
     private final WorkspacePricing pricing;
     private final WorkspaceAccess access;
@@ -96,20 +95,21 @@ public class WorkspacePointOrders {
         var tenant = new TenantId(owner.tenantId());
         String id = UUID.nameUUIDFromBytes(("point-order:"+tenant.value()+":"+key).getBytes(StandardCharsets.UTF_8)).toString();
         foundation.ensure(tenant.value());
-        var subscription = requireRechargeSubscription(tenant);
         var existing = orders.findById(tenant,id);
         if (existing.isPresent()) {
             if (!jdbc.queryForList("SELECT sku FROM workspace_point_order WHERE order_id=? AND tenant_id=?",String.class,id,tenant.value()).contains(code))
                 throw new BizException(1902,"充值请求已用于其他档位");
             return OrderView.from(existing.get());
         }
+        // Resolve the original idempotency key before checking the current catalog or eligibility.
+        var subscription = requireRechargeSubscription(tenant);
         var sku = pricing.rechargeOption(code);
         if (orders.findPendingRecharge(tenant).isPresent()) throw new BizException(1902, "请先处理已有的积分充值订单");
         var order = new BillingOrder(id,tenant,subscription.planCode(),null,OrderType.POINT_RECHARGE,OrderStatus.PENDING_PAY,
                 sku.priceFen(),sku.priceFen(),"积分充值 · "+sku.points()+" 积分",Instant.now(),null);
         orders.save(order);
         jdbc.update("INSERT INTO workspace_point_order(order_id,tenant_id,actor_user_id,sku,points,validity_months) VALUES(?,?,?,?,?,?)",
-                id,tenant.value(),owner.userId(),code,sku.points(),RECHARGE_VALIDITY_MONTHS);
+                id,tenant.value(),owner.userId(),sku.code(),sku.points(),sku.validityMonths());
         return OrderView.from(order);
     }
 

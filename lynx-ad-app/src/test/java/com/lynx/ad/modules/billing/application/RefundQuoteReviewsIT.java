@@ -112,17 +112,17 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
         recharge(f,"review-recharge-two"); // This independent lot must not increase the first quote.
         var before=snapshot(f);
         var q=quote(maker,first);
-        assertEquals("1630",q.at("/basis/batch/issuedPoints").asText());
-        assertEquals("1130",q.at("/basis/batch/eligiblePoints").asText());
+        assertEquals("3000",q.at("/basis/batch/issuedPoints").asText());
+        assertEquals("2500",q.at("/basis/batch/eligiblePoints").asText());
         assertEquals("300",q.at("/basis/batch/heldPoints").asText());
-        assertEquals(6863,q.at("/basis/estimatedRefundFen").asInt());
+        assertEquals(8250,q.at("/basis/estimatedRefundFen").asInt());
         var id=ok(call(post(ADMIN),maker,request(first,q))).path("id").asText();
         assertEquals(before,snapshot(f));
         wallet.release(f.tenant,"pending-task");
         var afterNormalRelease=snapshot(f);
         assertEquals("STALE",ok(decide(checker,id,"APPROVE")).path("status").asText());
         var refreshed=quote(maker,first);
-        assertEquals("1430",refreshed.at("/basis/batch/eligiblePoints").asText());
+        assertEquals("2800",refreshed.at("/basis/batch/eligiblePoints").asText());
         var replacement=ok(call(post(ADMIN),maker,request(first,refreshed))).path("id").asText();
         assertEquals("REJECTED",ok(decide(checker,replacement,"REJECT")).path("status").asText());
         assertEquals("PENDING",ok(call(post(ADMIN),maker,request(first,refreshed))).path("status").asText());
@@ -179,10 +179,10 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
         var same=execute(checker,approved);
         var refund=exec.path("refundId").asText();
         assertEquals(refund,same.path("refundId").asText());
-        assertEquals("1330",exec.path("refundPoints").asText());
+        assertEquals("2700",exec.path("refundPoints").asText());
         assertEquals("QUEUED",exec.path("status").asText());
         int amount=exec.path("amountFen").asInt();
-        assertEquals(8077,amount);
+        assertEquals(8910,amount);
         assertEquals(300,wallet.balance(f.tenant).frozen().intValueExact());
         assertEquals(0,wallet.balance(f.tenant).available().intValueExact());
         assertEquals(1,scalar("SELECT COUNT(*) FROM point_ledger WHERE event_key=?","cash-refund-hold:"+refund));
@@ -313,12 +313,12 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
         return order;
     }
     private String recharge(Fixture f,String key)throws Exception {
-        var order=ok(call(post(BILLING+"/points/orders").header("Idempotency-Key",key),f.token,Map.of("code","fen-9900"))).path("orderId").asText();
+        var order=ok(call(post(BILLING+"/points/orders").header("Idempotency-Key",key),f.token,Map.of("code","T300"))).path("orderId").asText();
         complete(f,order);
         return order;
     }
     private void complete(Fixture f,String order)throws Exception {
-        var pay=ok(call(post(BILLING+"/payments"),f.token,Map.of("orderId",order)));
+        var pay=ok(call(post(BILLING+"/checkout/orders/"+order+"/prepare"),f.token,Map.of("version",PaymentCommandService.CASHIER_AGREEMENT))).path("payment");
         ok(call(post(BILLING+"/payments/"+pay.path("paymentId").asText()+"/mock-complete"),f.token,
                 Map.of("nonce",pay.path("mockNonce").asText(),"success",true)));
     }

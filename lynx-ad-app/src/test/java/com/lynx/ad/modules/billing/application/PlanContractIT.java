@@ -13,6 +13,7 @@ import com.lynx.ad.common.security.SysRole;
 import com.lynx.ad.starter.LynxAdApplication;
 import com.lynx.ad.support.AbstractContainerIT;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Map;
@@ -228,10 +229,14 @@ class PlanContractIT extends AbstractContainerIT {
         assertEquals("-4888.0000",ok(request(get(BASE+"/points/generation-access"),f.token,null)).path("availablePoints").decimalValue().setScale(4).toPlainString());
         assertEquals(204900,wallet.reservation(tenant,"cross-month").orElseThrow().openDebt().longValueExact());
 
-        var small=recharge(f,9900,"recharge-small");
+        var small=recharge(f,"T300","recharge-small");
         assertEquals(0,lotAmount(tenant,"recharge:"+small,"available"));
         assertEquals(1,count("SELECT COUNT(*) FROM point_batch WHERE tenant_id=? AND source_type='RECHARGE' AND expires_at IS NOT NULL",f));
-        var large=recharge(f,2_000_000,"recharge-large");
+        // A large outstanding pre-cutover order can still repay debt using its saved point amount.
+        var large=legacyRecharge(f,"recharge-large",2_000_000,462_666,12);
+        var original=payment(f,large);
+        complete(f,original);
+        complete(f,original);
         long restored=lotAmount(tenant,"recharge:"+small,"issued")+lotAmount(tenant,"recharge:"+large,"issued")-204900;
         assertTrue(restored>0);
         assertEquals(restored,lotAmount(tenant,"recharge:"+large,"available"));
@@ -266,20 +271,47 @@ class PlanContractIT extends AbstractContainerIT {
         var f=fixture("13900009663");
         paid(f,"P0","MONTH");
         refresh(f);
-        String id=ok(request(post(BASE+"/points/orders").header("Idempotency-Key","old-recharge"),f.token,Map.of("code","fen-9900")))
-                .path("orderId").asText();
-        jdbc.update("UPDATE workspace_point_order SET validity_months=NULL WHERE order_id=?",id);
-        long purchased=jdbc.queryForObject("SELECT points FROM workspace_point_order WHERE order_id=?",Long.class,id);
+        String key="old-recharge";
+        String id=legacyRecharge(f,key,9900,1630,null);
+        var catalog=ok(request(get(BASE+"/points/recharge-catalog"),f.token,null));
+        assertEquals(id,catalog.at("/pending/orderId").asText());
+        assertEquals(3,catalog.path("options").size());
+        assertEquals("T300",catalog.at("/options/0/code").asText());
+        assertEquals(3000,catalog.at("/options/0/points").asInt());
+        assertEquals(id,ok(request(post(BASE+"/points/orders").header("Idempotency-Key",key),f.token,Map.of("code","fen-9900")))
+                .path("orderId").asText());
+        assertEquals(1902,request(post(BASE+"/points/orders").header("Idempotency-Key","new-while-pending"),f.token,Map.of("code","T300"))
+                .path("code").asInt());
         var pay=payment(f,id);
+        assertEquals(pay.path("paymentId"),payment(f,id).path("paymentId"));
         complete(f,pay);
         complete(f,pay);
-        assertEquals(purchased,lotAmount(f.tenant.value(),"recharge:"+id,"available"));
+        assertEquals(1630,lotAmount(f.tenant.value(),"recharge:"+id,"available"));
         assertEquals(1,count("SELECT COUNT(*) FROM point_batch WHERE tenant_id=? AND source_type='RECHARGE' AND expires_at IS NULL",f));
         assertEquals(9900,jdbc.queryForObject("SELECT payable_fen FROM billing_order WHERE id=?",Integer.class,id));
+        assertEquals(1001,request(post(BASE+"/points/orders").header("Idempotency-Key","legacy-cannot-create"),f.token,Map.of("code","fen-9900"))
+                .path("code").asInt());
+        var next=recharge(f,"T300","same-price-new-pack");
+        assertEquals(3000,lotAmount(f.tenant.value(),"recharge:"+next,"available"));
+        assertEquals(12,jdbc.queryForObject("SELECT validity_months FROM workspace_point_order WHERE order_id=?",Integer.class,next));
+        assertEquals(1630,lotAmount(f.tenant.value(),"recharge:"+id,"available"));
     }
 
-    private String recharge(Fixture f,int fen,String key)throws Exception {
-        String id=ok(request(post(BASE+"/points/orders").header("Idempotency-Key",key),f.token,Map.of("code","fen-"+fen)))
+    private String legacyRecharge(Fixture f,String key,int fen,long points,Integer validityMonths){
+        String tenant=f.tenant.value();
+        String id=UUID.nameUUIDFromBytes(("point-order:"+tenant+":"+key).getBytes(StandardCharsets.UTF_8)).toString();
+        String owner=jdbc.queryForObject("SELECT user_id FROM tenant_member WHERE tenant_id=? AND member_role='OWNER'",String.class,tenant);
+        jdbc.update("""
+                INSERT INTO billing_order(id,tenant_id,plan_code,type,status,list_price_fen,payable_fen,discount_label)
+                VALUES(?,?,?,'POINT_RECHARGE','PENDING_PAY',?,?,?)
+                """,id,tenant,currentCode(f),fen,fen,"积分充值 · "+points+" 积分");
+        jdbc.update("INSERT INTO workspace_point_order(order_id,tenant_id,actor_user_id,sku,points,validity_months) VALUES(?,?,?,?,?,?)",
+                id,tenant,owner,"fen-"+fen,points,validityMonths);
+        return id;
+    }
+
+    private String recharge(Fixture f,String code,String key)throws Exception {
+        String id=ok(request(post(BASE+"/points/orders").header("Idempotency-Key",key),f.token,Map.of("code",code)))
                 .path("orderId").asText();
         var pay=payment(f,id);
         complete(f,pay);
@@ -341,7 +373,9 @@ class PlanContractIT extends AbstractContainerIT {
     private void refresh(Fixture f) throws Exception {ok(request(post(ROOT+"/refresh"),f.token,null));}
     private JsonNode quote(Fixture f,String code,String term)throws Exception{return ok(request(post(ROOT+"/quotes"),f.token,Map.of("planCode",code,"term",term)));}
     private String checkout(Fixture f,JsonNode quote)throws Exception{return ok(request(post(ROOT+"/quotes/"+quote.path("id").asText()+"/checkout"),f.token,Map.of("termsVersion",ContractCatalog.TERMS_VERSION))).path("orderId").asText();}
-    private JsonNode payment(Fixture f,String id)throws Exception{return ok(request(post(BASE+"/payments"),f.token,Map.of("orderId",id)));}
+    private JsonNode payment(Fixture f,String id)throws Exception{
+        return ok(request(post(BASE+"/checkout/orders/"+id+"/prepare"),f.token,Map.of("version",PaymentCommandService.CASHIER_AGREEMENT))).path("payment");
+    }
     private void complete(Fixture f,JsonNode payment)throws Exception{
         ok(request(post(BASE+"/payments/"+payment.path("paymentId").asText()+"/mock-complete"),f.token,
                 Map.of("success",true,"nonce",payment.path("mockNonce").asText())));

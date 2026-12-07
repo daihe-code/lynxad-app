@@ -167,16 +167,13 @@ export function pointsBalanceWarning(access?: GenerationAccess) {
 export const getGenerationAccess = (signal?: AbortSignal) =>
   apiGet<GenerationAccess>('/api/v1/billing/points/generation-access', { signal, headers: { 'X-Quiet-Request': 'true' } });
 
-export interface RechargeOption { code: string; priceFen: number; points: number }
+export interface RechargeOption { code: string; priceFen: number; points: number; validityMonths: number }
 export interface RechargeCatalog {
   availability: 'AVAILABLE' | 'PAID_SUBSCRIPTION_REQUIRED' | 'DISABLED';
   options: RechargeOption[];
   pending: OrderView | null;
 }
 export const getRechargeCatalog = () => apiGet<RechargeCatalog>('/api/v1/billing/points/recharge-catalog', { headers: { 'X-Quiet-Request': 'true' } });
-export const quoteRecharge = (amountFen: number) => apiGet<RechargeOption>('/api/v1/billing/points/recharge-quote', {
-  params: { amountFen }, headers: { 'X-Quiet-Request': 'true' },
-});
 export const createRecharge = (code: string, key: string) =>
   apiPost<OrderView>('/api/v1/billing/points/orders', { code }, { headers: { 'Idempotency-Key': key } });
 export const rechargeStatus = (id: string) => apiGet<OrderView>(`/api/v1/billing/points/orders/${encodeURIComponent(id)}`);

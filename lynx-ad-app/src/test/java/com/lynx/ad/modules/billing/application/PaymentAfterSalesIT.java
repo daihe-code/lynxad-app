@@ -61,14 +61,15 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
         assertEquals(before,balance(f));
         assertEquals("RECORDED",details(f,order).path("fulfillment").asText());
         assertFalse(details(f,order).at("/cases/0/canRequestRefund").asBoolean());
-        var refused=call(post(ROOT+"/payments"),f,Map.of("orderId",order));
-        assertEquals(1603,refused.path("code").asInt());
+        var originalState=ok(prepare(f,order));
+        assertEquals("PAID",originalState.at("/order/status").asText());
+        assertFalse(originalState.hasNonNull("payment"));
         var other=recharge(f,"second-new-order");
-        assertEquals(1603,call(post(ROOT+"/payments"),f,Map.of("orderId",other)).path("code").asInt());
+        assertEquals(1603,prepare(f,other).path("code").asInt());
         assertEquals("FULFILLED",reconcile(f,order).path("fulfillment").asText());
         assertEquals("FULFILLED",reconcile(f,order).path("fulfillment").asText());
         complete(f,payment);
-        assertEquals(before+1630,balance(f));
+        assertEquals(before+3000,balance(f));
         assertEquals(1,scalar("SELECT COUNT(*) FROM point_ledger WHERE event_key=?","recharge:"+order));
         assertEquals(originalFen,scalar("SELECT payable_fen FROM billing_order WHERE id=?",order));
         assertEquals(1,scalar("SELECT COUNT(*) FROM billing_payment_receipt WHERE order_id=?",order));
@@ -225,9 +226,12 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
                 Map.of("termsVersion",ContractCatalog.TERMS_VERSION))).path("orderId").asText();
     }
     private String recharge(Fixture f,String key)throws Exception {
-        return ok(call(post(ROOT+"/points/orders").header("Idempotency-Key",key),f,Map.of("code","fen-9900"))).path("orderId").asText();
+        return ok(call(post(ROOT+"/points/orders").header("Idempotency-Key",key),f,Map.of("code","T300"))).path("orderId").asText();
     }
-    private JsonNode checkout(Fixture f,String id)throws Exception{return ok(call(post(ROOT+"/payments"),f,Map.of("orderId",id)));}
+    private JsonNode prepare(Fixture f,String id)throws Exception{
+        return call(post(ROOT+"/checkout/orders/"+id+"/prepare"),f,Map.of("version",PaymentCommandService.CASHIER_AGREEMENT));
+    }
+    private JsonNode checkout(Fixture f,String id)throws Exception{return ok(prepare(f,id)).path("payment");}
     private void close(Fixture f,String id)throws Exception {
         assertEquals("CLOSED",ok(call(post(ROOT+"/orders/"+id+"/close"),f,null)).path("status").asText());
     }
