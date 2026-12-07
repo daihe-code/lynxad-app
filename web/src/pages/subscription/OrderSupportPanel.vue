@@ -35,8 +35,8 @@
           <template v-if="active.compensation.points">{{ active.compensation.points }} 积分已退回原批次</template>
           <template v-else-if="active.compensation.afterEnd">顺延至 {{ formatTime(active.compensation.afterEnd) }}</template>
           <template v-else-if="active.compensation.redoStatus">
-            {{ supportRedoStatuses[active.compensation.redoStatus] }}
-            <el-button v-if="!['SUCCEEDED','FAILED'].includes(active.compensation.redoStatus)" link type="primary"
+            {{ active.compensation.redoNeedsReview ? '补做结果待人工核对' : supportRedoStatuses[active.compensation.redoStatus] }}
+            <el-button v-if="!['SUCCEEDED','FAILED','WAIT_CLOSED'].includes(active.compensation.redoStatus)" link type="primary"
               :disabled="busy" @click="refreshProgress">刷新</el-button>
           </template>
         </p>

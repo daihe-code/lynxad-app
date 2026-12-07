@@ -731,10 +731,15 @@ public class CreationWorkflowService {
             var retry=new CreationState.GenerationRetry();retry.requestId=UUID.randomUUID().toString();retry.type=request.type;retry.status="SENDING";
             var issues=request.productId!=null||request.slotId!=null?List.of(failure(s,request.productId,request.type,request.slotId)):
                     s.generationIssues.stream().filter(i->request.type.equals(i.type())&&!s.generationIssueDismissed(i)&&i.slotId()!=null).toList();
-            var failed=issues.stream().filter(i->!i.previewOnly()).toList();
+            var eligible=issues.stream().filter(i->!SupportRedoIsolation.blocksRetry(s,i)).toList();
+            if((request.slotId!=null||request.productId!=null)&&eligible.size()!=issues.size())
+                throw new BizException(1503,"该失败位置已结束补做等待，请从原订单查看核对结果");
+            var failed=eligible.stream().filter(i->!i.previewOnly()).toList();
             if(failed.isEmpty()&&issues.stream().anyMatch(CreationState.GenerationIssue::previewOnly))
                 throw new BizException(1503,"素材已生成，音轨待复核，不应重新生成画面");
             retry.targets=failed.stream().map(i->new CreationState.GenerationRetryTarget(i.productId(),i.slotId())).distinct().toList();
+            if(retry.targets.isEmpty()&&SupportRedoIsolation.hasClosedSlot(s,retry.type))
+                throw new BizException(1503,"此类型没有可单独核实的其他失败项，不会重试已结束等待的素材");
             if(retry.targets.isEmpty()&&s.dismissedGenerationIssues.stream().anyMatch(d->Objects.equals(s.engineJobId,d.jobId())))throw new BizException(1503,"当前没有可重试的失败项，请刷新后重试");
             int count=retry.targets.isEmpty()?s.generationCounts.stream().filter(c->c.type().equals(request.type)).mapToInt(CreationState.GenerationCount::failed).sum():retry.targets.size();
             holdGeneration(s,"retry:"+id+":"+retry.requestId,MaterialPointUsage.reserve(request.type,count),List.of(request.type));
@@ -1210,15 +1215,18 @@ public class CreationWorkflowService {
             return;
         }
         var current=store.get(snapshot.tenantId,id);
-        boolean recoveringSummary="FAILED".equals(current.generationStatus)&&(current.needsGenerationReconciliation()||current.materials.stream().anyMatch(m->"PROCESSING".equals(m.status)));
+        boolean recoveringSummary=!isClosedSupportWait(current)&&"FAILED".equals(current.generationStatus)
+                &&(current.needsGenerationReconciliation()||current.materials.stream().anyMatch(m->"PROCESSING".equals(m.status)));
         if(current.engineJobId!=null && (Set.of("RUNNING","IMPORTING").contains(current.generationStatus)||recoveringSummary)) {
             String polledJobId=current.engineJobId;
+            var polledClosedRedos=List.copyOf(current.closedSupportRedos);
             if(current.needsGenerationReconciliation())store.mutate(current.tenantId,id,null,s->{
                 if(Objects.equals(s.engineJobId,polledJobId)&&s.needsGenerationReconciliation()) {
                     s.generationReconciliationAttempts++;s.generationReconciledAt=System.currentTimeMillis();
                 }
             });
-            var job=engine.get("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(polledJobId)+"?store_id="+CreationEngineClient.query(current.tenantId));
+            var job=SupportRedoIsolation.draftJob(current,engine.get("/api/v1/capabilities/generation/jobs/"
+                    +CreationEngineClient.query(polledJobId)+"?store_id="+CreationEngineClient.query(current.tenantId)));
             if(!polledJobId.equals(job.path("job_id").asText()))throw new BizException(8002,"生成任务响应不匹配");
             if((job.hasNonNull("store_id")&&!Objects.equals(current.tenantId,job.path("store_id").asText()))
                     || (job.hasNonNull("ai_plan_task_id")&&!Objects.equals(current.enginePlanId,job.path("ai_plan_task_id").asText())))
@@ -1277,7 +1285,8 @@ public class CreationWorkflowService {
             var titleImports=Set.of("succeeded","partial_failed","failed","cancelled").contains(status)
                     ? prepareBatchTitles(titleContext,job) : List.<BatchTitles>of();
             store.mutate(current.tenantId,id,null,s->{
-                if(!Objects.equals(s.engineJobId,polledJobId)||!Set.of("RUNNING","IMPORTING","FAILED").contains(s.generationStatus))return;
+                if(!Objects.equals(s.engineJobId,polledJobId)||!Objects.equals(polledClosedRedos,s.closedSupportRedos)
+                        ||activeSupportWait(s)||isClosedSupportWait(s)||!Set.of("RUNNING","IMPORTING","FAILED").contains(s.generationStatus))return;
                 for(var batch:titleImports)applyBatchTitles(s,batch);
                 for(var m:ready)if(!s.removedMaterialIds.contains(m.id)&&s.materials.stream().noneMatch(x->x.id.equals(m.id))&&(m.pendingVersion()?s.materials.size()<200:s.activeMaterials().size()<100)){s.materials.add(m);if(m.pendingVersion())s.changed();else s.mediaChanged();}
                 s.progress=engineProgress(s,job);
@@ -1294,6 +1303,7 @@ public class CreationWorkflowService {
         for(var material:current.materials)if(!"READY".equals(material.status)&&CreationSyncRecovery.due(material,System.currentTimeMillis()))processMaterial(current,material);
         store.mutate(snapshot.tenantId,id,null,s->{
             if(!isSupportRedo(s))s.retireReferenceAlternatives();
+            if(activeSupportWait(s)||isClosedSupportWait(s))return;
             if(!Set.of("IMPORTING","FAILED").contains(s.generationStatus)||s.engineTerminalStatus==null)return;
             long finished=s.materials.stream().filter(m->Set.of("READY","FAILED").contains(m.status)).count();
             if(finished<s.materials.size()){s.progress=Math.max(s.progress,80+(int)(19*finished/s.materials.size()));return;}
@@ -1319,6 +1329,8 @@ public class CreationWorkflowService {
     }
 
     private static boolean isSupportRedo(CreationState s){return s.generationRetry!=null&&s.generationRetry.supportCaseId!=null;}
+    private static boolean activeSupportWait(CreationState s){return isSupportRedo(s)&&Set.of("SUPPORT_QUEUED","SENDING","ACCEPTED").contains(s.generationRetry.status);}
+    private static boolean isClosedSupportWait(CreationState s){return isSupportRedo(s)&&"WAIT_CLOSED".equals(s.generationRetry.status);}
 
     private void processSupportRedo(CreationState s){
         var run=supportRedo.run(s);
@@ -1350,9 +1362,9 @@ public class CreationWorkflowService {
             return;
         }
         if(!Set.of("RUNNING","VERIFYING_RESULT").contains(run.status()))return;
-        var job=engine.get(jobUrl+tenantParam);
-        if(!t.engineJobId().equals(job.path("job_id").asText())||!t.enginePlanId().equals(job.path("ai_plan_task_id").asText())
-                ||!s.tenantId.equals(job.path("store_id").asText()))return;
+        JsonNode job;
+        try{job=engine.get(jobUrl+tenantParam);}catch(BizException unavailable){verifySupportRedoResult(run);return;}
+        if(!SupportRedoQueue.jobMatches(job,t,s.tenantId)){verifySupportRedoResult(run);return;}
         var op=SupportRedoQueue.operation(job,run);
         if(op==null){verifySupportRedoResult(run);return;}
         String outcome=op.path("status").asText();
@@ -1361,16 +1373,14 @@ public class CreationWorkflowService {
                 finishSupportRedo(state,false,"指定素材未补做成功，原素材已保留");});
             return;
         }
-        if(!"succeeded".equals(outcome))return;
+        if(Set.of("queued","pending","processing","paused").contains(outcome)){
+            if("VERIFYING_RESULT".equals(run.status()))supportRedo.result(run,"RUNNING",run.materialId());
+            return;
+        }
+        if(!"succeeded".equals(outcome)){verifySupportRedoResult(run);return;}
         String materialId=op.path("material_id").asText("");
-        if(materialId.isBlank()||materialId.length()>128||t.parentId().equals(materialId)
-                ||run.materialId()!=null&&!run.materialId().equals(materialId)){verifySupportRedoResult(run);return;}
-        var matches=new ArrayList<JsonNode>();
-        for(var group:job.path("groups"))if(t.groupId().equals(group.path("group_id").asText()))
-            for(var item:group.path("materials"))if(materialId.equals(item.path("material_id").asText())
-                    &&t.engineType().equals(item.path("material_type").asText())&&"succeeded".equals(item.path("status").asText())
-                    &&!GenerationIssueMapper.previewOnly(item))matches.add(item);
-        if(matches.size()!=1){verifySupportRedoResult(run);return;}
+        var output=SupportRedoQueue.confirmedOutput(job,run,op);
+        if(output==null){verifySupportRedoResult(run);return;}
         var saved=store.mutate(s.tenantId,s.planId,null,state->{
             if(!activeSupportRedo(state,run))return;
             try{supportRedo.verifyDelivery(state,run);}catch(BizException denied){
@@ -1381,7 +1391,7 @@ public class CreationWorkflowService {
                         ||state.activeMaterials().size()>=100){
                     if(supportRedo.result(run,"FAILED",null))finishSupportRedo(state,false,"无法安全导入指定素材，原素材已保留");return;
                 }
-                var m=supportRedoMaterial(state,t,materialId,matches.getFirst());
+                var m=supportRedoMaterial(state,t,materialId,output);
                 if(!supportRedo.result(run,"RUNNING",materialId))return;
                 state.materials.add(m);state.mediaChanged();
             }else if("VERIFYING_RESULT".equals(run.status())&&!supportRedo.result(run,"RUNNING",materialId))return;
@@ -1414,16 +1424,14 @@ public class CreationWorkflowService {
 
     private void readSupportRedoReceipt(CreationState s,SupportRedoQueue.Run run,JsonNode receipt){
         var t=run.target();
-        if(receipt==null||!t.engineJobId().equals(receipt.path("job_id").asText())||!s.tenantId.equals(receipt.path("store_id").asText())
-                ||!t.type().equals(receipt.path("type").asText())||!run.requestId().equals(receipt.path("request_id").asText())
-                ||!json.valueToTree(t.targets()).equals(receipt.path("targets")))return;
+        if(!supportRedo.receiptMatches(receipt,run,s.tenantId))return;
         String status=receipt.path("status").asText();var operations=receipt.path("operations");
         if(!operations.isArray()||receipt.path("errors").size()>0)return;
         String revision=null;
         if(Set.of("ACCEPTED","FAILED").contains(status)&&operations.size()==1){
             var op=operations.get(0);
-            if(!t.engineType().equals(op.path("target").asText())||!t.parentId().equals(op.path("parent_material_id").asText()))return;
-            var operationId=op.path("revision_id").asText();if(operationId.isBlank()||operationId.length()>128)return;
+            if(!SupportRedoQueue.receiptOperationMatches(op,t))return;
+            var operationId=op.path("revision_id").asText();
             if("ACCEPTED".equals(status))revision=operationId;
             else if(!"failed".equals(op.path("status").asText()))return;
         }else if(!"FAILED".equals(status)||!operations.isEmpty())return;
@@ -1483,8 +1491,8 @@ public class CreationWorkflowService {
                 && state.enginePlanId.equals(m.enginePlanId)&&("VIDEO".equals(m.type)||"CAROUSEL".equals(m.type)))
                 .findFirst().orElse(null);
         if(!held&&syncing==null)throw new BizException(1503,"此素材不在当前计划的预览范围内");
-        var job=engine.get("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(state.engineJobId)
-                +"?store_id="+CreationEngineClient.query(tenant.value()));
+        var job=SupportRedoIsolation.draftJob(state,engine.get("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(state.engineJobId)
+                +"?store_id="+CreationEngineClient.query(tenant.value())));
         if(!state.engineJobId.equals(job.path("job_id").asText())||!state.enginePlanId.equals(job.path("ai_plan_task_id").asText())
                 ||!tenant.value().equals(job.path("store_id").asText()))throw new BizException(1503,"预览任务归属不符");
         for(var group:job.path("groups")){

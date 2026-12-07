@@ -24,6 +24,10 @@ public class AdminOrderSupportController {
     public ResponseEntity<?> advance(@PathVariable UUID id,@RequestBody OrderSupportCases.Step form){
         return response(service.advance(id,form));
     }
+    @PostMapping("/{id}/redo-receipt/check")
+    public ResponseEntity<?> checkRedoReceipt(@PathVariable UUID id){
+        return response(service.checkRedoReceipt(id));
+    }
     private static <T> ResponseEntity<ApiResponse<T>> response(T value){
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(value));
     }

@@ -67,6 +67,8 @@ const supportPath='/order-support';
 export const listAdminSupport = (params:{status?:SupportStatus;order?:string;page:number}) =>
   get<{items:SupportDeskRow[];total:number}>(supportPath,params);
 export const getAdminSupport = (id:string) => get<SupportDeskView>(`${supportPath}/${encodeURIComponent(id)}`);
+export const checkAdminSupportRedoReceipt = (id:string) =>
+  post<SupportDeskView>(`${supportPath}/${encodeURIComponent(id)}/redo-receipt/check`,{});
 export const updateAdminSupport = (id:string,body:{version:number;action:SupportAction;publicNote?:string;internalBasis?:string;
   incidentFrom?:string;incidentTo?:string;redoChoice?:string}) =>
   post<SupportDeskView>(`${supportPath}/${encodeURIComponent(id)}/steps`,body);

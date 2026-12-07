@@ -30,6 +30,7 @@ public class CreationEngineClient {
     }
     public JsonNode get(String path){return exchange(path,null);}
     public JsonNode find(String path){return exchange(path,null,true);}
+    public JsonNode findForCheck(String path){return exchange(path,null,true,Duration.ofSeconds(7));}
     public JsonNode remake(String method, String path, Object payload) {
         try {
             var request = HttpRequest.newBuilder(URI.create(base()+"/api/v1/replication/product"+path))
@@ -77,8 +78,11 @@ public class CreationEngineClient {
         return exchange(path,payload,false);
     }
     private JsonNode exchange(String path,Object payload,boolean missingAllowed){
+        return exchange(path,payload,missingAllowed,Duration.ofSeconds(240));
+    }
+    private JsonNode exchange(String path,Object payload,boolean missingAllowed,Duration timeout){
         try {
-            var req=HttpRequest.newBuilder(URI.create(base()+path)).timeout(Duration.ofSeconds(240)).header("Accept","application/json").header("X-LynxAd-Caller","lynxad-app");
+            var req=HttpRequest.newBuilder(URI.create(base()+path)).timeout(timeout).header("Accept","application/json").header("X-LynxAd-Caller","lynxad-app");
             if(apiKey!=null&&!apiKey.isBlank())req.header("X-API-Key",apiKey);
             if(payload!=null&&(path.equals("/api/v1/capabilities/generation/jobs/plan-first")||path.endsWith("/render-budget"))) {
                 var key=planFirstGenerationKey.strip();

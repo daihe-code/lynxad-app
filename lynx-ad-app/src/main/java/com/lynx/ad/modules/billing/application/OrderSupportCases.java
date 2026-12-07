@@ -30,7 +30,7 @@ public class OrderSupportCases {
     public enum Kind { ORDER_HELP, REFUND_REVIEW, SAME_SPEC_REDO, EXTEND_VALIDITY, POINT_CORRECTION }
     public enum Status { OPEN, IN_REVIEW, NEED_INFO, PENDING_APPROVAL, CLOSED }
     public enum Action { ACCEPT, REQUEST_INFO, PROPOSE_COMPENSATION, APPROVE, REJECT, CLOSE_NO_ACTION, REFER_REFUND,
-        REOPEN_COMPENSATION, EXECUTE_COMPENSATION }
+        REOPEN_COMPENSATION, EXECUTE_COMPENSATION, END_REDO_WAIT }
     public enum Outcome { NO_ACTION, REFUND_REVIEW_NEEDED, COMPENSATION_APPROVED, COMPENSATION_REJECTED, COMPENSATION_EXECUTED }
     public record Submission(UUID requestId,Kind kind,String taskKey,String message) {}
     public record Reply(long version,String message) {}
@@ -41,7 +41,8 @@ public class OrderSupportCases {
     public record InternalEvent(long version,String actorId,String side,String action,String publicNote,String internalNote,
                                 String compensationSnapshot,Instant at) {}
     public record CompensationView(String effect,String phase,String points,Instant beforeEnd,Instant afterEnd,
-                                   Instant incidentFrom,Instant incidentTo,Instant executedAt,String redoStatus,String redoType,String redoSlot) {}
+                                   Instant incidentFrom,Instant incidentTo,Instant executedAt,String redoStatus,String redoType,String redoSlot,
+                                   boolean redoNeedsReview,Boolean redoCanCheck,Instant redoCheckedAt,String redoCheckResult) {}
     public record CustomerView(Ticket ticket,List<PublicEvent> events,CompensationView compensation) {}
     public record DeskRow(Ticket ticket,String tenantId) {}
     public record DeskView(DeskRow item,List<InternalEvent> events,List<Action> actions,CompensationView compensation,List<SupportRedoQueue.Choice> redoChoices) {}
@@ -143,6 +144,17 @@ public class OrderSupportCases {
         return deskView(required(id.toString(),false),admin.id());
     }
 
+    /** Observe the original remote receipt outside the case transaction. It cannot submit or import a task. */
+    public DeskView checkRedoReceipt(UUID id){
+        var admin=auth.require();
+        var item=required(id.toString(),false);
+        if(item.view.kind!=Kind.SAME_SPEC_REDO||item.view.outcome!=Outcome.COMPENSATION_EXECUTED)
+            throw new BizException(409,"没有可核对的原补做回执");
+        redo.checkOriginalReceipt(item.tenant,item.view.id);
+        admins.audit(admin,"ORDER_SUPPORT_REDO_CHECK","SUCCESS",null,item.tenant,"售后工单 "+item.view.id+" · 查询原补做回执");
+        return deskView(required(item.view.id,false),admin.id());
+    }
+
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public DeskView advance(UUID id,Step form) {
         if(form==null||form.action==null)throw invalid("请选择处理动作");
@@ -154,8 +166,9 @@ public class OrderSupportCases {
         var next=Status.IN_REVIEW;
         Outcome outcome=null;
         String proposer=item.proposer,approvedKey=item.approvedKey;
-        String publicNote=note(form.publicNote,true);
-        String internal=note(form.internalBasis,form.action==Action.PROPOSE_COMPENSATION||form.action==Action.APPROVE||form.action==Action.REJECT);
+        boolean endingWait=form.action==Action.END_REDO_WAIT;
+        String publicNote=endingWait?"本次补做尚未确认交付，已结束等待，可继续编辑原草稿。已有素材保留。":note(form.publicNote,true);
+        String internal=note(form.internalBasis,endingWait||form.action==Action.PROPOSE_COMPENSATION||form.action==Action.APPROVE||form.action==Action.REJECT);
         String snapshot=null;
         switch(form.action) {
             case ACCEPT -> { }
@@ -187,6 +200,11 @@ public class OrderSupportCases {
             case CLOSE_NO_ACTION -> {next=Status.CLOSED;outcome=Outcome.NO_ACTION;approvedKey=null;}
             case REFER_REFUND -> {next=Status.CLOSED;outcome=Outcome.REFUND_REVIEW_NEEDED;}
             case REOPEN_COMPENSATION -> {compensation.supersede(item.view.id);proposer=null;}
+            case END_REDO_WAIT -> {
+                var check=redo.endWait(item.tenant,item.view.id);
+                snapshot="请求 "+check.requestId()+" · "+check.checkedAt()+" · "+check.checkResult();
+                next=Status.CLOSED;outcome=Outcome.COMPENSATION_EXECUTED;
+            }
             case EXECUTE_COMPENSATION -> throw new IllegalStateException("Execution has its own lock order");
         }
         var now=Timestamp.from(Instant.now());
@@ -244,6 +262,10 @@ public class OrderSupportCases {
                         ?List.of(Action.APPROVE,Action.REJECT,Action.REOPEN_COMPENSATION):List.of(Action.APPROVE,Action.REJECT);
             }
             case CLOSED -> {
+                if(item.view.kind==Kind.SAME_SPEC_REDO&&item.view.outcome==Outcome.COMPENSATION_EXECUTED){
+                    var review=redo.review(item.tenant,item.view.id);
+                    yield review!=null&&review.canEndWait()?List.of(Action.END_REDO_WAIT):List.of();
+                }
                 if(item.view.outcome!=Outcome.COMPENSATION_APPROVED||!OrderSupportCompensation.supported(item.view.kind))yield List.of();
                 var plan=compensation.load(item.view.id);
                 yield plan!=null&&plan.phase()==OrderSupportCompensation.Phase.APPROVED
@@ -290,7 +312,7 @@ public class OrderSupportCases {
                 WHERE case_id=? ORDER BY case_version
                 """,(r,i)->new PublicEvent(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getTimestamp(5).toInstant()),item.view.id);
         return new CustomerView(item.view,events,item.view.outcome==Outcome.COMPENSATION_EXECUTED
-                ?view(item.view.id,compensation.load(item.view.id),false):null);
+                ?view(item,compensation.load(item.view.id),false):null);
     }
     private DeskView deskView(Case item,String admin){
         var events=jdbc.query("""
@@ -301,15 +323,18 @@ public class OrderSupportCases {
         var actions=actions(item,admin);
         var choices=item.view.kind==Kind.SAME_SPEC_REDO&&actions.contains(Action.PROPOSE_COMPENSATION)
                 ?redo.choices(item.tenant,item.view.orderId,item.view.taskKey):List.<SupportRedoQueue.Choice>of();
-        return new DeskView(row(item),events,actions,view(item.view.id,compensation.load(item.view.id),true),choices);
+        return new DeskView(row(item),events,actions,view(item,compensation.load(item.view.id),true),choices);
     }
-    private CompensationView view(String caseId,OrderSupportCompensation.Stored stored,boolean internal) {
+    private CompensationView view(Case item,OrderSupportCompensation.Stored stored,boolean internal) {
         if(stored==null||stored.phase()==OrderSupportCompensation.Phase.SUPERSEDED)return null;
         var s=stored.spec();
+        var review=s.redoTarget()==null?null:redo.review(item.tenant,item.view.id);
         return new CompensationView(s.effect().name(),stored.phase().name(),s.points()==null?null:s.points().stripTrailingZeros().toPlainString(),
                 s.beforeEnd(),s.afterEnd(),internal?s.incidentFrom():null,internal?s.incidentTo():null,stored.executedAt(),
-                s.redoTarget()==null?null:redo.progress(caseId),s.redoTarget()==null?null:s.redoTarget().type(),
-                internal&&s.redoTarget()!=null?s.redoTarget().slotId():null);
+                review==null?null:review.status(),s.redoTarget()==null?null:s.redoTarget().type(),
+                internal&&s.redoTarget()!=null?s.redoTarget().slotId():null,review!=null&&review.needsReview(),
+                internal&&review!=null?review.canCheck():null,internal&&review!=null?review.checkedAt():null,
+                internal&&review!=null?review.checkResult():null);
     }
     private static DeskRow row(Case item){return new DeskRow(item.view,item.tenant);}
     private void event(String id,long version,String actor,String side,String action,String publicNote,String internal,Timestamp at){

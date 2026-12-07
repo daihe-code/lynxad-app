@@ -74,6 +74,9 @@ public class CreationState {
         public List<GenerationRetryTarget> targets = new ArrayList<>();
     }
     public record GenerationRetryTarget(String product_id,String slot_id) {}
+    /** A closed wait quarantines only the target on that engine job, not subsequent independent jobs. */
+    public List<ClosedSupportRedo> closedSupportRedos=new ArrayList<>();
+    public record ClosedSupportRedo(String jobId,String groupId,String productId,String type,String slotId,String parentId) {}
     public static class Regeneration {
         public String requestId,sourceId,parentId,jobId,planTaskId,groupId,target,instruction;
         public String status="RESERVED",revisionId,executionJobId,resultMaterialId;

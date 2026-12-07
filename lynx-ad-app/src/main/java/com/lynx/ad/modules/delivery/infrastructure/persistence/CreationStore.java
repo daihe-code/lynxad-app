@@ -72,6 +72,18 @@ public class CreationStore {
             executionBindings.validatePaid(scope);
         });
     }
+    /** Ending local wait must still work after expiry or loss of the original ad authorization. No platform write is allowed. */
+    public CreationState closeSupportRedoWait(String tenant,String id,String caseId,String requestId,Consumer<CreationState> close) {
+        var admin=TenantContext.require();
+        if(admin.sysRole()!=SysRole.ADMIN||admin.tenantId().isPresent())throw new BizException(403,"仅平台售后可结束补做等待");
+        return mutateChecked(tenant,id,null,close,state->{
+            var retry=state.generationRetry;
+            if(retry==null||!caseId.equals(retry.supportCaseId)||!requestId.equals(retry.requestId)
+                    ||state.qcPlanId!=null||state.publishedEdit!=null||!"NONE".equals(state.publishStatus)
+                    ||state.generationAdmissionKey!=null||state.generationChargeKey!=null)
+                throw new BizException(409,"原草稿的补做状态已变化，请刷新再核对");
+        });
+    }
     private CreationState mutateChecked(String tenant,String id,Integer expected,Consumer<CreationState> change,Consumer<CreationState> guard) {
         return tx.execute(status->{
             var state=read(tenant,id,true);
@@ -108,7 +120,12 @@ public class CreationStore {
                         +(expiry==null?"":" AND NOT EXISTS (SELECT 1 FROM ad_plan p WHERE p.tenant_id=delivery_creation.tenant_id AND p.id=delivery_creation.plan_id AND p.status='DELETED')"),
             Timestamp.from(Instant.now().plusSeconds(600)),s.tenantId,s.planId,now())==1; }
     public void heartbeat(CreationState s) { jdbc.update("UPDATE delivery_creation SET lease_until=? WHERE tenant_id=? AND plan_id=?", Timestamp.from(Instant.now().plusSeconds(600)),s.tenantId,s.planId); }
-    public void release(CreationState s) { jdbc.update("UPDATE delivery_creation SET lease_until=? WHERE tenant_id=? AND plan_id=?",Timestamp.from(Instant.now().plusSeconds(s.needsGenerationReconciliation()?30:5)),s.tenantId,s.planId); }
+    public void release(CreationState s) {
+        boolean support=s.generationRetry!=null&&s.generationRetry.supportCaseId!=null
+                &&Set.of("SUPPORT_QUEUED","SENDING","ACCEPTED").contains(s.generationRetry.status);
+        jdbc.update("UPDATE delivery_creation SET lease_until=? WHERE tenant_id=? AND plan_id=?",
+                Timestamp.from(Instant.now().plusSeconds(support||s.needsGenerationReconciliation()?30:5)),s.tenantId,s.planId);
+    }
     public record Attempt(String id,String tenant,String planId,int revision,String key,String hash,String payload,String status,String qcId,String error) {}
     public Optional<Attempt> attempt(String tenant,String key) {
         return jdbc.query("SELECT * FROM delivery_publish_attempt WHERE tenant_id=? AND request_key=?",(r,n)->new Attempt(r.getString("id"),tenant,r.getString("plan_id"),r.getInt("revision"),key,r.getString("payload_hash"),r.getString("payload_json"),r.getString("status"),r.getString("qc_plan_id"),r.getString("error_message")),tenant,key).stream().findFirst();

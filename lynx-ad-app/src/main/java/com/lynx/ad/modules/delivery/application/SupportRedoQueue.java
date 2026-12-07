@@ -5,13 +5,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.application.GenerationCharges;
+import com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
 import com.lynx.ad.modules.delivery.infrastructure.persistence.CreationStore;
 import com.lynx.ad.modules.identity.application.AccountBindingRegistry;
 import com.lynx.ad.modules.identity.application.AuthorizationCapabilityService;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -20,16 +25,20 @@ import org.springframework.stereotype.Service;
 @Service
 public class SupportRedoQueue {
     private static final Map<String,String> ENGINE_TYPES=Map.of("VIDEO","video","IMAGE","product_card","CAROUSEL","image_text");
+    private static final Set<String> UNCERTAIN=Set.of("VERIFYING","VERIFYING_RESULT");
+    private static final Set<String> UNVERIFIED=Set.of("NO_RECEIPT","NOT_CONFIRMED","RESULT_NOT_FOUND","OUTPUT_PENDING","UNAVAILABLE");
+    private static final Duration REVIEW_AFTER=Duration.ofHours(24),CLOSE_AFTER=Duration.ofHours(48),CHECK_FRESH=Duration.ofMinutes(15);
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final CreationStore store;
     private final GenerationCharges charges;
     private final AccountBindingRegistry bindings;
     private final AuthorizationCapabilityService capabilities;
+    private final CreationEngineClient engine;
 
     public SupportRedoQueue(JdbcTemplate jdbc,ObjectMapper json,CreationStore store,GenerationCharges charges,
-                            AccountBindingRegistry bindings,AuthorizationCapabilityService capabilities){
-        this.jdbc=jdbc;this.json=json;this.store=store;this.charges=charges;this.bindings=bindings;this.capabilities=capabilities;
+                            AccountBindingRegistry bindings,AuthorizationCapabilityService capabilities,CreationEngineClient engine){
+        this.jdbc=jdbc;this.json=json;this.store=store;this.charges=charges;this.bindings=bindings;this.capabilities=capabilities;this.engine=engine;
     }
 
     public record Choice(String id,String productName,String type,String title,String slotId) {}
@@ -41,6 +50,9 @@ public class SupportRedoQueue {
         String engineType(){return ENGINE_TYPES.get(type);}
     }
     record Run(String caseId,String requestId,String status,String revisionId,String materialId,Target target,String order,String task) {}
+    public record Review(String status,boolean needsReview,boolean canCheck,boolean canEndWait,Instant checkedAt,String checkResult) {}
+    public record EndedWait(String requestId,Instant checkedAt,String checkResult) {}
+    private record Wait(Run run,Instant since,Instant checkStarted,Instant checkedAt,String checkResult,String checkRevision,Instant deliveryVerifiedAt) {}
     private record Candidate(Target target,CreationState.GenerationIssue issue) {}
     private record Origin(String plan,String job,AccountBindingRegistry.ExecutionScope scope) {}
 
@@ -83,10 +95,121 @@ public class SupportRedoQueue {
         });
     }
 
-    public String progress(String caseId){
-        return jdbc.queryForList("SELECT status FROM billing_support_redo_run WHERE case_id=?",String.class,caseId)
+    public Review review(String tenant,String caseId){
+        var w=waitRow(tenant,caseId);
+        if(w==null)return null;
+        Instant at=Instant.now();
+        return new Review(w.run.status,UNCERTAIN.contains(w.run.status)&&elapsed(w.since,REVIEW_AFTER,at),
+                UNCERTAIN.contains(w.run.status)||"WAIT_CLOSED".equals(w.run.status),canEnd(w,at),w.checkedAt,w.checkResult);
+    }
+
+    private Wait waitRow(String tenant,String caseId){
+        return jdbc.query("""
+                SELECT r.request_id,r.status,r.revision_id,r.material_id,r.check_started_at,r.checked_at,r.check_result,r.check_revision_id,r.delivery_verified_at,
+                    COALESCE(r.dispatched_at,c.executed_at) AS wait_since,c.redo_spec_json,c.order_id,c.task_key
+                FROM billing_support_redo_run r JOIN billing_support_compensation c ON c.case_id=r.case_id
+                WHERE r.case_id=? AND c.tenant_id=? AND c.effect='SAME_SPEC_REDO' AND c.status='EXECUTED'
+                """,(rs,i)->new Wait(new Run(caseId,rs.getString("request_id"),rs.getString("status"),rs.getString("revision_id"),
+                rs.getString("material_id"),decode(rs.getString("redo_spec_json")),rs.getString("order_id"),rs.getString("task_key")),
+                instant(rs,"wait_since"),instant(rs,"check_started_at"),instant(rs,"checked_at"),rs.getString("check_result"),rs.getString("check_revision_id"),
+                instant(rs,"delivery_verified_at")),caseId,tenant)
                 .stream().findFirst().orElse(null);
     }
+
+    /** One observation on the original receipt or its already verified revision; no writes to the engine or plan. */
+    public void checkOriginalReceipt(String tenant,String caseId){
+        var w=waitRow(tenant,caseId);
+        if(w==null||!(UNCERTAIN.contains(w.run.status)||"WAIT_CLOSED".equals(w.run.status)))throw changed();
+        Instant at=Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        if(jdbc.update("""
+                UPDATE billing_support_redo_run SET check_started_at=?
+                WHERE case_id=? AND request_id=? AND status IN ('VERIFYING','VERIFYING_RESULT','WAIT_CLOSED')
+                  AND (check_started_at IS NULL OR check_started_at<=? OR (checked_at>=check_started_at AND check_started_at<=?))
+                """,Timestamp.from(at),caseId,w.run.requestId,Timestamp.from(at.minusSeconds(300)),Timestamp.from(at.minusSeconds(30)))!=1)
+            throw new BizException(409,"正在核对或刚核对过，请稍后刷新");
+        String result;
+        try{result=observe(tenant,w.run);}catch(BizException unavailable){result="UNAVAILABLE";}
+        jdbc.update("""
+                UPDATE billing_support_redo_run SET checked_at=?,check_result=?,check_revision_id=?,
+                    delivery_verified_at=CASE WHEN ?='OUTPUT_FOUND' THEN COALESCE(delivery_verified_at,?) ELSE delivery_verified_at END
+                WHERE case_id=? AND request_id=? AND check_started_at=?
+                """,now(),result,w.run.revisionId,result,now(),caseId,w.run.requestId,Timestamp.from(at));
+    }
+
+    private String observe(String tenant,Run run){
+        var t=run.target;
+        String base="/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(t.engineJobId);
+        String scope="?store_id="+CreationEngineClient.query(tenant);
+        if(run.revisionId==null){
+            var receipt=engine.findForCheck(base+"/retry-failed/"+CreationEngineClient.query(run.requestId)+scope);
+            if(receipt==null)return "NO_RECEIPT";
+            if(!receiptMatches(receipt,run,tenant)||receipt.path("errors").size()>0)return "NOT_CONFIRMED";
+            var ops=receipt.path("operations");
+            if(!ops.isArray())return "NOT_CONFIRMED";
+            if("FAILED".equals(receipt.path("status").asText())&&ops.isEmpty())return "ENGINE_FAILED";
+            if(ops.size()==1&&receiptOperationMatches(ops.get(0),t)){
+                if("ACCEPTED".equals(receipt.path("status").asText())){
+                    if(!"WAIT_CLOSED".equals(run.status))return "ACCEPTED";
+                    // A late receipt may be inspected after closure; its revision ID is used only for this GET.
+                    var late=new Run(run.caseId,run.requestId,run.status,ops.get(0).path("revision_id").asText(),run.materialId,t,run.order,run.task);
+                    return observeRevision(tenant,late,base+scope);
+                }
+                if("FAILED".equals(receipt.path("status").asText())&&"failed".equals(ops.get(0).path("status").asText()))return "ENGINE_FAILED";
+            }
+            return "NOT_CONFIRMED";
+        }
+        return observeRevision(tenant,run,base+scope);
+    }
+
+    private String observeRevision(String tenant,Run run,String path){
+        var job=engine.findForCheck(path);
+        if(!jobMatches(job,run.target,tenant))return "RESULT_NOT_FOUND";
+        var operation=operation(job,run);
+        if(operation==null)return "RESULT_NOT_FOUND";
+        return switch(operation.path("status").asText()){
+            case "queued","pending","processing","paused" -> "ENGINE_ACTIVE";
+            case "failed","cancelled" -> "ENGINE_FAILED";
+            case "partial_failed" -> "OUTPUT_PENDING";
+            case "succeeded" -> confirmedOutput(job,run,operation)==null?"OUTPUT_PENDING":"OUTPUT_FOUND";
+            default -> "NOT_CONFIRMED";
+        };
+    }
+
+    public EndedWait endWait(String tenant,String caseId){
+        var w=waitRow(tenant,caseId);
+        if(w==null||!canEnd(w,Instant.now()))throw new BizException(409,"须等待满 48 小时，并在结束前重新核对原回执；已确认的结果不能结束等待");
+        var run=w.run;var t=run.target;
+        store.closeSupportRedoWait(tenant,t.planId,caseId,run.requestId,s->{
+            if(!matches(s,run)||!sameJob(s,t)||!Set.of("SENDING","ACCEPTED").contains(s.generationRetry.status))throw changed();
+            if(jdbc.update("""
+                    UPDATE billing_support_redo_run SET status='WAIT_CLOSED',updated_at=?
+                    WHERE case_id=? AND request_id=? AND status IN ('VERIFYING','VERIFYING_RESULT') AND material_id IS NULL
+                      AND checked_at=? AND check_started_at=? AND check_result=?
+                      AND COALESCE(revision_id,'')=? AND delivery_verified_at IS NULL
+                    """,now(),caseId,run.requestId,Timestamp.from(w.checkedAt),Timestamp.from(w.checkStarted),w.checkResult,
+                    Objects.toString(run.revisionId,""))!=1)
+                throw changed();
+            s.closedSupportRedos.add(new CreationState.ClosedSupportRedo(t.engineJobId,t.groupId,t.productId,t.type,t.slotId,t.parentId));
+            var dismissed=new CreationState.GenerationIssueDismissal(t.engineJobId,t.productId,t.type,t.slotId);
+            if(!s.dismissedGenerationIssues.contains(dismissed))s.dismissedGenerationIssues.add(dismissed);
+            boolean removed=s.generationIssues.removeIf(i->t.productId.equals(i.productId())&&t.type.equals(i.type())
+                    &&t.slotId.equals(i.slotId())&&t.parentId.equals(i.materialId()));
+            if(removed)s.generationCounts.replaceAll(c->t.type.equals(c.type())?new CreationState.GenerationCount(c.type(),c.completed(),
+                    c.total()==null?null:Math.max(c.completed(),c.total()-1),Math.max(0,c.failed()-1)):c);
+            s.generationRetry.status="WAIT_CLOSED";s.generationStatus="FAILED";s.generationStage="finished";
+            s.generationMessage="补做已结束等待，已有素材已保留";s.generationReconciliationAttempts=10;s.changed();
+        });
+        return new EndedWait(run.requestId,w.checkedAt,w.checkResult);
+    }
+
+    private static boolean canEnd(Wait w,Instant at){
+        return UNCERTAIN.contains(w.run.status)&&w.run.materialId==null&&w.deliveryVerifiedAt==null&&elapsed(w.since,CLOSE_AFTER,at)
+                &&w.checkStarted!=null&&w.checkedAt!=null&&!w.checkedAt.isBefore(w.checkStarted)
+                &&Objects.equals(w.run.revisionId,w.checkRevision)
+                &&!w.checkedAt.isBefore(at.minus(CHECK_FRESH))&&w.checkResult!=null&&UNVERIFIED.contains(w.checkResult);
+    }
+    private static boolean elapsed(Instant from,Duration delay,Instant now){return from!=null&&!from.plus(delay).isAfter(now);}
+    private static Instant instant(ResultSet r,String key)throws SQLException{var time=r.getTimestamp(key);return time==null?null:time.toInstant();}
 
     Run run(CreationState state){
         var retry=state.generationRetry;
@@ -117,8 +240,9 @@ public class SupportRedoQueue {
     }
 
     boolean claim(Run run){
-        return jdbc.update("UPDATE billing_support_redo_run SET status='SENDING',updated_at=? WHERE case_id=? AND request_id=? AND status='QUEUED'",
-                now(),run.caseId,run.requestId)==1;
+        var at=now();
+        return jdbc.update("UPDATE billing_support_redo_run SET status='SENDING',updated_at=?,dispatched_at=? WHERE case_id=? AND request_id=? AND status='QUEUED'",
+                at,at,run.caseId,run.requestId)==1;
     }
 
     boolean receipt(Run run,String status,String revision){
@@ -218,11 +342,46 @@ public class SupportRedoQueue {
 
     static JsonNode operation(JsonNode job,Run run){
         var t=run.target;
+        if(run.revisionId==null)return null;
         var ops=new ArrayList<JsonNode>();
+        // The public poll response carries operation lineage on the versioned item, not in material_operations.
         for(var g:job.path("groups"))if(t.groupId.equals(g.path("group_id").asText()))
-            for(var op:g.path("material_operations"))if(Objects.equals(run.revisionId,op.path("id").asText(null))
-                    &&t.parentId.equals(op.path("parent_material_id").asText())&&t.engineType().equals(op.path("target").asText()))ops.add(op);
+            for(var item:g.path("materials"))if(run.revisionId.equals(item.path("detail").path("revision_id").asText())
+                    &&t.parentId.equals(item.path("detail").path("parent_material_id").asText())
+                    &&t.engineType().equals(item.path("material_type").asText()))ops.add(item);
         return ops.size()==1?ops.getFirst():null;
+    }
+
+    boolean receiptMatches(JsonNode receipt,Run run,String tenant){
+        return receipt!=null&&run.target.engineJobId.equals(receipt.path("job_id").asText())
+                &&tenant.equals(receipt.path("store_id").asText())&&run.target.type.equals(receipt.path("type").asText())
+                &&run.requestId.equals(receipt.path("request_id").asText())&&json.valueToTree(run.target.targets()).equals(receipt.path("targets"));
+    }
+
+    static boolean receiptOperationMatches(JsonNode op,Target t){
+        String revision=op.path("revision_id").asText();
+        return !revision.isBlank()&&revision.length()<=128&&t.engineType().equals(op.path("target").asText())
+                &&t.parentId.equals(op.path("parent_material_id").asText());
+    }
+
+    static boolean jobMatches(JsonNode job,Target t,String tenant){
+        return job!=null&&t.engineJobId.equals(job.path("job_id").asText())&&t.enginePlanId.equals(job.path("ai_plan_task_id").asText())
+                &&tenant.equals(job.path("store_id").asText());
+    }
+
+    static JsonNode confirmedOutput(JsonNode job,Run run,JsonNode operation){
+        var t=run.target;
+        String id=operation.path("material_id").asText();
+        if(id.isBlank()||id.length()>128||t.parentId.equals(id)||run.materialId!=null&&!run.materialId.equals(id))return null;
+        var matches=new ArrayList<JsonNode>();
+        for(var group:job.path("groups"))if(t.groupId.equals(group.path("group_id").asText()))
+            for(var item:group.path("materials"))if(id.equals(item.path("material_id").asText())
+                    &&t.engineType().equals(item.path("material_type").asText())&&"succeeded".equals(item.path("status").asText())
+                    &&t.scope.tenantId().equals(item.path("store_id").asText())
+                    &&run.revisionId.equals(item.path("detail").path("revision_id").asText())
+                    &&t.parentId.equals(item.path("detail").path("parent_material_id").asText())
+                    &&!GenerationIssueMapper.previewOnly(item))matches.add(item);
+        return matches.size()==1?matches.getFirst():null;
     }
 
     private static BizException changed(){return new BizException(409,"原任务、失败素材或授权已变化，不能按此方案补做");}
