@@ -3,6 +3,16 @@ import type { OptimizationRules } from './optimizationApi';
 const lifecycleHolds = new Set(['AUTHORIZATION_REQUIRED', 'SERVICE_EXPIRED', 'REVISION_REQUIRED', 'PLAN_ENDED']);
 export const isOptimizationConfigHold = (reason?: string | null) => !!reason && !lifecycleHolds.has(reason);
 
+export function activeOptimizationRuleSection(sectionTops: readonly (number | undefined)[], scrollTop: number, scrollHeight: number, clientHeight: number) {
+  // A short last section may never cross the usual activation line, even at the bottom.
+  const atBottom = scrollHeight > clientHeight && scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 2;
+  let active = 0;
+  sectionTops.forEach((top, index) => {
+    if (top !== undefined && (atBottom || top <= 65)) active = index;
+  });
+  return active;
+}
+
 export const defaultOptimizationRules = (roi?: number | null, budget?: number | null): OptimizationRules => ({
   roiFloor: roi && roi > 0 ? roi : 4,
   spendReminder: budget && budget > 0 ? budget : 400,

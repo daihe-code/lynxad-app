@@ -3,7 +3,7 @@
     <header>
       <div class="heading"><h2>{{ reviewingConfig ? '核对盯盘规则' : configured ? '修改盯盘规则' : '设置盯盘优化规则' }}</h2><span v-if="view" class="tag" :class="{ 'paused-tag': paused || reviewingConfig }">{{ reviewingConfig ? '需核对配置' : paused ? '盯盘优化：已暂停' : view.policy.enabled ? '已开启' : '尚未开启' }}</span><button class="close" aria-label="关闭盯盘规则" :disabled="saving" @click="emit('close')">×</button></div>
       <div class="plan"><div><strong>{{ plan?.name || '当前投放计划' }}</strong><small>广告账户：{{ accountName || plan?.accountId || '—' }}</small></div><el-tag size="small">{{ planStatus }}</el-tag></div>
-      <nav><button v-for="(title, i) in sections" :key="title" :class="{ active: active === i }" @click="jump(i)">{{ title }}</button></nav>
+      <nav><button v-for="(title, i) in sections" :key="title" :class="{ active: active === i }" :aria-current="active === i ? 'location' : undefined" @click="jump(i)">{{ title }}</button></nav>
     </header>
     <main ref="scrollArea" @scroll="onScroll">
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
@@ -60,7 +60,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { CircleCheckFilled } from '@element-plus/icons-vue';
 import { requestFailure } from '@/api/apiErrors';
 import { getOptimizationRules, previewOptimizationRules, saveOptimizationRules, type OptimizationRules, type OptimizationView } from '@/features/delivery/optimizationApi';
-import { defaultOptimizationRules, isOptimizationConfigHold, numericOptimizationRules, validateOptimizationRules } from '@/features/delivery/optimizationRules';
+import { activeOptimizationRuleSection, defaultOptimizationRules, isOptimizationConfigHold, numericOptimizationRules, validateOptimizationRules } from '@/features/delivery/optimizationRules';
 import { planStatusDisplay } from '@/features/delivery/planStatus';
 import type { PlanListVo } from '@/features/delivery/deliveryApi';
 const props = defineProps<{ planId: string; plan?: PlanListVo; accountName?: string }>();
@@ -79,7 +79,14 @@ const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== save
 const saveLabel = computed(() => paused.value ? '保存规则，不恢复' : reviewingConfig.value ? dirty.value ? '保存并核对' : '确认沿用' : configured.value ? '保存修改' : '保存并开启');
 const format = (value: unknown) => value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 function jump(index: number) { active.value = index; const element = [roiSection.value, spendSection.value, growthSection.value][index]; if (element && scrollArea.value) scrollArea.value.scrollTo({ top: element.offsetTop - 8, behavior: 'smooth' }); }
-function onScroll() { if (!scrollArea.value) return; const top = scrollArea.value.getBoundingClientRect().top + 65; let index = 0; [roiSection.value, spendSection.value, growthSection.value].forEach((element, i) => { if (element && element.getBoundingClientRect().top <= top) index = i; }); active.value = index; }
+function onScroll() {
+  const area = scrollArea.value;
+  if (!area) return;
+  const viewportTop = area.getBoundingClientRect().top;
+  const tops = [roiSection.value, spendSection.value, growthSection.value].map(section =>
+    section ? section.getBoundingClientRect().top - viewportTop : undefined);
+  active.value = activeOptimizationRuleSection(tops, area.scrollTop, area.scrollHeight, area.clientHeight);
+}
 async function save() {
   if (!form.value || !view.value?.available || saving.value) return;
   errors.value = validateOptimizationRules(form.value);

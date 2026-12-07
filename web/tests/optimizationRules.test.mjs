@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultOptimizationRules, validateOptimizationRules, numericOptimizationRules } from '../src/features/delivery/optimizationRules.ts';
+import { activeOptimizationRuleSection, defaultOptimizationRules, validateOptimizationRules, numericOptimizationRules } from '../src/features/delivery/optimizationRules.ts';
 import { isPausedPlanResume, manualPlanPauseLog, monitoringDuration, optimizationDetailState } from '../src/features/delivery/optimizationDetails.ts';
 
 test('initial rule amounts follow this plan and never default to automatic pause', () => {
@@ -26,6 +26,17 @@ test('runaway validation gives independent field messages and keeps the original
   assert.equal(validateOptimizationRules({ ...rules, runawaySpend: '1000000000' }).runawaySpend, '金额须在 0.01–999,999,999.99 元之间');
   assert.deepEqual(validateOptimizationRules({ ...rules, runawayMinutes: 1, runawaySpend: '0.01' }), {});
   assert.deepEqual(validateOptimizationRules({ ...rules, runawayMinutes: 60, runawaySpend: '999999999.99' }), {});
+});
+test('the last rules tab activates at the scroll limit even if its heading cannot reach the activation line', () => {
+  assert.equal(activeOptimizationRuleSection([-480, -210, 78], 498.7, 1020, 520), 2);
+  assert.equal(activeOptimizationRuleSection([-460, -190, 98], 479, 1020, 520), 1);
+  assert.equal(activeOptimizationRuleSection([16, 272, 565], 0, 1020, 520), 0);
+  assert.equal(activeOptimizationRuleSection([-710, -315, 44], 735, 1520, 520), 2);
+});
+test('the last-tab fallback does not activate on a page that does not actually scroll', () => {
+  assert.equal(activeOptimizationRuleSection([16, 260, 460], 0, 620, 620), 0);
+  assert.equal(activeOptimizationRuleSection([16, 260, 460], 0, 621, 620), 0);
+  assert.equal(activeOptimizationRuleSection([-480, -210, undefined], 500, 1020, 520), 1);
 });
 const fixture = () => ({ view: { policy: { enabled: true }, stale: false, result: { state: 'READY', daily_spend: '120', daily_net_revenue: '600' } }, pending: [], effectiveSeconds: 0, summary: { found: 0, completed: 0, protectedCount: 0 }, history: { records: [], total: 0 } });
 test('verification never appears as confirmed, even when monitoring was closed', () => {
