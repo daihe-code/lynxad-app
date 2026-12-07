@@ -152,6 +152,7 @@ actions.ADMIN_PHONE_GRANT = '添加管理员权限';
 actions.POINT_ADJUST = '调整积分';
 actions.FINANCE_RECONCILIATION = '导入财务对账';
 actions.FINANCE_RECON_REVIEW = '记录财务核对结果';
+actions.FINANCE_RECON_ASSIGN = '指派财务对账工单';
 actions.REFUND_QUOTE_REQUEST = '提交退款报价审批';
 actions.REFUND_QUOTE_DECISION = '记录退款报价审批';
 actions.REFUND_EXECUTE = '发起原路退款';

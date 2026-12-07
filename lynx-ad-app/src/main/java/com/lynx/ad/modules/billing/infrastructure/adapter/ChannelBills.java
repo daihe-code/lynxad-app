@@ -45,6 +45,12 @@ public class ChannelBills {
     }
 
     public record Download(Statement statement,String sha256) {}
+    public enum FailureReason { BILL_NOT_READY, CHANNEL_ACCESS, CHANNEL_UNAVAILABLE, DOWNLOAD_FAILED, INVALID_STATEMENT, CHECK_FAILED }
+    public static final class BillFailure extends IOException {
+        private final FailureReason reason;
+        private BillFailure(FailureReason reason) { super(reason.name()); this.reason=reason; }
+        public FailureReason reason() { return reason; }
+    }
 
     public Download load(PayChannel channel, LocalDate day) throws IOException {
         byte[] data = switch (channel) {
@@ -53,9 +59,12 @@ public class ChannelBills {
             default -> throw invalid();
         };
         var wx = payment.getWechat();
-        var lines = channel == PayChannel.WECHAT
-                ? wechatLines(decode(data, false), wx.getAppId(), wx.getMchId(), day)
-                : alipayLines(decode(zipDetail(data), true));
+        List<Line> lines;
+        try {
+            lines = channel == PayChannel.WECHAT
+                    ? wechatLines(decode(data, false), wx.getAppId(), wx.getMchId(), day)
+                    : alipayLines(decode(zipDetail(data), true));
+        } catch(IOException | IllegalArgumentException failure) { throw invalid(); }
         // Ali trade files are not assumed to completely represent our local paid_at interval.
         var statement = new Statement(channel,day,"AUTO_" + channel.name() + "_TRADE_BILL",
                 channel == PayChannel.WECHAT && completeWechatScope, List.copyOf(lines));
@@ -188,7 +197,8 @@ public class ChannelBills {
 
     static URI downloadUri(String url,Set<String> hosts) throws IOException {
         if (url == null || url.isBlank()) throw invalid();
-        var uri = URI.create(url);
+        URI uri;
+        try { uri=URI.create(url); } catch(IllegalArgumentException failure) { throw invalid(); }
         if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost()==null
                 || !hosts.contains(uri.getHost().toLowerCase(Locale.ROOT))
                 || uri.getUserInfo()!=null || uri.getFragment()!=null || (uri.getPort()!=-1&&uri.getPort()!=443))
@@ -208,8 +218,9 @@ public class ChannelBills {
         catch(NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
     }
 
-    static IOException invalid() { return new IOException("Channel bill format or integrity not verified"); }
-    static IOException unavailable() { return new IOException("Channel bill not available"); }
+    static BillFailure failed(FailureReason reason) { return new BillFailure(reason); }
+    static BillFailure invalid() { return failed(FailureReason.INVALID_STATEMENT); }
+    static BillFailure unavailable() { return failed(FailureReason.DOWNLOAD_FAILED); }
 
     private static Header header(Rows rows,String first,String second) throws IOException {
         var raw=rows.next();

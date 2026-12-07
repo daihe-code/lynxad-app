@@ -5,6 +5,7 @@ import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.domain.model.PayChannel;
 import com.lynx.ad.modules.billing.domain.port.PaymentPort;
 import com.lynx.ad.modules.billing.domain.port.OriginalRefund;
+import com.lynx.ad.modules.billing.infrastructure.adapter.ChannelBills.FailureReason;
 import com.wechat.pay.java.core.RSAAutoCertificateConfig;
 import com.wechat.pay.java.core.exception.ServiceException;
 import com.wechat.pay.java.core.http.DefaultHttpClientBuilder;
@@ -197,12 +198,22 @@ public class WechatPaymentAdapter implements PaymentPort {
     }
 
     byte[] downloadTradeBill(LocalDate day) throws IOException {
-        requireWechat();
-        var http = new DefaultHttpClientBuilder().config(config()).okHttpClient(billTransport).build();
-        var headers = new HttpHeaders();
-        headers.addHeader("Accept", "application/json");
-        var metadata = http.get(headers, "https://api.mch.weixin.qq.com/v3/bill/tradebill?bill_date=" + day + "&bill_type=ALL",
-                TradeBillLink.class).getServiceResponse();
+        if(!properties.getPayment().isLiveConfigured() || properties.getPayment().getWechat().getSerialNo().isBlank())
+            throw ChannelBills.failed(FailureReason.CHANNEL_ACCESS);
+        com.wechat.pay.java.core.http.HttpClient http;
+        TradeBillLink metadata;
+        try {
+            http = new DefaultHttpClientBuilder().config(config()).okHttpClient(billTransport).build();
+            var headers = new HttpHeaders();
+            headers.addHeader("Accept", "application/json");
+            metadata = http.get(headers, "https://api.mch.weixin.qq.com/v3/bill/tradebill?bill_date=" + day + "&bill_type=ALL",
+                    TradeBillLink.class).getServiceResponse();
+        } catch(ServiceException ex) {
+            if("STATEMENT_CREATING".equals(ex.getErrorCode()) || "NO_STATEMENT_EXIST".equals(ex.getErrorCode()))
+                throw ChannelBills.failed(FailureReason.BILL_NOT_READY);
+            if(ex.getHttpStatusCode()==401 || ex.getHttpStatusCode()==403)throw ChannelBills.failed(FailureReason.CHANNEL_ACCESS);
+            throw ChannelBills.failed(FailureReason.CHANNEL_UNAVAILABLE);
+        } catch(RuntimeException ex) { throw ChannelBills.failed(FailureReason.CHANNEL_UNAVAILABLE); }
         if (metadata == null || !"SHA1".equalsIgnoreCase(metadata.hash_type) || metadata.hash_value == null
                 || !metadata.hash_value.matches("(?i)[0-9a-f]{40}")) throw ChannelBills.invalid();
         var uri = ChannelBills.downloadUri(metadata.download_url, Set.of("api.mch.weixin.qq.com","api2.mch.weixin.qq.com"));
@@ -211,7 +222,8 @@ public class WechatPaymentAdapter implements PaymentPort {
             byte[] data = ChannelBills.read(body);
             if (!ChannelBills.digest("SHA-1",data).equalsIgnoreCase(metadata.hash_value)) throw ChannelBills.invalid();
             return data;
-        }
+        } catch(ChannelBills.BillFailure failure) { throw failure; }
+        catch(IOException | RuntimeException failure) { throw ChannelBills.unavailable(); }
     }
 
     // SDK JSON uses the provider's field names for this signed response.

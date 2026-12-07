@@ -2,6 +2,7 @@ package com.lynx.ad.modules.admin.application;
 
 import com.lynx.ad.modules.billing.domain.model.PayChannel;
 import com.lynx.ad.modules.billing.infrastructure.adapter.ChannelBills;
+import com.lynx.ad.modules.billing.infrastructure.adapter.ChannelBills.FailureReason;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -25,9 +26,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ConditionalOnProperty(prefix="lynx.ad.billing.reconciliation",name="enabled",havingValue="true")
 public class AutomaticFinancialReconciliation {
     private static final Logger log=LoggerFactory.getLogger(AutomaticFinancialReconciliation.class);
-    private static final ZoneId ZONE=ZoneId.of("Asia/Shanghai");
+    static final ZoneId ZONE=ZoneId.of("Asia/Shanghai");
     private static final LocalTime START_AFTER=LocalTime.of(11,30);
-    private static final int LOOKBACK_DAYS=7;
+    static final int LOOKBACK_DAYS=7;
     private final ChannelBills bills;
     private final AdminFinancialReconciliation cases;
     private final JdbcTemplate jdbc;
@@ -42,6 +43,9 @@ public class AutomaticFinancialReconciliation {
 
     private record Lease(String token,int attempt) {}
     private record State(String status,int attempts,Instant leaseUntil,Instant nextAttempt) {}
+
+    static Instant firstEligibleAt(LocalDate day) { return day.plusDays(1).atTime(START_AFTER).atZone(ZONE).toInstant(); }
+    static Instant retryWindowEnd(LocalDate day) { return day.plusDays(LOOKBACK_DAYS+1).atStartOfDay(ZONE).toInstant(); }
 
     @Scheduled(initialDelay=30000,fixedDelay=900000,scheduler="billingReconciliationScheduler")
     public void pull() {
@@ -75,6 +79,7 @@ public class AutomaticFinancialReconciliation {
                 var when=Timestamp.from(Instant.now());
                 jdbc.update("""
                         UPDATE billing_recon_run SET status='CHECKED',finished_at=?,updated_at=?,lease_token=NULL,lease_until=NULL,
+                            next_attempt_at=NULL,failure_reason=NULL,
                             artifact_sha256=?,captures=?,refunds=?,limited_checks=?,differences=?,new_cases=?
                         WHERE channel=? AND statement_day=? AND lease_token=?
                         """,when,when,result.sha256(),scan.captures(),scan.refunds(),scan.limitedLegacyChecks(),scan.issues(),
@@ -83,13 +88,15 @@ public class AutomaticFinancialReconciliation {
         }catch(Exception failure){
             var now=Instant.now();
             long delayMinutes=lease.attempt()==1?15:lease.attempt()<5?60:360;
+            var reason=failure instanceof ChannelBills.BillFailure billFailure ? billFailure.reason() : FailureReason.CHECK_FAILED;
             if(jdbc.update("""
-                        UPDATE billing_recon_run SET status='UNAVAILABLE',updated_at=?,next_attempt_at=?,lease_token=NULL,lease_until=NULL
+                        UPDATE billing_recon_run SET status='UNAVAILABLE',updated_at=?,next_attempt_at=?,failure_reason=?,lease_token=NULL,lease_until=NULL
                         WHERE channel=? AND statement_day=? AND lease_token=?
-                        """,Timestamp.from(now),Timestamp.from(now.plus(Duration.ofMinutes(delayMinutes))),channel.name(),day,lease.token())>0) {
+                        """,Timestamp.from(now),Timestamp.from(now.plus(Duration.ofMinutes(delayMinutes))),reason.name(),
+                        channel.name(),day,lease.token())>0) {
                 // SDK exceptions can contain temporary download URLs or transaction data.
-                log.warn("Daily reconciliation unavailable: channel={}, day={}, attempt={}, type={}",
-                        channel,day,lease.attempt(),failure.getClass().getSimpleName());
+                log.warn("Daily reconciliation unavailable: channel={}, day={}, attempt={}, reason={}, type={}",
+                        channel,day,lease.attempt(),reason,failure.getClass().getSimpleName());
             }
         }
     }

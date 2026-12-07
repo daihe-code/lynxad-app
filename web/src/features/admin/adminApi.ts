@@ -93,19 +93,37 @@ export const getQualifications = (status: string, pageNum: number) => get<AdminP
 export const reviewQualification = (item: Qualification, status: 'APPROVED' | 'REJECTED', reason: string) => post<Qualification>(`/qualifications/${encodeURIComponent(item.tenantId)}/review`, { revision: item.revision, status, reason });
 export type FinanceChannel = 'WECHAT' | 'ALIPAY' | 'MOCK';
 export type FinanceCaseStatus = 'OPEN' | 'REVIEWED';
+export type FinanceResolution = 'NOT_A_DIFFERENCE' | 'CONFIRMED_RECORDED' | 'AFTER_SALES_REQUIRED';
 export interface FinanceCase {
   id: string; channel: FinanceChannel; kind: 'CAPTURE' | 'REFUND'; reference: string; issue: string;
   tenantId?: string; orderId?: string; paymentId?: string; statementDay: string; source: string;
   evidence: string; status: FinanceCaseStatus; version: number; firstSeen: string; lastSeen: string;
   reviewedBy?: string; reviewedAt?: string; reviewNote?: string;
+  assigneeId?: string | null; assignedAt?: string | null; resolution?: FinanceResolution | null;
 }
 export interface FinanceRun { captures: number; refunds: number; limitedLegacyChecks: number; issues: number; newCases: number }
+export type FinanceRunStatus = 'WAITING' | 'NOT_STARTED' | 'DISABLED' | 'RUNNING' | 'RETRY_PENDING' | 'UNAVAILABLE' | 'CHECKED';
+export type FinanceRunFailure = 'BILL_NOT_READY' | 'CHANNEL_ACCESS' | 'CHANNEL_UNAVAILABLE' | 'DOWNLOAD_FAILED' | 'INVALID_STATEMENT' | 'CHECK_FAILED';
+export interface FinanceChannelRun {
+  channel: Exclude<FinanceChannel, 'MOCK'>; day: string; status: FinanceRunStatus; attempts: number;
+  updatedAt?: string | null; nextAttemptAt?: string | null; failureReason?: FinanceRunFailure | null;
+  captures?: number | null; refunds?: number | null; issues?: number | null; newCases?: number | null;
+}
+export interface FinanceRunOverview { enabled: boolean; rows: FinanceChannelRun[] }
+export interface FinanceHandler { id: string; name: string }
+const financePath = '/financial-reconciliation';
+const financeCasePath = (id: string) => `${financePath}/cases/${encodeURIComponent(id)}`;
+export const getFinanceRuns = () => get<FinanceRunOverview>(`${financePath}/runs`);
+export const getFinanceHandlers = () => get<FinanceHandler[]>(`${financePath}/handlers`);
+export const getFinanceCase = (id: string) => get<FinanceCase>(financeCasePath(id));
 export const scanFinanceStatement = (body: { channel: FinanceChannel; day: string; source: string; completeCaptures: boolean; lines: unknown[] }) =>
-  post<FinanceRun>('/financial-reconciliation/scans', body);
+  post<FinanceRun>(`${financePath}/scans`, body);
 export const getFinanceCases = (params: { status?: FinanceCaseStatus; channel?: FinanceChannel; reference?: string; pageNum: number }) =>
-  get<AdminPage<FinanceCase>>('/financial-reconciliation/cases', params);
-export const reviewFinanceCase = (item: FinanceCase, note: string) =>
-  post<FinanceCase>(`/financial-reconciliation/cases/${encodeURIComponent(item.id)}/review`, { version: item.version, note });
+  get<AdminPage<FinanceCase>>(`${financePath}/cases`, params);
+export const assignFinanceCase = (item: FinanceCase, assigneeId: string) =>
+  post<FinanceCase>(`${financeCasePath(item.id)}/assign`, { version: item.version, assigneeId });
+export const reviewFinanceCase = (item: FinanceCase, resolution: FinanceResolution, note: string) =>
+  post<FinanceCase>(`${financeCasePath(item.id)}/review`, { version: item.version, resolution, note });
 export type RefundReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'STALE';
 export interface RefundQuote {
   fingerprint: string;

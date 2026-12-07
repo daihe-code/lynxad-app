@@ -27,6 +27,7 @@ import com.lynx.ad.common.config.LynxAdProperties;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.domain.model.BillingPayment;
 import com.lynx.ad.modules.billing.domain.port.OriginalRefund;
+import com.lynx.ad.modules.billing.infrastructure.adapter.ChannelBills.FailureReason;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.URI;
@@ -315,6 +316,11 @@ public class AlipayPaymentAdapter {
     }
 
     byte[] downloadTradeBill(LocalDate day) throws IOException {
+        if (config.getAppId().isBlank() || config.getSellerId().isBlank() || config.getPrivateKey().isBlank()
+                || (config.isCertificateMode()
+                    ? config.getAppCertPath().isBlank() || config.getAlipayCertPath().isBlank() || config.getRootCertPath().isBlank()
+                    : config.getPublicKey().isBlank()))
+            throw ChannelBills.failed(FailureReason.CHANNEL_ACCESS);
         var model = new AlipayDataDataserviceBillDownloadurlQueryModel();
         model.setBillType("trade");
         model.setBillDate(day.toString());
@@ -322,9 +328,18 @@ public class AlipayPaymentAdapter {
         model.setSecure("true");
         var request = new AlipayDataDataserviceBillDownloadurlQueryRequest();
         request.setBizModel(model);
-        var response = execute(request);
-        if (!signedBody(response,"alipay_data_dataservice_bill_downloadurl_query_response") || !response.isSuccess())
-            throw ChannelBills.unavailable();
+        com.alipay.api.response.AlipayDataDataserviceBillDownloadurlQueryResponse response;
+        try { response = execute(request); }
+        catch(RuntimeException failure) { throw ChannelBills.failed(FailureReason.CHANNEL_UNAVAILABLE); }
+        if (!signedBody(response,"alipay_data_dataservice_bill_downloadurl_query_response"))
+            throw ChannelBills.failed(FailureReason.CHANNEL_UNAVAILABLE);
+        if (!response.isSuccess()) {
+            if ("BILL_NOT_EXIST".equals(response.getSubCode()) || "ACQ.BILL_NOT_EXIST".equals(response.getSubCode()))
+                throw ChannelBills.failed(FailureReason.BILL_NOT_READY);
+            if ("40006".equals(response.getCode()) || "INSUFFICIENT_ISV_PERMISSIONS".equals(response.getSubCode()))
+                throw ChannelBills.failed(FailureReason.CHANNEL_ACCESS);
+            throw ChannelBills.failed(FailureReason.CHANNEL_UNAVAILABLE);
+        }
         var link=response.getBillDownloadUrl();
         // Some responses still spell the link as HTTP. Try TLS with the same signed host/path/token, never plaintext.
         if(link!=null&&link.startsWith("http://"))link="https://"+link.substring(7);
@@ -337,7 +352,9 @@ public class AlipayPaymentAdapter {
         try {
             if (connection.getResponseCode() != 200) throw ChannelBills.unavailable();
             try (var body = connection.getInputStream()) { return ChannelBills.read(body); }
-        } finally { connection.disconnect(); }
+        } catch(ChannelBills.BillFailure failure) { throw failure; }
+        catch(IOException failure) { throw ChannelBills.unavailable(); }
+        finally { connection.disconnect(); }
     }
 
     private synchronized AlipayClient client() throws AlipayApiException {
