@@ -83,6 +83,34 @@ class OptimizationDecisionPersistenceTest {
         assertNotNull(store.get(plan.tenantId(),plan.id()).orElseThrow().lastSuccess());
     }
 
+    @Test void executionInboxDistinguishesVerifiedSpendPauseFromAnUnconfirmedOrManualReview(){
+        var event=create("spend-pause");
+        var proposal=json.createObjectNode().put("kind","PAUSE").put("cause","DAILY_LIMIT").put("target","PAUSED");
+        jdbc.update("UPDATE optimization_event SET kind='PAUSE',status='EXECUTING',proposal_json=?,evidence=? WHERE id=?",
+                proposal.toString(),"当天消耗 ¥125，保护金额 ¥120。",event.id());
+        var submitted=journal.event("tenant",event.id()).orElseThrow();
+        journal.finish(submitted,"VERIFY_PENDING",null,null);
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE biz_type='OPTIMIZATION_EXECUTION'",Integer.class));
+        journal.finish(submitted,"UNKNOWN",null,null);
+        var uncertain=jdbc.queryForMap("SELECT title,body FROM notification WHERE biz_type='OPTIMIZATION_EXECUTION'");
+        assertEquals("暂停投放结果待核对",uncertain.get("title"));
+        assertTrue(uncertain.get("body").toString().contains("平台结果尚未确认"));
+
+        var actual=json.createObjectNode().put("status","PAUSED").put("qcStatus","DISABLE");
+        journal.succeeded(submitted,actual);
+        journal.succeeded(submitted,actual);
+        var verified=jdbc.queryForMap("SELECT title,body,biz_id FROM notification WHERE title='消耗保护：已暂停投放'");
+        assertEquals("plan",verified.get("biz_id"));
+        assertTrue(verified.get("body").toString().contains("计划「测试计划」已暂停投放，平台已核实"));
+        assertTrue(verified.get("body").toString().contains("当天消耗 ¥125，保护金额 ¥120"));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE biz_type='OPTIMIZATION_EXECUTION'",Integer.class));
+
+        var reviewed=create("manual-review");
+        jdbc.update("UPDATE optimization_event SET status='UNKNOWN' WHERE id=?",reviewed.id());
+        journal.finish(reviewed,"ACKNOWLEDGED",null,actual);
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE title LIKE '已人工核对：%'",Integer.class));
+    }
+
     @Test void historicalManualHoldClearsOnlyAfterUpdatedPlanStatusIsVerified() {
         var rules=state.policy().rules();
         var automatic=new OptimizationRules(rules.roiFloor(),rules.spendReminder(),rules.spendProtection(),

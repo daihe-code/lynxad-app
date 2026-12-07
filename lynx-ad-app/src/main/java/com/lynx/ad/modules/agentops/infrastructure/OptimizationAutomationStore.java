@@ -3,6 +3,7 @@ package com.lynx.ad.modules.agentops.infrastructure;
 import com.fasterxml.jackson.databind.*;
 import com.lynx.ad.common.domain.Ids.*;
 import com.lynx.ad.common.exception.BizException;
+import com.lynx.ad.modules.agentops.application.OptimizationInboxNotice;
 import com.lynx.ad.modules.agentops.application.OptimizationPolicy;
 import com.lynx.ad.modules.delivery.domain.model.AdPlan;
 import com.lynx.ad.modules.delivery.domain.port.AdPlanRepository;
@@ -285,7 +286,11 @@ public class OptimizationAutomationStore {
         for(String id:ids){int changed=jdbc.update("UPDATE optimization_policy SET hold_reason=?,policy_version=policy_version+1,auto_paused_reason=NULL,auto_paused_at=NULL WHERE tenant_id=? AND plan_id=? AND hold_reason IS NULL",reason,tenant,id);
             jdbc.update("UPDATE optimization_event SET status='SKIPPED',error_message=?,finished_at=? WHERE tenant_id=? AND plan_id=? AND status='READY'",reason,Timestamp.from(Instant.now()),tenant,id);
             jdbc.update("UPDATE optimization_outbox SET status='CANCELLED',updated_at=? WHERE tenant_id=? AND plan_id=? AND status='PENDING'",Timestamp.from(Instant.now()),tenant,id);
-            if(changed>0)notice(tenant,id,"OPTIMIZATION_TAKEOVER","自动调控已暂停",reason);
+            if(changed>0){
+                var name=plans.findById(new TenantId(tenant),new PlanId(id)).map(AdPlan::name).map(nameValue->nameValue.text()).orElse(null);
+                var copy=OptimizationInboxNotice.hold(name,reason);
+                notice(tenant,id,"OPTIMIZATION_TAKEOVER",copy.title(),copy.body());
+            }
         }
     });}
     public void baseline(OptimizationStore.State state,JsonNode facts){jdbc.update("UPDATE optimization_policy SET baseline_json=? WHERE tenant_id=? AND plan_id=? AND policy_version=? AND baseline_json IS NULL",encode(facts),state.tenant(),state.plan(),state.version());}
@@ -306,7 +311,11 @@ public class OptimizationAutomationStore {
     }));}
     public void finish(Event event,String status,String error,JsonNode actual){tx.executeWithoutResult(s->{
         int changed=jdbc.update("UPDATE optimization_event SET status=?,error_message=?,actual_json=?,finished_at=? WHERE tenant_id=? AND id=? AND status IN ('READY','EXECUTING','VERIFY_PENDING','UNKNOWN')",status,trim(error),actual==null?null:encode(actual),Set.of("VERIFY_PENDING","EXECUTING").contains(status)?null:Timestamp.from(Instant.now()),event.tenant(),event.id());
-        if(changed>0 && !Set.of("VERIFY_PENDING","EXECUTING").contains(status))notice(event.tenant(),event.planId(),"OPTIMIZATION_EXECUTION",status.equals("SUCCEEDED")?"自动调控已生效":status.equals("UNKNOWN")?"自动调控结果待人工核查":"自动调控未执行",event.planName()+"："+event.title()+"。"+(error==null?"已通过平台结果回查。":trim(error)));
+        if(changed>0 && !Set.of("VERIFY_PENDING","EXECUTING").contains(status)){
+            var cause=event.proposal()==null?null:event.proposal().path("cause").asText(null);
+            var copy=OptimizationInboxNotice.execution(event.planName(),event.kind(),cause,status,event.evidence(),trim(error));
+            notice(event.tenant(),event.planId(),"OPTIMIZATION_EXECUTION",copy.title(),copy.body());
+        }
     });}
     public void succeeded(Event event,JsonNode facts){tx.executeWithoutResult(s->{
         if(jdbc.queryForObject("SELECT COUNT(*) FROM optimization_event WHERE tenant_id=? AND id=? AND status IN ('EXECUTING','VERIFY_PENDING','UNKNOWN')",Integer.class,event.tenant(),event.id())!=1)return;

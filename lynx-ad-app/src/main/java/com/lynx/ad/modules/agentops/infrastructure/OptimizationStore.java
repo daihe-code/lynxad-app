@@ -1,5 +1,7 @@
 package com.lynx.ad.modules.agentops.infrastructure;
 
+import static com.lynx.ad.modules.agentops.application.OptimizationInboxNotice.LEGACY_MANUAL_HOLD;
+
 import com.fasterxml.jackson.databind.*;
 import com.lynx.ad.common.domain.Ids.*;
 import com.lynx.ad.common.exception.BizException;
@@ -21,7 +23,6 @@ public class OptimizationStore {
     public static final String SERVICE_HOLD = "SERVICE_EXPIRED";
     public static final String REVISION_HOLD = "REVISION_REQUIRED";
     public static final String TERMINAL_HOLD = "PLAN_ENDED";
-    private static final String LEGACY_MANUAL_HOLD = "用户正在手动操作计划，自动调控已暂停";
     private static final String MANUAL_WRITE_REFRESH = "计划已发起手动操作，等待最新投放数据后重新判断";
 
     public static boolean lifecycleHold(String reason) {

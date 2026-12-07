@@ -64,4 +64,28 @@ class InboxReadTest {
         assertEquals(List.of("自动调控授权已恢复", "新的盯盘建议"),
                 messages.stream().map(message -> message.title()).toList());
     }
+
+    @Test void oldManualAndSpendProtectionNoticesShowDifferentEffectsWithoutChangingStoredMessages() {
+        var manual=InboxMessage.post(tenant,"自动调控已暂停","用户正在手动操作计划，自动调控已暂停",
+                new BizRef("OPTIMIZATION_TAKEOVER","original-plan"));
+        var paused=InboxMessage.post(tenant,"自动调控已生效","测试计划：当天消耗达到保护金额。已通过平台结果回查。",
+                new BizRef("OPTIMIZATION_EXECUTION","paused-plan"));
+        var unrelated=InboxMessage.post(tenant,"自动调控已生效","普通系统消息",null);
+        paused.markRead();
+        when(repository.listByTenant(tenant)).thenReturn(List.of(manual,paused,unrelated));
+
+        var result=service.list(tenant);
+        assertEquals("手动操作触发盯盘复核",result.get(0).title());
+        assertTrue(result.get(0).body().contains("转投等手动操作"));
+        assertTrue(result.get(0).body().contains("未记录具体操作"));
+        assertTrue(result.get(0).body().contains("不代表广告已停投"));
+        assertTrue(result.get(0).unread());
+        assertEquals("消耗保护：已暂停投放",result.get(1).title());
+        assertTrue(result.get(1).body().contains("计划「测试计划」已暂停投放"));
+        assertFalse(result.get(1).unread());
+        assertEquals(paused.id().value(),result.get(1).id());
+        assertEquals("paused-plan",result.get(1).bizId());
+        assertEquals(unrelated.title(),result.get(2).title());
+        verify(repository,never()).save(any());
+    }
 }
