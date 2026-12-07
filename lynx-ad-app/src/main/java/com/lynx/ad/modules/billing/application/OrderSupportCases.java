@@ -23,32 +23,38 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Customer support and decisions only; has no payment, generation, or wallet write ports. */
+/** Order support. Review and the separately requested, verified compensation are distinct transitions. */
 @Service
 public class OrderSupportCases {
     public enum Kind { ORDER_HELP, REFUND_REVIEW, SAME_SPEC_REDO, EXTEND_VALIDITY, POINT_CORRECTION }
     public enum Status { OPEN, IN_REVIEW, NEED_INFO, PENDING_APPROVAL, CLOSED }
-    public enum Action { ACCEPT, REQUEST_INFO, PROPOSE_COMPENSATION, APPROVE, REJECT, CLOSE_NO_ACTION, REFER_REFUND }
-    public enum Outcome { NO_ACTION, REFUND_REVIEW_NEEDED, COMPENSATION_APPROVED, COMPENSATION_REJECTED }
+    public enum Action { ACCEPT, REQUEST_INFO, PROPOSE_COMPENSATION, APPROVE, REJECT, CLOSE_NO_ACTION, REFER_REFUND,
+        REOPEN_COMPENSATION, EXECUTE_COMPENSATION }
+    public enum Outcome { NO_ACTION, REFUND_REVIEW_NEEDED, COMPENSATION_APPROVED, COMPENSATION_REJECTED, COMPENSATION_EXECUTED }
     public record Submission(UUID requestId,Kind kind,String taskKey,String message) {}
     public record Reply(long version,String message) {}
-    public record Step(long version,Action action,String publicNote,String internalBasis) {}
+    public record Step(long version,Action action,String publicNote,String internalBasis,Instant incidentFrom,Instant incidentTo) {}
     public record Ticket(String id,String orderId,Kind kind,String taskKey,Status status,Outcome outcome,long version,
                          Instant createdAt,Instant updatedAt) {}
     public record PublicEvent(long version,String side,String action,String note,Instant at) {}
-    public record InternalEvent(long version,String actorId,String side,String action,String publicNote,String internalNote,Instant at) {}
-    public record CustomerView(Ticket ticket,List<PublicEvent> events) {}
+    public record InternalEvent(long version,String actorId,String side,String action,String publicNote,String internalNote,
+                                String compensationSnapshot,Instant at) {}
+    public record CompensationView(String effect,String phase,String points,Instant beforeEnd,Instant afterEnd,
+                                   Instant incidentFrom,Instant incidentTo,Instant executedAt) {}
+    public record CustomerView(Ticket ticket,List<PublicEvent> events,CompensationView compensation) {}
     public record DeskRow(Ticket ticket,String tenantId) {}
-    public record DeskView(DeskRow item,List<InternalEvent> events,List<Action> actions) {}
+    public record DeskView(DeskRow item,List<InternalEvent> events,List<Action> actions,CompensationView compensation) {}
     public record DeskPage(List<DeskRow> items,long total) {}
-    private record Case(Ticket view,String tenant,String requestBy,String firstMessage,String proposer) {}
+    private record Case(Ticket view,String tenant,String requestBy,String firstMessage,String proposer,String approvedKey) {}
     private final JdbcTemplate jdbc;
     private final WorkspaceAccess access;
     private final AdminAuthService auth;
     private final AdminAccountStore admins;
+    private final OrderSupportCompensation compensation;
 
-    public OrderSupportCases(JdbcTemplate jdbc,WorkspaceAccess access,AdminAuthService auth,AdminAccountStore admins){
-        this.jdbc=jdbc;this.access=access;this.auth=auth;this.admins=admins;
+    public OrderSupportCases(JdbcTemplate jdbc,WorkspaceAccess access,AdminAuthService auth,AdminAccountStore admins,
+                             OrderSupportCompensation compensation){
+        this.jdbc=jdbc;this.access=access;this.auth=auth;this.admins=admins;this.compensation=compensation;
     }
 
     @Transactional(readOnly=true)
@@ -86,7 +92,7 @@ public class OrderSupportCases {
                 throw new BizException(409,"提交编号已使用，请重新打开申请");
             return publicView(prior);
         }
-        var key=digest(tenant,original,form.kind.name(),Objects.toString(task,""));
+        var key=activeKey(tenant,original,form.kind,task);
         var active=jdbc.query("SELECT * FROM billing_support_case WHERE tenant_id=? AND order_id=? AND active_key=?",
                 (r,i)->map(r),tenant,original,key).stream().findFirst().orElse(null);
         if(active!=null)throw new BizException(409,"此订单已有同类待处理工单，请查看原工单");
@@ -139,68 +145,110 @@ public class OrderSupportCases {
     public DeskView advance(UUID id,Step form) {
         if(form==null||form.action==null)throw invalid("请选择处理动作");
         var admin=auth.require();
+        if(form.action==Action.EXECUTE_COMPENSATION)return execute(id.toString(),form.version,admin);
         var item=required(id.toString(),true);
         checkVersion(item,form.version);
         if(!actions(item,admin.id()).contains(form.action))throw new BizException(409,"此状态不可执行该操作，补偿须由另一位管理员复核");
         var next=Status.IN_REVIEW;
         Outcome outcome=null;
-        String proposer=item.proposer,approvedKey=null;
+        String proposer=item.proposer,approvedKey=item.approvedKey;
         String publicNote=note(form.publicNote,true);
         String internal=note(form.internalBasis,form.action==Action.PROPOSE_COMPENSATION||form.action==Action.APPROVE||form.action==Action.REJECT);
+        String snapshot=null;
         switch(form.action) {
             case ACCEPT -> { }
             case REQUEST_INFO -> next=Status.NEED_INFO;
             case PROPOSE_COMPENSATION -> {
                 verifyCompensation(item);
+                if(OrderSupportCompensation.supported(item.view.kind)){
+                    var spec=compensation.propose(item.view.id,item.tenant,item.view.orderId,item.view.kind,item.view.taskKey,
+                            form.incidentFrom,form.incidentTo);
+                    // Keep the exact proposal in the append-only timeline even if later superseded.
+                    snapshot=spec.toString();
+                }
                 proposer=admin.id();
                 next=Status.PENDING_APPROVAL;
             }
             case APPROVE -> {
                 verifyCompensation(item);
+                if(OrderSupportCompensation.supported(item.view.kind))
+                    compensation.approve(item.view.id,item.tenant,item.view.orderId,item.view.kind,item.view.taskKey);
                 approvedKey=digest(item.tenant,item.view.taskKey==null?"ORDER":"TASK",
                         Objects.requireNonNullElse(item.view.taskKey,item.view.orderId));
                 next=Status.CLOSED;
                 outcome=Outcome.COMPENSATION_APPROVED;
             }
-            case REJECT -> {next=Status.CLOSED;outcome=Outcome.COMPENSATION_REJECTED;}
-            case CLOSE_NO_ACTION -> {next=Status.CLOSED;outcome=Outcome.NO_ACTION;}
+            case REJECT -> {
+                compensation.reject(item.view.id);
+                next=Status.CLOSED;outcome=Outcome.COMPENSATION_REJECTED;approvedKey=null;
+            }
+            case CLOSE_NO_ACTION -> {next=Status.CLOSED;outcome=Outcome.NO_ACTION;approvedKey=null;}
             case REFER_REFUND -> {next=Status.CLOSED;outcome=Outcome.REFUND_REVIEW_NEEDED;}
+            case REOPEN_COMPENSATION -> {compensation.supersede(item.view.id);proposer=null;}
+            case EXECUTE_COMPENSATION -> throw new IllegalStateException("Execution has its own lock order");
         }
         var now=Timestamp.from(Instant.now());
         try {
             jdbc.update("""
                     UPDATE billing_support_case SET status=?,outcome=?,proposed_by=?,approved_key=?,
-                        active_key=CASE WHEN ?='CLOSED' THEN NULL ELSE active_key END,version=version+1,updated_at=? WHERE id=?
-                    """,next.name(),outcome==null?null:outcome.name(),proposer,approvedKey,next.name(),now,item.view.id);
+                        active_key=?,version=version+1,updated_at=? WHERE id=?
+                    """,next.name(),outcome==null?null:outcome.name(),proposer,approvedKey,
+                    next==Status.CLOSED?null:activeKey(item.tenant,item.view.orderId,item.view.kind,item.view.taskKey),now,item.view.id);
         } catch(DuplicateKeyException failure) {
             throw new BizException(409,"该原订单或任务已有通过的补偿审批，请核对原工单，不重复审批");
         }
-        event(item.view.id,item.view.version+1,admin.id(),"SUPPORT",form.action.name(),publicNote,internal,now);
+        event(item.view.id,item.view.version+1,admin.id(),"SUPPORT",form.action.name(),publicNote,internal,snapshot,now);
         admins.audit(admin,"ORDER_SUPPORT_ACTION","SUCCESS",null,item.tenant,"售后工单 "+item.view.id+" · "+form.action.name());
         return deskView(required(item.view.id,false),admin.id());
     }
 
-    private static List<Action> actions(Case item,String admin) {
+    private DeskView execute(String id,long version,AdminAccountStore.Account admin) {
+        var observed=required(id,false);
+        if(jdbc.queryForList("SELECT id FROM sys_tenant WHERE id=? AND status='ACTIVE' FOR UPDATE",String.class,observed.tenant).isEmpty())
+            throw new BizException(409,"原订单工作空间状态已变化，未执行");
+        var item=required(id,true);
+        if(item.view.outcome==Outcome.COMPENSATION_EXECUTED)return deskView(item,admin.id());
+        checkVersion(item,version);
+        if(!actions(item,admin.id()).contains(Action.EXECUTE_COMPENSATION))throw new BizException(409,"没有已批准的可执行方案");
+        var result=compensation.execute(id,item.tenant,item.view.orderId,item.view.kind,item.view.taskKey,admin.id());
+        var now=Timestamp.from(result.executedAt());
+        if(jdbc.update("""
+                UPDATE billing_support_case SET outcome='COMPENSATION_EXECUTED',version=version+1,updated_at=?
+                WHERE id=? AND outcome='COMPENSATION_APPROVED'
+                """,now,id)!=1)throw new BizException(409,"审批状态已变化，未执行");
+        String note=result.spec().effect()==OrderSupportCompensation.Effect.RESTORE_POINTS
+                ?"原任务积分已冲正，已回到原扣分批次。":"原订单对应的有效期已顺延，未重新发放积分。";
+        event(id,item.view.version+1,admin.id(),"SUPPORT",Action.EXECUTE_COMPENSATION.name(),note,null,now);
+        admins.audit(admin,"ORDER_SUPPORT_EXECUTE","SUCCESS",null,item.tenant,"售后工单 "+id+" · "+result.spec().effect().name());
+        return deskView(required(id,false),admin.id());
+    }
+
+    private List<Action> actions(Case item,String admin) {
         return switch(item.view.status) {
             case OPEN -> List.of(Action.ACCEPT);
             case IN_REVIEW -> isCompensation(item.view.kind)
                     ? List.of(Action.REQUEST_INFO,Action.PROPOSE_COMPENSATION,Action.CLOSE_NO_ACTION)
                     : List.of(Action.REQUEST_INFO,Action.REFER_REFUND,Action.CLOSE_NO_ACTION);
-            case PENDING_APPROVAL -> item.proposer==null||item.proposer.equals(admin)?List.of():List.of(Action.APPROVE,Action.REJECT);
+            case PENDING_APPROVAL -> {
+                var plan=compensation.load(item.view.id);
+                if(OrderSupportCompensation.supported(item.view.kind)&&plan==null)
+                    yield List.of(Action.REOPEN_COMPENSATION);
+                if(item.proposer==null||item.proposer.equals(admin))
+                    yield OrderSupportCompensation.supported(item.view.kind)?List.of(Action.REOPEN_COMPENSATION):List.of();
+                yield OrderSupportCompensation.supported(item.view.kind)
+                        ?List.of(Action.APPROVE,Action.REJECT,Action.REOPEN_COMPENSATION):List.of(Action.APPROVE,Action.REJECT);
+            }
+            case CLOSED -> {
+                if(item.view.outcome!=Outcome.COMPENSATION_APPROVED||!OrderSupportCompensation.supported(item.view.kind))yield List.of();
+                var plan=compensation.load(item.view.id);
+                yield plan!=null&&plan.phase()==OrderSupportCompensation.Phase.APPROVED
+                        ?List.of(Action.EXECUTE_COMPENSATION,Action.REOPEN_COMPENSATION):List.of(Action.REOPEN_COMPENSATION);
+            }
             default -> List.of();
         };
     }
     private void verifyCompensation(Case item){
-        if(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM billing_order o
-                JOIN billing_payment_receipt r ON r.tenant_id=o.tenant_id AND r.order_id=o.id AND r.primary_order_id=o.id
-                JOIN billing_payment p ON p.tenant_id=o.tenant_id AND p.order_id=o.id AND p.id=r.payment_id
-                WHERE o.tenant_id=? AND o.id=? AND o.status='PAID'
-                  AND p.status='SUCCEEDED' AND p.amount_fen=o.payable_fen AND p.channel=r.channel AND p.channel_trade_no=r.trade_no
-                  AND r.amount_fen=o.payable_fen AND r.refund_id IS NULL AND r.refunded_at IS NULL AND r.status IN ('RECORDED','FULFILLED')
-                  AND NOT EXISTS(SELECT 1 FROM billing_approved_refund f WHERE f.payment_id=r.payment_id AND f.tenant_id=o.tenant_id)
-                """,Integer.class,item.tenant,item.view.orderId)!=1)
-            throw new BizException(409,"原付款无法核实或已有退款，请先在原订单核对");
+        compensation.requireVerifiedPurchase(item.tenant,item.view.orderId);
         if(item.view.taskKey!=null)verifyTask(item.tenant,item.view.taskKey);
         // Internal reason must record the incident/contract basis; no compensation is issued here.
     }
@@ -236,29 +284,39 @@ public class OrderSupportCases {
                 SELECT case_version,audience_actor,action,public_note,happened_at FROM billing_support_event
                 WHERE case_id=? ORDER BY case_version
                 """,(r,i)->new PublicEvent(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getTimestamp(5).toInstant()),item.view.id);
-        return new CustomerView(item.view,events);
+        return new CustomerView(item.view,events,item.view.outcome==Outcome.COMPENSATION_EXECUTED
+                ?view(compensation.load(item.view.id),false):null);
     }
     private DeskView deskView(Case item,String admin){
         var events=jdbc.query("""
-                SELECT case_version,actor_id,audience_actor,action,public_note,internal_note,happened_at FROM billing_support_event
+                SELECT case_version,actor_id,audience_actor,action,public_note,internal_note,compensation_snapshot,happened_at FROM billing_support_event
                 WHERE case_id=? ORDER BY case_version
                 """,(r,i)->new InternalEvent(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),
-                r.getString(5),r.getString(6),r.getTimestamp(7).toInstant()),item.view.id);
-        return new DeskView(row(item),events,actions(item,admin));
+                r.getString(5),r.getString(6),r.getString(7),r.getTimestamp(8).toInstant()),item.view.id);
+        return new DeskView(row(item),events,actions(item,admin),view(compensation.load(item.view.id),true));
+    }
+    private static CompensationView view(OrderSupportCompensation.Stored stored,boolean includeIncident) {
+        if(stored==null||stored.phase()==OrderSupportCompensation.Phase.SUPERSEDED)return null;
+        var s=stored.spec();
+        return new CompensationView(s.effect().name(),stored.phase().name(),s.points()==null?null:s.points().stripTrailingZeros().toPlainString(),
+                s.beforeEnd(),s.afterEnd(),includeIncident?s.incidentFrom():null,includeIncident?s.incidentTo():null,stored.executedAt());
     }
     private static DeskRow row(Case item){return new DeskRow(item.view,item.tenant);}
     private void event(String id,long version,String actor,String side,String action,String publicNote,String internal,Timestamp at){
+        event(id,version,actor,side,action,publicNote,internal,null,at);
+    }
+    private void event(String id,long version,String actor,String side,String action,String publicNote,String internal,String snapshot,Timestamp at) {
         jdbc.update("""
-                INSERT INTO billing_support_event(id,case_id,case_version,actor_id,audience_actor,action,public_note,internal_note,happened_at)
-                VALUES(?,?,?,?,?,?,?,?,?)
-                """,UUID.randomUUID().toString(),id,version,actor,side,action,publicNote,internal,at);
+                INSERT INTO billing_support_event(id,case_id,case_version,actor_id,audience_actor,action,public_note,internal_note,compensation_snapshot,happened_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?)
+                """,UUID.randomUUID().toString(),id,version,actor,side,action,publicNote,internal,snapshot,at);
     }
     private static Case map(ResultSet r)throws SQLException {
         var outcome=r.getString("outcome");
         return new Case(new Ticket(r.getString("id"),r.getString("order_id"),Kind.valueOf(r.getString("kind")),r.getString("task_key"),
                 Status.valueOf(r.getString("status")),outcome==null?null:Outcome.valueOf(outcome),r.getLong("version"),
                 r.getTimestamp("created_at").toInstant(),r.getTimestamp("updated_at").toInstant()),
-                r.getString("tenant_id"),r.getString("submitted_by"),r.getString("first_message"),r.getString("proposed_by"));
+                r.getString("tenant_id"),r.getString("submitted_by"),r.getString("first_message"),r.getString("proposed_by"),r.getString("approved_key"));
     }
     private static void checkVersion(Case item,long version) {
         if(item.view.version!=version)throw new BizException(409,"售后工单已更新，请刷新再处理");
@@ -278,6 +336,9 @@ public class OrderSupportCases {
     }
     private static boolean requiresTask(Kind kind){return kind==Kind.SAME_SPEC_REDO||kind==Kind.POINT_CORRECTION;}
     private static boolean isCompensation(Kind kind){return requiresTask(kind)||kind==Kind.EXTEND_VALIDITY;}
+    private static String activeKey(String tenant,String order,Kind kind,String task){
+        return digest(tenant,order,kind.name(),Objects.toString(task,""));
+    }
     private static String digest(String... parts){
         try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(String.join(String.valueOf((char)0),parts).getBytes(StandardCharsets.UTF_8)));}
         catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}

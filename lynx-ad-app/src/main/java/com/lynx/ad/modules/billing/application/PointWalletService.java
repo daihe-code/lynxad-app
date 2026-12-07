@@ -406,13 +406,27 @@ public class PointWalletService {
     }
     @Transactional
     public Reservation refund(String tenant,String task) {
+        return refund(tenant,task,null,null);
+    }
+
+    /** Only the support executor calls this after verifying the approved source allocations. */
+    @Transactional
+    public Reservation correctSupportedCharge(String tenant,String task,BigDecimal approvedPoints,Instant verifiedAt) {
+        return refund(tenant,task,amount(approvedPoints,false),Objects.requireNonNull(verifiedAt));
+    }
+
+    private Reservation refund(String tenant,String task,BigDecimal approvedPoints,Instant verifiedAt) {
         var locked=lockForExistingWork(tenant);var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
-        if("REFUNDED".equals(r.status()))return r;
+        if(approvedPoints==null&&"REFUNDED".equals(r.status()))return r;
         if(!"SETTLED".equals(r.status()))throw new BizException(1902,"仅已结算任务可以退款");
-        Instant now=Instant.now();
-        expireLocked(tenant,locked,now);
+        if(approvedPoints!=null&&(!r.lotAccounted()||r.openDebt().signum()!=0||r.settled().compareTo(approvedPoints)!=0))
+            throw new BizException(409,"原任务已结算数量或积分批次有变");
+        Instant now=verifiedAt==null?Instant.now():verifiedAt;
+        if(approvedPoints==null)expireLocked(tenant,locked,now);
         String event="refund:"+r.id();
         var refund=batches.refund(tenant,r.id(),now);
+        if(approvedPoints!=null&&(refund.charged().compareTo(approvedPoints)!=0||refund.restored().compareTo(approvedPoints)!=0))
+            throw new BizException(409,"原扣分批次不完整或已到期，未执行冲正");
         var restored=refund.restored();
         if(!r.lotAccounted()) {
             var legacy=r.settled().subtract(refund.charged()).subtract(r.openDebt());

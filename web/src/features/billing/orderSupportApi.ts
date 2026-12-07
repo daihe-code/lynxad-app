@@ -10,10 +10,12 @@ export const supportStatuses = {
 export const supportOutcomes = {
   NO_ACTION:'已核对，无后续操作', REFUND_REVIEW_NEEDED:'需另走退款核对流程',
   COMPENSATION_APPROVED:'补偿审批已通过，未执行', COMPENSATION_REJECTED:'补偿审批未通过',
+  COMPENSATION_EXECUTED:'补偿已执行',
 } as const;
 export const supportActions = {
   ACCEPT:'受理', REQUEST_INFO:'请用户补资料', PROPOSE_COMPENSATION:'提交补偿复核', APPROVE:'通过复核',
   REJECT:'驳回补偿', CLOSE_NO_ACTION:'仅记录核对结论', REFER_REFUND:'标记需另行退款核对',
+  REOPEN_COMPENSATION:'重新核对补偿方案', EXECUTE_COMPENSATION:'执行已审批补偿',
 } as const;
 export const supportEventLabel = (action: string) => ({ SUBMIT:'提交申请', REPLY:'补充资料', ...supportActions }[action as 'SUBMIT'|'REPLY'|SupportAction] || '记录处理');
 export type SupportKind = keyof typeof supportKinds;
@@ -25,7 +27,15 @@ export interface SupportTicket {
   version:number; createdAt:string; updatedAt:string;
 }
 export interface SupportEvent { version:number; side:'CUSTOMER'|'SUPPORT'; action:string; note:string; at:string }
-export interface CustomerSupportView { ticket:SupportTicket; events:SupportEvent[] }
+export interface SupportCompensation {
+  effect:'RESTORE_POINTS'|'EXTEND_BATCH'|'EXTEND_SUBSCRIPTION';
+  phase:'PROPOSED'|'APPROVED'|'REJECTED'|'EXECUTED'; points?:string|null;
+  beforeEnd?:string|null; afterEnd?:string|null; incidentFrom?:string|null; incidentTo?:string|null; executedAt?:string|null;
+}
+export const compensationNames:Record<SupportCompensation['effect'],string> = {
+  RESTORE_POINTS:'原批次积分冲正',EXTEND_BATCH:'原充值积分有效期顺延',EXTEND_SUBSCRIPTION:'原套餐服务有效期顺延',
+};
+export interface CustomerSupportView { ticket:SupportTicket; events:SupportEvent[]; compensation?:SupportCompensation|null }
 const path = (order: string) => `/api/v1/billing/bills/orders/${encodeURIComponent(order)}/support`;
 const config = (signal?:AbortSignal) => ({ headers:{ 'X-Quiet-Request':'true' },signal });
 export const listOrderSupport = (order:string,signal?:AbortSignal) => apiGet<SupportTicket[]>(path(order),config(signal));

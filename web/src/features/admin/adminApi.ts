@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { reactive } from 'vue';
 import type { PointLedgerPage, PointLedgerQuery } from '@/features/billing/pointLedger';
-import type { SupportAction,SupportStatus,SupportTicket } from '@/features/billing/orderSupportApi';
+import type { SupportAction,SupportCompensation,SupportStatus,SupportTicket } from '@/features/billing/orderSupportApi';
 export class AdminApiError extends Error {
   constructor(message: string, readonly code?: number) { super(message); }
 }
@@ -59,14 +59,16 @@ export const getPackageAdjustments = (params: Record<string, unknown>) => get<Ad
 export const getAdminAudit = (params: Record<string, unknown>) => get<AdminPage<AdminAudit>>('/audit-logs', params);
 export interface SupportDeskRow { ticket:SupportTicket; tenantId:string }
 export interface SupportDeskEvent {
-  version:number; actorId:string; side:'CUSTOMER'|'SUPPORT'; action:string; publicNote:string; internalNote?:string|null; at:string;
+  version:number; actorId:string; side:'CUSTOMER'|'SUPPORT'; action:string; publicNote:string; internalNote?:string|null;
+  compensationSnapshot?:string|null; at:string;
 }
-export interface SupportDeskView { item:SupportDeskRow; events:SupportDeskEvent[]; actions:SupportAction[] }
+export interface SupportDeskView { item:SupportDeskRow; events:SupportDeskEvent[]; actions:SupportAction[]; compensation?:SupportCompensation|null }
 const supportPath='/order-support';
 export const listAdminSupport = (params:{status?:SupportStatus;order?:string;page:number}) =>
   get<{items:SupportDeskRow[];total:number}>(supportPath,params);
 export const getAdminSupport = (id:string) => get<SupportDeskView>(`${supportPath}/${encodeURIComponent(id)}`);
-export const updateAdminSupport = (id:string,body:{version:number;action:SupportAction;publicNote:string;internalBasis?:string}) =>
+export const updateAdminSupport = (id:string,body:{version:number;action:SupportAction;publicNote?:string;internalBasis?:string;
+  incidentFrom?:string;incidentTo?:string}) =>
   post<SupportDeskView>(`${supportPath}/${encodeURIComponent(id)}/steps`,body);
 export const extendPackage = (id: string, body: ExtendPackage) => post<PackageAdjustment>(`/users/${encodeURIComponent(id)}/package/extend`, body);
 export interface ChangePackage {

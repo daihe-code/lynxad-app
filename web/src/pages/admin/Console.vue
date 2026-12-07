@@ -160,6 +160,7 @@ actions.REFUND_QUOTE_DECISION = '记录退款报价审批';
 actions.REFUND_EXECUTE = '发起原路退款';
 actions.REFUND_RECHECK = '重新核对原退款单';
 actions.ORDER_SUPPORT_ACTION = '处理订单售后工单';
+actions.ORDER_SUPPORT_EXECUTE = '执行已审批售后补偿';
 const overviewCards:{key:keyof AdminOverview;label:string}[]=[{key:'users',label:'注册用户'},{key:'accounts',label:'坤境账户'},{key:'activePackages',label:'生效套餐'},{key:'activeTrials',label:'试用中账户'},{key:'todayLogins',label:'今日成功登录'}];
 const blank=<T,>():AdminPage<T>=>({records:[],total:0,pageNum:1,pageSize:20});
 const overview=ref<AdminOverview>(),users=ref(blank<AdminUser>()),logins=ref(blank<AdminLoginLog>()),adjustments=ref(blank<PackageAdjustment>()),audit=ref(blank<AdminAudit>());
