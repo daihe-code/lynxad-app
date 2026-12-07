@@ -1,5 +1,5 @@
 <template>
-  <div v-loading="loading" class="rules-editor" :class="{ 'paused-editor': paused }">
+  <div v-loading="loading" class="rules-editor">
     <header>
       <div class="heading"><h2>{{ reviewingConfig ? '核对盯盘规则' : configured ? '修改盯盘规则' : '设置盯盘优化规则' }}</h2><span v-if="view" class="tag" :class="{ 'paused-tag': paused || reviewingConfig }">{{ reviewingConfig ? '需核对配置' : paused ? '盯盘优化：已暂停' : view.policy.enabled ? '已开启' : '尚未开启' }}</span><button class="close" aria-label="关闭盯盘规则" :disabled="saving" @click="emit('close')">×</button></div>
       <div class="plan"><div><strong>{{ plan?.name || '当前投放计划' }}</strong><small>广告账户：{{ accountName || plan?.accountId || '—' }}</small></div><el-tag size="small">{{ planStatus }}</el-tag></div>
@@ -24,7 +24,7 @@
           <h3><b>02</b>消耗保护</h3>
           <div class="pair"><el-form-item label="当天消耗提醒金额" required :error="errors.spendReminder"><el-input v-model="form.spendReminder" inputmode="decimal" aria-label="当天消耗提醒金额"><template #append>元</template></el-input></el-form-item><el-form-item label="当天消耗保护金额" required :error="errors.spendProtection"><el-input v-model="form.spendProtection" inputmode="decimal" aria-label="当天消耗保护金额"><template #append>元</template></el-input></el-form-item></div>
           <p>达到提醒金额时通知你；达到保护金额时，按以下方式处理。</p>
-          <el-form-item label="达到保护金额后的处理方式" required :error="errors.protectionAction"><el-radio-group v-model="form.protectionAction"><el-radio value="CONFIRM">提醒我确认暂停</el-radio><el-radio value="AUTO_PAUSE">允许小灵自动暂停本计划</el-radio></el-radio-group></el-form-item>
+          <el-form-item label="达到保护金额后的处理方式" required :error="errors.protectionAction" class="protection-action"><el-radio-group v-model="form.protectionAction"><el-radio value="CONFIRM">提醒我确认暂停</el-radio><el-radio value="AUTO_PAUSE">允许小灵自动暂停本计划</el-radio></el-radio-group></el-form-item>
           <p>选择自动暂停即授予本计划消耗保护权限；独立调控任务另行处理。恢复投放始终需你确认。</p>
           <div class="panel runaway">
             <h4>跑飞提醒 <span class="tag">每分钟检查</span></h4>
@@ -138,12 +138,80 @@ watch(form, () => { if (form.value && Object.keys(errors.value).length) errors.v
 onBeforeUnmount(() => { disposed = true; });
 </script>
 <style scoped>
-.tag.paused-tag{background:#fff0db;color:#a45c10}
-.paused-editor section{margin-top:8px}
-.rules-editor{height:100%;display:flex;flex-direction:column;background:#fff;color:#202444}header{padding:18px 22px 0;flex:none}.heading{display:flex;align-items:center;gap:12px}h2{font-size:18px;margin:0}.tag{font-size:11px;padding:3px 10px;border-radius:16px;background:#efefff;color:#6f7399}.close{margin-left:auto;border:0;background:none;font-size:27px;color:#72779a;cursor:pointer}.plan{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;margin:16px 0 8px;background:linear-gradient(100deg,#f6f5ff,#f2f6ff);border:1px solid #e3e5f7;border-radius:7px}.plan strong{font-size:14px;overflow-wrap:anywhere}small{display:block;font-size:12px;color:#7d83a6;line-height:1.7}.plan small{margin-top:5px}nav{display:flex;border-bottom:1px solid #dedff1}nav button{width:33.333%;padding:16px 3px 12px;border:0;border-bottom:2px solid transparent;background:white;color:#666d90;cursor:pointer;font-size:14px;font-weight:600}nav button.active{color:#5546ff;border-bottom-color:#5546ff}main{flex:1;min-height:0;overflow:auto;position:relative;padding:16px 22px 28px}section{padding:18px 16px;border:1px solid #e1e5f4;border-radius:8px;margin-bottom:14px}h3{display:flex;align-items:center;gap:10px;font-size:16px;margin:0 0 18px}h3>b{padding:6px;background:#eeecff;color:#5849ff;border-radius:50%;font-size:14px}.base{display:flex;gap:12px;align-items:center;background:#efedff;border-radius:7px;padding:14px;margin-bottom:14px;color:#5947fb}.base>.el-icon{font-size:25px}.base strong{font-size:14px}.base small{margin-top:5px}p{font-size:12px;color:#7d83a6;line-height:1.8;margin:8px 0 12px}:deep(.el-form-item){margin-bottom:18px}:deep(.el-form-item__label){font-size:13px;font-weight:600;line-height:1.6;margin-bottom:7px}:deep(.el-input__wrapper){box-shadow:0 0 0 1px #d7dcef inset;background:#fff}:deep(.el-input__inner){font-weight:600;color:#23264d}:deep(.el-form-item.is-error .el-input__wrapper){box-shadow:0 0 0 1px var(--el-color-danger) inset}.roi-input{align-items:center;gap:20px}.roi-input :deep(.el-form-item__content){max-width:190px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:28px}.pair :deep(.el-form-item){display:block}.panel{padding:12px;margin-top:12px;background:#f5f4ff;border-radius:7px}h4{font-size:13px;margin:0 0 8px}.concerns{display:grid;grid-template-columns:1fr 1fr;gap:8px}.concerns span{background:#fff;padding:8px;font-size:11px;color:#7d83a6;border-radius:5px}.runaway{border:1px solid #dad5ff;background:#f4f1ff;padding:14px}.runaway h4{color:#5947fb}.runaway-fields{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;font-weight:600}.runaway-fields :deep(.el-form-item){max-width:100px;margin:0 0 5px}.note{background:#f1efff;color:#737aa0;border-radius:6px;padding:10px;font-size:12px;line-height:1.7}.summary{background:#f2f3ff;border-radius:6px;padding:12px;margin-bottom:18px;display:flex;flex-wrap:wrap;gap:12px;font-size:12px}.expand{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;padding:0;border:0;background:none;cursor:pointer;color:inherit}.expand h3{margin:0;font-size:14px;flex-wrap:wrap}.expand>span{font-size:12px;color:#5947fb;white-space:nowrap}.capabilities h4{margin-top:16px}table{border-collapse:collapse;width:100%;font-size:12px;color:#737aa0;margin:12px 0 18px}th,td{border:1px solid #e1e4f7;padding:6px;text-align:left}th{background:#efefff;color:#31365d}footer{flex:none;display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid #e6e7f4;padding:12px 22px}footer>div{display:flex;gap:10px}footer :deep(.el-button + .el-button){margin-left:0}@media(max-width:600px){header{padding:14px 14px 0}main{padding:14px}footer{padding:12px 14px}.pair,.concerns{grid-template-columns:1fr;gap:4px}.roi-input{display:block}nav button{font-size:12px}.plan strong{font-size:12px}section{padding:14px}}
-.runaway .runaway-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);align-items:start;gap:12px}
-.runaway-fields :deep(.el-form-item){display:block;min-width:0;max-width:none;margin:0}
-.runaway-fields :deep(.el-form-item__error){position:static;flex-basis:100%;padding-top:5px;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
-.runaway-fields :deep(.el-input-group__append){padding-inline:10px}
-@media(max-width:500px){.runaway .runaway-fields{grid-template-columns:minmax(0,1fr);gap:10px}}
+.rules-editor {
+  --rules-gutter: 20px;
+  --section-gap: 10px;
+  --field-gap: 8px;
+  --copy-gap: 4px;
+  height: 100%; display: flex; flex-direction: column; background: #fff; color: #202444;
+}
+header { flex: none; padding: 14px var(--rules-gutter) 0; }
+.heading { display: flex; align-items: center; gap: var(--section-gap); }
+h2 { font-size: 18px; margin: 0; }
+.tag { font-size: 11px; padding: 3px 10px; border-radius: 16px; background: #efefff; color: #6f7399; }
+.tag.paused-tag { background: #fff0db; color: #a45c10; }
+.close { margin-left: auto; border: 0; background: none; font-size: 27px; color: #72779a; cursor: pointer; }
+.plan { display: flex; align-items: center; justify-content: space-between; gap: var(--section-gap); padding: 10px 12px; margin: 12px 0 var(--copy-gap); background: linear-gradient(100deg,#f6f5ff,#f2f6ff); border: 1px solid #e3e5f7; border-radius: 7px; }
+.plan strong { font-size: 14px; overflow-wrap: anywhere; }
+small { display: block; font-size: 12px; color: #7d83a6; line-height: 1.5; }
+.plan small, .base small { margin-top: 2px; }
+nav { display: flex; border-bottom: 1px solid #dedff1; }
+nav button { width: 33.333%; min-height: 40px; padding: 8px 3px; border: 0; border-bottom: 2px solid transparent; background: white; color: #666d90; cursor: pointer; font-size: 14px; font-weight: 600; }
+nav button.active { color: #5546ff; border-bottom-color: #5546ff; }
+main { flex: 1; min-height: 0; overflow: auto; position: relative; padding: 12px var(--rules-gutter) 16px; }
+main > .el-alert { margin-bottom: var(--section-gap); }
+section { padding: 12px 14px; border: 1px solid #e1e5f4; border-radius: 8px; margin-bottom: var(--section-gap); }
+section:last-child { margin-bottom: 0; }
+h3 { display: flex; align-items: center; gap: var(--field-gap); font-size: 16px; line-height: 1.4; margin: 0 0 var(--section-gap); }
+h3 > b { padding: 5px; background: #eeecff; color: #5849ff; border-radius: 50%; font-size: 14px; }
+.base { display: flex; gap: var(--section-gap); align-items: center; background: #efedff; border-radius: 7px; padding: 10px 12px; margin-bottom: var(--section-gap); color: #5947fb; }
+.base > .el-icon { font-size: 25px; }
+.base strong { font-size: 14px; }
+p { font-size: 12px; color: #7d83a6; line-height: 1.55; margin: var(--copy-gap) 0 var(--field-gap); }
+p:last-child { margin-bottom: 0; }
+:deep(.el-form-item) { min-width: 0; margin: 0 0 var(--field-gap); }
+:deep(.el-form-item__label) { font-size: 13px; font-weight: 600; height: auto; line-height: 1.5; }
+:deep(.el-form-item__error) { position: static; flex-basis: 100%; padding-top: var(--copy-gap); line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
+:deep(.el-input__wrapper) { box-shadow: 0 0 0 1px #d7dcef inset; background: #fff; }
+:deep(.el-input__inner) { font-weight: 600; color: #23264d; }
+:deep(.el-form-item.is-error .el-input__wrapper) { box-shadow: 0 0 0 1px var(--el-color-danger) inset; }
+.roi-input, .protection-action { align-items: center; gap: var(--copy-gap) var(--field-gap); flex-wrap: wrap; }
+.roi-input :deep(.el-form-item__content) { max-width: 190px; }
+.protection-action :deep(.el-radio-group) { gap: 0 14px; }
+.protection-action :deep(.el-radio) { margin-right: 0; }
+.pair, .concerns, .runaway-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--field-gap); }
+.pair, .runaway-fields { column-gap: 12px; margin-bottom: var(--field-gap); }
+.pair :deep(.el-form-item), .runaway-fields :deep(.el-form-item) { display: block; margin: 0; }
+.pair :deep(.el-form-item__label), .runaway-fields :deep(.el-form-item__label) { display: flex; margin: 0 0 var(--copy-gap); }
+.panel { padding: 10px 12px; margin-top: var(--field-gap); background: #f5f4ff; border-radius: 7px; }
+h4 { font-size: 13px; line-height: 1.5; margin: 0 0 var(--copy-gap); }
+.concerns span { background: #fff; padding: 6px 8px; font-size: 11px; line-height: 1.5; color: #7d83a6; border-radius: 5px; }
+.runaway { border: 1px solid #dad5ff; background: #f4f1ff; }
+.runaway h4 { color: #5947fb; }
+.runaway-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); align-items: start; }
+.runaway-fields :deep(.el-input-group__append) { padding-inline: 10px; }
+.note { background: #f1efff; color: #737aa0; border-radius: 6px; padding: 8px 10px; }
+.summary { background: #f2f3ff; border-radius: 6px; padding: 8px 10px; margin-bottom: var(--section-gap); display: flex; flex-wrap: wrap; gap: var(--copy-gap) var(--section-gap); font-size: 12px; line-height: 1.5; }
+.expand { display: flex; justify-content: space-between; align-items: center; gap: var(--section-gap); width: 100%; padding: 0; border: 0; background: none; cursor: pointer; color: inherit; }
+.expand h3 { margin: 0; font-size: 14px; flex-wrap: wrap; }
+.expand > span { font-size: 12px; color: #5947fb; white-space: nowrap; }
+.capabilities h4 { margin-top: var(--section-gap); }
+table { border-collapse: collapse; width: 100%; font-size: 12px; color: #737aa0; margin: var(--field-gap) 0 var(--section-gap); }
+th, td { border: 1px solid #e1e4f7; padding: 5px 7px; text-align: left; }
+th { background: #efefff; color: #31365d; }
+footer { flex: none; display: flex; justify-content: space-between; align-items: center; gap: var(--field-gap); border-top: 1px solid #e6e7f4; padding: 10px var(--rules-gutter); }
+footer > div { display: flex; gap: var(--field-gap); }
+footer :deep(.el-button + .el-button) { margin-left: 0; }
+@media (max-width: 600px) {
+  .rules-editor { --rules-gutter: 14px; }
+  .pair, .concerns { grid-template-columns: minmax(0, 1fr); }
+  .roi-input, .protection-action { display: block; }
+  .roi-input :deep(.el-form-item__label), .protection-action :deep(.el-form-item__label) { display: flex; margin-bottom: var(--copy-gap); }
+  .roi-input :deep(.el-form-item__content) { max-width: none; }
+  nav button, .plan strong { font-size: 12px; }
+  section { padding-inline: 12px; }
+}
+@media (max-width: 500px) {
+  .runaway-fields { grid-template-columns: minmax(0, 1fr); }
+}
 </style>
