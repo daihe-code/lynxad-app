@@ -5,6 +5,7 @@ import com.lynx.ad.common.security.*;
 import com.lynx.ad.modules.tenant.application.*;
 import com.lynx.ad.modules.billing.application.PointLedgerService;
 import com.lynx.ad.modules.billing.application.PointWalletService;
+import com.lynx.ad.modules.identity.application.CrossTeamAccountHandoff;
 import java.time.LocalDate;
 import java.util.*;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -19,6 +20,7 @@ public class WorkspaceController {
     private final PointLedgerService pointLedger;
     @org.springframework.beans.factory.annotation.Autowired private WorkspaceOwnerTransferService ownership;
     @org.springframework.beans.factory.annotation.Autowired private com.lynx.ad.modules.identity.application.AccountBindingRegistry bindings;
+    @org.springframework.beans.factory.annotation.Autowired private CrossTeamAccountHandoff crossTeam;
     public WorkspaceController(WorkspaceQueryService service, WorkspaceAccess access, PointWalletService points,
                                ClientSpaceService clients, WorkspaceTeamService team, WorkspaceTeamJoinService join,
                                PointLedgerService pointLedger) {
@@ -56,6 +58,7 @@ public class WorkspaceController {
     public record JoinPhone(String phone, MemberRole role) {}
     public record JoinCode(String phone, MemberRole role, String code) {}
     public record Recipient(String membershipId) {}
+    public record CrossTeamRequest(UUID receivingTeamId) {}
     public record TransferCode(String code) {}
     @GetMapping("/current/team") public ApiResponse<?> team() { return ApiResponse.ok(team.list()); }
     @PostMapping("/current/team/leave") public ApiResponse<?> leave() { team.leave(); return ApiResponse.ok(null); }
@@ -76,6 +79,19 @@ public class WorkspaceController {
         var member=access.current();
         return ApiResponse.ok(bindings.requestHandoff(member.tenantId(),id,member.userId(),body.membershipId()));
     }
+    @GetMapping("/current/cross-team-handoffs") public ApiResponse<?> crossTeamHandoffs() {return ApiResponse.ok(crossTeam.list());}
+    @PostMapping("/current/accounts/{id}/cross-team-handoff")
+    public ApiResponse<?> requestCrossTeam(@PathVariable UUID id,@RequestBody CrossTeamRequest body) {
+        return ApiResponse.ok(Map.of("id",crossTeam.request(id,body.receivingTeamId())));
+    }
+    @PostMapping("/current/cross-team-handoffs/{id}/source-confirm")
+    public ApiResponse<?> confirmCrossTeam(@PathVariable UUID id){crossTeam.confirmSource(id);return ApiResponse.ok(null);}
+    @PostMapping("/current/cross-team-handoffs/{id}/accept")
+    public ApiResponse<?> acceptCrossTeam(@PathVariable UUID id,@RequestBody Recipient body){
+        crossTeam.accept(id,body.membershipId());return ApiResponse.ok(null);
+    }
+    @DeleteMapping("/current/cross-team-handoffs/{id}")
+    public ApiResponse<?> cancelCrossTeam(@PathVariable UUID id){crossTeam.cancel(id);return ApiResponse.ok(null);}
     @PostMapping("/current/team/join-codes") public ApiResponse<?> sendJoinCode(@RequestBody JoinPhone body) {
         return ApiResponse.ok(join.send(new com.lynx.ad.common.domain.PhoneNumber(body.phone()),body.role()));
     }

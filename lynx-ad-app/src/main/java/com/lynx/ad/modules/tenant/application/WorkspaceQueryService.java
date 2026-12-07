@@ -53,7 +53,9 @@ public class WorkspaceQueryService {
         return jdbc.queryForList("""
                 SELECT b.id,b.bound_user_id,b.client_space_id,b.status,b.binding_version,b.reusable_at,b.handoff_membership_id,
                 a.platform,a.advertiser_id,a.account_name,a.status AS authorization_status,
-                (SELECT COUNT(*) FROM account_grant_path p WHERE p.binding_id=b.id) AS authorization_paths
+                (SELECT COUNT(*) FROM account_grant_path p WHERE p.binding_id=b.id) AS authorization_paths,
+                (SELECT COUNT(*) FROM workspace_cross_team_handoff h WHERE h.source_binding_id=b.id
+                    AND h.source_tenant_id=b.tenant_id AND h.status='PROTECTED') AS cross_team_pending
                 FROM ad_account_binding b JOIN oauth_account a ON a.id=b.id AND a.tenant_id=b.tenant_id WHERE b.tenant_id=?
                 """+(governance?"":" AND (b.bound_user_id=? OR b.handoff_membership_id=?)")+" ORDER BY a.authorized_at DESC",governance?new Object[]{m.tenantId()}:new Object[]{m.tenantId(),m.userId(),m.id()});
     }

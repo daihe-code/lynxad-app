@@ -64,7 +64,10 @@
       </section>
 
       <section class="acct-card" aria-labelledby="workspace-bindings-heading">
-        <header class="section-heading"><h2 id="workspace-bindings-heading" class="acct-card__t">账户绑定</h2></header>
+        <header class="section-heading">
+          <h2 id="workspace-bindings-heading" class="acct-card__t">账户绑定</h2>
+          <el-button v-if="overview.isTeam" text type="primary" @click="crossTeamOpen = true">跨团队交接</el-button>
+        </header>
         <el-table :data="accounts" row-key="id" class="account-bindings" empty-text="暂无绑定的广告账户">
           <el-table-column label="广告账户" min-width="180">
             <template #default="{ row }">
@@ -75,7 +78,7 @@
           <el-table-column label="绑定状态" min-width="100">
             <template #default="{ row }">
               <el-tag size="small" effect="light" :type="bindingStatus[row.status]?.type || 'info'">
-                {{ bindingStatus[row.status]?.label || row.status }}
+                {{ row.cross_team_pending ? '跨团队交接中' : bindingStatus[row.status]?.label || row.status }}
               </el-tag>
               <span v-if="row.reusable_at && ['RELEASING', 'HANDOFF_PENDING'].includes(row.status)" class="binding-id">最早 {{ date(row.reusable_at) }}</span>
             </template>
@@ -99,7 +102,8 @@
           </el-table-column>
           <el-table-column label="操作" min-width="146">
             <template #default="{ row }">
-              <el-button v-if="row.status === 'HANDOFF_PENDING' && row.handoff_membership_id === overview.membershipId" text type="primary" :disabled="teamBusy" @click="takeOver(row)">本人授权接手</el-button>
+              <span v-if="row.cross_team_pending">请到跨团队交接查看</span>
+              <el-button v-else-if="row.status === 'HANDOFF_PENDING' && row.handoff_membership_id === overview.membershipId" text type="primary" :disabled="teamBusy" @click="takeOver(row)">本人授权接手</el-button>
               <el-button v-else-if="(['ACTIVE', 'MEMBER_SUSPENDED', 'RELEASING', 'HANDOFF_PENDING'].includes(row.status) && row.bound_user_id === user.me?.userId) || (isOwner && ['MEMBER_SUSPENDED', 'RELEASING', 'HANDOFF_PENDING'].includes(row.status))" text :disabled="teamBusy" @click="editHandoff(row)">{{ row.status === 'HANDOFF_PENDING' ? '变更接收人' : '交接账户' }}</el-button>
             </template>
           </el-table-column>
@@ -115,6 +119,8 @@
     <el-button v-else-if="!loading" @click="load">重新加载</el-button>
     <PointBatchDetails v-if="batchesOpen && overview?.wallet" :key="overview.tenantId" :focus-batch="focusedBatch" @close="closeBatches" />
     <WorkspaceTerminationModal v-if="terminateOpen && overview" :tenant="overview.tenantId" @close="terminateOpen=false" />
+    <CrossTeamHandoffs v-if="crossTeamOpen && overview?.isTeam" :key="overview.tenantId" :tenant-id="overview.tenantId"
+      :owner="isOwner" :accounts="accounts" @updated="load" @close="crossTeamOpen = false" />
     <el-dialog v-model="clientDialog" :title="editing ? '重命名分组' : '新增分组'" width="min(420px, calc(100vw - 32px))">
       <el-input v-model="clientName" maxlength="128" placeholder="分组名称" aria-label="分组名称" />
       <p v-if="clientError" class="field-error" role="alert">{{ clientError }}</p>
@@ -137,6 +143,7 @@
 </template>
 <script setup lang="ts">
 import WorkspaceTerminationModal from './WorkspaceTerminationModal.vue';
+import CrossTeamHandoffs from './CrossTeamHandoffs.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { isPointBatchId } from '@/features/tenant/inboxPresentation';
@@ -155,6 +162,7 @@ import { workspaceOverview, workspaceAccounts, workspacePointHistory, saveClient
   type PendingOwnership, type HandoffRecipient, type WorkspaceOverview, type AccountBinding, type ClientSpace } from '@/features/tenant/workspaceApi';
 const user = useUserStore(), overview = ref<WorkspaceOverview>(), accounts = ref<AccountBinding[]>([]), loading = ref(true);
 const terminateOpen = ref(false);
+const crossTeamOpen = ref(false);
 const route=useRoute(),router=useRouter();
 const batchesOpen = ref(false);
 const focusedBatch=computed(()=>isPointBatchId(route.query.pointBatch)?route.query.pointBatch:undefined);

@@ -6,7 +6,7 @@ export interface Workspace { tenantId: string; name: string; membershipId: strin
 export interface ClientSpace { id: string; name: string; is_default: boolean }
 export interface Wallet { available: number; frozen: number; consumed: number }
 export interface WorkspaceOverview extends Workspace { isTeam?: boolean; accountLimit: number; accountsUsed: number; clientSpaces: ClientSpace[]; wallet?: Wallet }
-export interface AccountBinding { id: string; bound_user_id: string; client_space_id: string; status: string; advertiser_id: string; account_name: string; authorization_status: string; authorization_paths: number; handoff_membership_id?: string; reusable_at?: string }
+export interface AccountBinding { id: string; bound_user_id: string; client_space_id: string; status: string; advertiser_id: string; account_name: string; authorization_status: string; authorization_paths: number; handoff_membership_id?: string; reusable_at?: string; cross_team_pending?: number }
 const base = '/api/v1/tenant/workspaces';
 const teamPath = `${base}/current/team`;
 export const listWorkspaces = () => apiGet<Workspace[]>(base);
@@ -54,3 +54,17 @@ export interface HandoffRecipient { membership_id: string; user_id: string; phon
 export const handoffRecipients = () => apiGet<HandoffRecipient[]>(`${base}/current/accounts/handoff-recipients`, quietTeamRequest);
 export const requestHandoff = (id: string, membershipId: string) =>
   apiPost(`${base}/current/accounts/${encodeURIComponent(id)}/handoff`, { membershipId }, quietTeamRequest);
+export type CrossHandoffStatus = 'SOURCE_REVIEW'|'WAITING_ACCEPTANCE'|'PROTECTED'|'COMPLETED'|'CANCELLED'|'EXPIRED';
+export interface CrossHandoff {
+  id: string; sourceBindingId: string; sourceTenantId: string; targetTenantId: string; sourceName: string; targetName: string;
+  accountName?: string; advertiserId: string; status: CrossHandoffStatus; recipientId?: string; createdAt: string; reusableAt?: string;
+  canConfirmSource: boolean; canAccept: boolean; canAuthorize: boolean; canCancel: boolean;
+}
+const crossBase = `${base}/current/cross-team-handoffs`;
+export const listCrossHandoffs = () => apiGet<CrossHandoff[]>(crossBase,quietTeamRequest);
+export const requestCrossHandoff = (binding: string,receivingTeamId: string) =>
+  apiPost<{id: string}>(`${base}/current/accounts/${encodeURIComponent(binding)}/cross-team-handoff`,{receivingTeamId},quietTeamRequest);
+export const confirmCrossHandoff = (id: string) => apiPost(`${crossBase}/${encodeURIComponent(id)}/source-confirm`,{},quietTeamRequest);
+export const acceptCrossHandoff = (id: string,membershipId: string) =>
+  apiPost(`${crossBase}/${encodeURIComponent(id)}/accept`,{ membershipId },quietTeamRequest);
+export const cancelCrossHandoff = (id: string) => apiDelete(`${crossBase}/${encodeURIComponent(id)}`,quietTeamRequest);
