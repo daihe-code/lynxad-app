@@ -401,6 +401,40 @@ class OptimizationDecisionPersistenceTest {
         verifyNoInteractions(engine,management);
     }
 
+    @Test void confirmingUnchangedRulesClearsTheConfigurationHoldOnlyAfterVerification(){
+        var gateway=mock(OptimizationExecutionGateway.class);
+        var insights=mock(PlanInsightsService.class);
+        var execution=mock(OptimizationExecutionService.class);
+        var service=new OptimizationRuleResumeService(store,journal,gateway,insights,confirmations,execution,json);
+        when(gateway.rulePlan("tenant","plan")).thenReturn(plan);
+        when(gateway.ready()).thenReturn(true);
+        when(gateway.readPlanFacts(plan,false)).thenReturn(planFacts("DELIVERING","DELIVERY_OK"));
+        var tenant=plan.tenantId();
+        var id=plan.id();
+        when(insights.data(eq(tenant),eq(id),any(),eq(true)))
+            .thenReturn(spend("320"),new PlanInsightsService.Statistics(Map.of(),List.of(),null,Instant.now(),null),spend("320"));
+        journal.hold("tenant",List.of("plan"),"配置待核对");
+        var held=store.get(tenant,id).orElseThrow();
+        assertEquals("配置待核对",held.visibleHoldReason());
+        var original=held.policy().rules();
+        assertEquals(OptimizationRuleResumeService.Outcome.BELOW_LIMIT,service.configurationPreview(tenant,id,original,held.version()).outcome());
+        assertEquals(held.holdReason(),store.get(tenant,id).orElseThrow().holdReason());
+
+        service.configure(tenant,id,original,true,held.version(),null,"测试操作人");
+        var stillHeld=store.get(tenant,id).orElseThrow();
+        assertEquals(held.holdReason(),stillHeld.holdReason());
+        assertEquals(original,stillHeld.policy().rules());
+
+        service.configure(tenant,id,original,true,stillHeld.version(),null,"测试操作人");
+        var confirmed=store.get(tenant,id).orElseThrow();
+        assertNull(confirmed.holdReason());
+        assertNull(confirmed.pendingRules());
+        assertTrue(confirmed.enabled());
+        assertEquals(original,confirmed.policy().rules());
+        verify(gateway,never()).write(any(),any());
+        verifyNoInteractions(execution);
+    }
+
     @Test void enablingWithoutReliableSpendDoesNotSaveRules(){
         var gateway=mock(OptimizationExecutionGateway.class);
         var insights=mock(PlanInsightsService.class);

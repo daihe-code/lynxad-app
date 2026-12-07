@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planOptimizationPresentation as present } from '../src/features/delivery/planOptimizationStatus.ts';
+import { planOptimizationEntryTab, planOptimizationPresentation as present } from '../src/features/delivery/planOptimizationStatus.ts';
 import { campaignTableColumns } from '../src/features/delivery/campaignTableColumns.ts';
 
 const plan = { qcPlanId: '1880818347348088', status: 'DELIVERING' };
@@ -25,6 +25,21 @@ test('loading and failed requests never appear as unconfigured or healthy', () =
   assert.equal(present(plan, { ...state, stale: true }).label, '等待数据');
   assert.deepEqual(present(plan, { ...state, failed: true }), { label: '等待数据', tone: 'muted', action: '查看盯盘详情' });
   assert.equal(present(plan, { ...state, holdReason: 'manual' }).label, '需核对配置');
+});
+test('only already configured, enabled rules with a configuration hold open the rule-review drawer', () => {
+  const held = { ...state, ruleBased: true, holdReason: '配置待核对' };
+  assert.deepEqual(present(plan, held), { label: '需核对配置', tone: 'warning', action: '核对盯盘规则' });
+  assert.equal(planOptimizationEntryTab(plan, held), 'optimization-review');
+  assert.equal(planOptimizationEntryTab(plan, { ...held, ruleBased: false }), 'optimization');
+  assert.equal(planOptimizationEntryTab(plan, { ...held, enabled: false }), 'optimization');
+  assert.equal(planOptimizationEntryTab({ ...plan, status: 'FINISHED' }, held), 'optimization');
+  for (const [holdReason, label] of [['AUTHORIZATION_REQUIRED', '待核对授权'], ['SERVICE_EXPIRED', '服务到期'],
+    ['REVISION_REQUIRED', '规则待生效'], ['PLAN_ENDED', '已结束']]) {
+    const lifecycle = { ...held, holdReason };
+    assert.equal(planOptimizationEntryTab(plan, lifecycle), 'optimization');
+    assert.equal(present(plan, lifecycle).label, label);
+  }
+  assert.deepEqual(present(plan, { ...held, holdReason: undefined }), { label: '盯盘中', tone: 'success', action: '查看盯盘详情' });
 });
 test('verified zero delivery is distinct from waiting for data', () => {
   const zeroDelivery = { ...state, state: 'NO_DELIVERY' };

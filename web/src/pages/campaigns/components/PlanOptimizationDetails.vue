@@ -157,7 +157,7 @@
       <div class="footer-actions">
         <el-button v-if="data.pending.length && !paused" :loading="refreshing" @click="load">查看最新状态</el-button>
         <el-button v-if="!planEnded" :type="paused ? 'default' : 'primary'" :disabled="closing || resuming || recoveryChecking" @click="emit('edit')">
-          {{ data.view.policy.enabled || paused ? '修改规则' : '设置并开启' }}
+          {{ reviewingConfig ? '核对配置' : data.view.policy.enabled || paused ? '修改规则' : '设置并开启' }}
         </el-button>
         <el-button v-if="canResume" type="primary" :disabled="closing || recoveryBlocked" @click="openResumeConfirmation">{{ paused ? '恢复盯盘优化' : '核对并生效' }}</el-button>
       </div>
@@ -176,6 +176,7 @@ import PlanOptimizationAuthorizationRecovery from './PlanOptimizationAuthorizati
 import { requestFailure } from '@/api/apiErrors';
 import { previewOptimizationDecision, confirmOptimizationDecision, startOptimizationReview, type DecisionPreview, type MonitoringRecommendation, getOptimizationDetails, recheckOptimization, saveOptimizationRules, type OptimizationDetails, type OptimizationEvent, getOptimizationResumePreview, confirmOptimizationResume, type OptimizationResumePreview } from '@/features/delivery/optimizationApi';
 import { isOptimizationPlanEnded, isPausedPlanResume, monitoringDuration, optimizationDetailState } from '@/features/delivery/optimizationDetails';
+import { isOptimizationConfigHold } from '@/features/delivery/optimizationRules';
 import { defaultOptimizationRules } from '@/features/delivery/optimizationRules';
 import { planStatusDisplay } from '@/features/delivery/planStatus';
 import { listControlTasks, type ControlTask, type PlanListVo } from '@/features/delivery/deliveryApi';
@@ -201,6 +202,7 @@ const localPlanDisplay = computed(() => planStatusDisplay(data.value?.view.planS
 const planEnded = computed(() => isOptimizationPlanEnded(localPlanDisplay.value.group)
   || data.value?.view.holdReason === 'PLAN_ENDED' || data.value?.view.planStatus === 'FINISHED' || props.plan?.status === 'FINISHED');
 const paused = computed(() => !!data.value?.view.policy.rules && !data.value.view.policy.enabled);
+const reviewingConfig = computed(() => !!data.value?.view.policy.rules && data.value.view.policy.enabled && isOptimizationConfigHold(data.value.view.holdReason));
 const canResume = computed(() => !planEnded.value && (paused.value || !!data.value?.view.pendingRules ||
   ['AUTHORIZATION_REQUIRED', 'SERVICE_EXPIRED', 'REVISION_REQUIRED'].includes(data.value?.view.holdReason || '')));
 const accountStatus = computed(() => data.value?.accountStatus || props.account?.status);

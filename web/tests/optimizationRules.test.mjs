@@ -15,6 +15,18 @@ test('rule validation catches amount relationships, incomplete values and fracti
   }
   assert.equal(numericOptimizationRules({ ...rules, spendProtection: '480.50' }).spendProtection, 480.5);
 });
+test('runaway validation gives independent field messages and keeps the original limits', () => {
+  const rules = defaultOptimizationRules();
+  assert.deepEqual(validateOptimizationRules({ ...rules, runawayMinutes: '', runawaySpend: '' }), {
+    runawayMinutes: '请输入观察时长', runawaySpend: '请输入消耗金额',
+  });
+  assert.deepEqual(validateOptimizationRules({ ...rules, runawayMinutes: 61, runawaySpend: '1.001' }), {
+    runawayMinutes: '请输入 1–60 的整数', runawaySpend: '请输入有效金额，最多两位小数',
+  });
+  assert.equal(validateOptimizationRules({ ...rules, runawaySpend: '1000000000' }).runawaySpend, '金额须在 0.01–999,999,999.99 元之间');
+  assert.deepEqual(validateOptimizationRules({ ...rules, runawayMinutes: 1, runawaySpend: '0.01' }), {});
+  assert.deepEqual(validateOptimizationRules({ ...rules, runawayMinutes: 60, runawaySpend: '999999999.99' }), {});
+});
 const fixture = () => ({ view: { policy: { enabled: true }, stale: false, result: { state: 'READY', daily_spend: '120', daily_net_revenue: '600' } }, pending: [], effectiveSeconds: 0, summary: { found: 0, completed: 0, protectedCount: 0 }, history: { records: [], total: 0 } });
 test('verification never appears as confirmed, even when monitoring was closed', () => {
   const data = fixture(); data.pending = [{ status: 'VERIFY_PENDING' }]; data.view.policy.enabled = false;

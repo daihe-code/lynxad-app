@@ -8,10 +8,10 @@ import type { PlanListVo } from '@/features/delivery/deliveryApi';
 import type { AccountVo } from '@/features/identity/oauthApi';
 import PlanOptimizationRules from './PlanOptimizationRules.vue';
 import PlanOptimizationDetails from './PlanOptimizationDetails.vue';
-const props = defineProps<{ planId: string; plan?: PlanListVo; account?: AccountVo; configured?: boolean; startInHistory?: boolean }>();
+const props = defineProps<{ planId: string; plan?: PlanListVo; account?: AccountVo; configured?: boolean; startInHistory?: boolean; startInRuleReview?: boolean }>();
 const emit = defineEmits<{ saved: []; close: []; data: [tab: string] }>();
-const editing = ref(!props.configured && !props.startInHistory), revision = ref(0);
+const editing = ref(props.startInRuleReview || (!props.configured && !props.startInHistory)), revision = ref(0);
 const authorizationRecovery = ref<'recheck' | 'reauthorize' | 'opened'>();
-function cancelEdit() { if (props.configured || revision.value || props.startInHistory) editing.value = false; else emit('close'); }
+function cancelEdit() { if (props.configured || revision.value || props.startInHistory || props.startInRuleReview) editing.value = false; else emit('close'); }
 function savedRules() { emit('saved'); revision.value++; editing.value = false; }
 </script>

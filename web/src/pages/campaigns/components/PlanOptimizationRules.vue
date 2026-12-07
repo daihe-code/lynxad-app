@@ -1,7 +1,7 @@
 <template>
   <div v-loading="loading" class="rules-editor" :class="{ 'paused-editor': paused }">
     <header>
-      <div class="heading"><h2>{{ configured ? '修改盯盘规则' : '设置盯盘优化规则' }}</h2><span v-if="view" class="tag" :class="{ 'paused-tag': paused }">{{ paused ? '盯盘优化：已暂停' : view.policy.enabled ? '已开启' : '尚未开启' }}</span><button class="close" aria-label="关闭盯盘规则" :disabled="saving" @click="emit('close')">×</button></div>
+      <div class="heading"><h2>{{ reviewingConfig ? '核对盯盘规则' : configured ? '修改盯盘规则' : '设置盯盘优化规则' }}</h2><span v-if="view" class="tag" :class="{ 'paused-tag': paused || reviewingConfig }">{{ reviewingConfig ? '需核对配置' : paused ? '盯盘优化：已暂停' : view.policy.enabled ? '已开启' : '尚未开启' }}</span><button class="close" aria-label="关闭盯盘规则" :disabled="saving" @click="emit('close')">×</button></div>
       <div class="plan"><div><strong>{{ plan?.name || '当前投放计划' }}</strong><small>广告账户：{{ accountName || plan?.accountId || '—' }}</small></div><el-tag size="small">{{ planStatus }}</el-tag></div>
       <nav><button v-for="(title, i) in sections" :key="title" :class="{ active: active === i }" @click="jump(i)">{{ title }}</button></nav>
     </header>
@@ -26,7 +26,20 @@
           <p>达到提醒金额时通知你；达到保护金额时，按以下方式处理。</p>
           <el-form-item label="达到保护金额后的处理方式" required :error="errors.protectionAction"><el-radio-group v-model="form.protectionAction"><el-radio value="CONFIRM">提醒我确认暂停</el-radio><el-radio value="AUTO_PAUSE">允许小灵自动暂停本计划</el-radio></el-radio-group></el-form-item>
           <p>选择自动暂停即授予本计划消耗保护权限；独立调控任务另行处理。恢复投放始终需你确认。</p>
-          <div class="panel runaway"><h4>跑飞提醒 <span class="tag">每分钟检查</span></h4><p>消耗异常快、成交没有跟上时，及时提醒。</p><div class="runaway-fields"><span>最近</span><el-form-item :error="errors.runawayMinutes"><el-input v-model="form.runawayMinutes" inputmode="numeric" aria-label="跑飞观察分钟数" /></el-form-item><span>分钟，消耗达到</span><el-form-item :error="errors.runawaySpend"><el-input v-model="form.runawaySpend" inputmode="decimal" aria-label="跑飞提醒消耗" /></el-form-item><span>元</span></div><p>且成交表现未达到本计划要求时提醒。</p><small>核对成交回传与投放变化；数据不足时继续观察。跑飞暂停仍需你确认。</small></div>
+          <div class="panel runaway">
+            <h4>跑飞提醒 <span class="tag">每分钟检查</span></h4>
+            <p>消耗异常快、成交没有跟上时，及时提醒。</p>
+            <div class="runaway-fields">
+              <el-form-item label="观察时长" :error="errors.runawayMinutes">
+                <el-input v-model="form.runawayMinutes" inputmode="numeric" aria-label="跑飞观察时长"><template #append>分钟</template></el-input>
+              </el-form-item>
+              <el-form-item label="消耗达到" :error="errors.runawaySpend">
+                <el-input v-model="form.runawaySpend" inputmode="decimal" aria-label="跑飞提醒消耗"><template #append>元</template></el-input>
+              </el-form-item>
+            </div>
+            <p>在该时长内达到消耗金额，且成交表现未达到本计划要求时提醒。</p>
+            <small>核对成交回传与投放变化；数据不足时继续观察。跑飞暂停仍需你确认。</small>
+          </div>
           <p class="note">暂停生效和数据更新存在延迟，最终消耗可能超过设置金额。</p>
         </section>
         <section ref="growthSection">
@@ -38,7 +51,7 @@
         <section class="capabilities"><button class="expand" :aria-expanded="expanded" @click="expanded = !expanded"><h3>能力与处理说明 <span class="tag">了解即可</span></h3><span>{{ expanded ? '收起' : '展开' }}⌄</span></button><template v-if="expanded"><h4>小灵会寻找哪些机会？</h4><table><thead><tr><th>发现的表现</th><th>对应处理建议</th></tr></thead><tbody><tr v-for="row in opportunities" :key="row[0]"><td>{{ row[0] }}</td><td>{{ row[1] }}</td></tr></tbody></table><h4>发现机会后怎样处理？</h4><p>先核对数据、投放资格、当前消耗和运行任务，再给出具体建议。每次说明原因、预算和观察安排，由你确认后执行，并继续跟踪结果。</p><p>有跑飞或其他消耗风险时，先处理风险，暂缓追加投入建议；不会自动提高消耗保护金额。</p></template></section>
       </template>
     </main>
-    <footer><small>{{ dirty ? '修改尚未保存' : '' }}</small><div><el-button :disabled="saving" @click="emit('close')">取消</el-button><el-button v-if="view?.available" type="primary" :loading="saving" :disabled="!form" @click="save">{{ paused ? '保存规则，不恢复' : configured ? '保存修改' : '保存并开启' }}</el-button></div></footer>
+    <footer><small>{{ dirty ? '修改尚未保存' : '' }}</small><div><el-button :disabled="saving" @click="emit('close')">取消</el-button><el-button v-if="view?.available" type="primary" :loading="saving" :disabled="!form" @click="save">{{ saveLabel }}</el-button></div></footer>
   </div>
 </template>
 <script setup lang="ts">
@@ -47,7 +60,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { CircleCheckFilled } from '@element-plus/icons-vue';
 import { requestFailure } from '@/api/apiErrors';
 import { getOptimizationRules, previewOptimizationRules, saveOptimizationRules, type OptimizationRules, type OptimizationView } from '@/features/delivery/optimizationApi';
-import { defaultOptimizationRules, numericOptimizationRules, validateOptimizationRules } from '@/features/delivery/optimizationRules';
+import { defaultOptimizationRules, isOptimizationConfigHold, numericOptimizationRules, validateOptimizationRules } from '@/features/delivery/optimizationRules';
 import { planStatusDisplay } from '@/features/delivery/planStatus';
 import type { PlanListVo } from '@/features/delivery/deliveryApi';
 const props = defineProps<{ planId: string; plan?: PlanListVo; accountName?: string }>();
@@ -58,10 +71,12 @@ const view = ref<OptimizationView>(), form = ref<OptimizationRules>(), errors = 
 const planStatus = computed(() => planStatusDisplay(view.value?.planStatus || props.plan?.status, view.value?.qcStatus ?? props.plan?.qcStatus).label);
 const configured = computed(() => !!(view.value?.policy.rules || view.value?.policy.enabled));
 const paused = computed(() => configured.value && !view.value?.policy.enabled);
+const reviewingConfig = computed(() => !!view.value?.policy.rules && view.value.policy.enabled && isOptimizationConfigHold(view.value.holdReason));
 const loading = ref(true), saving = ref(false), error = ref(''), expanded = ref(false), active = ref(0);
 const scrollArea = ref<HTMLElement>(), roiSection = ref<HTMLElement>(), spendSection = ref<HTMLElement>(), growthSection = ref<HTMLElement>();
 let disposed = false, saved = '';
 const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== saved);
+const saveLabel = computed(() => paused.value ? '保存规则，不恢复' : reviewingConfig.value ? dirty.value ? '保存并核对' : '确认沿用' : configured.value ? '保存修改' : '保存并开启');
 const format = (value: unknown) => value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 function jump(index: number) { active.value = index; const element = [roiSection.value, spendSection.value, growthSection.value][index]; if (element && scrollArea.value) scrollArea.value.scrollTo({ top: element.offsetTop - 8, behavior: 'smooth' }); }
 function onScroll() { if (!scrollArea.value) return; const top = scrollArea.value.getBoundingClientRect().top + 65; let index = 0; [roiSection.value, spendSection.value, growthSection.value].forEach((element, i) => { if (element && element.getBoundingClientRect().top <= top) index = i; }); active.value = index; }
@@ -72,6 +87,7 @@ async function save() {
   saving.value = true; error.value = '';
   const rules = numericOptimizationRules(form.value);
   const expectedVersion = view.value.version;
+  const wasReviewing = reviewingConfig.value;
   try {
     if (!paused.value && rules.protectionAction === 'AUTO_PAUSE') {
       try {
@@ -103,7 +119,7 @@ async function save() {
     if (disposed) return;
     view.value = value;
     saved = JSON.stringify(form.value);
-    ElMessage.success({ message: value.pendingRules ? '规则已保存，待核对生效' : '盯盘规则已保存', duration: 3000 });
+    ElMessage.success({ message: value.pendingRules ? '规则已保存，待核对生效' : wasReviewing && !value.holdReason ? '盯盘规则已核对' : '盯盘规则已保存', duration: 3000 });
     emit('saved');
   } catch (cause) {
     if (!disposed) error.value = requestFailure(cause, { method: 'PUT' }).message;
@@ -118,4 +134,9 @@ onBeforeUnmount(() => { disposed = true; });
 .tag.paused-tag{background:#fff0db;color:#a45c10}
 .paused-editor section{margin-top:8px}
 .rules-editor{height:100%;display:flex;flex-direction:column;background:#fff;color:#202444}header{padding:18px 22px 0;flex:none}.heading{display:flex;align-items:center;gap:12px}h2{font-size:18px;margin:0}.tag{font-size:11px;padding:3px 10px;border-radius:16px;background:#efefff;color:#6f7399}.close{margin-left:auto;border:0;background:none;font-size:27px;color:#72779a;cursor:pointer}.plan{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;margin:16px 0 8px;background:linear-gradient(100deg,#f6f5ff,#f2f6ff);border:1px solid #e3e5f7;border-radius:7px}.plan strong{font-size:14px;overflow-wrap:anywhere}small{display:block;font-size:12px;color:#7d83a6;line-height:1.7}.plan small{margin-top:5px}nav{display:flex;border-bottom:1px solid #dedff1}nav button{width:33.333%;padding:16px 3px 12px;border:0;border-bottom:2px solid transparent;background:white;color:#666d90;cursor:pointer;font-size:14px;font-weight:600}nav button.active{color:#5546ff;border-bottom-color:#5546ff}main{flex:1;min-height:0;overflow:auto;position:relative;padding:16px 22px 28px}section{padding:18px 16px;border:1px solid #e1e5f4;border-radius:8px;margin-bottom:14px}h3{display:flex;align-items:center;gap:10px;font-size:16px;margin:0 0 18px}h3>b{padding:6px;background:#eeecff;color:#5849ff;border-radius:50%;font-size:14px}.base{display:flex;gap:12px;align-items:center;background:#efedff;border-radius:7px;padding:14px;margin-bottom:14px;color:#5947fb}.base>.el-icon{font-size:25px}.base strong{font-size:14px}.base small{margin-top:5px}p{font-size:12px;color:#7d83a6;line-height:1.8;margin:8px 0 12px}:deep(.el-form-item){margin-bottom:18px}:deep(.el-form-item__label){font-size:13px;font-weight:600;line-height:1.6;margin-bottom:7px}:deep(.el-input__wrapper){box-shadow:0 0 0 1px #d7dcef inset;background:#fff}:deep(.el-input__inner){font-weight:600;color:#23264d}:deep(.el-form-item.is-error .el-input__wrapper){box-shadow:0 0 0 1px var(--el-color-danger) inset}.roi-input{align-items:center;gap:20px}.roi-input :deep(.el-form-item__content){max-width:190px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:28px}.pair :deep(.el-form-item){display:block}.panel{padding:12px;margin-top:12px;background:#f5f4ff;border-radius:7px}h4{font-size:13px;margin:0 0 8px}.concerns{display:grid;grid-template-columns:1fr 1fr;gap:8px}.concerns span{background:#fff;padding:8px;font-size:11px;color:#7d83a6;border-radius:5px}.runaway{border:1px solid #dad5ff;background:#f4f1ff;padding:14px}.runaway h4{color:#5947fb}.runaway-fields{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;font-weight:600}.runaway-fields :deep(.el-form-item){max-width:100px;margin:0 0 5px}.note{background:#f1efff;color:#737aa0;border-radius:6px;padding:10px;font-size:12px;line-height:1.7}.summary{background:#f2f3ff;border-radius:6px;padding:12px;margin-bottom:18px;display:flex;flex-wrap:wrap;gap:12px;font-size:12px}.expand{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;padding:0;border:0;background:none;cursor:pointer;color:inherit}.expand h3{margin:0;font-size:14px;flex-wrap:wrap}.expand>span{font-size:12px;color:#5947fb;white-space:nowrap}.capabilities h4{margin-top:16px}table{border-collapse:collapse;width:100%;font-size:12px;color:#737aa0;margin:12px 0 18px}th,td{border:1px solid #e1e4f7;padding:6px;text-align:left}th{background:#efefff;color:#31365d}footer{flex:none;display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid #e6e7f4;padding:12px 22px}footer>div{display:flex;gap:10px}footer :deep(.el-button + .el-button){margin-left:0}@media(max-width:600px){header{padding:14px 14px 0}main{padding:14px}footer{padding:12px 14px}.pair,.concerns{grid-template-columns:1fr;gap:4px}.roi-input{display:block}nav button{font-size:12px}.plan strong{font-size:12px}section{padding:14px}}
+.runaway .runaway-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);align-items:start;gap:12px}
+.runaway-fields :deep(.el-form-item){display:block;min-width:0;max-width:none;margin:0}
+.runaway-fields :deep(.el-form-item__error){position:static;flex-basis:100%;padding-top:5px;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
+.runaway-fields :deep(.el-input-group__append){padding-inline:10px}
+@media(max-width:500px){.runaway .runaway-fields{grid-template-columns:minmax(0,1fr);gap:10px}}
 </style>

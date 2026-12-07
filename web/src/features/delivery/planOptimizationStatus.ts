@@ -1,5 +1,6 @@
 import type { PlanOptimizationStatus } from './optimizationApi';
 import { isOptimizationPlanEnded } from './optimizationDetails.ts';
+import { isOptimizationConfigHold } from './optimizationRules.ts';
 import { planStatusDisplay } from './planStatus.ts';
 
 type OptimizationPlan = { qcPlanId?: string | null; status: string; qcStatus?: string | null };
@@ -7,6 +8,11 @@ type OptimizationPlan = { qcPlanId?: string | null; status: string; qcStatus?: s
 export function hasPlanOptimization(plan: OptimizationPlan) {
   const group = planStatusDisplay(plan.status, plan.qcStatus).group;
   return (Boolean(plan.qcPlanId) || plan.status === 'PAUSED' && plan.qcStatus === 'TRANSFER_ARCHIVED') && !['DRAFT', 'DELETED'].includes(group);
+}
+
+export function planOptimizationEntryTab(plan: OptimizationPlan, state?: PlanOptimizationStatus) {
+  return state?.enabled && state.ruleBased && isOptimizationConfigHold(state.holdReason) && hasPlanOptimization(plan)
+    && !isOptimizationPlanEnded(planStatusDisplay(plan.status, plan.qcStatus).group) ? 'optimization-review' : 'optimization';
 }
 
 export function planOptimizationPresentation(plan: OptimizationPlan, state: PlanOptimizationStatus | undefined, loading = false, failed = false) {
@@ -21,7 +27,7 @@ export function planOptimizationPresentation(plan: OptimizationPlan, state: Plan
   if (state.holdReason === 'AUTHORIZATION_REQUIRED') return { label: '待核对授权', tone: 'warning', action };
   if (state.holdReason === 'SERVICE_EXPIRED') return { label: '服务到期', tone: 'warning', action };
   if (state.holdReason === 'REVISION_REQUIRED') return { label: '规则待生效', tone: 'warning', action };
-  if (state.holdReason) return { label: '需核对配置', tone: 'warning', action };
+  if (state.holdReason) return { label: '需核对配置', tone: 'warning', action: planOptimizationEntryTab(plan, state) === 'optimization-review' ? '核对盯盘规则' : action };
   if (status.detail === 'TIME_NO_REACH' || ['PENDING_AUDIT', 'AUDIT', 'REAUDIT'].includes(status.group) || plan.qcStatus === 'PRE_ONLINE') return { label: '待投放生效', tone: 'muted', action };
   if (status.group === 'PAUSED') return { label: '观察暂停', tone: 'muted', action };
   if (status.group !== 'DELIVERING') return { label: '投放受限', tone: 'warning', action };

@@ -126,7 +126,7 @@
       <PlanInsights v-if="insightsPlanId" :key="insightsPlanId" :plan-id="insightsPlanId" :tab="insightsTab" :initial-range="insightsRange" @tab="setInsightsTab" @range="setInsightsRange" @changed="load()" />
     </el-drawer>
     <el-drawer :model-value="!!optimizationPlanId" :with-header="false" size="min(760px, 100vw)" class="optimization-drawer" destroy-on-close @update:model-value="onInsightsVisible">
-      <PlanOptimization v-if="optimizationPlanId" :key="`${optimizationPlanId}:${route.query.tab}`" :plan-id="optimizationPlanId" :plan="optimizationPlan" :account="accounts.find(account => account.accountId === optimizationPlan?.accountId)" :configured="!!optimizationStatuses[optimizationPlanId]" :start-in-history="startInOptimizationHistory" @saved="loadOptimizationStatuses(records)" @close="closeInsights" @data="setInsightsTab($event)" />
+      <PlanOptimization v-if="optimizationPlanId" :key="`${optimizationPlanId}:${route.query.tab}`" :plan-id="optimizationPlanId" :plan="optimizationPlan" :account="accounts.find(account => account.accountId === optimizationPlan?.accountId)" :configured="!!optimizationStatuses[optimizationPlanId]" :start-in-history="startInOptimizationHistory" :start-in-rule-review="startInOptimizationReview" @saved="loadOptimizationStatuses(records)" @close="closeInsights" @data="setInsightsTab($event)" />
     </el-drawer>
   </div>
 </template>
@@ -137,7 +137,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { campaignTableColumns, columnWidthsPreferenceKey, maximumColumnWidth } from '@/features/delivery/campaignTableColumns';
 import { useCampaignColumnResize } from '@/features/delivery/useCampaignColumnResize';
 import { getOptimizationStatuses, type PlanOptimizationStatus } from '@/features/delivery/optimizationApi';
-import { hasPlanOptimization, planOptimizationPresentation } from '@/features/delivery/planOptimizationStatus';
+import { hasPlanOptimization, planOptimizationEntryTab, planOptimizationPresentation } from '@/features/delivery/planOptimizationStatus';
 import PlanOptimization from './components/PlanOptimization.vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, type CascaderInstance } from 'element-plus';
@@ -167,7 +167,8 @@ import { recentRange, rangeError, shanghaiToday, shiftDay, type StatisticsRange 
 const user = useUserStore();
 const router = useRouter(), route = useRoute(), wizard = useWizardStore();
 const startInOptimizationHistory = computed(() => route.query.tab === 'optimization-history');
-const showOptimization = computed(() => route.query.tab === 'optimization' || startInOptimizationHistory.value);
+const startInOptimizationReview = computed(() => route.query.tab === 'optimization-review');
+const showOptimization = computed(() => route.query.tab === 'optimization' || startInOptimizationHistory.value || startInOptimizationReview.value);
 const insightsPlanId = computed(() => !showOptimization.value && typeof route.query.plan === 'string' ? route.query.plan : '');
 const optimizationPlanId = computed(() => showOptimization.value && typeof route.query.plan === 'string' ? route.query.plan : '');
 const optimizationPlan = computed(() => records.value.find(row => row.planId === optimizationPlanId.value));
@@ -217,7 +218,7 @@ async function loadOptimizationStatuses(rows: PlanListVo[], signal?: AbortSignal
 }
 function openOptimization(row: PlanListVo) {
   if (optimizationFailed.value) { void loadOptimizationStatuses(records.value); return; }
-  void router.push(insightsLink(row.planId, 'optimization'));
+  void router.push(insightsLink(row.planId, planOptimizationEntryTab(row, optimizationStatuses.value[row.planId])));
 }
 const openByPlan = ref<Record<string, string[]>>({});
 const pageNum = ref(1), pageSize = ref(10), compact = ref(false), showTools = ref(true);
