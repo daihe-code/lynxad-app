@@ -2,6 +2,7 @@ package com.lynx.ad.application.billing;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lynx.ad.modules.billing.application.PaymentCommandService;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
@@ -29,20 +30,25 @@ public final class BillingFlowHelper {
         JsonNode pay = BillingItSupport.json(
                 mapper,
                 mvc,
-                MockMvcRequestBuilders.post("/api/v1/billing/payments")
+                MockMvcRequestBuilders.post("/api/v1/billing/checkout/orders/" + orderId + "/prepare")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"orderId\":\"" + orderId + "\"}"));
+                        .content("{\"version\":\"" + PaymentCommandService.CASHIER_AGREEMENT + "\"}"));
+        if (pay.path("code").asInt(-1) != 0) return pay;
+        var payment = pay.path("data").path("payment");
+        if (payment.path("paymentId").asText().isBlank() || payment.path("mockNonce").asText().isBlank()) {
+            throw new AssertionError("Expected an original order's mock checkout payment");
+        }
         return BillingItSupport.json(
                 mapper,
                 mvc,
                 MockMvcRequestBuilders.post("/api/v1/billing/payments/"
-                                + pay.path("data").path("paymentId").asText()
+                                + payment.path("paymentId").asText()
                                 + "/mock-complete")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"success\":true,\"nonce\":\""
-                                + pay.path("data").path("mockNonce").asText()
+                                + payment.path("mockNonce").asText()
                                 + "\"}"));
     }
 }

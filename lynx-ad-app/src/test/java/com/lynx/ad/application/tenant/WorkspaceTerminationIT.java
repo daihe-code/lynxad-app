@@ -13,6 +13,8 @@ import com.lynx.ad.common.domain.PhoneNumber;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.common.security.*;
 import com.lynx.ad.modules.billing.application.GenerationCharges;
+import com.lynx.ad.modules.billing.application.GenerationHoldReconciliation;
+import com.lynx.ad.modules.billing.application.WorkspacePricing;
 import com.lynx.ad.modules.billing.application.PaymentCommandService;
 import com.lynx.ad.modules.billing.application.PointWalletService;
 import com.lynx.ad.modules.billing.infrastructure.adapter.AlipayPaymentAdapter;
@@ -29,12 +31,16 @@ import com.lynx.ad.modules.tenant.domain.port.UserRepository;
 import com.lynx.ad.starter.LynxAdApplication;
 import com.lynx.ad.support.AbstractContainerIT;
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -44,7 +50,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-@SpringBootTest(classes=LynxAdApplication.class,properties={"lynx.ad.team-termination.poll-ms=600000","lynx.ad.creation.poll-ms=600000"})
+@SpringBootTest(classes=LynxAdApplication.class,properties={"lynx.ad.team-termination.poll-ms=600000","lynx.ad.creation.poll-ms=600000",
+        "lynx.ad.billing.generation-hold-initial-ms=600000"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class WorkspaceTerminationIT extends AbstractContainerIT {
@@ -54,6 +61,8 @@ class WorkspaceTerminationIT extends AbstractContainerIT {
     @Autowired JwtService jwt;
     @Autowired WorkspaceTerminationService termination;
     @Autowired PointWalletService wallet;
+    @Autowired GenerationHoldReconciliation holdReconciliation;
+    @Autowired GenerationCharges charges;
     @Autowired CreationStore creations;
     @Autowired CreationWorkflowService workflow;
     @Autowired UserRepository users;
@@ -142,8 +151,9 @@ class WorkspaceTerminationIT extends AbstractContainerIT {
         assertEquals("delivering",jdbc.queryForObject("SELECT status FROM ad_plan WHERE id=?",String.class,live));
     }
 
-    @Test void sentRemakeUsesOnlyItsOriginalReceiptAndUnsentConfirmationReleasesItsHold() throws Exception {
-        UserId owner=user("13900009521"), member=user("13900009522");
+    @ParameterizedTest @ValueSource(booleans={true,false})
+    void sentRemakeSettlesOnlyWithVerifiedUsageAndUnsentConfirmationReleasesItsHold(boolean verified) throws Exception {
+        UserId owner=user(verified?"13900009521":"13900009523"), member=user(verified?"13900009522":"13900009524");
         TenantId tenant=tenant(owner,member);
         String id=tenant.value(), sent=uuid(), unsent=uuid(), external="rpt_"+"a".repeat(32);
         wallet.credit(id,"initial",new BigDecimal("100"));
@@ -151,7 +161,8 @@ class WorkspaceTerminationIT extends AbstractContainerIT {
             String charge="remake:"+task;
             wallet.reserve(id,charge,null,owner.value(),new BigDecimal("10"));
             jdbc.update("INSERT INTO workspace_generation_charge(tenant_id,task_key,rates_json) VALUES(?,?,?)",id,charge,
-                    json.writeValueAsString(new GenerationCharges.Quote(null,Map.of("video",1),Map.of("video",BigDecimal.TEN))));
+                    json.writeValueAsString(new GenerationCharges.Quote(null,
+                            Map.of(WorkspacePricing.REMAKE_720P_SECOND,10),Map.of(WorkspacePricing.REMAKE_720P_SECOND,BigDecimal.ONE))));
         }
         for(String task:new String[]{sent,unsent}) jdbc.update("""
                 INSERT INTO creative_video_remake(tenant_id,id,actor_id,binding_id,product_name,phase,request_json,engine_id)
@@ -160,18 +171,42 @@ class WorkspaceTerminationIT extends AbstractContainerIT {
         var start=ok(call(post(path(id)),sms(owner,tenant),confirmation("隔离测试团队",2,true)));
         String caseId=start.at("/progress/id").asText(),key=start.path("receipt").asText();
         assertEquals(2,progress(caseId,key).at("/inFlight/remake").asInt());
-        when(engine.remake(eq("GET"),contains(external),isNull())).thenReturn(json.readTree("""
+        var receipt=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree("""
                 {"id":"%s","store_id":"%s","status":"succeeded","delivery":{"typography_passed":true,"video_url":"https://example.invalid/out.mp4","cover_url":"https://example.invalid/cover.jpg"}}
-                """.formatted(external,id)));
+                """.formatted(external,id));
+        if(verified)receipt.withObject("/delivery").put("renderer_version","muse-native-local-v1").put("slot_id","__final__").put("duration_seconds",7.2);
+        when(engine.remake(eq("GET"),contains(external),isNull())).thenReturn(receipt);
         remakes.advance();
-        assertEquals("SETTLED",reservation(id,"remake:"+sent));
+        assertEquals(verified?"SETTLED":"HELD",reservation(id,"remake:"+sent));
         assertEquals("RELEASED",reservation(id,"remake:"+unsent));
-        assertEquals(90,wallet.balance(id).available().intValueExact());
+        assertEquals(verified?93:90,wallet.balance(id).available().intValueExact());
+        if(!verified) {
+            String task="remake:"+sent;
+            Instant now=Instant.now();
+            jdbc.update("UPDATE point_reservation SET created_at=? WHERE tenant_id=? AND task_key=?",Timestamp.from(now.minus(Duration.ofHours(23))),id,task);
+            holdReconciliation.tick();
+            assertNull(jdbc.queryForObject("SELECT reconciliation_started_at FROM point_reservation WHERE tenant_id=? AND task_key=?",
+                    Timestamp.class,id,task));
+            jdbc.update("UPDATE point_reservation SET created_at=? WHERE tenant_id=? AND task_key=?",Timestamp.from(now.minus(Duration.ofHours(25))),id,task);
+            holdReconciliation.tick();
+            assertNotNull(jdbc.queryForObject("SELECT reconciliation_started_at FROM point_reservation WHERE tenant_id=? AND task_key=?",
+                    Timestamp.class,id,task));
+            assertEquals("HELD",reservation(id,task));
+            jdbc.update("UPDATE point_reservation SET created_at=? WHERE tenant_id=? AND task_key=?",Timestamp.from(now.minus(Duration.ofHours(49))),id,task);
+            holdReconciliation.tick();
+            assertNotNull(jdbc.queryForObject("SELECT settlement_timed_out_at FROM point_reservation WHERE tenant_id=? AND task_key=?",
+                    Timestamp.class,id,task));
+            assertEquals("RELEASED",reservation(id,task));
+            charges.finishMeasured(id,task,new GenerationCharges.MeasuredUsage(Map.of(WorkspacePricing.REMAKE_720P_SECOND,7),List.of()));
+            assertEquals("RELEASED",reservation(id,task));
+            assertEquals(100,wallet.balance(id).available().intValueExact());
+            assertEquals(0,wallet.balance(id).consumed().signum());
+        }
         verify(engine).remake(eq("GET"),contains(external),isNull());
         verify(engine,never()).remake(eq("POST"),anyString(),any());
         verifyNoInteractions(qianchuan);
         termination.reconcile();
-        assertEquals("TERMINATED",progress(caseId,key).path("serviceStatus").asText());
+        if(verified)assertEquals("TERMINATED",progress(caseId,key).path("serviceStatus").asText());
     }
 
     @Test void unknownProviderWorkAndLateCashStayInOriginalCaseWithoutAnAutomaticRefundOrResubmission() throws Exception {

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -42,6 +43,7 @@ class BindingUsageAttributionIT extends AbstractContainerIT {
     private static final String ADVERTISER="701230001";
     private static final String PLAN="809001",ZERO="809002",UNSYNCED="809003";
     private static final String LIST="/api/v1/delivery/plans";
+    private static final String WORKSPACE="/api/v1/tenant/workspaces/current";
     @Autowired JdbcTemplate jdbc;
     @Autowired JwtService jwt;
     @Autowired MockMvc mvc;
@@ -70,16 +72,29 @@ class BindingUsageAttributionIT extends AbstractContainerIT {
         usage.rememberHours(old.tenant,active,List.of(
                 new BindingUsageStore.Hour(PLAN,at(cutoffDay,9,0),values(20),at(cutoffDay,10,15)),
                 new BindingUsageStore.Hour(PLAN,at(cutoffDay,10,0),values(99),at(cutoffDay,10,15))));
-        // Fail closed until the old owner has explicitly released and the 24-hour protection is over.
-        assertThrows(BizException.class,()->rebind(next,newAccount,newGrant));
-        accounts.save(account(old,oldAccount,oldGrant.id,"UNBOUND"));
-        assertThrows(BizException.class,()->rebind(next,newAccount,newGrant));
+        assertEquals(1211,assertThrows(BizException.class,()->rebind(next,newAccount,newGrant)).code());
+        var handoff=handoff(old,WORKSPACE+"/accounts/"+oldAccount+"/cross-team-handoff",
+                Map.of("receivingTeamId",next.tenant.value())).path("id").asText();
+        assertFalse(handoff.isBlank());
+        var membership=jdbc.queryForObject("SELECT membership_id FROM tenant_member WHERE tenant_id=? AND user_id=?",
+                String.class,next.tenant.value(),next.user.value());
+        handoff(next,WORKSPACE+"/cross-team-handoffs/"+handoff+"/accept",Map.of("membershipId",membership));
+        assertEquals("HANDOFF_PENDING",bindings.find(old.tenant.value(),oldAccount).orElseThrow().status());
+        assertThrows(BizException.class,()->bindings.executionScope(old.tenant.value(),oldAccount,old.user.value()));
+        linkHandoff(newGrant,oldAccount);
+        assertEquals(1211,assertThrows(BizException.class,()->rebind(next,newAccount,newGrant)).code());
+        // Age only the test timestamps, after exercising the real acceptance and protection checks.
+        jdbc.update("UPDATE workspace_cross_team_handoff SET accepted_at=?,reusable_at=?,recipient_assigned_at=? WHERE id=?",
+                ts(cutoff),ts(rebound),ts(cutoff),handoff);
         jdbc.update("UPDATE ad_account_binding SET usage_ended_at=?,reusable_at=?,requires_grant_after=? WHERE id=?",
-                ts(cutoff),ts(cutoff.plusSeconds(86400)),ts(cutoff),oldAccount);
-        var stale=grant(next,cutoff.minusSeconds(60));
-        assertThrows(BizException.class,()->rebind(next,newAccount,stale));
+                ts(cutoff),ts(rebound),ts(cutoff),oldAccount);
+        var stale=grant(next,rebound.minusSeconds(60));
+        linkHandoff(stale,oldAccount);
+        assertEquals(1211,assertThrows(BizException.class,()->rebind(next,newAccount,stale)).code());
+        assertEquals(1211,assertThrows(BizException.class,()->rebind(next,newAccount,grant(next,Instant.now()))).code());
         rebind(next,newAccount,newGrant);
         jdbc.update("UPDATE ad_account_binding SET usage_started_at=? WHERE id=?",ts(rebound),newAccount);
+        assertEquals("COMPLETED",jdbc.queryForObject("SELECT status FROM workspace_cross_team_handoff WHERE id=?",String.class,handoff));
         assertEquals("RELEASED",bindings.find(old.tenant.value(),oldAccount).orElseThrow().status());
         assertEquals(next.user.value(),bindings.executionScope(next.tenant.value(),newAccount,next.user.value()).actorUserId());
         assertThrows(BizException.class,()->bindings.executionScope(old.tenant.value(),oldAccount,old.user.value()));
@@ -191,7 +206,7 @@ class BindingUsageAttributionIT extends AbstractContainerIT {
     private record Grant(String id,String session) {}
     private Team team(String phone) {
         var tenant=new TenantId(uuid());var user=new UserId(uuid());
-        jdbc.update("INSERT INTO sys_tenant(id,name) VALUES(?,'隔离用量归属测试团队')",tenant.value());
+        jdbc.update("INSERT INTO sys_tenant(id,name,workspace_kind) VALUES(?,'隔离用量归属测试团队','TEAM')",tenant.value());
         jdbc.update("INSERT INTO sys_user(id,phone) VALUES(?,?)",user.value(),phone);
         jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,membership_id,member_role) VALUES(?,?,?,'OWNER')",tenant.value(),user.value(),uuid());
         jdbc.update("""
@@ -217,6 +232,15 @@ class BindingUsageAttributionIT extends AbstractContainerIT {
             assertNull(bindings.prepareLiveBinding(team.tenant.value(),ADVERTISER,team.user.value(),grant.id,grant.session));
             accounts.save(account(team,id,grant.id,"ACTIVE"));
         });
+    }
+    private void linkHandoff(Grant grant,String oldAccount) {
+        jdbc.update("UPDATE oauth_authorization_session SET handoff_binding_id=? WHERE id=?",oldAccount,grant.session());
+    }
+    private JsonNode handoff(Team team,String path,Object body)throws Exception {
+        var response=json.readTree(mvc.perform(post(path).header("Authorization","Bearer "+team.token())
+                .contentType("application/json").content(json.writeValueAsBytes(body))).andReturn().getResponse().getContentAsString());
+        assertEquals(0,response.path("code").asInt(-1),response.path("message").asText());
+        return response.path("data");
     }
     private OauthAccount account(Team f,String id,String grant,String status) {
         return account(f,id,grant,status,ADVERTISER);

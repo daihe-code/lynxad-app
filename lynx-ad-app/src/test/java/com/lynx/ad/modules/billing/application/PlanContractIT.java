@@ -129,7 +129,7 @@ class PlanContractIT extends AbstractContainerIT {
     }
 
     @Test void monthlyToAnnualAndLowerCapacityPlansWaitForExpirationAndCapacityRecheck() throws Exception {
-        var team=fixture("13900009621");
+        var team=fixture("13900009621",true);
         String first=paid(team,"E2","MONTH");
         refresh(team);
         var original=contracts.state(team.tenant,true).current();
@@ -160,7 +160,7 @@ class PlanContractIT extends AbstractContainerIT {
     }
 
     @Test void paidLegacyContractIsNotRepricedAndCannotBeOverlapped() throws Exception {
-        var team=fixture("13900009631");
+        var team=fixture("13900009631",true);
         Instant base=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS), end=base.plusSeconds(86400);
         String historical=UUID.randomUUID().toString();
         jdbc.update("""
@@ -352,9 +352,10 @@ class PlanContractIT extends AbstractContainerIT {
     }
 
     private record Fixture(TenantId tenant,String token){}
-    private Fixture fixture(String phone) {
+    private Fixture fixture(String phone) {return fixture(phone,false);}
+    private Fixture fixture(String phone,boolean existingTeam) {
         var tenant=new TenantId(UUID.randomUUID().toString());var owner=new UserId(UUID.randomUUID().toString());
-        jdbc.update("INSERT INTO sys_tenant(id,name) VALUES(?,'隔离订阅履约测试')",tenant.value());
+        jdbc.update("INSERT INTO sys_tenant(id,name,workspace_kind) VALUES(?,'隔离订阅履约测试',?)",tenant.value(),existingTeam?"TEAM":"PERSONAL");
         jdbc.update("INSERT INTO sys_user(id,phone) VALUES(?,?)",owner.value(),phone);
         jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,membership_id,member_role) VALUES(?,?,?,'OWNER')",tenant.value(),owner.value(),UUID.randomUUID().toString());
         return new Fixture(tenant,jwt.issue(owner,Optional.of(tenant),MemberRole.OWNER,SysRole.USER));

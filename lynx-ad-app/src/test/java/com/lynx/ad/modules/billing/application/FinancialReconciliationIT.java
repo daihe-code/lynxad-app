@@ -92,7 +92,7 @@ class FinancialReconciliationIT extends AbstractContainerIT {
         assertEquals("FULFILLMENT_MISSING",readCase(token,pendingId).path("issue").asText());
         assertEquals("CAPTURE_NOT_RECORDED",readCase(token,missingPayment).path("issue").asText());
         var review=post(ADMIN+"/cases/"+oldCase.path("id").asText()+"/review");
-        assertEquals("REVIEWED",ok(call(review,token,Map.of("version",1,"note","仅核实凭证，不补发"))).path("status").asText());
+        assertEquals("REVIEWED",ok(call(review,token,Map.of("version",1,"resolution","CONFIRMED_RECORDED","note","仅核实凭证，不补发"))).path("status").asText());
         var again=scan(token,today(),false,lines);
         assertEquals(0,again.path("newCases").asInt());
         assertEquals("REVIEWED",readCase(token,goodId).path("status").asText());
@@ -150,13 +150,17 @@ class FinancialReconciliationIT extends AbstractContainerIT {
         var item=readCase(token,id(paid));
         var id=item.path("id").asText();
         assertEquals("CAPTURE_AMOUNT_MISMATCH",item.path("issue").asText());
-        ok(call(post(ADMIN+"/cases/"+id+"/review"),token,Map.of("version",1,"note","已核查第一份账单")));
+        var reviewed=ok(call(post(ADMIN+"/cases/"+id+"/review"),token,
+                Map.of("version",item.path("version").asInt(),"resolution","CONFIRMED_RECORDED","note","已核查第一份账单")));
+        int reviewedVersion=reviewed.path("version").asInt();
+        assertEquals(item.path("version").asInt()+1,reviewedVersion);
         assertEquals(0,scan(token,today(),false,List.of(capture(paid,8900))).path("newCases").asInt());
         var updated=readCase(token,id(paid));
         assertEquals(id,updated.path("id").asText());
-        assertEquals(2,updated.path("version").asInt());
+        assertEquals(reviewedVersion+1,updated.path("version").asInt());
         assertEquals("OPEN",updated.path("status").asText());
-        assertEquals(409,call(post(ADMIN+"/cases/"+id+"/review"),token,Map.of("version",1,"note","尝试旧证据")).path("code").asInt());
+        assertEquals(409,call(post(ADMIN+"/cases/"+id+"/review"),token,
+                Map.of("version",reviewedVersion,"resolution","CONFIRMED_RECORDED","note","尝试旧证据")).path("code").asInt());
         assertEquals(before,snapshot(f));
     }
 

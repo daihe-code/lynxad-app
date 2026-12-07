@@ -77,7 +77,9 @@ public class AccountSystemPersistenceTest {
             jdbc.update("UPDATE point_wallet SET debt=12 WHERE tenant_id='b'");
         }
         new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
-                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V72__point_batches.sql")).execute(ds);
+                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V72__point_batches.sql"),
+                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V80__generation_hold_deadlines.sql"),
+                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V82__generation_measured_usage.sql")).execute(ds);
         jdbc.execute("ALTER TABLE ad_account_binding ADD COLUMN usage_started_at TIMESTAMP");
         jdbc.execute("ALTER TABLE ad_account_binding ADD COLUMN usage_ended_at TIMESTAMP");
         var foundation=new WorkspaceFoundation(jdbc);var quotas=mock(EntitlementQueryService.class);when(quotas.adAccountLimit(any())).thenReturn(2);
@@ -499,18 +501,18 @@ public class AccountSystemPersistenceTest {
             f.points.credit("a","first-credit",new BigDecimal("100"));
             assertTrue(charges.hold("a","muse-v3","x","a",Map.of(WorkspacePricing.VIDEO_SECOND,30,WorkspacePricing.IMAGE_UNIT,1)));
         });
-        var delivered=Map.of(WorkspacePricing.VIDEO_SECOND,65,WorkspacePricing.IMAGE_UNIT,5);
+        var delivered=new GenerationCharges.MeasuredUsage(Map.of(WorkspacePricing.VIDEO_SECOND,65,WorkspacePricing.IMAGE_UNIT,5),List.of());
         f.tx.executeWithoutResult(s->{
-            charges.finishActualVideo("a","muse-v3",delivered);
-            charges.finishActualVideo("a","muse-v3",delivered);
+            charges.finishMeasured("a","muse-v3",delivered);
+            charges.finishMeasured("a","muse-v3",delivered);
         });
-        assertEquals(0,new BigDecimal("131").compareTo(f.points.balance("a").consumed()));
-        assertEquals(0,new BigDecimal("-31").compareTo(f.points.balance("a").available()));
+        assertEquals(0,new BigDecimal("135").compareTo(f.points.balance("a").consumed()));
+        assertEquals(0,new BigDecimal("-35").compareTo(f.points.balance("a").available()));
         assertEquals(0,f.points.balance("a").frozen().signum());
         assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->
                 charges.hold("a","another","x","a",Map.of(WorkspacePricing.VIDEO_SECOND,1))));
         f.tx.executeWithoutResult(s->f.points.credit("a","recharge",new BigDecimal("50")));
-        assertEquals(0,new BigDecimal("19").compareTo(f.points.balance("a").available()));
+        assertEquals(0,new BigDecimal("15").compareTo(f.points.balance("a").available()));
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
@@ -562,12 +564,19 @@ public class AccountSystemPersistenceTest {
         assertEquals(new BigDecimal("300"), charges.quote("a", "remake").total());
         assertEquals(0, new BigDecimal("300").compareTo(f.points.balance("a").frozen()));
         pricing.getGenerationPoints().put(remakeUnit, 50L);
+        // A confirmed delivery whose usage is unknown must not settle its original estimate.
+        f.tx.executeWithoutResult(s -> charges.finishMeasured("a", "remake", new GenerationCharges.MeasuredUsage(
+                Map.of(),List.of(new GenerationCharges.UsageProbe(remakeUnit,null)))));
+        assertEquals("HELD",f.jdbc.queryForObject("SELECT status FROM point_reservation WHERE tenant_id=? AND task_key=?",
+                String.class,"a","remake"));
+        assertEquals(0,new BigDecimal("240").compareTo(f.points.balance("a").consumed()));
+        var actualRemake = new GenerationCharges.MeasuredUsage(Map.of(remakeUnit,4),List.of());
         f.tx.executeWithoutResult(s -> {
-            charges.finishAll("a", "remake");
-            charges.finishAll("a", "remake");
+            charges.finishMeasured("a", "remake",actualRemake);
+            charges.finishMeasured("a", "remake",actualRemake);
         });
-        assertEquals(0, new BigDecimal("540").compareTo(f.points.balance("a").consumed()));
-        assertEquals(0, new BigDecimal("60").compareTo(f.points.balance("a").available()));
+        assertEquals(0, new BigDecimal("480").compareTo(f.points.balance("a").consumed()));
+        assertEquals(0, new BigDecimal("120").compareTo(f.points.balance("a").available()));
         assertEquals(0, f.points.balance("a").frozen().signum());
     }
 
@@ -769,7 +778,7 @@ public class AccountSystemPersistenceTest {
         }
         f.tx.executeWithoutResult(s -> {
             recharge.settle(order.getValue());
-            charges.finishAll("a", "child-video-one");
+            charges.finishMeasured("a", "child-video-one",new GenerationCharges.MeasuredUsage(Map.of("video",1),List.of()));
         });
         var shared = f.tx.execute(s -> admin.balance("child-one", "a"));
         assertEquals(new BigDecimal("3060.0000"), shared.available());
