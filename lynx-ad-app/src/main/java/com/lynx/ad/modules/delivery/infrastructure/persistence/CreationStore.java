@@ -2,7 +2,10 @@ package com.lynx.ad.modules.delivery.infrastructure.persistence;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lynx.ad.common.exception.BizException;
+import com.lynx.ad.common.security.SysRole;
+import com.lynx.ad.common.security.TenantContext;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
+import com.lynx.ad.modules.identity.application.AccountBindingRegistry;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.*;
@@ -56,12 +59,26 @@ public class CreationStore {
         return state;
     }
     public CreationState mutate(String tenant,String id,Integer expected,Consumer<CreationState> change) {
+        return mutateChecked(tenant,id,expected,change,this::requireUserExecution);
+    }
+    /** The separately authorized aftercare command may enqueue on the original member's unchanged scope. */
+    public CreationState enqueueSupportRedo(String tenant,String id,AccountBindingRegistry.ExecutionScope scope,Consumer<CreationState> enqueue) {
+        var admin=TenantContext.require();
+        if(admin.sysRole()!=SysRole.ADMIN||admin.tenantId().isPresent()||executionBindings==null)
+            throw new BizException(403,"仅平台售后可提交已审批的补做");
+        return mutateChecked(tenant,id,null,enqueue,state->{
+            if(!tenant.equals(scope.tenantId())||!tenant.equals(state.tenantId)||!Objects.equals(scope.bindingId(),state.accountId))
+                throw new BizException(403,"原广告账户归属已变化，不能补做");
+            executionBindings.validatePaid(scope);
+        });
+    }
+    private CreationState mutateChecked(String tenant,String id,Integer expected,Consumer<CreationState> change,Consumer<CreationState> guard) {
         return tx.execute(status->{
             var state=read(tenant,id,true);
-            requireUserExecution(state);
+            guard.accept(state);
             if(expected!=null && state.revision!=expected) throw new BizException(1404,"草稿已更新，请刷新后重试");
             change.accept(state);
-            requireUserExecution(state);
+            guard.accept(state);
             jdbc.update("UPDATE delivery_creation SET revision=?,state_json=?,work_pending=?,updated_at=? WHERE tenant_id=? AND plan_id=?",
                     state.revision,encode(state),work(state),now(),tenant,id);
             return state;

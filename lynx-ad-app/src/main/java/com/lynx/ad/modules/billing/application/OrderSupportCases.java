@@ -1,6 +1,7 @@
 package com.lynx.ad.modules.billing.application;
 
 import com.lynx.ad.common.exception.BizException;
+import com.lynx.ad.modules.delivery.application.SupportRedoQueue;
 import com.lynx.ad.common.security.MemberRole;
 import com.lynx.ad.modules.admin.application.AdminAuthService;
 import com.lynx.ad.modules.admin.infrastructure.AdminAccountStore;
@@ -33,17 +34,17 @@ public class OrderSupportCases {
     public enum Outcome { NO_ACTION, REFUND_REVIEW_NEEDED, COMPENSATION_APPROVED, COMPENSATION_REJECTED, COMPENSATION_EXECUTED }
     public record Submission(UUID requestId,Kind kind,String taskKey,String message) {}
     public record Reply(long version,String message) {}
-    public record Step(long version,Action action,String publicNote,String internalBasis,Instant incidentFrom,Instant incidentTo) {}
+    public record Step(long version,Action action,String publicNote,String internalBasis,Instant incidentFrom,Instant incidentTo,String redoChoice) {}
     public record Ticket(String id,String orderId,Kind kind,String taskKey,Status status,Outcome outcome,long version,
                          Instant createdAt,Instant updatedAt) {}
     public record PublicEvent(long version,String side,String action,String note,Instant at) {}
     public record InternalEvent(long version,String actorId,String side,String action,String publicNote,String internalNote,
                                 String compensationSnapshot,Instant at) {}
     public record CompensationView(String effect,String phase,String points,Instant beforeEnd,Instant afterEnd,
-                                   Instant incidentFrom,Instant incidentTo,Instant executedAt) {}
+                                   Instant incidentFrom,Instant incidentTo,Instant executedAt,String redoStatus,String redoType,String redoSlot) {}
     public record CustomerView(Ticket ticket,List<PublicEvent> events,CompensationView compensation) {}
     public record DeskRow(Ticket ticket,String tenantId) {}
-    public record DeskView(DeskRow item,List<InternalEvent> events,List<Action> actions,CompensationView compensation) {}
+    public record DeskView(DeskRow item,List<InternalEvent> events,List<Action> actions,CompensationView compensation,List<SupportRedoQueue.Choice> redoChoices) {}
     public record DeskPage(List<DeskRow> items,long total) {}
     private record Case(Ticket view,String tenant,String requestBy,String firstMessage,String proposer,String approvedKey) {}
     private final JdbcTemplate jdbc;
@@ -51,10 +52,11 @@ public class OrderSupportCases {
     private final AdminAuthService auth;
     private final AdminAccountStore admins;
     private final OrderSupportCompensation compensation;
+    private final SupportRedoQueue redo;
 
     public OrderSupportCases(JdbcTemplate jdbc,WorkspaceAccess access,AdminAuthService auth,AdminAccountStore admins,
-                             OrderSupportCompensation compensation){
-        this.jdbc=jdbc;this.access=access;this.auth=auth;this.admins=admins;this.compensation=compensation;
+                             OrderSupportCompensation compensation,SupportRedoQueue redo){
+        this.jdbc=jdbc;this.access=access;this.auth=auth;this.admins=admins;this.compensation=compensation;this.redo=redo;
     }
 
     @Transactional(readOnly=true)
@@ -162,9 +164,9 @@ public class OrderSupportCases {
                 verifyCompensation(item);
                 if(OrderSupportCompensation.supported(item.view.kind)){
                     var spec=compensation.propose(item.view.id,item.tenant,item.view.orderId,item.view.kind,item.view.taskKey,
-                            form.incidentFrom,form.incidentTo);
+                            form.incidentFrom,form.incidentTo,form.redoChoice);
                     // Keep the exact proposal in the append-only timeline even if later superseded.
-                    snapshot=spec.toString();
+                    snapshot=spec.auditSnapshot();
                 }
                 proposer=admin.id();
                 next=Status.PENDING_APPROVAL;
@@ -216,8 +218,11 @@ public class OrderSupportCases {
                 UPDATE billing_support_case SET outcome='COMPENSATION_EXECUTED',version=version+1,updated_at=?
                 WHERE id=? AND outcome='COMPENSATION_APPROVED'
                 """,now,id)!=1)throw new BizException(409,"审批状态已变化，未执行");
-        String note=result.spec().effect()==OrderSupportCompensation.Effect.RESTORE_POINTS
-                ?"原任务积分已冲正，已回到原扣分批次。":"原订单对应的有效期已顺延，未重新发放积分。";
+        String note=switch(result.spec().effect()) {
+            case RESTORE_POINTS -> "原任务积分已冲正，已回到原扣分批次。";
+            case SAME_SPEC_REDO -> "已安排免积分补做，仅处理原任务指定的失败素材，成功素材保留。";
+            default -> "原订单对应的有效期已顺延，未重新发放积分。";
+        };
         event(id,item.view.version+1,admin.id(),"SUPPORT",Action.EXECUTE_COMPENSATION.name(),note,null,now);
         admins.audit(admin,"ORDER_SUPPORT_EXECUTE","SUCCESS",null,item.tenant,"售后工单 "+id+" · "+result.spec().effect().name());
         return deskView(required(id,false),admin.id());
@@ -285,7 +290,7 @@ public class OrderSupportCases {
                 WHERE case_id=? ORDER BY case_version
                 """,(r,i)->new PublicEvent(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getTimestamp(5).toInstant()),item.view.id);
         return new CustomerView(item.view,events,item.view.outcome==Outcome.COMPENSATION_EXECUTED
-                ?view(compensation.load(item.view.id),false):null);
+                ?view(item.view.id,compensation.load(item.view.id),false):null);
     }
     private DeskView deskView(Case item,String admin){
         var events=jdbc.query("""
@@ -293,13 +298,18 @@ public class OrderSupportCases {
                 WHERE case_id=? ORDER BY case_version
                 """,(r,i)->new InternalEvent(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),
                 r.getString(5),r.getString(6),r.getString(7),r.getTimestamp(8).toInstant()),item.view.id);
-        return new DeskView(row(item),events,actions(item,admin),view(compensation.load(item.view.id),true));
+        var actions=actions(item,admin);
+        var choices=item.view.kind==Kind.SAME_SPEC_REDO&&actions.contains(Action.PROPOSE_COMPENSATION)
+                ?redo.choices(item.tenant,item.view.orderId,item.view.taskKey):List.<SupportRedoQueue.Choice>of();
+        return new DeskView(row(item),events,actions,view(item.view.id,compensation.load(item.view.id),true),choices);
     }
-    private static CompensationView view(OrderSupportCompensation.Stored stored,boolean includeIncident) {
+    private CompensationView view(String caseId,OrderSupportCompensation.Stored stored,boolean internal) {
         if(stored==null||stored.phase()==OrderSupportCompensation.Phase.SUPERSEDED)return null;
         var s=stored.spec();
         return new CompensationView(s.effect().name(),stored.phase().name(),s.points()==null?null:s.points().stripTrailingZeros().toPlainString(),
-                s.beforeEnd(),s.afterEnd(),includeIncident?s.incidentFrom():null,includeIncident?s.incidentTo():null,stored.executedAt());
+                s.beforeEnd(),s.afterEnd(),internal?s.incidentFrom():null,internal?s.incidentTo():null,stored.executedAt(),
+                s.redoTarget()==null?null:redo.progress(caseId),s.redoTarget()==null?null:s.redoTarget().type(),
+                internal&&s.redoTarget()!=null?s.redoTarget().slotId():null);
     }
     private static DeskRow row(Case item){return new DeskRow(item.view,item.tenant);}
     private void event(String id,long version,String actor,String side,String action,String publicNote,String internal,Timestamp at){

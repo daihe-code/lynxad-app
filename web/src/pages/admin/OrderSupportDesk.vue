@@ -17,7 +17,7 @@
       </el-table-column>
       <el-table-column label="处理进度" min-width="180">
         <template #default="{row}">{{ supportStatuses[row.ticket.status as SupportStatus] }}
-          <small v-if="row.ticket.outcome">{{ supportOutcomes[row.ticket.outcome as SupportOutcome] }}</small>
+          <small v-if="row.ticket.outcome">{{ outcomeLabel(row.ticket) }}</small>
         </template>
       </el-table-column>
       <el-table-column label="最近更新" min-width="165">
@@ -36,7 +36,7 @@
           <el-descriptions-item label="工作空间">{{ detail.item.tenantId }}</el-descriptions-item>
           <el-descriptions-item v-if="detail.item.ticket.taskKey" label="原任务">{{ detail.item.ticket.taskKey }}</el-descriptions-item>
           <el-descriptions-item label="工单状态">{{ supportKinds[detail.item.ticket.kind] }} · {{ supportStatuses[detail.item.ticket.status] }}</el-descriptions-item>
-          <el-descriptions-item v-if="detail.item.ticket.outcome" label="处理结论">{{ supportOutcomes[detail.item.ticket.outcome] }}</el-descriptions-item>
+          <el-descriptions-item v-if="detail.item.ticket.outcome" label="处理结论">{{ outcomeLabel(detail.item.ticket) }}</el-descriptions-item>
           <template v-if="detail.compensation">
             <el-descriptions-item label="补偿方案">{{ compensationNames[detail.compensation.effect] }}
               <template v-if="detail.compensation.points"> · {{ detail.compensation.points }} 积分</template>
@@ -46,6 +46,13 @@
             </el-descriptions-item>
             <el-descriptions-item v-if="detail.compensation.incidentFrom && detail.compensation.incidentTo" label="故障区间">
               {{ time(detail.compensation.incidentFrom) }} 至 {{ time(detail.compensation.incidentTo) }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="detail.compensation.redoType" label="补做素材">
+              {{ supportRedoTypes[detail.compensation.redoType] }} · {{ detail.compensation.redoSlot }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="detail.compensation.redoStatus" label="补做进度">
+              {{ supportRedoStatuses[detail.compensation.redoStatus] }}
+              <el-button link type="primary" :disabled="busy" @click="show(detail.item)">刷新</el-button>
             </el-descriptions-item>
           </template>
         </el-descriptions>
@@ -72,6 +79,13 @@
             <el-date-picker v-model="incident" type="datetimerange" value-format="YYYY-MM-DD HH:mm:ss"
               start-placeholder="开始时间" end-placeholder="结束时间" :disabled="busy" />
           </el-form-item>
+          <el-form-item v-if="needsRedo" label="补做哪一条失败素材" required>
+            <el-select v-model="redoChoice" placeholder="选择原任务的失败素材" :disabled="busy"
+              no-data-text="原任务无可核实的失败素材，不能补做">
+              <el-option v-for="choice in detail.redoChoices ?? []" :key="choice.id" :value="choice.id"
+                :label="`${choice.productName} · ${supportRedoTypes[choice.type]} · ${choice.title || choice.slotId}（${choice.slotId}）`" />
+            </el-select>
+          </el-form-item>
           <p v-if="action === 'EXECUTE_COMPENSATION'">执行前会再次核对原付款和审批方案。通过后仅执行一次。</p>
         </el-form>
         <p v-else-if="detail.item.ticket.status === 'PENDING_APPROVAL'">请由另一位平台管理员复核。</p>
@@ -81,7 +95,7 @@
         <el-button :disabled="busy" @click="visible = false">关闭</el-button>
         <el-button v-if="detail?.actions.length" type="primary" :loading="busy"
           :disabled="!action || (action !== 'EXECUTE_COMPENSATION' && publicNote.trim().length < 2)
-            || (needsBasis && basis.trim().length < 2) || (needsIncident && !incident?.length)" @click="save">
+            || (needsBasis && basis.trim().length < 2) || (needsIncident && !incident?.length) || (needsRedo && !redoChoice)" @click="save">
           {{ action === 'APPROVE' ? '通过审批（不执行）' : action === 'EXECUTE_COMPENSATION' ? '单独执行补偿' : '记录处理' }}
         </el-button>
       </template>
@@ -93,14 +107,17 @@
 import { computed,onMounted,ref } from 'vue';
 import { ElMessageBox } from 'element-plus';
 import { AdminApiError,getAdminSupport,listAdminSupport,updateAdminSupport,type SupportDeskRow,type SupportDeskView } from '@/features/admin/adminApi';
-import { compensationNames,supportActions,supportEventLabel,supportKinds,supportOutcomes,supportStatuses,
-  type SupportAction,type SupportKind,type SupportOutcome,type SupportStatus } from '@/features/billing/orderSupportApi';
+import { compensationNames,supportActions,supportEventLabel,supportKinds,supportOutcomes,supportRedoStatuses,supportRedoTypes,supportStatuses,
+  type SupportAction,type SupportKind,type SupportStatus,type SupportTicket } from '@/features/billing/orderSupportApi';
 const status=ref<SupportStatus|''>(''),order=ref(''),page=ref(1),total=ref(0),rows=ref<SupportDeskRow[]>([]);
 const listBusy=ref(false),listError=ref(''),visible=ref(false),detail=ref<SupportDeskView>(),error=ref(''),busy=ref(false);
-const action=ref<SupportAction>(),publicNote=ref(''),basis=ref('');
+const action=ref<SupportAction>(),publicNote=ref(''),basis=ref(''),redoChoice=ref('');
 const incident=ref<[string,string]>();
 const needsBasis=computed(()=>action.value!=null&&['PROPOSE_COMPENSATION','APPROVE','REJECT'].includes(action.value));
 const needsIncident=computed(()=>action.value==='PROPOSE_COMPENSATION'&&detail.value?.item.ticket.kind==='EXTEND_VALIDITY');
+const needsRedo=computed(()=>action.value==='PROPOSE_COMPENSATION'&&detail.value?.item.ticket.kind==='SAME_SPEC_REDO');
+const outcomeLabel=(ticket:SupportTicket)=>ticket.kind==='SAME_SPEC_REDO'&&ticket.outcome==='COMPENSATION_EXECUTED'
+  ? '已安排补做' : ticket.outcome?supportOutcomes[ticket.outcome]:'';
 const time=(value:string)=>new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
 const msg=(failure:unknown)=>failure instanceof Error?failure.message:'操作失败，请重试';
 let loadVersion=0;
@@ -117,7 +134,7 @@ async function load(){
   finally{if(current===loadVersion)listBusy.value=false;}
 }
 function search(){page.value=1;void load();}
-function reset(){action.value=undefined;publicNote.value='';basis.value='';incident.value=undefined;}
+function reset(){action.value=undefined;publicNote.value='';basis.value='';incident.value=undefined;redoChoice.value='';}
 async function show(row:SupportDeskRow){
   if(busy.value)return;
   busy.value=true;error.value='';reset();detail.value=undefined;visible.value=true;
@@ -129,16 +146,18 @@ async function save(){
   const ticket=detail.value?.item.ticket, step=action.value;
   if(!ticket||!step||busy.value)return;
   const executing=step==='EXECUTE_COMPENSATION';
-  if(!executing&&publicNote.value.trim().length<2||needsBasis.value&&basis.value.trim().length<2||needsIncident.value&&!incident.value?.length)return;
+  if(!executing&&publicNote.value.trim().length<2||needsBasis.value&&basis.value.trim().length<2||needsIncident.value&&!incident.value?.length||needsRedo.value&&!redoChoice.value)return;
   busy.value=true;error.value='';
   try{
     if(executing){
-      try { await ElMessageBox.confirm('确认按已批准方案执行补偿？此操作不触发现金退款。','执行补偿',{type:'warning'}); }
+      const confirmation=ticket.kind==='SAME_SPEC_REDO'?'只补做原任务选中的失败素材，不扣积分，不修改已投放计划。':'确认按已批准方案执行补偿？此操作不触发现金退款。';
+      try { await ElMessageBox.confirm(confirmation,'执行补偿',{type:'warning'}); }
       catch{return;}
     }
     const window=needsIncident.value?incident.value?.map(value=>new Date(value.replace(' ','T')+'+08:00').toISOString()):undefined;
     detail.value=await updateAdminSupport(ticket.id,{version:ticket.version,action:step,publicNote:publicNote.value,
-      internalBasis:needsBasis.value?basis.value:undefined,incidentFrom:window?.[0],incidentTo:window?.[1]});
+      internalBasis:needsBasis.value?basis.value:undefined,incidentFrom:window?.[0],incidentTo:window?.[1],
+      redoChoice:needsRedo.value?redoChoice.value:undefined});
     reset();void load();
   }catch(failure){
     error.value=msg(failure);

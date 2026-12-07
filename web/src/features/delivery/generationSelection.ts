@@ -10,6 +10,7 @@ interface GenerationDraft {
 
 interface SelectionState {
   productSelectionLocked?: boolean;
+  supportRedoActive?: boolean;
   generationStatus: string;
   materials: { status: string }[];
   generationAdditions?: { status: string }[];
@@ -34,6 +35,7 @@ export function materialRevisionProgress(state: Pick<SelectionState, 'generation
 }
 export function batchGenerationRunning(state: SelectionState): boolean {
   // Clicking Generate can still fail preflight. Only accepted server state is progress.
+  if (state.supportRedoActive) return false;
   return !!activeGenerationAddition(state) || !materialRevisionProgress(state) && activeGeneration.has(state.generationStatus) && state.generationStatus !== 'REVISING'
     && !(state.generationCounts?.length === 1 && state.materials.length > 0);
 }

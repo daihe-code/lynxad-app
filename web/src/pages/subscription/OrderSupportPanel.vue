@@ -29,11 +29,16 @@
       </template>
       <template v-else-if="active">
         <p>{{ supportKinds[active.ticket.kind] }} · {{ supportStatuses[active.ticket.status] }}</p>
-        <p v-if="active.ticket.outcome">{{ supportOutcomes[active.ticket.outcome] }}</p>
+        <p v-if="active.ticket.outcome && !active.compensation?.redoStatus">{{ supportOutcomes[active.ticket.outcome] }}</p>
         <p v-if="active.compensation">
           {{ compensationNames[active.compensation.effect] }}：
           <template v-if="active.compensation.points">{{ active.compensation.points }} 积分已退回原批次</template>
           <template v-else-if="active.compensation.afterEnd">顺延至 {{ formatTime(active.compensation.afterEnd) }}</template>
+          <template v-else-if="active.compensation.redoStatus">
+            {{ supportRedoStatuses[active.compensation.redoStatus] }}
+            <el-button v-if="!['SUCCEEDED','FAILED'].includes(active.compensation.redoStatus)" link type="primary"
+              :disabled="busy" @click="refreshProgress">刷新</el-button>
+          </template>
         </p>
         <p v-if="active.ticket.taskKey">原任务：{{ active.ticket.taskKey }}</p>
         <ol class="support-timeline">
@@ -61,7 +66,7 @@
 <script setup lang="ts">
 import { computed,onBeforeUnmount,onMounted,ref } from 'vue';
 import { requestFailure } from '@/api/apiErrors';
-import { compensationNames,createOrderSupport,getOrderSupport,listOrderSupport,replyOrderSupport,supportEventLabel,supportKinds,supportOutcomes,supportStatuses,
+import { compensationNames,createOrderSupport,getOrderSupport,listOrderSupport,replyOrderSupport,supportEventLabel,supportKinds,supportOutcomes,supportRedoStatuses,supportStatuses,
   type CustomerSupportView,type SupportKind,type SupportTicket } from '@/features/billing/orderSupportApi';
 
 const props=defineProps<{orderId:string;paid:boolean}>();
@@ -86,6 +91,13 @@ async function open(item:SupportTicket){
   if(busy.value)return;
   busy.value=true;editing.value=false;active.value=undefined;message.value='';error.value='';visible.value=true;
   try{active.value=await getOrderSupport(props.orderId,item.id,signal);}
+  catch(failure){if(!signal.aborted)error.value=requestFailure(failure).message;}
+  finally{busy.value=false;}
+}
+async function refreshProgress(){
+  if(busy.value||!active.value)return;
+  busy.value=true;error.value='';
+  try{active.value=await getOrderSupport(props.orderId,active.value.ticket.id,signal);}
   catch(failure){if(!signal.aborted)error.value=requestFailure(failure).message;}
   finally{busy.value=false;}
 }

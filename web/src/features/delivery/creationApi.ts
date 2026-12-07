@@ -93,6 +93,7 @@ export interface CreationState {
   engineJobId?: string;
   regeneration?: { requestId?: string; resultMaterialId?: string };
   generationRetry?: { requestId?: string };
+  supportRedoActive?: boolean;
   groupingDecision?: 'KEEP_CURRENT';
   publishRecovery?: 'REFRESH_ESTIMATE' | 'PRODUCTS' | 'GOAL' | 'MATERIALS' | 'ACCOUNTS' | 'UNKNOWN';
   titlePools?: Record<string,ProductTitlesPool>;

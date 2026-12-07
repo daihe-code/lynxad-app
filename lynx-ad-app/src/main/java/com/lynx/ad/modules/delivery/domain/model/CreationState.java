@@ -60,6 +60,8 @@ public class CreationState {
     @com.fasterxml.jackson.annotation.JsonIgnore public Boolean publishedMaterialsCurrent;
     public String generationStatus = "NONE", generationMessage, engineTerminalStatus, engineTerminalJobId, pendingRegenerationId;
     public String generationChargeKey;
+    /** Write-on-completion link for direct batches whose charge key does not contain an engine job ID. */
+    public String directGenerationOriginCharge, directGenerationOriginJob;
     public java.time.Instant generationReportSubmittedAt;
     public List<String> generationReportTypes = new ArrayList<>();
     public List<String> generationChargeBaseline = new ArrayList<>();
@@ -68,7 +70,7 @@ public class CreationState {
     public Regeneration regeneration;
     public GenerationRetry generationRetry;
     public static class GenerationRetry {
-        public String requestId,type,status;
+        public String requestId,type,status,supportCaseId;
         public List<GenerationRetryTarget> targets = new ArrayList<>();
     }
     public record GenerationRetryTarget(String product_id,String slot_id) {}

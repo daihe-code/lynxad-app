@@ -1,6 +1,7 @@
 package com.lynx.ad.modules.billing.application;
 
 import com.lynx.ad.common.exception.BizException;
+import com.lynx.ad.modules.delivery.application.SupportRedoQueue;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -18,11 +19,19 @@ import org.springframework.stereotype.Service;
 class OrderSupportCompensation {
     private final JdbcTemplate jdbc;
     private final PointWalletService wallet;
-    OrderSupportCompensation(JdbcTemplate jdbc,PointWalletService wallet){this.jdbc=jdbc;this.wallet=wallet;}
+    private final SupportRedoQueue redo;
+    OrderSupportCompensation(JdbcTemplate jdbc,PointWalletService wallet,SupportRedoQueue redo){this.jdbc=jdbc;this.wallet=wallet;this.redo=redo;}
 
-    enum Effect { RESTORE_POINTS, EXTEND_BATCH, EXTEND_SUBSCRIPTION }
+    enum Effect { RESTORE_POINTS, EXTEND_BATCH, EXTEND_SUBSCRIPTION, SAME_SPEC_REDO }
     enum Phase { PROPOSED, APPROVED, REJECTED, EXECUTED, SUPERSEDED }
-    record Spec(Effect effect,String target,String task,BigDecimal points,Instant beforeEnd,Instant afterEnd,Instant incidentFrom,Instant incidentTo) {}
+    record Spec(Effect effect,String target,String task,BigDecimal points,Instant beforeEnd,Instant afterEnd,Instant incidentFrom,Instant incidentTo,
+                SupportRedoQueue.Target redoTarget) {
+        Spec(Effect effect,String target,String task,BigDecimal points,Instant beforeEnd,Instant afterEnd,Instant from,Instant to){
+            this(effect,target,task,points,beforeEnd,afterEnd,from,to,null);
+        }
+        String auditSnapshot(){return redoTarget==null?toString():"SAME_SPEC_REDO · 原任务 "+task+" · "+redoTarget.type()+" · 商品 "+redoTarget.productId()
+                +" · 失败位置 "+redoTarget.slotId()+" · 原素材 "+redoTarget.parentId();}
+    }
     record Stored(Spec spec,Phase phase,Instant executedAt) {}
     private record Purchase(String type,int fen,Instant paidAt) {}
     private record Period(String id,Instant start,Instant end) {}
@@ -30,31 +39,31 @@ class OrderSupportCompensation {
     private record Split(String source,String type,BigDecimal charged,Instant expires) {}
 
     static boolean supported(OrderSupportCases.Kind kind){
-        return kind==OrderSupportCases.Kind.POINT_CORRECTION||kind==OrderSupportCases.Kind.EXTEND_VALIDITY;
+        return kind==OrderSupportCases.Kind.POINT_CORRECTION||kind==OrderSupportCases.Kind.EXTEND_VALIDITY||kind==OrderSupportCases.Kind.SAME_SPEC_REDO;
     }
 
     Stored load(String id) {
         return jdbc.query("SELECT * FROM billing_support_compensation WHERE case_id=?",(r,i)->{
             var spec=new Spec(Effect.valueOf(r.getString("effect")),r.getString("target_id"),r.getString("task_key"),
-                    r.getBigDecimal("points"),time(r,"before_end"),time(r,"after_end"),time(r,"incident_from"),time(r,"incident_to"));
+                    r.getBigDecimal("points"),time(r,"before_end"),time(r,"after_end"),time(r,"incident_from"),time(r,"incident_to"),redo.decode(r.getString("redo_spec_json")));
             return new Stored(spec,Phase.valueOf(r.getString("status")),time(r,"executed_at"));
         },id).stream().findFirst().orElse(null);
     }
 
-    Spec propose(String id,String tenant,String order,OrderSupportCases.Kind kind,String task,Instant from,Instant to) {
-        var spec=compute(tenant,order,kind,task,from,to,now());
+    Spec propose(String id,String tenant,String order,OrderSupportCases.Kind kind,String task,Instant from,Instant to,String redoChoice) {
+        var spec=compute(tenant,order,kind,task,from,to,now(),redoChoice);
         int updated=jdbc.update("""
                 UPDATE billing_support_compensation SET effect=?,target_id=?,task_key=?,points=?,before_end=?,after_end=?,
-                    incident_from=?,incident_to=?,status='PROPOSED',created_at=?
+                    incident_from=?,incident_to=?,status='PROPOSED',created_at=?,redo_spec_json=?
                 WHERE case_id=? AND tenant_id=? AND order_id=? AND status='SUPERSEDED'
                 """,spec.effect.name(),spec.target,spec.task,spec.points,ts(spec.beforeEnd),ts(spec.afterEnd),
-                ts(spec.incidentFrom),ts(spec.incidentTo),ts(now()),id,tenant,order);
+                ts(spec.incidentFrom),ts(spec.incidentTo),ts(now()),redo.encode(spec.redoTarget),id,tenant,order);
         if(updated==0)jdbc.update("""
                 INSERT INTO billing_support_compensation(case_id,tenant_id,order_id,effect,target_id,task_key,points,
-                    before_end,after_end,incident_from,incident_to,status,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,'PROPOSED',?)
+                    before_end,after_end,incident_from,incident_to,status,created_at,redo_spec_json)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,'PROPOSED',?,?)
                 """,id,tenant,order,spec.effect.name(),spec.target,spec.task,spec.points,ts(spec.beforeEnd),ts(spec.afterEnd),
-                ts(spec.incidentFrom),ts(spec.incidentTo),ts(now()));
+                ts(spec.incidentFrom),ts(spec.incidentTo),ts(now()),redo.encode(spec.redoTarget));
         return spec;
     }
 
@@ -77,6 +86,7 @@ class OrderSupportCompensation {
         Instant at=now();
         var spec=recheck(id,tenant,order,kind,task,Phase.APPROVED,at);
         switch(spec.effect) {
+            case SAME_SPEC_REDO -> redo.enqueue(id,tenant,order,task,spec.redoTarget);
             case RESTORE_POINTS -> wallet.correctSupportedCharge(tenant,task,spec.points,at);
             case EXTEND_BATCH -> {
                 if(jdbc.update("""
@@ -110,13 +120,18 @@ class OrderSupportCompensation {
         var saved=load(id);
         if(saved==null||saved.phase!=phase)throw new BizException(409,"没有适用的补偿方案，请重新核对和审批");
         var spec=saved.spec;
-        var live=compute(tenant,order,kind,task,spec.incidentFrom,spec.incidentTo,at);
+        var live=compute(tenant,order,kind,task,spec.incidentFrom,spec.incidentTo,at,
+                spec.redoTarget==null?null:spec.redoTarget.choiceId());
         if(!Objects.equals(spec,live))throw changed();
         return live;
     }
 
-    private Spec compute(String tenant,String order,OrderSupportCases.Kind kind,String task,Instant from,Instant to,Instant at){
+    private Spec compute(String tenant,String order,OrderSupportCases.Kind kind,String task,Instant from,Instant to,Instant at,String redoChoice){
         var purchase=verifiedPurchase(tenant,order);
+        if(kind==OrderSupportCases.Kind.SAME_SPEC_REDO){
+            var target=redo.target(tenant,order,task,redoChoice);
+            return new Spec(Effect.SAME_SPEC_REDO,target.planId(),task,null,null,null,null,null,target);
+        }
         if(kind==OrderSupportCases.Kind.POINT_CORRECTION) {
             if(from!=null||to!=null)throw new BizException(1001,"积分冲正不需要故障时间区间");
             var charge=jdbc.query("""

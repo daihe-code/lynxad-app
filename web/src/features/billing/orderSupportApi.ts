@@ -28,13 +28,22 @@ export interface SupportTicket {
 }
 export interface SupportEvent { version:number; side:'CUSTOMER'|'SUPPORT'; action:string; note:string; at:string }
 export interface SupportCompensation {
-  effect:'RESTORE_POINTS'|'EXTEND_BATCH'|'EXTEND_SUBSCRIPTION';
+  effect:'RESTORE_POINTS'|'EXTEND_BATCH'|'EXTEND_SUBSCRIPTION'|'SAME_SPEC_REDO';
   phase:'PROPOSED'|'APPROVED'|'REJECTED'|'EXECUTED'; points?:string|null;
   beforeEnd?:string|null; afterEnd?:string|null; incidentFrom?:string|null; incidentTo?:string|null; executedAt?:string|null;
+  redoStatus?:keyof typeof supportRedoStatuses|null; redoType?:keyof typeof supportRedoTypes|null; redoSlot?:string|null;
 }
 export const compensationNames:Record<SupportCompensation['effect'],string> = {
   RESTORE_POINTS:'原批次积分冲正',EXTEND_BATCH:'原充值积分有效期顺延',EXTEND_SUBSCRIPTION:'原套餐服务有效期顺延',
+  SAME_SPEC_REDO:'同规格免积分补做',
 };
+export const supportRedoStatuses = {
+  QUEUED:'等待补做', SENDING:'正在提交补做', VERIFYING:'提交待核对，不重复提交', RUNNING:'正在补做或准备素材',
+  VERIFYING_RESULT:'交付结果待核对，不重新生成',
+  SUCCEEDED:'补做完成，可在原计划草稿查看', FAILED:'补做未完成，原素材已保留',
+} as const;
+export const supportRedoTypes = { VIDEO:'视频', IMAGE:'商品卡片', CAROUSEL:'图文' } as const;
+export interface SupportRedoChoice { id:string; productName:string; title:string; type:keyof typeof supportRedoTypes; slotId:string }
 export interface CustomerSupportView { ticket:SupportTicket; events:SupportEvent[]; compensation?:SupportCompensation|null }
 const path = (order: string) => `/api/v1/billing/bills/orders/${encodeURIComponent(order)}/support`;
 const config = (signal?:AbortSignal) => ({ headers:{ 'X-Quiet-Request':'true' },signal });

@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { reactive } from 'vue';
 import type { PointLedgerPage, PointLedgerQuery } from '@/features/billing/pointLedger';
-import type { SupportAction,SupportCompensation,SupportStatus,SupportTicket } from '@/features/billing/orderSupportApi';
+import type { SupportAction,SupportCompensation,SupportRedoChoice,SupportStatus,SupportTicket } from '@/features/billing/orderSupportApi';
 export class AdminApiError extends Error {
   constructor(message: string, readonly code?: number) { super(message); }
 }
@@ -62,13 +62,13 @@ export interface SupportDeskEvent {
   version:number; actorId:string; side:'CUSTOMER'|'SUPPORT'; action:string; publicNote:string; internalNote?:string|null;
   compensationSnapshot?:string|null; at:string;
 }
-export interface SupportDeskView { item:SupportDeskRow; events:SupportDeskEvent[]; actions:SupportAction[]; compensation?:SupportCompensation|null }
+export interface SupportDeskView { item:SupportDeskRow; events:SupportDeskEvent[]; actions:SupportAction[]; compensation?:SupportCompensation|null; redoChoices?:SupportRedoChoice[] }
 const supportPath='/order-support';
 export const listAdminSupport = (params:{status?:SupportStatus;order?:string;page:number}) =>
   get<{items:SupportDeskRow[];total:number}>(supportPath,params);
 export const getAdminSupport = (id:string) => get<SupportDeskView>(`${supportPath}/${encodeURIComponent(id)}`);
 export const updateAdminSupport = (id:string,body:{version:number;action:SupportAction;publicNote?:string;internalBasis?:string;
-  incidentFrom?:string;incidentTo?:string}) =>
+  incidentFrom?:string;incidentTo?:string;redoChoice?:string}) =>
   post<SupportDeskView>(`${supportPath}/${encodeURIComponent(id)}/steps`,body);
 export const extendPackage = (id: string, body: ExtendPackage) => post<PackageAdjustment>(`/users/${encodeURIComponent(id)}/package/extend`, body);
 export interface ChangePackage {
