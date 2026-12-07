@@ -19,5 +19,5 @@ test('reviewing and missing comparable evidence are distinct from effect improve
   assert.equal(calibrating.label, '盯盘中');
   assert.match(calibrating.reason, /仍在校准/);
   d.view.result.strategy_approved=true;d.view.result.business_ready=false;
-  assert.equal(optimizationDetailState(d, 'DELIVERING', 'ACTIVE').label, '等待数据');
+  assert.equal(optimizationDetailState(d, 'DELIVERING', 'ACTIVE').label, '部分受限');
 });

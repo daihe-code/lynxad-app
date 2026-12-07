@@ -78,9 +78,10 @@ public class OptimizationMonitoringService {
         if(fetchPlatformIds && ids.isEmpty() && p.qcPlanId().isPresent() && unavailable(p)==null)ids=management.monitoringFacts(tenant,id).productIds();
         if(fetchPlatformIds && config.tactics().content()&&p.qcPlanId().isPresent()&&unavailable(p)==null)ids=management.monitoringFacts(tenant,id).productIds();
         var result=state==null?null:state.result();
-        boolean stale=p.transferArchived() || result==null || state.waitingForManualRefresh() || state.lastSuccess()==null || state.lastSuccess().plusSeconds(config.rules()==null?600:180).isBefore(Instant.now());
-        if(result!=null)try {stale=stale || OffsetDateTime.parse(result.path("observed_at").asText()).toInstant().plusSeconds(config.rules()==null?600:180).isBefore(Instant.now());}catch(RuntimeException ex){stale=true;}
-        if(!stale && state!=null && state.enabled() && !fetchPlatformIds)stale=store.deliveryChangedSinceReport(state);
+        long freshness=state!=null && state.basicOnly()?420:config.rules()==null?600:180;
+        boolean stale=p.transferArchived() || result==null || state.waitingForManualRefresh() || state.lastSuccess()==null || state.lastSuccess().plusSeconds(freshness).isBefore(Instant.now());
+        if(result!=null)try {stale=stale || OffsetDateTime.parse(result.path("observed_at").asText()).toInstant().plusSeconds(freshness).isBefore(Instant.now());}catch(RuntimeException ex){stale=true;}
+        if(!stale && state!=null && !fetchPlatformIds)stale=store.deliveryChangedSinceReport(state);
         return new View(config.withEconomics(economics(p,Set.copyOf(ids))),state==null?0:state.version(),ids,unavailable(p,config)==null,unavailable(p,config),
             state==null?null:state.lastCheck(),state==null?null:state.lastSuccess(),state==null || p.transferArchived()?null:state.error(),stale,result,state==null?null:state.visibleHoldReason(),state==null?null:state.lastAction(),p.setting().bidType().name(),p.name()==null?null:p.name().text(),p.accountId().value(),p.status().name(),p.qcStatus(),state==null?null:state.pendingRules());
     }
@@ -106,6 +107,11 @@ public class OptimizationMonitoringService {
         var value=view(tenant,id,false);var p=plan(tenant,id);
         String reason=rulesUnavailable(p);
         return new View(value.policy(),value.version(),value.productIds(),reason==null,reason,value.lastCheck(),value.lastSuccess(),value.error(),value.stale(),value.result(),value.holdReason(),value.lastAction(),value.bidType(),value.planName(),value.accountId(),value.planStatus(),value.qcStatus(),value.pendingRules());
+    }
+    boolean canManageRules(TenantId tenant,PlanId id) {
+        if(gateway==null)return false;
+        try { gateway.requireRuleOperator(plan(tenant,id));return true; }
+        catch(BizException ex){if(ex.code()==403)return false;throw ex;}
     }
     public View run(TenantId tenant,PlanId id) {
         var p=plan(tenant,id);
@@ -142,8 +148,9 @@ public class OptimizationMonitoringService {
                 }
                 pending=store.enqueue(state,owner,input);
             }
-            var result=state.policy().rules()==null?engine.submit(state.tenant(),pending.payload()):OptimizationRulesEvaluator.evaluate(pending.payload(),state.result(),state.policy(),strategy==null?MonitoringStrategy.Parameters.shadow():strategy.parameters());
-            if(creativeContexts!=null)creativeContexts.saveAssessments(state.tenant(),p.accountId().value(),result);
+            var result=state.basicOnly()?OptimizationRulesEvaluator.basicObservation(pending.payload()):
+                state.policy().rules()==null?engine.submit(state.tenant(),pending.payload()):OptimizationRulesEvaluator.evaluate(pending.payload(),state.result(),state.policy(),strategy==null?MonitoringStrategy.Parameters.shadow():strategy.parameters());
+            if(!state.basicOnly() && creativeContexts!=null)creativeContexts.saveAssessments(state.tenant(),p.accountId().value(),result);
             store.complete(state,owner,pending,result);
         }catch(RuntimeException ex) {
             int code=ex instanceof BizException biz?biz.code():ex instanceof DomainException domain?domain.code():0;
@@ -153,7 +160,13 @@ public class OptimizationMonitoringService {
                     case 1102,1904 -> OptimizationStore.SERVICE_HOLD;
                     default -> null;
                 };
-                if(hold!=null){store.suspend(p,state,hold);return;}
+                if(hold!=null){
+                    if(!state.basicOnly()){store.suspend(p,state,hold);return;}
+                    // Do not drop the transfer review or the user's pause when access is lost.
+                    failure=OptimizationStore.AUTHORIZATION_HOLD.equals(hold)
+                        ?OptimizationCollectionError.AUTHORIZATION:OptimizationCollectionError.SERVICE;
+                    return;
+                }
             }
             if (ex instanceof BizException biz) {
                 if (biz.code() == 1405) store.disableMissing(state,owner);
@@ -170,7 +183,7 @@ public class OptimizationMonitoringService {
         var checkedAt=Instant.now();
         var facts=management.monitoringFacts(p.tenantId(),p.id(),false);
         if(!p.qcPlanId().orElseThrow().value().equals(facts.qcId()))throw new BizException(1802,"平台计划绑定不一致");
-        if (execution != null) execution.observe(p,state);
+        if (!state.basicOnly() && execution != null) execution.observe(p,state);
         var today=LocalDate.now(ZONE);
         var delivering="DELIVERING".equals(facts.status());
         var platformIssue=OptimizationRulesEvaluator.planBudgetConstrained(facts.qcStatus())
@@ -220,12 +233,19 @@ public class OptimizationMonitoringService {
             data.put("daily_spend",decimal(cost));data.put("daily_net_revenue",decimal(current.summary().get("netGmv")));
             data.put("complete",cost!=null && cost.signum()>=0);
             data.put("metric_fields",current.metricFields());data.put("fetched_at",current.fetchedAt().toString());
-            var rows=new ArrayList<Map<String,Object>>(hourly(current,observed));
-            try {
-                var previous=insights.data(p.tenantId(),p.id(),new PlanStatisticsRange(today.minusDays(1),today.minusDays(1)),false);
-                if(current.metricFields().equals(previous.metricFields()) && previous.fetchedAt()!=null && previous.fetchedAt().plusSeconds(600).isAfter(observed.toInstant()))rows.addAll(hourly(previous,observed));
-            }catch(RuntimeException ignored){/* History loss cannot stop independent reliable spend protection. */}
-            data.put("observations",rows);
+            if(!state.basicOnly()) {
+                var rows=new ArrayList<Map<String,Object>>(hourly(current,observed));
+                try {
+                    var previous=insights.data(p.tenantId(),p.id(),new PlanStatisticsRange(today.minusDays(1),today.minusDays(1)),false);
+                    if(current.metricFields().equals(previous.metricFields()) && previous.fetchedAt()!=null && previous.fetchedAt().plusSeconds(600).isAfter(observed.toInstant()))rows.addAll(hourly(previous,observed));
+                }catch(RuntimeException ignored){/* History loss cannot stop independent reliable spend protection. */}
+                data.put("observations",rows);
+            }
+        }
+        if(state.basicOnly()) {
+            if(gateway!=null && gateway.tactics()!=null)
+                data.put("diagnostic_context",gateway.tactics().merchantContext(p,observed));
+            return data; // Preserve a verified plan check even if the separate spend report failed.
         }
         var baseline=deliveryBaseline(state,observed,facts,previousReport);
         if(baseline!=null)data.put("delivery_baseline",baseline.toString());

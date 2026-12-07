@@ -45,11 +45,15 @@ class WorkspaceSecurityTest {
         var f=new AccountSystemPersistenceTest().fixture(mode);
         var guard=new WorkspaceRequestGuard(new WorkspaceAccess(f.jdbc()));
         principal("a","OWNER");
-        var request=new MockHttpServletRequest("GET","/api/v1/billing/subscription");
+        var request=new MockHttpServletRequest("GET","/api/v1/billing/orders");
         assertTrue(guard.preHandle(request,new MockHttpServletResponse(),new Object()));
         f.jdbc().update("UPDATE tenant_member SET member_role='VIEWER',permission_version=2 WHERE tenant_id='a'");
         principal("a","OWNER");
         assertEquals(403,assertThrows(BizException.class,()->guard.preHandle(request,new MockHttpServletResponse(),new Object())).code());
+        assertTrue(guard.preHandle(new MockHttpServletRequest("GET","/api/v1/delivery/plans/old/optimization/details"),new MockHttpServletResponse(),new Object()));
+        assertEquals(MemberRole.VIEWER,TenantContext.require().memberRole().orElseThrow());
+        assertEquals(403,assertThrows(BizException.class,()->guard.preHandle(
+            new MockHttpServletRequest("POST","/api/v1/delivery/plans/old/optimization/rules/pause"),new MockHttpServletResponse(),new Object())).code());
         f.jdbc().update("INSERT INTO workspace_session_revocation VALUES('session',?)",Timestamp.from(Instant.now().plusSeconds(60)));
         TenantContext.set(new TenantPrincipal(new UserId("a"),Optional.empty(),Optional.empty(),SysRole.USER,Optional.of("session")));
         assertEquals(401,assertThrows(BizException.class,()->guard.preHandle(request,new MockHttpServletResponse(),new Object())).code());
@@ -181,6 +185,7 @@ class WorkspaceSecurityTest {
                 "/api/v1/creative/assets/asset/preview","/api/v1/identity/oauth/accounts","/api/v1/billing/subscription"))
             assertTrue(guard.preHandle(new MockHttpServletRequest("GET",path),response,new Object()));
         assertTrue(guard.preHandle(new MockHttpServletRequest("POST","/api/v1/delivery/creation/old/reconcile"),response,new Object()));
+        assertTrue(guard.preHandle(new MockHttpServletRequest("POST","/api/v1/delivery/plans/old/optimization/rules/pause"),response,new Object()));
         assertEquals(1904,assertThrows(BizException.class,() -> guard.preHandle(
                 new MockHttpServletRequest("GET","/api/v1/identity/oauth/url"),response,new Object())).code());
         assertEquals(0,entitlements.adAccountLimit(tenant));
@@ -193,6 +198,7 @@ class WorkspaceSecurityTest {
                     new MockHttpServletRequest("POST",path),response,new Object()),path).code(),path);
         }
         var active=org.mockito.Mockito.mock(com.lynx.ad.modules.billing.domain.model.Subscription.class);
+        org.mockito.Mockito.when(active.planCode()).thenReturn(com.lynx.ad.modules.billing.domain.model.PlanCode.PROFESSIONAL);
         org.mockito.Mockito.when(subscriptions.effective(org.mockito.ArgumentMatchers.eq(tenant),org.mockito.ArgumentMatchers.any()))
                 .thenReturn(Optional.of(active));
         for (String path:List.of("/api/v1/identity/oauth/sessions/session/bind","/api/v1/delivery/creation/draft/publish",

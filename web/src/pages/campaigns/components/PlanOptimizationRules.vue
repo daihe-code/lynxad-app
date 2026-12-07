@@ -9,7 +9,7 @@
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
       <el-alert v-if="view && !view.available" :title="view.unavailableReason || '当前计划暂不可开启盯盘'" type="warning" :closable="false" />
       <template v-if="form">
-        <el-alert v-if="transferReview" title="请按新投放方式核对规则。确认只保存规则，不会恢复广告或已暂停的盯盘。" type="warning" :closable="false" show-icon />
+        <el-alert v-if="transferReview" :title="paused ? '请按新投放方式核对规则。确认后仍保持盯盘暂停，不会恢复广告。' : '请按新投放方式核对规则。预检校验通过后恢复经营规则，不会恢复广告。'" type="warning" :closable="false" show-icon />
         <el-alert v-else-if="paused" title="保存规则后，盯盘优化仍为暂停状态" type="warning" :closable="false" show-icon />
         <div v-else class="base"><el-icon><CircleCheckFilled /></el-icon><div><strong>基础状态检查</strong><small>{{ view?.policy.enabled ? '随盯盘检查投放状态，数据异常时暂停受影响的判断。' : '保存并开启后，持续检查投放状态与可用数据。' }}</small></div></div>
         <section ref="roiSection">
@@ -78,7 +78,7 @@ const loading = ref(true), saving = ref(false), error = ref(''), expanded = ref(
 const scrollArea = ref<HTMLElement>(), roiSection = ref<HTMLElement>(), spendSection = ref<HTMLElement>(), growthSection = ref<HTMLElement>();
 let disposed = false, saved = '';
 const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== saved);
-const saveLabel = computed(() => transferReview.value ? '确认规则' : paused.value ? '保存规则，不恢复' : reviewingConfig.value ? dirty.value ? '保存并核对' : '确认沿用' : configured.value ? '保存修改' : '保存并开启');
+const saveLabel = computed(() => transferReview.value ? (paused.value ? '确认并保存' : '确认规则并恢复') : paused.value ? '保存规则，不恢复' : reviewingConfig.value ? dirty.value ? '保存并核对' : '确认沿用' : configured.value ? '保存修改' : '保存并开启');
 const format = (value: unknown) => value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 function jump(index: number) { active.value = index; const element = [roiSection.value, spendSection.value, growthSection.value][index]; if (element && scrollArea.value) scrollArea.value.scrollTo({ top: element.offsetTop - 8, behavior: 'smooth' }); }
 function onScroll() {
@@ -112,19 +112,19 @@ async function save() {
     try {
       value = await saveOptimizationRules(props.planId, rules, !paused.value, expectedVersion, undefined, confirmingTransfer);
     } catch (cause) {
-      if (confirmingTransfer || requestFailure(cause).code !== 1815) throw cause;
+      if (requestFailure(cause).code !== 1815) throw cause;
       const { version, day, planStatus, outcome, spend } = await previewOptimizationRules(props.planId, rules, expectedVersion);
       if (disposed) return;
       if (outcome === 'LIMIT_PAUSE') {
         try {
           await ElMessageBox.confirm(
-            `当天已消耗 ¥${format(spend)}，达到保护金额 ¥${format(rules.spendProtection)}。确认后将提交暂停本广告计划的请求。`,
-            '确认暂停广告计划', { confirmButtonText: '保存并暂停广告计划', cancelButtonText: '取消' },
+            `当天已消耗 ¥${format(spend)}，达到保护金额 ¥${format(rules.spendProtection)}。${confirmingTransfer ? '确认后，系统将在下一次可靠检查时按已确认规则处理本计划。' : '确认后将提交暂停本广告计划的请求。'}`,
+            '确认暂停广告计划', { confirmButtonText: confirmingTransfer ? '恢复盯盘并授权暂停本计划' : '保存并暂停广告计划', cancelButtonText: '取消' },
           );
         } catch { return; }
       }
       if (disposed) return;
-      value = await saveOptimizationRules(props.planId, rules, true, expectedVersion, { version, day, planStatus, outcome });
+      value = await saveOptimizationRules(props.planId, rules, !paused.value, expectedVersion, { version, day, planStatus, outcome }, confirmingTransfer);
     }
     if (disposed) return;
     view.value = value;

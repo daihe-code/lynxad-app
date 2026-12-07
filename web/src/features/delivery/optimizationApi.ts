@@ -37,7 +37,13 @@ export interface DecisionPreview { eventId: string; version: number; hash: strin
 export interface MonitoringReport {
   strategy_approved?: boolean; diagnostics_ready?: boolean; business_ready?: boolean; coverage_gaps?: string[];
   rules?: OptimizationRules;
-  activity?: 'ENABLE' | 'PAUSE' | 'EDIT' | 'RESUME_CHECK' | 'RESUME' | 'ADVICE_EXPIRED' | 'TRANSFER_REVIEW_CONFIRMED';
+  activity?: 'ENABLE' | 'PAUSE' | 'EDIT' | 'RESUME_CHECK' | 'RESUME' | 'ADVICE_EXPIRED' | 'TRANSFER_REVIEW_CONFIRMED' | 'TRANSFER_REVIEW_REQUIRED' | 'PATROL';
+  patrol?: MonitoringCoverage[];
+  source_mode?: string | null;
+  target_mode?: string | null;
+  basic_only?: boolean;
+  plan_checked_at?: string | null;
+  source_as_of?: string | null;
   verification?: { plan_status?: string; daily_spend?: string | number; fetched_at?: string };
   operator?: string;
   previous_rules?: OptimizationRules;
@@ -56,8 +62,9 @@ export interface MonitoringReport {
   roi_windows?: { window_start: string; window_end: string; metrics: { spend: string | null; net_revenue: string | null } }[];
   plan_id?: string;
   plan_status?: string;
+  platform_status?: string | null;
   optimization_restarted_at?: string;
-  state: 'READY' | 'WAITING_DATA' | 'PAUSED' | 'NO_DELIVERY';
+  state: 'READY' | 'WAITING_DATA' | 'PAUSED' | 'NO_DELIVERY' | 'BASIC_ONLY';
   observed_at: string;
   source: string;
   rule_version: string;
@@ -122,6 +129,11 @@ export interface OptimizationResumePreview {
 export const getOptimizationResumePreview = (id: string) => apiGet<OptimizationResumePreview>(
   `${path(id)}/rules/resume-preview`, { headers: { 'X-Quiet-Request': 'true' } },
 );
+export async function pauseOptimizationRules(id: string, expectedVersion: number) {
+  const value = await apiPost<OptimizationView>(`${path(id)}/rules/pause`, { expectedVersion }, { headers: { 'X-Quiet-Request': 'true' } });
+  requestInboxRefresh();
+  return value;
+}
 export async function confirmOptimizationResume(id: string, { version, day, planStatus, outcome }: OptimizationResumePreview) {
   const result = await apiPost<{ pauseStatus?: string | null }>(`${path(id)}/rules/resume`,
     { version, day, planStatus, outcome }, { timeout: 60000, headers: { 'X-Quiet-Request': 'true' } });
@@ -140,6 +152,10 @@ export interface PlanOptimizationStatus { planId: string; enabled: boolean; mode
 export const getOptimizationStatuses = (planIds: string[], signal?: AbortSignal) => apiGet<PlanOptimizationStatus[]>(`${centerPath}/statuses`, { params: { planIds: planIds.join(',') }, signal, headers: { 'X-Quiet-Request': 'true' } });
 export interface OptimizationEvent { id: string; tenant: string; planId: string; accountId: string; planName: string; version: number; kind?: string; title: string; evidence: string; proposal?: ProposedAction; report: MonitoringReport; status: string; error?: string; actual?: Record<string, unknown>; createdAt: string; dispatchedAt?: string; finishedAt?: string }
 export interface HistoryPage { records: OptimizationEvent[]; total: number; pageNum: number; pageSize: number }
+export interface MonitoringCoverage {
+  code: string; scope: string; status: 'CHECKED' | 'PARTIAL' | 'ISSUE' | 'WAITING' | 'STOPPED'; result: string;
+  lastSuccessAt?: string | null; dataAsOf?: string | null; fetchedAt?: string | null;
+}
 export interface OptimizationDetails {
   actions?: OptimizationEvent[];
   reviews?: OptimizationReview[];
@@ -147,6 +163,10 @@ export interface OptimizationDetails {
   firstEnabledAt?: string | null;
   recentChecks?: { count: number; lastCheckedAt?: string | null; lastSpend?: string | number | null; spendAsOf?: string | null };
   verifiedActions?: OptimizationEvent[];
+  coverage?: MonitoringCoverage[];
+  generatedAt?: string;
+  operations?: { manage: boolean };
+  transferReview?: { changedAt: string; sourceMode?: string | null; targetMode?: string | null; version: number } | null;
   effectiveSeconds: number;
   summary: { found: number; completed: number; protectedCount: number };
   pending: OptimizationEvent[];

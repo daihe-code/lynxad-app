@@ -44,6 +44,7 @@ public class WorkspaceRequestGuard implements HandlerInterceptor,WebMvcConfigure
             boolean planList=path.equals("/api/v1/delivery/plans")||path.equals("/plans");
             boolean planRead="GET".equals(request.getMethod())&&(planList
                     ||path.matches("/api/v1/delivery/plans/[^/]+")
+                    ||path.matches("/api/v1/delivery/plans/[^/]+/(optimization/(details|rules)|insights/data)")
                     ||path.equals("/api/v1/delivery/plans/statistics/trend")
                     ||path.matches("/api/v1/delivery/creation/[^/]+")
                     ||path.equals("/api/v1/identity/oauth/accounts")||path.equals("/oauth/accounts"));
@@ -77,8 +78,9 @@ public class WorkspaceRequestGuard implements HandlerInterceptor,WebMvcConfigure
         if (path.equals("/plans") || path.startsWith("/plans/") || path.startsWith("/api/v1/delivery/")
                 || path.startsWith("/api/v1/creative/") || path.startsWith("/creatives/")
                 || path.startsWith("/api/v1/optimization/") || path.startsWith("/api/v1/agentops/")) {
-            // A few existing POST endpoints only read provider receipts, not resend production actions.
+            // A local monitoring stop and receipt lookups remain possible without a paid service.
             return !("POST".equals(method) && (path.matches("/api/v1/delivery/plans(?:/[^/]+)?/(sync|sync-detail|audit-refresh)")
+                    || path.matches("/api/v1/delivery/plans/[^/]+/optimization/rules/pause")
                     || path.matches("/api/v1/delivery/creation/[^/]+/(reconcile|materials/[^/]+/sync/reconcile)")
                     || path.matches("/api/v1/creative/assets/[^/]+/sync/reconcile")
                     || path.matches("/api/v1/optimization/history/[^/]+/(recheck|acknowledge)")));

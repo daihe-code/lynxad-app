@@ -4,7 +4,7 @@
       <div class="pause-warning"><el-icon><InfoFilled /></el-icon><strong>广告计划仍会继续投放并产生消耗</strong></div>
       <p class="pause-description">暂停后，目标ROI保护、消耗保护和增长机会洞察将停止。已保存的规则和授权范围保留，<strong>自动保护暂不生效。</strong></p>
       <dl class="pause-effects">
-        <div><dt>基础异常监控</dt><dd><span class="pause-continues">继续</span></dd></div>
+        <div><dt>基础异常检查</dt><dd>权限、服务和数据可用时继续</dd></div>
         <div><dt>尚未执行的建议</dt><dd>失效，不再执行</dd></div>
         <div><dt>已经发出的操作</dt><dd>继续核实结果</dd></div>
       </dl>

@@ -33,6 +33,11 @@ public class OptimizationStore {
             || REVISION_HOLD.equals(reason) || TERMINAL_HOLD.equals(reason) || transferHold(reason);
     }
     public static boolean transferHold(String reason) { return TRANSFER_REVIEW_HOLD.equals(reason) || TRANSFER_INACTIVE_HOLD.equals(reason); }
+    // Keep the intent and the transfer blocker independent of the ability to gather read-only facts.
+    private static final String SCHEDULED = """
+        (hold_reason IS NULL OR hold_reason NOT IN ('AUTHORIZATION_REQUIRED','SERVICE_EXPIRED','REVISION_REQUIRED','PLAN_ENDED','TRANSFER_INACTIVE'))
+        AND (enabled=TRUE OR config_json LIKE '%"rules":{%')
+        """;
 
     /** Synchronous and part of the same transaction that marks the new delivery variant active. */
     @org.springframework.context.event.EventListener
@@ -63,6 +68,7 @@ public class OptimizationStore {
                 jdbc.update("UPDATE optimization_policy SET enabled=?,config_json=?,pending_rules_json=? WHERE tenant_id=? AND plan_id=?",
                         enabled,encode(policy),rules==null?null:encode(rules),tenant,target.plan());
             }
+            if(rules!=null && automationStore!=null)automationStore.ruleTransferStaged(transfer,target==null?1:target.version()+1,rules,now.toInstant());
         });
     }
 
@@ -91,6 +97,7 @@ public class OptimizationStore {
         }
         public State(String tenant,String plan,long version,boolean enabled,OptimizationPolicy policy,Instant lastCheck,Instant lastSuccess,String error,JsonNode result){this(tenant,plan,version,enabled,policy,lastCheck,lastSuccess,error,result,null,null,null,null,null);}
         public boolean waitingForManualRefresh(){return policy.rules()!=null && LEGACY_MANUAL_HOLD.equals(holdReason);}
+        public boolean basicOnly(){return policy.rules()!=null && (!enabled || TRANSFER_REVIEW_HOLD.equals(holdReason));}
         public String visibleHoldReason(){return waitingForManualRefresh()?null:holdReason;}
     }
     public record Pending(String id,long version,String payload,Instant created) {}
@@ -134,7 +141,7 @@ public class OptimizationStore {
         var args=new ArrayList<Object>();args.add(tenant.value());args.addAll(ids);
         return jdbc.query("SELECT * FROM optimization_policy WHERE tenant_id=? AND plan_id IN ("+String.join(",",Collections.nCopies(ids.size(),"?"))+")",this::row,args.toArray());
     }
-    public List<State> due(Instant now) {return jdbc.query("SELECT * FROM optimization_policy WHERE enabled=TRUE AND (hold_reason IS NULL OR hold_reason NOT IN ('AUTHORIZATION_REQUIRED','SERVICE_EXPIRED','REVISION_REQUIRED','PLAN_ENDED','TRANSFER_REVIEW','TRANSFER_INACTIVE')) AND next_check_at<=? AND (lease_until IS NULL OR lease_until<?) ORDER BY next_check_at LIMIT 50",this::row,Timestamp.from(now),Timestamp.from(now));}
+    public List<State> due(Instant now) {return jdbc.query("SELECT * FROM optimization_policy WHERE "+SCHEDULED+" AND next_check_at<=? AND (lease_until IS NULL OR lease_until<?) ORDER BY next_check_at LIMIT 50",this::row,Timestamp.from(now),Timestamp.from(now));}
     public List<OptimizationPolicy.Economics> economics(AdPlan plan) {
         return jdbc.query("SELECT * FROM product_economics_profile WHERE tenant_id=? AND account_id=? AND aweme_id=?",
             (r,n)->new OptimizationPolicy.Economics(r.getString("product_id"),r.getBigDecimal("contribution_margin_rate"),r.getBigDecimal("refund_reserve_rate"),r.getBoolean("verified")),
@@ -158,10 +165,16 @@ public class OptimizationStore {
     }
 
     public void pauseTransferredRules(AdPlan plan,State state,String operator) {
+        pauseConfiguredRules(plan,state,operator);
+    }
+
+    /** A local stop only: retain independent blockers and staged values, and never contact the provider. */
+    public void pauseConfiguredRules(AdPlan plan,State state,String operator) {
         tx.executeWithoutResult(status -> {
-            save(plan,state.policy().rules().policy(false),state.version(),null,null,operator,true,null);
+            boolean transfer=TRANSFER_REVIEW_HOLD.equals(state.holdReason());
+            save(plan,state.policy().rules().policy(false),state.version(),null,null,operator,transfer,null);
             jdbc.update("UPDATE optimization_policy SET hold_reason=?,pending_rules_json=? WHERE tenant_id=? AND plan_id=?",
-                    TRANSFER_REVIEW_HOLD,state.pendingRules()==null?null:encode(state.pendingRules()),state.tenant(),state.plan());
+                    state.holdReason(),state.pendingRules()==null?null:encode(state.pendingRules()),state.tenant(),state.plan());
         });
     }
 
@@ -198,7 +211,7 @@ public class OptimizationStore {
         tx.executeWithoutResult(status -> {
             if(scopedHold(hold))lockTenant(plan);
             var current=getLocked(state);
-            if(current==null || current.version()!=state.version() || !current.enabled() || hold.equals(current.holdReason()))return;
+            if(current==null || current.version()!=state.version() || (!current.enabled() && !TERMINAL_HOLD.equals(hold)) || hold.equals(current.holdReason()))return;
             var now=Timestamp.from(Instant.now());
             invalidateUnsent(current,now);
             jdbc.update("""
@@ -328,7 +341,7 @@ public class OptimizationStore {
         });
     }
     public boolean claim(State state,String owner,Instant now) {
-        return jdbc.update("UPDATE optimization_policy SET lease_owner=?,lease_until=?,last_check_at=? WHERE tenant_id=? AND plan_id=? AND enabled=TRUE AND policy_version=? AND (hold_reason IS NULL OR hold_reason NOT IN ('AUTHORIZATION_REQUIRED','SERVICE_EXPIRED','REVISION_REQUIRED','PLAN_ENDED','TRANSFER_REVIEW','TRANSFER_INACTIVE')) AND (lease_until IS NULL OR lease_until<?)",
+        return jdbc.update("UPDATE optimization_policy SET lease_owner=?,lease_until=?,last_check_at=? WHERE tenant_id=? AND plan_id=? AND policy_version=? AND "+SCHEDULED+" AND (lease_until IS NULL OR lease_until<?)",
             owner,Timestamp.from(now.plusSeconds(180)),Timestamp.from(now),state.tenant(),state.plan(),state.version(),Timestamp.from(now))==1;
     }
     public Optional<Pending> pending(State s) {
@@ -349,11 +362,17 @@ public class OptimizationStore {
     public void complete(State state,String owner,Pending pending,JsonNode result) {
         tx.executeWithoutResult(s->{
             assertLease(state,owner);var now=Timestamp.from(Instant.now());
+            if(state.basicOnly()!=result.path("basic_only").asBoolean() || state.basicOnly() &&
+                    (result.path("effective_monitoring").asBoolean() || !result.path("recommendations").isEmpty()))
+                throw new BizException(1803,"本轮仅可记录基础巡检，不执行经营规则");
             if(state.policy().rules()!=null && result.hasNonNull("plan_checked_at")
                 && deliveryChange(state.tenant(),state.plan(),Instant.parse(result.path("plan_checked_at").asText())).isPresent())
                 throw new BizException(1803,"投放状态已变化，等待最新检查");
             jdbc.update("UPDATE optimization_outbox SET status='SENT',updated_at=? WHERE id=? AND tenant_id=? AND plan_id=? AND status='PENDING'",now,pending.id(),state.tenant(),state.plan());
             jdbc.update("UPDATE optimization_policy SET result_json=?,last_success_at=?,last_error=NULL WHERE tenant_id=? AND plan_id=? AND lease_owner=?",encode(result),now,state.tenant(),state.plan(),owner);
+            if(automationStore!=null && state.policy().rules()!=null && result.hasNonNull("plan_checked_at"))
+                automationStore.recordPatrol(state,result);
+            if(state.basicOnly())return;
             var checkedState=state;
             if(state.waitingForManualRefresh() && state.pendingRules()==null && result.hasNonNull("plan_checked_at")
                 && Set.of("DELIVERING","PAUSED").contains(result.path("plan_status").asText()) && !result.path("execution_pending").asBoolean()) {
@@ -384,7 +403,7 @@ public class OptimizationStore {
         tx.executeWithoutResult(txStatus->{
             var now=Instant.now();String safe=error==null?null:error.substring(0,Math.min(500,error.length()));
             jdbc.update("UPDATE optimization_policy SET lease_owner=NULL,lease_until=NULL,next_check_at=CASE WHEN policy_version=? THEN ? ELSE next_check_at END,last_error=CASE WHEN policy_version=? THEN ? ELSE last_error END WHERE tenant_id=? AND plan_id=? AND lease_owner=?",
-                s.version(),Timestamp.from(now.plusSeconds(s.policy().rules()!=null?60:error==null || s.error()!=null?300:60)),s.version(),safe,s.tenant(),s.plan(),owner);
+                s.version(),Timestamp.from(now.plusSeconds(s.basicOnly()?300:s.policy().rules()!=null?60:error==null || s.error()!=null?300:60)),s.version(),safe,s.tenant(),s.plan(),owner);
             if(error!=null)jdbc.update("UPDATE optimization_outbox SET attempts=attempts+1,updated_at=? WHERE tenant_id=? AND plan_id=? AND status='PENDING'",Timestamp.from(now),s.tenant(),s.plan());
         });
     }

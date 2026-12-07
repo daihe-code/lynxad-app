@@ -106,6 +106,7 @@ public class OptimizationAutomationStore {
         };
     }
     private static final String RULES_ENABLED_TITLE = "盯盘优化已开启";
+    private static final String VERIFIED_ACTION = "status='SUCCEEDED' AND finished_at IS NOT NULL AND kind IN ('PAUSE','ENABLE','BUDGET','ROI','BOOST','MATERIAL_FOLLOW','MATERIAL_ADD','MATERIAL_REMOVE','PRODUCT_REMOVE')";
 
     void ruleChanged(AdPlan p,OptimizationPolicy policy,OptimizationStore.State previous,PauseSnapshot snapshot,
                      int expired,JsonNode resumeReport,String operator,Instant at){
@@ -167,6 +168,61 @@ public class OptimizationAutomationStore {
         notice(plan.tenantId().value(),plan.id().value(),"OPTIMIZATION_RULES",title,plan.name().text()+"："+body);
     }
 
+    public record TransferReview(Instant changedAt,String sourceMode,String targetMode,long version) {}
+    void ruleTransferStaged(com.lynx.ad.modules.delivery.infrastructure.persistence.PlanTransferStore.ModeTransferred transfer,
+            long version,com.lynx.ad.modules.agentops.application.OptimizationRules rules,Instant at) {
+        var target=plans.findById(transfer.tenant(),new PlanId(transfer.target())).orElse(null);
+        if(target==null)return;
+        var sourceMode=plans.findById(transfer.tenant(),new PlanId(transfer.source())).map(p->p.setting().bidType().name()).orElse(null);
+        var report=json.createObjectNode().put("activity","TRANSFER_REVIEW_REQUIRED")
+            .put("source_mode",sourceMode).put("target_mode",target.setting().bidType().name());
+        report.set("rules",json.valueToTree(rules));
+        ruleEntry(target,version,"投放方式已变更","旧自动执行授权已冻结，经营规则须重新核对，广告投放状态不由此操作改变。",report,at);
+    }
+    public TransferReview transferReview(String tenant,String plan) {
+        return jdbc.query("""
+            SELECT created_at,policy_version,report_json FROM optimization_event
+            WHERE tenant_id=? AND plan_id=? AND kind='RULES_CHANGE' AND title='投放方式已变更'
+            ORDER BY created_at DESC LIMIT 1
+            """,(r,n)->{
+                var report=node(r.getString("report_json"));
+                return new TransferReview(time(r,"created_at"),report.path("source_mode").asText(null),
+                    report.path("target_mode").asText(null),r.getLong("policy_version"));
+            },tenant,plan).stream().findFirst().orElse(null);
+    }
+
+    /** Summarize consecutive checks, not every scheduler invocation. Called under the observation lease. */
+    void recordPatrol(OptimizationStore.State state,JsonNode result) {
+        String status=result.path("plan_status").asText();
+        if(status.isBlank() || "UNKNOWN".equals(status))return;
+        var at=Instant.parse(result.path("plan_checked_at").asText());
+        var checks=com.lynx.ad.modules.agentops.application.OptimizationPatrol.checks(result,null,state.basicOnly());
+        var signature=hash(encode(List.of(status,result.path("platform_status").asText(),state.basicOnly(),
+            checks.stream().map(c->List.of(c.code(),c.status(),c.result())).toList())));
+        var report=json.createObjectNode().put("activity","PATROL").put("signature",signature)
+            .put("checked_at",at.toString()).put("basic_only",state.basicOnly()).put("plan_status",status);
+        var patrol=report.putArray("patrol");
+        checks.forEach(check->patrol.addObject().put("code",check.code()).put("scope",check.scope()).put("status",check.status())
+            .put("result",check.result()).put("lastSuccessAt",Objects.toString(check.lastSuccessAt(),null))
+            .put("dataAsOf",Objects.toString(check.dataAsOf(),null)).put("fetchedAt",Objects.toString(check.fetchedAt(),null)));
+        var prior=jdbc.query("""
+            SELECT * FROM optimization_event WHERE tenant_id=? AND plan_id=? AND scope_key='PATROL' AND kind='PATROL'
+            ORDER BY created_at DESC,id DESC LIMIT 1
+            """,this::row,state.tenant(),state.plan()).stream().findFirst().orElse(null);
+        if(prior!=null && !at.isAfter(prior.finishedAt()))return;
+        if(prior!=null && state.error()==null && prior.version()==state.version() && signature.equals(prior.report().path("signature").asText())
+                && at.isBefore(prior.createdAt().plus(java.time.Duration.ofHours(1))) && at.isBefore(prior.finishedAt().plusSeconds(900))) {
+            jdbc.update("UPDATE optimization_event SET report_json=?,finished_at=? WHERE tenant_id=? AND id=?",
+                encode(report),Timestamp.from(at),state.tenant(),prior.id());
+            return;
+        }
+        var plan=plans.findById(new TenantId(state.tenant()),new PlanId(state.plan())).orElseThrow(()->new BizException(1405,"计划不存在"));
+        var id=UUID.randomUUID().toString();var ts=Timestamp.from(at);
+        jdbc.update("INSERT INTO optimization_event(id,tenant_id,plan_id,account_id,plan_name,fingerprint,policy_version,kind,title,evidence,report_json,status,created_at,finished_at,scope_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,'SUCCEEDED',?,?,'PATROL')",
+            id,state.tenant(),state.plan(),plan.accountId().value(),plan.name().text(),id,state.version(),"PATROL","巡检摘要",
+            state.basicOnly()?"已回读计划状态；经营规则未运行。":"已回读计划状态；各项覆盖范围及数据限制见检查明细。",encode(report),ts,ts);
+    }
+
     void ruleSuspended(AdPlan plan,long version,String reason,Instant at) {
         String body=switch(reason) {
             case OptimizationStore.AUTHORIZATION_HOLD -> "广告账户授权不可用，恢复后请重新核对盯盘规则。";
@@ -212,13 +268,24 @@ public class OptimizationAutomationStore {
             },tenant,plan,version).stream().findFirst();
     }
     public RuleSummary ruleSummary(String tenant,String plan,boolean today){
-        String sql="SELECT COUNT(*) AS found, COALESCE(SUM(CASE WHEN status='SUCCEEDED' THEN 1 ELSE 0 END),0) AS completed, COALESCE(SUM(CASE WHEN status='SUCCEEDED' AND kind='PAUSE' THEN 1 ELSE 0 END),0) AS protected_count FROM optimization_event WHERE tenant_id=? AND plan_id=? AND (kind IS NULL OR kind NOT IN ('RULES_CHANGE','RULE_SPEND_REMINDER','RULE_GROWTH_REVIEW'))";
-        var args=new ArrayList<Object>(List.of(tenant,plan));if(today){sql+=" AND created_at>=?";args.add(Timestamp.from(LocalDate.now(ZoneId.of("Asia/Shanghai")).atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant()));}
+        String found="(kind IS NULL OR kind NOT IN ('RULES_CHANGE','RULE_SPEND_REMINDER','RULE_GROWTH_REVIEW','RULE_DELIVERY_OBSERVING'))";
+        String done=VERIFIED_ACTION;
+        var args=new ArrayList<Object>();
+        if(today){
+            var midnight=Timestamp.from(LocalDate.now(ZoneId.of("Asia/Shanghai")).atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant());
+            found+=" AND created_at>=?";done+=" AND finished_at>=?";
+            args.addAll(List.of(midnight,midnight,midnight));
+        }
+        String sql="SELECT COALESCE(SUM(CASE WHEN "+found+" THEN 1 ELSE 0 END),0) AS found,"
+            +" COALESCE(SUM(CASE WHEN "+done+" THEN 1 ELSE 0 END),0) AS completed,"
+            +" COALESCE(SUM(CASE WHEN "+done+" AND kind='PAUSE' THEN 1 ELSE 0 END),0) AS protected_count"
+            +" FROM optimization_event WHERE tenant_id=? AND plan_id=? AND (kind IS NULL OR kind<>'PATROL')";
+        args.addAll(List.of(tenant,plan));
         return jdbc.queryForObject(sql,(r,n)->new RuleSummary(r.getLong("found"),r.getLong("completed"),r.getLong("protected_count")),args.toArray());
     }
     public List<Event> rulePending(String tenant,String plan){return jdbc.query("SELECT * FROM optimization_event WHERE tenant_id=? AND plan_id=? AND status IN ('EXECUTING','VERIFY_PENDING','UNKNOWN') ORDER BY created_at DESC LIMIT 20",this::row,tenant,plan);}
     public List<Event> recentVerifiedActions(String tenant,String plan,boolean today,Instant until){
-        String sql="SELECT * FROM optimization_event WHERE tenant_id=? AND plan_id=? AND status='SUCCEEDED' AND finished_at IS NOT NULL AND finished_at<=? AND kind IN ('PAUSE','ENABLE','BUDGET','ROI','BOOST','MATERIAL_FOLLOW','MATERIAL_ADD','MATERIAL_REMOVE','PRODUCT_REMOVE')";
+        String sql="SELECT * FROM optimization_event WHERE tenant_id=? AND plan_id=? AND "+VERIFIED_ACTION+" AND finished_at<=?";
         var args=new ArrayList<Object>(List.of(tenant,plan,Timestamp.from(until==null?Instant.now():until)));
         if(today){sql+=" AND finished_at>=?";args.add(Timestamp.from(LocalDate.now(ZoneId.of("Asia/Shanghai")).atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant()));}
         return jdbc.query(sql+" ORDER BY finished_at DESC,id DESC LIMIT 3",this::row,args.toArray());
@@ -275,9 +342,9 @@ public class OptimizationAutomationStore {
     }
 
     public Page ruleHistory(String tenant,String plan,String category,int days,int page,int size){
-        if(page<1 || size<1 || size>50 || days<1 || days>180 || !Set.of("ALL","RISK","GROWTH","RULES").contains(category))throw new BizException(1802,"工作记录筛选范围不正确");
+        if(page<1 || size<1 || size>50 || days<1 || days>180 || !Set.of("ALL","PATROL","RISK","GROWTH","RULES").contains(category))throw new BizException(1802,"工作记录筛选范围不正确");
         String sql=" FROM optimization_event WHERE tenant_id=? AND plan_id=? AND created_at>=?";var args=new ArrayList<Object>(List.of(tenant,plan,Timestamp.from(LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(days-1).atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant())));
-        sql+=switch(category){case "RULES"->" AND kind='RULES_CHANGE'";case "GROWTH"->" AND kind IN ('BUDGET','ROI','BOOST','MATERIAL_FOLLOW','MATERIAL_GENERATE','MATERIAL_ADD','RULE_GROWTH_REVIEW','RULE_GROWTH','RULE_BUDGET_CONSTRAINT')";case "RISK"->" AND (kind IS NULL OR kind IN ('PAUSE','MATERIAL_REMOVE','PRODUCT_REMOVE','RULE_SPEND_REMINDER','RULE_ROI_PROTECTION','RULE_RUNAWAY_RISK','RULE_RUNAWAY_CHECK','RULE_EFFECT','RULE_NO_DELIVERY'))";default->"";};
+        sql+=switch(category){case "PATROL"->" AND kind='PATROL'";case "RULES"->" AND kind='RULES_CHANGE'";case "GROWTH"->" AND kind IN ('BUDGET','ROI','BOOST','MATERIAL_FOLLOW','MATERIAL_GENERATE','MATERIAL_ADD','RULE_GROWTH_REVIEW','RULE_GROWTH','RULE_BUDGET_CONSTRAINT')";case "RISK"->" AND (kind IS NULL OR kind IN ('PAUSE','MATERIAL_REMOVE','PRODUCT_REMOVE','RULE_SPEND_REMINDER','RULE_ROI_PROTECTION','RULE_RUNAWAY_RISK','RULE_RUNAWAY_CHECK','RULE_EFFECT','RULE_NO_DELIVERY'))";default->"";};
         long count=jdbc.queryForObject("SELECT COUNT(*)"+sql,Long.class,args.toArray());args.add(size);args.add((long)(page-1)*size);
         return new Page(jdbc.query("SELECT *"+sql+" ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",this::row,args.toArray()),count,page,size);
     }
@@ -351,7 +418,7 @@ public class OptimizationAutomationStore {
     });}
     public Page history(String tenant,String plan,String account,String status,Instant start,Instant end,int page,int size){
         if(page<1 || size<1 || size>100)throw new BizException(1802,"分页范围不正确");
-        String sql=" FROM optimization_event WHERE tenant_id=?";List<Object> args=new ArrayList<>(List.of(tenant));
+        String sql=" FROM optimization_event WHERE tenant_id=? AND (kind IS NULL OR kind<>'PATROL')";List<Object> args=new ArrayList<>(List.of(tenant));
         for(var pair:List.of(new String[]{"plan_id",plan},new String[]{"account_id",account},new String[]{"status",status}))if(pair[1]!=null && !pair[1].isBlank()){sql+=" AND "+pair[0]+"=?";args.add(pair[1]);}
         if(start!=null){sql+=" AND created_at>=?";args.add(Timestamp.from(start));}if(end!=null){sql+=" AND created_at<?";args.add(Timestamp.from(end));}
         long count=jdbc.queryForObject("SELECT COUNT(*)"+sql,Long.class,args.toArray());args.add(size);args.add((long)(page-1)*size);

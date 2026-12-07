@@ -38,6 +38,12 @@ public class OptimizationController {
     @GetMapping("/rules/resume-preview") public ApiResponse<OptimizationRuleResumeService.Preview> resumePreview(@PathVariable String id){
         return ApiResponse.ok(resume.preview(TenantContext.requireTenantId(),new PlanId(id)));
     }
+    public record RulesPause(long expectedVersion) {}
+    @PostMapping("/rules/pause") public ApiResponse<OptimizationMonitoringService.View> pause(@PathVariable String id,@RequestBody RulesPause body){
+        var tenant=TenantContext.requireTenantId();var plan=new PlanId(id);
+        resume.pause(tenant,plan,body.expectedVersion(),operatorName());
+        return ApiResponse.ok(service.rulesView(tenant,plan));
+    }
     @PostMapping("/rules/resume") public ApiResponse<OptimizationRuleResumeService.Result> resume(@PathVariable String id,@RequestBody OptimizationRuleResumeService.Confirmation body){
         return ApiResponse.ok(resume.resume(TenantContext.requireTenantId(),new PlanId(id),body,operatorName()));
     }
