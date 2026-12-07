@@ -4,6 +4,7 @@
     <p v-if="order">{{ recharge ? '积分充值' : '套餐订单' }} · {{ amount }}</p>
     <p v-if="state === 'pending'" role="status">支付结果待确认，可稍后查询此订单。</p>
     <p v-if="contractMessage" role="status">{{ contractMessage }}</p>
+    <p v-if="cancellation" role="status">{{ cancellationLabels[cancellation.status] }}</p>
     <p v-if="contract?.fulfilledTeamId">团队「{{ contract.newTeamName }}」已开通，套餐和积分已归入新团队。</p>
     <ul v-if="afterSales?.cases.length" class="case-list" aria-label="售后进度">
       <li v-for="item in afterSales.cases" :key="item.paymentId">
@@ -43,7 +44,7 @@ import { requestFailure } from '@/api/apiErrors';
 import { checkOrderPayment, isBillingOrderId, paymentAfterSales, reconcileOriginalPayment, requestOriginalRefund,
   type OrderView, type PaymentAfterSales, type PaymentCase } from '@/features/billing/billingApi';
 import { getBillOrder, getOrderReconciliation, type ReconciliationTicket } from '@/features/billing/paymentBillsApi';
-import { getContractOrder,refreshContracts,type ContractQuote } from '@/features/billing/contractApi';
+import { getContractOrder,getScheduledCancellation,refreshContracts,type ContractQuote,type ScheduledCancellation } from '@/features/billing/contractApi';
 import { date } from '@/pages/accounts/accountFormat';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
 import { switchWorkspace } from '@/features/tenant/workspaceApi';
@@ -60,6 +61,16 @@ const reconCategories: Record<ReconciliationTicket['category'],string> = {
 const working = ref(false);
 const actionError = ref('');
 const contract=ref<ContractQuote>();
+const cancellation=ref<ScheduledCancellation>();
+const cancellationLabels: Record<ScheduledCancellation['status'],string> = {
+  PENDING:'下期方案已停止开通，原单退款待审批。',
+  APPROVED:'原单退款已通过审批，待平台另行发起。',
+  REJECTED:'原单退款申请未通过，原预约未恢复开通；如有疑问请联系平台。',
+  STALE:'原单退款依据需重新核对，原预约未恢复开通。',
+  REFUND_PROCESSING:'已进入原路退款流程，等待渠道结果。',
+  REFUND_REVIEW:'原退款单结果待核对，请勿重复提交。',
+  REFUNDED:'下期方案已撤销，退款已原路退回。',
+};
 const contractMessage=computed(()=>{
   if (afterSales.value?.cases.length) return '';
   switch(contract.value?.status){
@@ -77,6 +88,7 @@ const recharge = computed(() => order.value ? order.value.type === 'POINT_RECHAR
 const returnPath = computed(() => recharge.value ? pointRechargePath : '/subscription');
 const amount = computed(() => order.value ? `¥${order.value.payableYuan.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}` : '');
 const title = computed(() => state.value === 'paid' && afterSales.value?.fulfillment === 'REFUNDED' ? '已原路退款' :
+  state.value === 'paid' && afterSales.value?.fulfillment === 'CANCEL_REQUESTED' ? '下期方案停止开通' :
   state.value === 'paid' && afterSales.value?.fulfillment.startsWith('REFUND_') ? '原订单退款中' :
   state.value === 'paid' && ['RECORDED','REVIEW'].includes(afterSales.value?.fulfillment || '') ? '已付款，权益待处理' : ({
   checking: '正在核对支付结果…', pending: '等待支付确认', paid: recharge.value ? '充值成功' : '支付成功',
@@ -87,7 +99,8 @@ const caseKinds: Record<string, string> = { DUPLICATE: '重复付款', LATE_CLOS
   UNFULFILLED: '付款后履约', HISTORICAL_REVIEW: '历史支付待人工核对' };
 const caseStatuses: Record<string, string> = { RECORDED: '已收款，正在补履约', REVIEW: '待核对，请勿重复付款',
   FULFILLED: '已履约', SCHEDULED: '已预约生效', REFUND_QUEUED: '已申请，等待退款',
-  REFUND_PROCESSING: '等待渠道确认退款', REFUNDED: '已原路退款', REFUND_REVIEW: '退款待人工核对'
+  REFUND_PROCESSING: '等待渠道确认退款', REFUNDED: '已原路退款', REFUND_REVIEW: '退款待人工核对',
+  CANCEL_REQUESTED:'下期方案停止开通'
 };
 const caseKind = (kind: string) => caseKinds[kind] || '支付售后';
 const caseStatus = (status: string) => caseStatuses[status] || '处理中';
@@ -140,6 +153,7 @@ async function requestRefund(item: PaymentCase) {
 watch([() => route.query.order, () => route.query.detail === '1', retryToken], ([id, detail], previous, onCleanup) => {
   if (id !== previous?.[0]) order.value = undefined;
   if (id !== previous?.[0]) contract.value=undefined;
+  if (id !== previous?.[0]) cancellation.value=undefined;
   if (id !== previous?.[0] || detail !== previous?.[1]) {
     reconciliation.value=[]; reconciliationUnavailable.value=false;
   }
@@ -171,6 +185,11 @@ watch([() => route.query.order, () => route.query.detail === '1', retryToken], (
         if(!recharge.value&&/^(?:P[0-3]|E[1-3])$/.test(result.planCode)){
           if(!detail&&!cases.cases.length)await refreshContracts().catch(()=>{});
           if(signal.aborted)return;
+          if(contract.value?.status==='CANCEL_REQUESTED'||contract.value?.status==='REFUNDED'){
+            const progress=await getScheduledCancellation(orderId,signal).catch(()=>null);
+            if(signal.aborted)return;
+            cancellation.value=progress??undefined;
+          }
           contract.value=await getContractOrder(orderId,signal).then(v=>v??undefined).catch(()=>undefined);
           if(signal.aborted)return;
         }

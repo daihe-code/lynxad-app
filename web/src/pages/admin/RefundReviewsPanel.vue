@@ -11,7 +11,7 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-table v-loading="loading" :data="rows" row-key="id" empty-text="暂无退款审批记录">
       <el-table-column label="原订单 / 类型" min-width="245">
-        <template #default="{ row }">{{ row.quote.basis.orderId }}<small>{{ row.quote.basis.kind === 'POINT_RECHARGE' ? '充值积分' : '年付提前终止' }}</small></template>
+        <template #default="{ row }">{{ row.quote.basis.orderId }}<small>{{ kindLabels[row.quote.basis.kind as RefundQuote['basis']['kind']] }}</small></template>
       </el-table-column>
       <el-table-column label="报价" min-width="95">
         <template #default="{ row }">{{ money(row.quote.basis.estimatedRefundFen) }}</template>
@@ -64,7 +64,7 @@
         <el-form-item v-if="canDecide" class="space" label="审批备注">
           <el-input v-model="decisionNote" type="textarea" maxlength="300" show-word-limit />
         </el-form-item>
-        <p v-else-if="review.status === 'PENDING'" class="muted">待另一位平台管理员复核。</p>
+        <p v-else-if="review.status === 'PENDING'" class="muted">待平台管理员复核。</p>
         <el-alert v-if="decisionError" :title="decisionError" type="error" :closable="false" />
       </template>
       <template #footer>
@@ -86,6 +86,9 @@ import { adminSession, decideRefundReview, getRefundQuote, getRefundReviews, sub
   executeRefund,getRefundExecution,getRefundExecutionChannels,recheckRefundExecution,
   type RefundQuote, type RefundReview, type RefundReviewStatus,type RefundExecution,type FinanceChannel } from '@/features/admin/adminApi';
 import RefundQuoteDetails from './RefundQuoteDetails.vue';
+const kindLabels: Record<RefundQuote['basis']['kind'],string> = {
+  POINT_RECHARGE:'充值积分',ANNUAL_TERMINATION:'年付提前终止',FUTURE_CANCELLATION:'撤销未开通预约',OTHER:'其他',
+};
 const statuses = { PENDING: '待审批', APPROVED: '已通过报价', REJECTED: '已驳回', STALE: '需重新报价' };
 const executionStatuses = { QUEUED: '已创建退款单', PROCESSING: '核对原退款单中', REVIEW: '待人工核对', SUCCEEDED: '渠道已确认退款' };
 const money = (fen: number) => `¥${(fen / 100).toFixed(2)}`;

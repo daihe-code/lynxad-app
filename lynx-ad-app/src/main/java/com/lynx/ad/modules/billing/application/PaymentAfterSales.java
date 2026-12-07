@@ -323,6 +323,7 @@ public class PaymentAfterSales {
         return switch(quote.status()) {
             case "FULFILLED" -> "FULFILLED";
             case "SCHEDULED" -> "SCHEDULED";
+            case "CANCEL_REQUESTED","REFUNDED" -> quote.status();
             case "REVIEW_REQUIRED","BLOCKED_CAPACITY" -> "REVIEW";
             default -> r.status;
         };

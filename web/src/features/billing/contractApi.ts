@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from '@/api/http';
+import { apiGet, apiPost, apiPut } from '@/api/http';
 import type { OrderView } from './billingApi';
 export type ContractTerm = 'MONTH' | 'YEAR';
 export type ContractSeries = 'PERSONAL' | 'TEAM';
@@ -11,11 +11,18 @@ export interface ContractQuote {
   id: string; sku: ContractSku; term: ContractTerm; action: 'START'|'UPGRADE'|'NEXT';
   amountFen: number; bonusPoints: number; startsAt?: string; endsAt?: string; expiresAt: string;
   newTeamName?: string | null; fulfilledTeamId?: string | null;
-  status: 'QUOTE'|'AWAITING_PAYMENT'|'PAYMENT_RECORDED'|'SCHEDULED'|'FULFILLED'|'REVIEW_REQUIRED'|'BLOCKED_CAPACITY';
+  status: 'QUOTE'|'AWAITING_PAYMENT'|'PAYMENT_RECORDED'|'SCHEDULED'|'FULFILLED'|'REVIEW_REQUIRED'|'BLOCKED_CAPACITY'|'CANCEL_REQUESTED'|'REFUND_LOCKED'|'REFUNDED';
 }
 export interface SubscriptionContract {
   sku: ContractSku; term: ContractTerm; startsAt: string; endsAt: string; nextGrantAt?: string;
-  monthsGranted: number; status: 'ACTIVE'|'SCHEDULED'|'BLOCKED_CAPACITY';
+  monthsGranted: number; status: 'ACTIVE'|'SCHEDULED'|'BLOCKED_CAPACITY'; id: string; scheduledChange: boolean;
+}
+export interface RetentionChoice { accounts: string[]; members: string[]; spaces: string[] }
+export interface RetentionItem { id: string; name: string; required: boolean; memberId?: string; spaceId?: string }
+export interface RetentionOptions { target: ContractSku; accounts: RetentionItem[]; members: RetentionItem[]; spaces: RetentionItem[]; saved?: RetentionChoice }
+export interface ScheduledCancellation {
+  orderId: string; requestedAt: string;
+  status: 'PENDING'|'APPROVED'|'REJECTED'|'STALE'|'REFUND_PROCESSING'|'REFUND_REVIEW'|'REFUNDED';
 }
 export interface ContractState { current?: SubscriptionContract; next?: SubscriptionContract; outstanding?: ContractQuote;
   workspaceSeries?: ContractSeries; ownedTeamId?: string | null }
@@ -23,10 +30,20 @@ const root = '/api/v1/billing/contracts';
 const quiet = { headers: { 'X-Quiet-Request': 'true' } };
 export const listContractSkus = () => apiGet<ContractSku[]>(root + '/catalog');
 export const getContracts = () => apiGet<ContractState>(root);
-export const quoteContract = (planCode: string,term: ContractTerm,signal?: AbortSignal,newTeamName?: string) =>
-  apiPost<ContractQuote>(root + '/quotes',{planCode,term,newTeamName},{...quiet,signal});
+export const quoteContract = (planCode: string,term: ContractTerm,signal?: AbortSignal,newTeamName?: string,retention?: RetentionChoice) =>
+  apiPost<ContractQuote>(root + '/quotes',{planCode,term,newTeamName,retention},{...quiet,signal});
 export const checkoutContract = (quote: ContractQuote) =>
   apiPost<OrderView>(root + '/quotes/'+encodeURIComponent(quote.id)+'/checkout',{termsVersion:quote.sku.termsVersion},quiet);
 export const getContractOrder = (id: string,signal?: AbortSignal) =>
   apiGet<ContractQuote | null>(root+'/orders/'+encodeURIComponent(id),{...quiet,signal});
 export const refreshContracts = () => apiPost<ContractState>(root+'/refresh',{},quiet);
+const orderPath = (id: string) => root+'/orders/'+encodeURIComponent(id);
+export const getRetentionOptions = (planCode: string,signal?: AbortSignal) =>
+  apiGet<RetentionOptions>(root+'/retention-options',{...quiet,signal,params:{planCode}});
+export const getScheduledRetention = (id: string) => apiGet<RetentionOptions>(orderPath(id)+'/retention',quiet);
+export const saveScheduledRetention = (id: string,choice: RetentionChoice) =>
+  apiPut<ContractState>(orderPath(id)+'/retention',choice,quiet);
+export const getScheduledCancellation = (id: string,signal?: AbortSignal) =>
+  apiGet<ScheduledCancellation|null>(orderPath(id)+'/cancellation',{...quiet,signal});
+export const cancelScheduledContract = (id: string) =>
+  apiPost<ScheduledCancellation>(orderPath(id)+'/cancellation',{},quiet);

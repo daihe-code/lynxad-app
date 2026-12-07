@@ -128,7 +128,7 @@ export type RefundReviewStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'STALE';
 export interface RefundQuote {
   fingerprint: string;
   basis: {
-    orderId: string; tenantId: string; kind: 'ANNUAL_TERMINATION' | 'POINT_RECHARGE' | 'OTHER';
+    orderId: string; tenantId: string; kind: 'ANNUAL_TERMINATION' | 'POINT_RECHARGE' | 'FUTURE_CANCELLATION' | 'OTHER';
     paymentId?: string; channel?: FinanceChannel; originalPaidFen?: number; locallyRefundedFen?: number;
     recordedChannelRemainingFen?: number; estimatedRefundFen: number;
     eligibility: 'AVAILABLE' | 'NO_REFUND' | 'MANUAL_REVIEW'; reason?: string;

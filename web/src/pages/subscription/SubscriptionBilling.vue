@@ -34,7 +34,15 @@
       <div v-if="agreement.current || agreement.next || agreement.outstanding" class="mt-3 space-y-1" role="status">
         <p v-if="agreement.current">当前{{ termLabel(agreement.current.term) }} · {{ agreement.current.monthsGranted }} 个月积分已发放<span v-if="agreement.current.nextGrantAt"> · 下次发放 {{ date(agreement.current.nextGrantAt) }}</span></p>
         <p v-if="agreement.next">已支付下期方案：{{ agreement.next.sku.name }} · {{ termLabel(agreement.next.term) }} · {{ agreement.next.status === 'BLOCKED_CAPACITY' ? '容量待调整，尚未开通' : date(agreement.next.startsAt) + ' 生效' }}</p>
-        <p v-if="agreement.outstanding && !agreement.next">{{ agreement.outstanding.status === 'PAYMENT_RECORDED' ? '已付款，正在开通' : '已付款，权益待核对' }} · 不要重复支付。
+        <div v-if="canManage && agreement.next?.scheduledChange" class="subscription-links">
+          <button class="link-act" :disabled="!!manageBusy" @click="editScheduledRetention">调整保留名单</button>
+          <button v-if="agreement.next.status === 'BLOCKED_CAPACITY' || Date.parse(agreement.next.startsAt) > Date.now()"
+            class="link-act" :disabled="!!manageBusy" @click="requestCancellation">申请撤销下期方案</button>
+        </div>
+        <p v-if="agreement.outstanding?.status === 'CANCEL_REQUESTED'">下期方案已停止开通，退款按原订单审核。
+          <button v-if="canManage" class="link-act" @click="viewPaymentResult(agreement.outstanding.id, true)">查看撤销进度</button>
+        </p>
+        <p v-else-if="agreement.outstanding && !agreement.next">{{ agreement.outstanding.status === 'PAYMENT_RECORDED' ? '已付款，正在开通' : '已付款，权益待核对' }} · 不要重复支付。
           <button v-if="canManage" class="link-act" :disabled="busy" @click="reconcile">刷新开通状态</button>
         </p>
       </div>
@@ -71,28 +79,45 @@
       </label>
       <button v-if="newTeamCheckout && !offer" type="button" class="obtn"
         :disabled="quoting || !teamName.trim() || !!pendingOrder" @click="requestTeamQuote">查看报价</button>
+      <template v-if="downgrade && draftOptions && !offer">
+        <RetentionPicker v-model="draftRetention" :options="draftOptions" :disabled="quoting" />
+        <button type="button" class="obtn" :disabled="quoting" @click="requestDowngradeQuote">核对保留名单并报价</button>
+      </template>
       <p v-if="quoting" role="status">正在核对报价…</p>
       <p v-if="error" class="account-error" role="alert">{{ error }}</p>
       <p v-if="pendingOrder && !offer">请先处理已有的待支付订单。</p>
     </template>
   </UnifiedCheckout>
+  <el-dialog v-model="manageOpen" title="下期保留名单" width="min(620px, 94vw)" :close-on-click-modal="false">
+    <RetentionPicker v-if="manageOptions" v-model="scheduledRetention" :options="manageOptions" :disabled="!!manageBusy" />
+    <p v-if="manageBusy === 'load'" role="status">正在读取当前资源…</p>
+    <p v-if="manageError" class="account-error" role="alert">{{ manageError }}</p>
+    <template #footer>
+      <el-button :disabled="!!manageBusy" @click="manageOpen = false">关闭</el-button>
+      <el-button v-if="manageOptions" type="primary" :loading="manageBusy === 'save'" :disabled="!!manageBusy"
+        @click="saveRetention">保存保留名单</el-button>
+    </template>
+  </el-dialog>
 </template>
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
 import { switchWorkspace } from '@/features/tenant/workspaceApi';
 import { getSubscription, patchAutoRenew, getPendingOrder, type OrderView, type SubscriptionView } from '@/features/billing/billingApi';
 import { listContractSkus,getContracts,quoteContract,checkoutContract,refreshContracts,
-  type ContractSku,type ContractSeries,type ContractTerm,type ContractQuote,type ContractState } from '@/features/billing/contractApi';
+  getRetentionOptions,getScheduledRetention,saveScheduledRetention,cancelScheduledContract,
+  type ContractSku,type ContractSeries,type ContractTerm,type ContractQuote,type ContractState,
+  type RetentionChoice,type RetentionOptions } from '@/features/billing/contractApi';
 import type { CheckoutPurchase } from '@/features/billing/checkoutApi';
 import AccountIcon from '@/pages/accounts/AccountIcon.vue';
 import { date } from '@/pages/accounts/accountFormat';
 import PaymentBills from './PaymentBills.vue';
 import UnifiedCheckout from './UnifiedCheckout.vue';
+import RetentionPicker from './RetentionPicker.vue';
 
 const user=useUserStore(),route=useRoute(),router=useRouter();
 const sub=ref<SubscriptionView|null>(null), plans=ref<ContractSku[]>([]), plansRef=ref<HTMLElement>();
@@ -108,6 +133,19 @@ const aliases:Record<string,string>={basic:'P1',pro:'P2',flagship:'P3'};
 const visiblePlans=computed(()=>plans.value.filter(p=>p.series===series.value));
 const selectedPlan=computed(()=>canManage.value?plans.value.find(p=>p.code===(aliases[String(route.query.plan)]||route.query.plan)):undefined);
 const newTeamCheckout=computed(()=>selectedPlan.value?.series==='TEAM'&&agreement.value.workspaceSeries==='PERSONAL');
+const downgrade=computed(()=>{
+  const target=selectedPlan.value, current=agreement.value.current;
+  return !!target&&!!current&&target.series===current.sku.series&&target.rank<current.sku.rank;
+});
+const emptyRetention=():RetentionChoice=>({ accounts:[],members:[],spaces:[] });
+const draftOptions=ref<RetentionOptions>(), draftRetention=ref<RetentionChoice>(emptyRetention());
+const manageOpen=ref(false), manageOptions=ref<RetentionOptions>(), scheduledRetention=ref<RetentionChoice>(emptyRetention());
+const manageOrder=ref<string>(), manageError=ref(''),manageBusy=ref<'load'|'save'|'cancel'>();
+function initialRetention(value:RetentionOptions):RetentionChoice{
+  const choose=(key:keyof RetentionChoice)=>value[key].filter(x=>x.required
+    ||(value.saved ? value.saved[key].includes(x.id) : value[key].length<=value.target[key])).map(x=>x.id);
+  return { accounts:choose('accounts'),members:choose('members'),spaces:choose('spaces') };
+}
 const purchase=computed<CheckoutPurchase|undefined>(()=>{
   const q=offer.value;
   if(!q||q.sku.code!==selectedPlan.value?.code||(newTeamCheckout.value&&q.newTeamName!==teamName.value.trim()))return;
@@ -117,6 +155,7 @@ const purchase=computed<CheckoutPurchase|undefined>(()=>{
   else if(q.action==='UPGRADE')details.push(`即时升级补差，本月补发 ${q.bonusPoints.toLocaleString('zh-CN')} 积分。原周期不变。`);
   else if(q.action==='NEXT')details.push(`从 ${date(q.startsAt)} 起生效，当前合同不变。`);
   else details.push('付款开通后开始计期。');
+  if(downgrade.value)details.push('生效前须完成保留名单内的容量调整，未完成则暂不启用下期权益。');
   return {key:q.id,title:q.sku.name,payableFen:q.amountFen,details,createOrder:()=>checkoutContract(q)};
 });
 function money(value?:number){return value==null?'—':`¥${value.toLocaleString('zh-CN',{maximumFractionDigits:2})}`;}
@@ -170,7 +209,42 @@ function openPending(cancel:boolean){
   checkoutCancel.value=cancel;checkoutOrder.value=pendingOrder.value.orderId;
 }
 function rememberOrder(order:OrderView){if(order.status==='PENDING_PAY')pendingOrder.value=order;}
-function viewPaymentResult(orderId:string){void router.push({name:'payment-result',query:{order:orderId}});}
+function viewPaymentResult(orderId:string,detail=false){void router.push({name:'payment-result',query:{order:orderId,detail:detail?'1':undefined}});}
+async function editScheduledRetention(){
+  const id=agreement.value.next?.id;
+  if(!id||manageBusy.value)return;
+  manageOpen.value=true;manageOrder.value=id;manageOptions.value=undefined;manageError.value='';manageBusy.value='load';
+  try {
+    const result=await getScheduledRetention(id);
+    manageOptions.value=result;scheduledRetention.value=initialRetention(result);
+  } catch(failure){manageError.value=requestFailure(failure).message;}
+  finally {manageBusy.value=undefined;}
+}
+async function saveRetention(){
+  const id=manageOrder.value;
+  if(!id||manageBusy.value)return;
+  manageBusy.value='save';manageError.value='';
+  try {
+    agreement.value=await saveScheduledRetention(id,scheduledRetention.value);
+    manageOpen.value=false;
+  } catch(failure){manageError.value=requestFailure(failure).message;}
+  finally {manageBusy.value=undefined;}
+}
+async function requestCancellation(){
+  const id=agreement.value.next?.id;
+  if(!id||manageBusy.value)return;
+  manageBusy.value='cancel';
+  try {
+    try { await ElMessageBox.confirm('下期方案将停止开通，本期权益不变。退款由平台核对原订单后另行处理。','撤销已付款的下期方案',
+      { confirmButtonText:'提交撤销',cancelButtonText:'返回',type:'warning' }); }
+    catch { return; }
+    if(agreement.value.next?.id!==id)return;
+    await cancelScheduledContract(id);
+    await reload();
+    ElMessage.success('已提交撤销，退款待核对');
+  } catch(failure){ElMessage.error(requestFailure(failure).message);}
+  finally {manageBusy.value=undefined;}
+}
 async function orderTerminal(order:OrderView){
   if(pendingOrder.value?.orderId===order.orderId)pendingOrder.value=null;
   billRefresh.value++;
@@ -191,17 +265,35 @@ async function toggleRenew(){
   } catch { /* API reports failure. */ } finally { renewing.value=false; }
 }
 let teamQuoteRequest:AbortController|undefined;
-watch([selectedPlan,term,newTeamCheckout,teamName],([plan,cycle,isNewTeam],_previous,onCleanup)=>{
+watch([selectedPlan,term,newTeamCheckout,teamName,downgrade],([plan,cycle,isNewTeam,_name,isDowngrade],_previous,onCleanup)=>{
   teamQuoteRequest?.abort();
-  offer.value=undefined;quoting.value=false;error.value='';
+  offer.value=undefined;draftOptions.value=undefined;quoting.value=false;error.value='';
   if(!plan||pendingOrder.value||isNewTeam)return;
   const request=new AbortController();
   onCleanup(()=>request.abort());
   quoting.value=true;
+  if(isDowngrade){
+    void getRetentionOptions(plan.code,request.signal)
+      .then(value=>{if(!request.signal.aborted){draftOptions.value=value;draftRetention.value=initialRetention(value);}})
+      .catch(failure=>{if(!request.signal.aborted)error.value=requestFailure(failure).message;})
+      .finally(()=>{if(!request.signal.aborted)quoting.value=false;});
+    return;
+  }
   void quoteContract(plan.code,cycle,request.signal).then(value=>{if(!request.signal.aborted)offer.value=value;})
     .catch(failure=>{if(!request.signal.aborted)error.value=requestFailure(failure).message;})
     .finally(()=>{if(!request.signal.aborted)quoting.value=false;});
 });
+async function requestDowngradeQuote(){
+  const plan=selectedPlan.value;
+  if(!plan||!downgrade.value||!draftOptions.value||quoting.value)return;
+  const request=new AbortController();
+  teamQuoteRequest=request;quoting.value=true;error.value='';
+  try{
+    const q=await quoteContract(plan.code,term.value,request.signal,undefined,draftRetention.value);
+    if(!request.signal.aborted)offer.value=q;
+  }catch(failure){if(!request.signal.aborted)error.value=requestFailure(failure).message;}
+  finally{if(!request.signal.aborted)quoting.value=false;}
+}
 async function requestTeamQuote(){
   const plan=selectedPlan.value,name=teamName.value.trim();
   if(!plan||!newTeamCheckout.value||!name||quoting.value||pendingOrder.value)return;

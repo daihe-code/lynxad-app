@@ -16,7 +16,7 @@
     </el-descriptions-item>
     <el-descriptions-item label="预计可退">
       <strong v-if="basis.eligibility !== 'MANUAL_REVIEW'">{{ money(basis.estimatedRefundFen) }}</strong>
-      <span v-if="basis.reason" :class="{ reason: basis.eligibility === 'NO_REFUND' }">{{ basis.reason }}</span>
+      <span v-if="basis.reason" :class="{ reason: basis.eligibility !== 'MANUAL_REVIEW' }">{{ basis.reason }}</span>
     </el-descriptions-item>
   </el-descriptions>
 </template>

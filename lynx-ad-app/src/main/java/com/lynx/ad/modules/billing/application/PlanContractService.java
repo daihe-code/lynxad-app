@@ -37,11 +37,13 @@ public class PlanContractService {
     private final PointWalletService wallet;
     private final OrderRepository orders;
     private final SubscriptionRepository subscriptions;
+    private final ContractRetention retention;
     private final TransactionTemplate tx;
 
     public PlanContractService(JdbcTemplate jdbc,ObjectMapper json,WorkspaceFoundation workspace,WorkspaceTeamIdentity teams,PointWalletService wallet,
-                               OrderRepository orders,SubscriptionRepository subscriptions,PlatformTransactionManager manager) {
+                               OrderRepository orders,SubscriptionRepository subscriptions,PlatformTransactionManager manager,ContractRetention retention) {
         this.jdbc=jdbc;this.json=json;this.workspace=workspace;this.teams=teams;this.wallet=wallet;this.orders=orders;this.subscriptions=subscriptions;
+        this.retention=retention;
         tx=new TransactionTemplate(manager);tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
@@ -49,9 +51,9 @@ public class PlanContractService {
     public record Quote(String id,Sku sku,Term term,Action action,int amountFen,long bonusPoints,
                         Instant startsAt,Instant endsAt,Instant expiresAt,String status,String newTeamName,String fulfilledTeamId) {}
     public record ContractView(Sku sku,Term term,Instant startsAt,Instant endsAt,Instant nextGrantAt,
-                               int monthsGranted,String status) {}
+                               int monthsGranted,String status,String id,boolean scheduledChange) {}
     public record State(ContractView current,ContractView next,Quote outstanding,String workspaceSeries,String ownedTeamId) {}
-    private record QuoteRow(Quote view,String tenant,String source,Integer anchor,boolean monthlyBatches,String teamOwner) {}
+    private record QuoteRow(Quote view,String tenant,String source,Integer anchor,boolean monthlyBatches,String teamOwner,String retentionJson) {}
     private static final String NEW_TEAM_SOURCE="INDEPENDENT_TEAM";
     private record Contract(String id,String tenant,Sku sku,Term term,int annualBps,int anchor,Instant start,Instant end,
                             String status,int granted,Instant nextGrant,long version,int cash,String method,boolean monthlyBatches) {}
@@ -68,14 +70,27 @@ public class PlanContractService {
     }
 
     public Quote quote(TenantId tenant,String code,Term term) {
+        return quote(tenant,code,term,null);
+    }
+
+    private Quote quote(TenantId tenant,String code,Term term,ContractRetention.Choice keep) {
         Sku sku=require(code);
         if(term==null)throw new BizException(1601,"请选择包月或包年");
         return tx.execute(s->{
             workspace.ensure(tenant.value());
             Instant now=now();
             requireNoPaidChangePending(tenant);
-            requireCapacity(tenant.value(),sku);
             Source source=source(tenant,now);
+            String retained=null;
+            if(isDowngrade(source,sku)) {
+                if(keep==null) {
+                    requireCapacity(tenant.value(),sku);
+                    // Internal/legacy clients may still quote when no resources need to be adjusted.
+                } else retained=retention.validate(tenant.value(),sku,keep);
+            } else {
+                if(keep!=null)throw new BizException(409,"当前报价不是同系列下期降档");
+                requireCapacity(tenant.value(),sku);
+            }
             Instant start=null,end=null,expires=now.plusSeconds(600);
             int amount=term==Term.YEAR?sku.yearFen():sku.monthFen();
             long bonus=0;
@@ -101,19 +116,24 @@ public class PlanContractService {
             String id=UUID.randomUUID().toString();
             jdbc.update("""
                     INSERT INTO billing_contract_quote(id,tenant_id,action,sku_json,term,amount_fen,bonus_points,
-                      source_fingerprint,coverage_start,coverage_end,anchor_day,status,created_at,expires_at,monthly_point_batches)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,'QUOTE',?,?,TRUE)
-                    """,id,tenant.value(),action.name(),encode(sku),term.name(),amount,bonus,source.key(),ts(start),ts(end),day,ts(now),ts(expires));
+                      source_fingerprint,coverage_start,coverage_end,anchor_day,status,created_at,expires_at,monthly_point_batches,retention_json)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,'QUOTE',?,?,TRUE,?)
+                    """,id,tenant.value(),action.name(),encode(sku),term.name(),amount,bonus,source.key(),ts(start),ts(end),day,ts(now),ts(expires),retained);
             return new Quote(id,sku,term,action,amount,bonus,start,end,expires,"QUOTE",null,null);
         });
     }
 
     public Quote quoteForOwner(TenantId tenant,String actor,String code,Term term,String newTeamName) {
+        return quoteForOwner(tenant,actor,code,term,newTeamName,null);
+    }
+
+    public Quote quoteForOwner(TenantId tenant,String actor,String code,Term term,String newTeamName,ContractRetention.Choice keep) {
         var sku=require(code);
         if(!"TEAM".equals(sku.series())||teams.isTeam(tenant.value())) {
             if(newTeamName!=null)throw new BizException(400,"只有从个人服务开通独立团队时才需要填写团队名称");
-            return quote(tenant,code,term);
+            return quote(tenant,code,term,keep);
         }
+        if(keep!=null)throw new BizException(409,"独立团队开通不迁移个人资源");
         String name=newTeamName==null?"":newTeamName.strip();
         if(name.isBlank()||name.length()>128||name.codePoints().anyMatch(Character::isISOControl))
             throw new BizException(400,"请输入 1–128 字的团队名称");
@@ -155,7 +175,7 @@ public class PlanContractService {
             requireValidCheckout(row,tenant,now);
             requireNoPaidChangePending(tenant);
             orders.findPendingPay(tenant).ifPresent(o->{throw new BizException(1602,"请先处理原待支付订单");});
-            if(row.teamOwner==null)requireCapacity(tenant.value(),q.sku);
+            if(row.teamOwner==null)verifyPlannedCapacity(row);
             var from=row.teamOwner==null?source(tenant,now).code():null;
             var order=new BillingOrder(id,tenant,q.sku.code(),from,q.action==Action.UPGRADE?OrderType.UPGRADE:OrderType.FIRST_SUBSCRIBE,
                     OrderStatus.PENDING_PAY,q.term==Term.YEAR?q.sku.yearFen():q.sku.monthFen(),q.amountFen,
@@ -172,7 +192,7 @@ public class PlanContractService {
         if(order.payableFen()!=row.view.amountFen||!"AWAITING_PAYMENT".equals(row.view.status))
             throw new BizException(1603,"支付单与套餐报价不一致");
         requireValidCheckout(row,order.tenantId(),now());
-        if(row.teamOwner==null)requireCapacity(order.tenantId().value(),row.view.sku);
+        if(row.teamOwner==null)verifyPlannedCapacity(row);
     }
 
     void paymentRecorded(BillingOrder order,boolean afterClose) {
@@ -247,7 +267,7 @@ public class PlanContractService {
                 """,this::mapContract,tenant.value()).stream().findFirst().orElse(null);
         var outstanding=includeOrder?jdbc.query("""
                 SELECT q.* FROM billing_contract_quote q JOIN billing_order o ON o.id=q.id
-                WHERE q.tenant_id=? AND o.status='PAID' AND q.status IN ('PAYMENT_RECORDED','REVIEW_REQUIRED','BLOCKED_CAPACITY','REFUND_LOCKED')
+                WHERE q.tenant_id=? AND o.status='PAID' AND q.status IN ('PAYMENT_RECORDED','REVIEW_REQUIRED','BLOCKED_CAPACITY','REFUND_LOCKED','CANCEL_REQUESTED')
                 ORDER BY q.created_at DESC LIMIT 1
                 """,this::mapQuote,tenant.value()).stream().findFirst().map(QuoteRow::view).orElse(null):null;
         return new State(view(current),view(next),outstanding,teams.isTeam(tenant.value())?"TEAM":"PERSONAL",
@@ -272,7 +292,7 @@ public class PlanContractService {
 
     public boolean hasOpenContract(String tenant) {
         return count("SELECT COUNT(*) FROM billing_contract WHERE tenant_id=? AND status IN ('ACTIVE','SCHEDULED','BLOCKED_CAPACITY') AND ends_at>?",
-                tenant,ts(now()))>0||count("SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=? AND status='PAYMENT_RECORDED'",tenant)>0;
+                tenant,ts(now()))>0||count("SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=? AND status IN ('PAYMENT_RECORDED','CANCEL_REQUESTED')",tenant)>0;
     }
 
     public void refresh(TenantId tenant) {
@@ -424,7 +444,9 @@ public class PlanContractService {
         if(current!=null&&"ACTIVE".equals(current.status)&&!current.id.equals(contract.id))return;
         var legacy=subscriptions.findByTenant(tenant).filter(s->!s.planCode().contractSku()&&s.paidFenThisPeriod()>0&&s.isEffective(asOf));
         if(legacy.isPresent())return; // A paid legacy term can never be displaced by a queued contract.
-        if(!fits(tenant.value(),contract.sku)) {
+        var quote=jdbc.query("SELECT retention_json FROM billing_contract_quote WHERE id=?",
+                (r,i)->r.getString(1),contract.id);
+        if(!fits(tenant.value(),contract.sku)||(!quote.isEmpty()&&!retention.ready(tenant.value(),contract.sku,quote.getFirst()))) {
             jdbc.update("UPDATE billing_contract SET status='BLOCKED_CAPACITY',next_grant_at=NULL WHERE id=?",contract.id);
             setStatus(contract.id,"BLOCKED_CAPACITY");return;
         }
@@ -475,7 +497,7 @@ public class PlanContractService {
                 """,tenant.value())>0)throw new BizException(409,"年付原订单的终止退款正在处理，请先核对原退款单");
         if(count("""
                 SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=?
-                AND status IN ('PAYMENT_RECORDED','SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED','REFUND_LOCKED')
+                AND status IN ('PAYMENT_RECORDED','SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED','REFUND_LOCKED','CANCEL_REQUESTED')
                 """,tenant.value())>0)throw new BizException(409,"已有生效中的付款或下期方案，请先核对原订单");
     }
     private boolean fits(String tenant,Sku sku) {
@@ -487,6 +509,37 @@ public class PlanContractService {
     }
     private void requireCapacity(String tenant,Sku sku) {
         if(!fits(tenant,sku))throw new BizException(409,"现有广告账户、成员或客户空间超过目标套餐容量，请先调整后再确认");
+    }
+    private void verifyPlannedCapacity(QuoteRow row) {
+        if(row.retentionJson==null)requireCapacity(row.tenant,row.view.sku);
+        else retention.validate(row.tenant,row.view.sku,retention.decode(row.retentionJson));
+    }
+    private static boolean isDowngrade(Source source,Sku sku) {
+        return source.contract!=null&&source.contract.sku.series().equals(sku.series())&&source.contract.sku.rank()>sku.rank();
+    }
+    public ContractRetention.Options retentionOptions(TenantId tenant,String code) {
+        var sku=require(code);
+        if(!isDowngrade(source(tenant,now()),sku))throw new BizException(409,"只有当前套餐的同系列下期降档支持保留名单");
+        return retention.options(tenant.value(),sku,null);
+    }
+    public ContractRetention.Options scheduledRetention(TenantId tenant,String order) {
+        var row=retentionOrder(tenant,order);
+        return retention.options(tenant.value(),row.view.sku,retention.decode(row.retentionJson));
+    }
+    public void updateRetention(TenantId tenant,String order,String actor,ContractRetention.Choice keep) {
+        tx.executeWithoutResult(txStatus->{
+            if(!workspace.lockForDispatch(tenant.value())||!teams.owns(tenant.value(),actor))
+                throw new BizException(403,"只有当前工作空间所有者可以调整保留名单");
+            var row=retentionOrder(tenant,order);
+            String saved=retention.validate(tenant.value(),row.view.sku,keep);
+            jdbc.update("UPDATE billing_contract_quote SET retention_json=? WHERE id=? AND tenant_id=?",saved,order,tenant.value());
+        });
+    }
+    private QuoteRow retentionOrder(TenantId tenant,String order) {
+        var row=quoteRow(tenant.value(),order);
+        if(row.view.action!=Action.NEXT||!List.of("SCHEDULED","BLOCKED_CAPACITY").contains(row.view.status))
+            throw new BizException(409,"原订单不是尚未开通的下期方案");
+        return row;
     }
     private int count(String sql,Object... vals){return jdbc.queryForObject(sql,Integer.class,vals);}
     private Source source(TenantId tenant,Instant time) {
@@ -507,7 +560,12 @@ public class PlanContractService {
         return jdbc.query("SELECT * FROM billing_contract WHERE tenant_id=? AND status IN ('"+statuses+"') AND "+condition+" ORDER BY starts_at,id",
                 this::mapContract,tenant,ts(time));
     }
-    private ContractView view(Contract c){return c==null?null:new ContractView(c.sku,c.term,c.start,c.end,c.nextGrant,c.granted,c.status);}
+    private ContractView view(Contract c){
+        if(c==null)return null;
+        boolean scheduledChange=c.granted==0&&List.of("SCHEDULED","BLOCKED_CAPACITY").contains(c.status)
+                &&count("SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=? AND id=? AND action='NEXT'",c.tenant,c.id)==1;
+        return new ContractView(c.sku,c.term,c.start,c.end,c.nextGrant,c.granted,c.status,c.id,scheduledChange);
+    }
     private QuoteRow quoteRow(String tenant,String id) {
         return jdbc.query("SELECT * FROM billing_contract_quote WHERE id=? AND tenant_id=?",this::mapQuote,id,tenant).stream().findFirst()
                 .orElseThrow(()->new BizException(1604,"报价不存在或不属于当前工作空间"));
@@ -518,7 +576,7 @@ public class PlanContractService {
                 instant(r,"coverage_start"),instant(r,"coverage_end"),instant(r,"expires_at"),r.getString("status"),
                 r.getString("new_team_name"),r.getString("fulfilled_team_id")),
                 r.getString("tenant_id"),r.getString("source_fingerprint"),(Integer)r.getObject("anchor_day"),r.getBoolean("monthly_point_batches"),
-                r.getString("new_team_owner_id"));
+                r.getString("new_team_owner_id"),r.getString("retention_json"));
     }
     private Contract mapContract(ResultSet r,int i)throws SQLException {
         return new Contract(r.getString("id"),r.getString("tenant_id"),decode(r.getString("sku_json")),Term.valueOf(r.getString("term")),

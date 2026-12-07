@@ -98,6 +98,9 @@ public class ApprovedOriginalRefunds {
             } else if(basis.kind()==Kind.ANNUAL_TERMINATION) {
                 cutoff=basis.contract().currentServiceMonthEndsAt();
                 scheduleContractCutoff(locked,basis.contract(),cutoff,now);
+            } else if(basis.kind()==Kind.FUTURE_CANCELLATION) {
+                if(basis.estimatedRefundFen()!=payment.total()||!futureCancellationHeld(locked.tenant,locked.order))
+                    throw new BizException(409,"原预约已变化，未创建退款");
             } else {
                 throw new BizException(409,"原订单类型不支持此次退款");
             }
@@ -197,6 +200,8 @@ public class ApprovedOriginalRefunds {
                       AND ends_at=? AND version=2 AND next_grant_at IS NULL
                     """,Long.class,job.view.orderId,serviceTenant,ts(job.view.cutoffAt))==1;
         }
+        if(job.kind==Kind.FUTURE_CANCELLATION)
+            return job.view.amountFen==job.payment.total()&&futureCancellationHeld(job.tenant,job.view.orderId);
         return jdbc.queryForObject("""
                 SELECT COUNT(*) FROM point_ledger l JOIN point_batch b ON b.tenant_id=l.tenant_id
                 WHERE l.tenant_id=? AND l.event_key=? AND l.event_type='CASH_HOLD' AND l.amount=? AND b.id=? AND b.source_key=?
@@ -210,6 +215,17 @@ public class ApprovedOriginalRefunds {
             var job=read(claimed.view.reviewId,true);
             if(job==null || job.attempt!=claimed.attempt || job.view.status!=Status.PROCESSING)return;
             if(status==Status.SUCCEEDED && job.points!=null)wallet.finishCashRefund(job.tenant,job.view.refundId,job.points);
+            if(status==Status.SUCCEEDED && job.kind==Kind.FUTURE_CANCELLATION) {
+                if(!futureCancellationHeld(job.tenant,job.view.orderId)) {
+                    jdbc.update("UPDATE billing_approved_refund SET status='REVIEW',due_at=NULL,detail=?,provider_reference=? WHERE review_id=?",
+                            "渠道已确认，原预约状态需人工核对",reference,job.view.reviewId);
+                    return;
+                }
+                jdbc.update("UPDATE billing_contract SET status='REFUNDED' WHERE id=? AND tenant_id=? AND status='CANCEL_REQUESTED'",
+                        job.view.orderId,job.tenant);
+                jdbc.update("UPDATE billing_contract_quote SET status='REFUNDED' WHERE id=? AND tenant_id=? AND status='CANCEL_REQUESTED'",
+                        job.view.orderId,job.tenant);
+            }
             jdbc.update("""
                     UPDATE billing_approved_refund SET status=?,due_at=?,detail=?,
                         provider_reference=COALESCE(?,provider_reference),refunded_at=?,active_payment_id=?
@@ -221,6 +237,17 @@ public class ApprovedOriginalRefunds {
         });
     }
 
+    private boolean futureCancellationHeld(String tenant,String order) {
+        return jdbc.queryForObject("""
+                SELECT COUNT(*) FROM billing_scheduled_cancellation x
+                JOIN billing_contract c ON c.id=x.order_id AND c.tenant_id=x.tenant_id
+                JOIN billing_contract_quote q ON q.id=x.order_id AND q.tenant_id=x.tenant_id
+                WHERE x.order_id=? AND x.tenant_id=? AND q.action='NEXT' AND q.fulfilled_team_id IS NULL
+                  AND c.status='CANCEL_REQUESTED' AND q.status='CANCEL_REQUESTED'
+                  AND c.months_granted=0 AND c.version=2 AND c.next_grant_at IS NULL
+                """,Long.class,order,tenant)==1;
+    }
+
     private void scheduleContractCutoff(Approval a,RefundQuoteQuery.ContractBasis b,Instant cutoff,Instant now) {
         var serviceTenant=contracts.entitlementTenant(a.tenant,a.order);
         if(!a.tenant.equals(serviceTenant))lockWorkspace(serviceTenant);
@@ -230,7 +257,7 @@ public class ApprovedOriginalRefunds {
                         """,Long.class,serviceTenant)>0
                 ||jdbc.queryForObject("""
                         SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=? AND id<>?
-                          AND status IN ('PAYMENT_RECORDED','SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED','REFUND_LOCKED')
+                          AND status IN ('PAYMENT_RECORDED','SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED','REFUND_LOCKED','CANCEL_REQUESTED')
                         """,Long.class,serviceTenant,a.order)>0)
             throw new BizException(409,"另有待处理套餐订单或服务月已变化，请先核对后重试");
         if(jdbc.update("""

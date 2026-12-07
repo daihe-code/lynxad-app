@@ -22,7 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** Point-in-time estimates. No provider calls, reservations, expiry sweep, or changes to an order or contract. */
 @Service
 public class RefundQuoteQuery {
-    public enum Kind { ANNUAL_TERMINATION, POINT_RECHARGE, OTHER }
+    public enum Kind { ANNUAL_TERMINATION, POINT_RECHARGE, FUTURE_CANCELLATION, OTHER }
     public enum Eligibility { AVAILABLE, NO_REFUND, MANUAL_REVIEW }
     public record ContractBasis(String planCode, String skuVersion, String termsVersion, Instant startsAt, Instant endsAt,
                                 int startedMonths, int lockedMonthFen, long startedServiceFen, Instant currentServiceMonthEndsAt) {}
@@ -33,7 +33,7 @@ public class RefundQuoteQuery {
     public record Quote(Basis basis, String fingerprint) {}
     private record Order(String id,String tenant,String tenantStatus,String status,String type,int payable,String action,String quoteStatus,
                          String quoteTerm,String sku,Integer quoteAmount,String contractStatus,String contractTerm, int contractPaid,
-                         long contractVersion,Instant starts,Instant ends,int anchor) {}
+                         long contractVersion,Instant starts,Instant ends,int anchor,int monthsGranted,boolean cancellation) {}
     private record Capture(String paymentId,String channel,String status,int paid,String refundId,Instant refundedAt,
                            String paymentStatus,String paymentChannel,Integer paymentAmount,String paymentTrade,String trade) {}
     private record Lot(String id,BigDecimal issued,BigDecimal available,BigDecimal held,Instant expires,
@@ -52,18 +52,20 @@ public class RefundQuoteQuery {
                 SELECT o.id,o.tenant_id,COALESCE(team.status,t.status) AS tenant_status,o.status,o.type,o.payable_fen,
                        q.action,q.status AS quote_status,q.term AS quote_term,q.sku_json,q.amount_fen AS quote_amount,
                        c.status AS contract_status,c.term AS contract_term,c.paid_fen AS contract_paid,c.version AS contract_version,
-                       c.starts_at,c.ends_at,c.anchor_day
+                       c.starts_at,c.ends_at,c.anchor_day,c.months_granted,x.order_id AS cancellation_order
                 FROM billing_order o JOIN sys_tenant t ON t.id=o.tenant_id
                 LEFT JOIN billing_contract_quote q ON q.id=o.id AND q.tenant_id=o.tenant_id
                 LEFT JOIN sys_tenant team ON team.id=q.fulfilled_team_id
                 LEFT JOIN billing_contract c ON c.id=o.id AND c.tenant_id=COALESCE(q.fulfilled_team_id,o.tenant_id)
+                LEFT JOIN billing_scheduled_cancellation x ON x.order_id=o.id AND x.tenant_id=o.tenant_id
                 WHERE o.id=?
                 """,(r,i)->new Order(r.getString("id"),r.getString("tenant_id"),r.getString("tenant_status"),r.getString("status"),
                 r.getString("type"),r.getInt("payable_fen"),r.getString("action"),r.getString("quote_status"),r.getString("quote_term"),
                 r.getString("sku_json"),r.getObject("quote_amount",Integer.class),r.getString("contract_status"),r.getString("contract_term"),
-                r.getInt("contract_paid"),r.getLong("contract_version"),date(r,"starts_at"),date(r,"ends_at"),r.getInt("anchor_day")),
+                r.getInt("contract_paid"),r.getLong("contract_version"),date(r,"starts_at"),date(r,"ends_at"),r.getInt("anchor_day"),
+                r.getInt("months_granted"),r.getString("cancellation_order")!=null),
                 id.toString()).stream().findFirst().orElseThrow(()->new BizException(404,"原订单不存在"));
-        Kind kind = "POINT_RECHARGE".equals(order.type) ? Kind.POINT_RECHARGE : "YEAR".equals(order.quoteTerm)
+        Kind kind = order.cancellation?Kind.FUTURE_CANCELLATION:"POINT_RECHARGE".equals(order.type) ? Kind.POINT_RECHARGE : "YEAR".equals(order.quoteTerm)
                 ? Kind.ANNUAL_TERMINATION : Kind.OTHER;
         var capture=jdbc.query("""
                 SELECT r.payment_id,r.channel,r.status,r.amount_fen,r.refund_id,r.refunded_at,r.trade_no,
@@ -90,6 +92,21 @@ public class RefundQuoteQuery {
             return info(id,o,k,p,null,Eligibility.MANUAL_REVIEW,"原支付已有退款记录待核对，不重复报价");
         if (jdbc.queryForObject("SELECT COUNT(*) FROM billing_approved_refund WHERE active_payment_id=?",Long.class,p.paymentId)>0)
             return info(id,o,k,p,null,Eligibility.MANUAL_REVIEW,"原支付有退款在途，请查看原退款单");
+        if (k==Kind.FUTURE_CANCELLATION) {
+            var returned=jdbc.queryForObject("""
+                    SELECT COALESCE(SUM(amount_fen),0) FROM billing_approved_refund
+                    WHERE tenant_id=? AND order_id=? AND payment_id=? AND status='SUCCEEDED'
+                    """,Long.class,o.tenant,o.id,p.paymentId);
+            if ("REFUNDED".equals(o.quoteStatus)&&returned==p.paid)
+                return result(id,o,k,p,p.paid,0,Eligibility.NO_REFUND,"该预约已确认原路退款",null,null);
+            if(returned!=0)return info(id,o,k,p,null,Eligibility.MANUAL_REVIEW,"原收款已有退款，请核对原退款单");
+            if (!"NEXT".equals(o.action)||!"CANCEL_REQUESTED".equals(o.quoteStatus)||!"CANCEL_REQUESTED".equals(o.contractStatus)
+                    ||o.monthsGranted!=0||o.contractVersion!=2||o.starts==null||o.ends==null
+                    ||o.quoteAmount==null||o.quoteAmount!=p.paid||o.contractPaid!=p.paid
+                    ||!java.util.List.of("RECORDED","FULFILLED").contains(p.status))
+                return info(id,o,k,p,null,Eligibility.MANUAL_REVIEW,"未开通预约、原收款或发分状态不能核对");
+            return result(id,o,k,p,0,p.paid,Eligibility.AVAILABLE,"下期预约尚未开通且未发积分，仅退这笔原收款",null,null);
+        }
         if (k==Kind.ANNUAL_TERMINATION) return annual(id,o,p,now);
         if (!"FULFILLED".equals(p.status))
             return info(id,o,k,p,0,Eligibility.MANUAL_REVIEW,"充值原单尚未履约，请走原支付异常处理");

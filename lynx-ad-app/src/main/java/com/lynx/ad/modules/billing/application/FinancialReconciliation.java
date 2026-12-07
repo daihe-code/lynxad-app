@@ -190,6 +190,9 @@ public class FinancialReconciliation {
                     add(line, Issue.FULFILLMENT_MISSING, r, p, "原套餐收款超过宽限时间仍未履约", null, null);
                 return;
             }
+            if ("NEXT".equals(order.action)&&order.monthsGranted==0
+                    && (("CANCEL_REQUESTED".equals(order.quoteStatus)&&"CANCEL_REQUESTED".equals(order.contractStatus))
+                        ||("REFUNDED".equals(order.quoteStatus)&&"REFUNDED".equals(order.contractStatus))))return;
             if ("SCHEDULED".equals(order.quoteStatus) && !"UPGRADE".equals(order.action) && "SCHEDULED".equals(order.contractStatus)
                     && order.starts != null && !overdue(order.starts)) return;
             if (!"FULFILLED".equals(order.quoteStatus)) {
