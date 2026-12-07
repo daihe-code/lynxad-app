@@ -37,7 +37,8 @@ export interface DecisionPreview { eventId: string; version: number; hash: strin
 export interface MonitoringReport {
   strategy_approved?: boolean; diagnostics_ready?: boolean; business_ready?: boolean; coverage_gaps?: string[];
   rules?: OptimizationRules;
-  activity?: 'ENABLE' | 'PAUSE' | 'EDIT' | 'RESUME_CHECK' | 'RESUME' | 'ADVICE_EXPIRED';
+  activity?: 'ENABLE' | 'PAUSE' | 'EDIT' | 'RESUME_CHECK' | 'RESUME' | 'ADVICE_EXPIRED' | 'TRANSFER_REVIEW_CONFIRMED';
+  verification?: { plan_status?: string; daily_spend?: string | number; fetched_at?: string };
   operator?: string;
   previous_rules?: OptimizationRules;
   enabled?: boolean;
@@ -100,9 +101,9 @@ export const previewOptimizationRules = (id: string, rules: OptimizationRules, e
   `${path(id)}/rules/preview`, { rules, expectedVersion }, { timeout: 60000, headers: { 'X-Quiet-Request': 'true' } },
 );
 export async function saveOptimizationRules(id: string, rules: OptimizationRules, enabled: boolean, expectedVersion: number,
-  confirmation?: Pick<OptimizationResumePreview, 'version' | 'day' | 'planStatus' | 'outcome'>) {
+  confirmation?: Pick<OptimizationResumePreview, 'version' | 'day' | 'planStatus' | 'outcome'>, confirmTransfer = false) {
   const view = await apiPut<OptimizationView>(`${path(id)}/rules`,
-    { rules, enabled, expectedVersion, ...(confirmation ? { confirmation } : {}) },
+    { rules, enabled, expectedVersion, ...(confirmation ? { confirmation } : {}), ...(confirmTransfer ? { confirmTransfer: true } : {}) },
     { timeout: 60000, headers: { 'X-Quiet-Request': 'true' } });
   requestInboxRefresh();
   return view;
@@ -144,6 +145,8 @@ export interface OptimizationDetails {
   reviews?: OptimizationReview[];
   view: OptimizationView;
   firstEnabledAt?: string | null;
+  recentChecks?: { count: number; lastCheckedAt?: string | null; lastSpend?: string | number | null; spendAsOf?: string | null };
+  verifiedActions?: OptimizationEvent[];
   effectiveSeconds: number;
   summary: { found: number; completed: number; protectedCount: number };
   pending: OptimizationEvent[];

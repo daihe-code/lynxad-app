@@ -10,11 +10,14 @@ import com.lynx.ad.modules.agentops.application.*;
 import com.lynx.ad.modules.delivery.application.PlanInsightsService;
 import com.lynx.ad.modules.delivery.domain.model.*;
 import com.lynx.ad.modules.delivery.domain.port.AdPlanRepository;
+import com.lynx.ad.modules.delivery.infrastructure.persistence.PlanTransferStore;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.*;
@@ -25,7 +28,7 @@ class OptimizationDecisionPersistenceTest {
     JdbcTemplate jdbc;OptimizationStore store;OptimizationAutomationStore journal;OptimizationConfirmationStore confirmations;OptimizationReviewStore reviews;OptimizationStore.State state;AdPlan plan;
     @BeforeEach void setup()throws Exception{
         var ds=new DriverManagerDataSource("jdbc:h2:mem:monitor_"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE","sa","");jdbc=new JdbcTemplate(ds);var tx=new DataSourceTransactionManager(ds);
-        try(var c=ds.getConnection()){for(String migration:List.of("V28__optimization_monitor.sql","V29__optimization_execution.sql","V50__optimization_rule_details.sql","V51__optimization_decision_reviews.sql","V55__optimization_rule_lifecycle.sql"))ScriptUtils.executeSqlScript(c,new ClassPathResource("db/migration-mysql/"+migration));}
+        try(var c=ds.getConnection()){for(String migration:List.of("V22__plan_transfer.sql","V28__optimization_monitor.sql","V29__optimization_execution.sql","V50__optimization_rule_details.sql","V51__optimization_decision_reviews.sql","V55__optimization_rule_lifecycle.sql"))ScriptUtils.executeSqlScript(c,new ClassPathResource("db/migration-mysql/"+migration));}
         jdbc.execute("CREATE TABLE sys_tenant(id VARCHAR(64) PRIMARY KEY)");jdbc.update("INSERT INTO sys_tenant VALUES('tenant')");jdbc.execute("CREATE TABLE notification(id VARCHAR(36) PRIMARY KEY,tenant_id VARCHAR(64),channel VARCHAR(20),title VARCHAR(255),body TEXT,biz_type VARCHAR(64),biz_id VARCHAR(64),sent_at TIMESTAMP)");
         jdbc.execute("CREATE TABLE agent_action(tenant_id VARCHAR(64),ad_plan_id VARCHAR(64),action_type VARCHAR(32),result VARCHAR(16),snapshot_ts TIMESTAMP(3))");
         var p=mock(AdPlan.class);plan=p;when(p.tenantId()).thenReturn(new TenantId("tenant"));when(p.id()).thenReturn(new PlanId("plan"));when(p.accountId()).thenReturn(new AccountId("account"));when(p.awemeId()).thenReturn(new AwemeId("aweme"));when(p.name()).thenReturn(new PlanName("测试计划"));when(p.qcPlanId()).thenReturn(Optional.of(new QcPlanId("123")));when(p.status()).thenReturn(PlanStatus.DELIVERING);
@@ -109,6 +112,88 @@ class OptimizationDecisionPersistenceTest {
         jdbc.update("UPDATE optimization_event SET status='UNKNOWN' WHERE id=?",reviewed.id());
         journal.finish(reviewed,"ACKNOWLEDGED",null,actual);
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE title LIKE '已人工核对：%'",Integer.class));
+    }
+
+    @ParameterizedTest @CsvSource({"true,true","false,true","true,false"})
+    void confirmedModeTransferFreezesOldAuthorizationAndNeedsFreshReviewWithoutResuming(boolean sourceEnabled,boolean targetEnabled) {
+        store.automationStore(journal);
+        var tenant=plan.tenantId();
+        var source=plan.id();
+        var target=new PlanId("new-plan");
+        var before=state.policy().rules();
+        var automatic=new OptimizationRules(before.roiFloor(),before.spendReminder(),before.spendProtection(),
+                OptimizationRules.AUTO_PAUSE,before.runawayMinutes(),before.runawaySpend(),before.maxAddition(),before.dailyAddition());
+        store.save(plan,automatic.policy(sourceEnabled),state.version());
+        when(plan.setting()).thenReturn(new DeliverySetting(SmartBidType.CUSTOM,null,Optional.empty(),null,null));
+
+        var next=mock(AdPlan.class);
+        when(next.id()).thenReturn(target);when(next.tenantId()).thenReturn(tenant);when(next.accountId()).thenReturn(new AccountId("account"));
+        when(next.name()).thenReturn(new PlanName("转投后的计划"));when(next.status()).thenReturn(PlanStatus.PAUSED);
+        when(next.qcPlanId()).thenReturn(Optional.of(new QcPlanId("123")));
+        when(next.setting()).thenReturn(new DeliverySetting(SmartBidType.CONSERVATIVE,null,Optional.empty(),null,null));
+        if(!targetEnabled)store.save(next,before.policy(false),0);
+        var transfers=new PlanTransferStore(jdbc,new DataSourceTransactionManager(jdbc.getDataSource()));
+        transfers.events(event -> store.stageTransferredRules((PlanTransferStore.ModeTransferred)event));
+        transfers.ensure(plan);
+        var attempt=new PlanTransferStore.Attempt(tenant.value(),"mode-review",source.value(),source.value(),target.value(),"{}","{}",true,"123","RUNNING","PREPARED",null,Instant.now());
+        transfers.claim(attempt);
+        transfers.finish(tenant,attempt.key(),"UNCERTAIN","尚未确认");
+        assertNull(store.get(tenant,source).orElseThrow().holdReason());
+        transfers.member(tenant,source.value(),SmartBidType.CONSERVATIVE,target.value());
+        transfers.finish(tenant,attempt.key(),"SUCCEEDED",null);
+        assertEquals(target.value(),transfers.group(tenant,source).active());
+        var frozen=store.get(tenant,source).orElseThrow();
+        var review=store.get(tenant,target).orElseThrow();
+        assertEquals(OptimizationStore.TRANSFER_INACTIVE_HOLD,frozen.holdReason());
+        assertFalse(store.claim(frozen,"old-authorization",Instant.now()));
+        assertEquals(OptimizationStore.TRANSFER_REVIEW_HOLD,review.holdReason());
+        assertEquals(sourceEnabled&&targetEnabled,review.enabled());
+        assertEquals(automatic,review.policy().rules());
+        assertFalse(store.claim(review,"new-unreviewed",Instant.now()));
+        transfers.finish(tenant,attempt.key(),"SUCCEEDED",null);
+        assertEquals(review.version(),store.get(tenant,target).orElseThrow().version());
+
+        var gateway=mock(OptimizationExecutionGateway.class);
+        var insights=mock(PlanInsightsService.class);
+        var execution=mock(OptimizationExecutionService.class);
+        var service=new OptimizationRuleResumeService(store,journal,gateway,insights,confirmations,execution,json);
+        when(gateway.rulePlan(tenant.value(),target.value())).thenReturn(next);
+        when(gateway.ready()).thenReturn(true);
+        var fresh=planFacts("PAUSED","DISABLE");
+        ((ObjectNode)fresh.facts()).put("bidType","CONSERVATIVE");
+        when(gateway.readPlanFacts(next,false)).thenReturn(fresh);
+        when(insights.data(eq(tenant),eq(target),any(),eq(true)))
+                .thenReturn(new PlanInsightsService.Statistics(Map.of(),List.of(),null,Instant.now(),null),spend("520"));
+
+        assertThrows(BizException.class,()->service.preview(tenant,target));
+        assertThrows(BizException.class,()->service.configure(tenant,target,automatic,true,review.version(),null,"测试操作人"));
+        assertThrows(BizException.class,()->service.configure(tenant,target,automatic,true,review.version(),null,"测试操作人",true));
+        assertEquals(OptimizationStore.TRANSFER_REVIEW_HOLD,store.get(tenant,target).orElseThrow().holdReason());
+        service.configure(tenant,target,automatic,true,review.version(),null,"测试操作人",true);
+        var approved=store.get(tenant,target).orElseThrow();
+        assertNull(approved.holdReason());
+        assertNull(approved.pendingRules());
+        assertEquals(sourceEnabled&&targetEnabled,approved.enabled());
+        assertEquals(automatic,approved.policy().rules());
+        assertTrue(journal.ruleActions(tenant.value(),target.value(),approved.version()).isEmpty());
+        var audit=journal.ruleHistory(tenant.value(),target.value(),"RULES",7,1,20).records().getFirst();
+        assertEquals("TRANSFER_REVIEW_CONFIRMED",audit.report().path("activity").asText());
+        assertEquals("PAUSED",audit.report().path("verification").path("plan_status").asText());
+        verify(gateway,never()).write(any(),any());verifyNoInteractions(execution);
+    }
+
+    @Test void recentWorkCountsOnlyCompletedScopedPlatformChecksAndKeepsMissingSpendDistinctFromZero() {
+        var metrics=new OptimizationRuleMetricsStore(jdbc);var timestamp=Timestamp.from(Instant.now().minusSeconds(1));
+        String snapshot=json.createObjectNode().put("plan_checked_at",timestamp.toInstant().toString()).put("complete",true)
+                .put("daily_spend","0").put("fetched_at",timestamp.toInstant().toString()).toString();
+        String missing="{\"plan_checked_at\":\"fixture\",\"complete\":false}";
+        for(var row:List.of(List.of("valid","tenant","SENT",snapshot),List.of("no-amount","tenant","SENT",missing),
+                List.of("pending","tenant","PENDING",snapshot),List.of("legacy","tenant","SENT","{}"),List.of("foreign","other","SENT",snapshot)))
+            jdbc.update("INSERT INTO optimization_outbox VALUES(?,?,?,1,?,?,0,?,?)",row.get(0),row.get(1),"plan",row.get(3),row.get(2),timestamp,timestamp);
+        var checks=metrics.recentChecks("tenant","plan",false,null);
+        assertEquals(2,checks.count());assertEquals(BigDecimal.ZERO,checks.lastSpend());assertNotNull(checks.spendAsOf());
+        assertNull(metrics.recentChecks("tenant","different-plan",false,null).lastSpend());
+        assertEquals(0,metrics.recentChecks("tenant","plan",false,timestamp.toInstant().minusSeconds(1)).count());
     }
 
     @Test void historicalManualHoldClearsOnlyAfterUpdatedPlanStatusIsVerified() {

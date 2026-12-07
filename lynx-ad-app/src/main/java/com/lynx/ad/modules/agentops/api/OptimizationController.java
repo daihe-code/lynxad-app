@@ -23,7 +23,7 @@ public class OptimizationController {
     public record Change(long expectedVersion,OptimizationPolicy policy) {}
     public OptimizationController(OptimizationMonitoringService service,UserRepository users) {this.service=service;this.users=users;}
     @GetMapping public ApiResponse<OptimizationMonitoringService.View> view(@PathVariable String id) {return ApiResponse.ok(service.view(TenantContext.requireTenantId(),new PlanId(id)));}
-    public record RulesChange(long expectedVersion,boolean enabled,OptimizationRules rules,OptimizationRuleResumeService.Confirmation confirmation) {}
+    public record RulesChange(long expectedVersion,boolean enabled,OptimizationRules rules,OptimizationRuleResumeService.Confirmation confirmation,boolean confirmTransfer) {}
     @PostMapping("/rules/preview") public ApiResponse<OptimizationRuleResumeService.Preview> rulesPreview(@PathVariable String id,@RequestBody RulesChange body) {
         return ApiResponse.ok(resume.configurationPreview(TenantContext.requireTenantId(),new PlanId(id),body.rules(),body.expectedVersion()));
     }
@@ -32,7 +32,7 @@ public class OptimizationController {
     @PutMapping("/rules") public ApiResponse<OptimizationMonitoringService.View> rules(@PathVariable String id,@RequestBody RulesChange body) {
         var tenant=TenantContext.requireTenantId();
         var plan=new PlanId(id);
-        resume.configure(tenant,plan,body.rules(),body.enabled(),body.expectedVersion(),body.confirmation(),operatorName());
+        resume.configure(tenant,plan,body.rules(),body.enabled(),body.expectedVersion(),body.confirmation(),operatorName(),body.confirmTransfer());
         return ApiResponse.ok(service.rulesView(tenant,plan));
     }
     @GetMapping("/rules/resume-preview") public ApiResponse<OptimizationRuleResumeService.Preview> resumePreview(@PathVariable String id){

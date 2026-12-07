@@ -7,6 +7,8 @@ export function isOptimizationPlanEnded(group?: string) {
 
 export function optimizationDetailState(data: OptimizationDetails, planStatus?: string, accountStatus?: string, runningTasks = 0) {
   if (isOptimizationPlanEnded(planStatus) || data.view.holdReason === 'PLAN_ENDED') return { label: '已结束', tone: 'muted', reason: '计划已结束，历史工作记录仍可查看。' };
+  if (data.view.holdReason === 'TRANSFER_REVIEW') return { label: '需核对规则', tone: 'warning', reason: '投放方式已变更，旧自动执行授权已冻结。请核对并确认规则；广告和原盯盘暂停状态不变。' };
+  if (data.view.holdReason === 'TRANSFER_INACTIVE') return { label: '原方案', tone: 'muted', reason: '此方案的旧自动执行授权已冻结，可查看原规则和工作记录。' };
   if (!data.view.policy.enabled && data.view.policy.rules) return { label: '已暂停', tone: 'warning', reason: '盯盘优化已暂停，消耗保护当前不生效。' };
   if (accountStatus && accountStatus !== 'ACTIVE') return { label: '授权失效', tone: 'warning', reason: '广告账户授权不可用，无法确认最新投放与消耗状态。' };
   if (data.pending.length) return { label: '正在核实', tone: 'warning', reason: '已提交的操作仍在核实，结果未明前不会重复提交。' };

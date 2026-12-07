@@ -1,6 +1,7 @@
 package com.lynx.ad.modules.agentops.infrastructure;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -9,6 +10,9 @@ import org.springframework.stereotype.Repository;
 /** Counts consecutive observations that support a verified monitoring check. */
 @Repository
 public class OptimizationRuleMetricsStore {
+    private static final ZoneId ZONE=ZoneId.of("Asia/Shanghai");
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON=new com.fasterxml.jackson.databind.ObjectMapper();
+    public record RecentChecks(long count,Instant lastCheckedAt,BigDecimal lastSpend,Instant spendAsOf) {}
     private final JdbcTemplate jdbc;
     public OptimizationRuleMetricsStore(JdbcTemplate jdbc){this.jdbc=jdbc;}
     public void observed(OptimizationStore.State state,JsonNode report){
@@ -28,4 +32,27 @@ public class OptimizationRuleMetricsStore {
     }
     public void reset(String tenant,String plan){jdbc.update("UPDATE optimization_rule_day SET last_eligible=FALSE WHERE tenant_id=? AND plan_id=?",tenant,plan);}
     public long seconds(String tenant,String plan,boolean today){String sql="SELECT COALESCE(SUM(effective_seconds),0) FROM optimization_rule_day WHERE tenant_id=? AND plan_id=?";return today?jdbc.queryForObject(sql+" AND day_key=?",Long.class,tenant,plan,LocalDate.now(ZoneId.of("Asia/Shanghai")).toString()):jdbc.queryForObject(sql,Long.class,tenant,plan);}
+
+    /** The outbox retains seven days of checks; only completed platform observations count. */
+    public RecentChecks recentChecks(String tenant,String plan,boolean today,Instant until) {
+        var now=Instant.now();
+        var from=today?LocalDate.now(ZONE).atStartOfDay(ZONE).toInstant():now.minus(Duration.ofDays(7));
+        var to=until==null?now:until;
+        String scope=" FROM optimization_outbox WHERE tenant_id=? AND plan_id=? AND status='SENT' AND updated_at>=? AND updated_at<=? AND payload_json LIKE ?";
+        Object[] args={tenant,plan,Timestamp.from(from),Timestamp.from(to),"%\"plan_checked_at\":%"};
+        var checks=jdbc.queryForObject("SELECT COUNT(*) AS checks,MAX(updated_at) AS checked_at"+scope,(r,i)->{
+            var last=r.getTimestamp("checked_at");
+            return new RecentChecks(r.getLong("checks"),last==null?null:last.toInstant(),null,null);
+        },args);
+        if(checks==null || checks.count()==0)return new RecentChecks(0,null,null,null);
+        // Read only a bounded set of the latest snapshots; never turn missing data into zero.
+        var snapshots=jdbc.queryForList("SELECT payload_json"+scope+" ORDER BY updated_at DESC LIMIT 12",String.class,args);
+        for(String snapshot:snapshots)try {
+            var n=JSON.readTree(snapshot);
+            if(!n.path("complete").asBoolean() || !n.hasNonNull("daily_spend") || !n.hasNonNull("fetched_at"))continue;
+            var spend=new BigDecimal(n.path("daily_spend").asText());
+            if(spend.signum()>=0)return new RecentChecks(checks.count(),checks.lastCheckedAt(),spend,Instant.parse(n.path("fetched_at").asText()));
+        }catch(java.io.IOException | IllegalArgumentException | java.time.DateTimeException ignored){/* Not a verified spend snapshot. */}
+        return checks;
+    }
 }

@@ -11,7 +11,7 @@ export function hasPlanOptimization(plan: OptimizationPlan) {
 }
 
 export function planOptimizationEntryTab(plan: OptimizationPlan, state?: PlanOptimizationStatus) {
-  return state?.enabled && state.ruleBased && isOptimizationConfigHold(state.holdReason) && hasPlanOptimization(plan)
+  return (state?.holdReason === 'TRANSFER_REVIEW' || state?.enabled && state.ruleBased && isOptimizationConfigHold(state.holdReason)) && hasPlanOptimization(plan)
     && !isOptimizationPlanEnded(planStatusDisplay(plan.status, plan.qcStatus).group) ? 'optimization-review' : 'optimization';
 }
 
@@ -23,6 +23,8 @@ export function planOptimizationPresentation(plan: OptimizationPlan, state: Plan
   const action = state ? '查看盯盘详情' : '设置盯盘规则';
   if (isOptimizationPlanEnded(status.group) || state?.holdReason === 'PLAN_ENDED') return { label: '已结束', tone: 'muted', action: state ? action : '' };
   if (!state) return { label: '待配置', tone: 'warning', action };
+  if (state.holdReason === 'TRANSFER_REVIEW') return { label: '需核对规则', tone: 'warning', action: '核对盯盘规则' };
+  if (state.holdReason === 'TRANSFER_INACTIVE') return { label: '原方案', tone: 'muted', action };
   if (!state.enabled) return state.ruleBased ? { label: '已暂停', tone: 'warning', action } : { label: '已关闭', tone: 'muted', action };
   if (state.holdReason === 'AUTHORIZATION_REQUIRED') return { label: '待核对授权', tone: 'warning', action };
   if (state.holdReason === 'SERVICE_EXPIRED') return { label: '服务到期', tone: 'warning', action };

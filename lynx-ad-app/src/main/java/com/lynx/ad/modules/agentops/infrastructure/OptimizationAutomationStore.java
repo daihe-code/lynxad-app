@@ -155,6 +155,18 @@ public class OptimizationAutomationStore {
         ruleEntry(plan,version,"已保存待生效规则","完成核对后可确认生效。",report,at);
     }
 
+    void ruleTransferConfirmed(AdPlan plan,OptimizationStore.State previous,OptimizationPolicy policy,JsonNode verification,String operator,Instant at) {
+        var report=json.createObjectNode().put("activity","TRANSFER_REVIEW_CONFIRMED").put("operator",operator).put("enabled",policy.enabled());
+        report.set("rules",json.valueToTree(policy.rules()));
+        report.set("previous_rules",json.valueToTree(previous.policy().rules()));
+        report.set("verification",verification);
+        String title="转投规则已核对";
+        String body=policy.enabled()?"已核对新投放方式、计划状态和当天消耗。规则已确认，广告投放状态未改变。"
+                :"规则已核对并保存，盯盘仍保持暂停，广告投放状态未改变。";
+        ruleEntry(plan,previous.version()+1,title,body,report,at);
+        notice(plan.tenantId().value(),plan.id().value(),"OPTIMIZATION_RULES",title,plan.name().text()+"："+body);
+    }
+
     void ruleSuspended(AdPlan plan,long version,String reason,Instant at) {
         String body=switch(reason) {
             case OptimizationStore.AUTHORIZATION_HOLD -> "广告账户授权不可用，恢复后请重新核对盯盘规则。";
@@ -205,6 +217,12 @@ public class OptimizationAutomationStore {
         return jdbc.queryForObject(sql,(r,n)->new RuleSummary(r.getLong("found"),r.getLong("completed"),r.getLong("protected_count")),args.toArray());
     }
     public List<Event> rulePending(String tenant,String plan){return jdbc.query("SELECT * FROM optimization_event WHERE tenant_id=? AND plan_id=? AND status IN ('EXECUTING','VERIFY_PENDING','UNKNOWN') ORDER BY created_at DESC LIMIT 20",this::row,tenant,plan);}
+    public List<Event> recentVerifiedActions(String tenant,String plan,boolean today,Instant until){
+        String sql="SELECT * FROM optimization_event WHERE tenant_id=? AND plan_id=? AND status='SUCCEEDED' AND finished_at IS NOT NULL AND finished_at<=? AND kind IN ('PAUSE','ENABLE','BUDGET','ROI','BOOST','MATERIAL_FOLLOW','MATERIAL_ADD','MATERIAL_REMOVE','PRODUCT_REMOVE')";
+        var args=new ArrayList<Object>(List.of(tenant,plan,Timestamp.from(until==null?Instant.now():until)));
+        if(today){sql+=" AND finished_at>=?";args.add(Timestamp.from(LocalDate.now(ZoneId.of("Asia/Shanghai")).atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant()));}
+        return jdbc.query(sql+" ORDER BY finished_at DESC,id DESC LIMIT 3",this::row,args.toArray());
+    }
     public List<Event> ruleActions(String tenant,String plan,long version){return jdbc.query("SELECT * FROM optimization_event WHERE tenant_id=? AND plan_id=? AND policy_version=? AND status IN ('RECOMMENDED','READY') ORDER BY created_at DESC LIMIT 30",this::row,tenant,plan,version);}
     public void expireDeliveryAdvice(OptimizationStore.State state) {
         expireAdvice(state,"广告投放状态已变化，原建议已失效",Timestamp.from(Instant.now()));
@@ -241,14 +259,14 @@ public class OptimizationAutomationStore {
         return jdbc.query("""
             SELECT created_at, title, report_json FROM optimization_event
             WHERE tenant_id=? AND plan_id=? AND kind='RULES_CHANGE' AND status='SUCCEEDED'
-              AND title IN (?, '盯盘规则已更新')
+              AND title IN (?, '盯盘规则已更新', '转投规则已核对')
             ORDER BY created_at
             """, rows -> {
             while (rows.next()) {
                 if (RULES_ENABLED_TITLE.equals(rows.getString("title"))) return time(rows, "created_at");
                 // Early rule records used the update title for both activation and edits.
                 JsonNode report = node(rows.getString("report_json"));
-                if (report != null && !report.has("activity") && report.path("enabled").asBoolean()) {
+                if (report != null && (!report.has("activity") || "TRANSFER_REVIEW_CONFIRMED".equals(report.path("activity").asText())) && report.path("enabled").asBoolean()) {
                     return time(rows, "created_at");
                 }
             }
@@ -326,7 +344,7 @@ public class OptimizationAutomationStore {
         if(Set.of("MATERIAL_ADD","MATERIAL_REMOVE","PRODUCT_ADD","PRODUCT_REMOVE").contains(event.kind()))jdbc.update("UPDATE optimization_policy SET result_json=NULL,next_check_at=? WHERE tenant_id=? AND plan_id=? AND policy_version=?",now,event.tenant(),event.planId(),event.version());
     });}
     public void resume(String tenant,String plan,long expectedVersion,JsonNode facts){tx.executeWithoutResult(s->{
-        if(jdbc.update("UPDATE optimization_policy SET hold_reason=NULL,baseline_json=?,policy_version=policy_version+1,next_check_at=?,result_json=NULL,auto_paused_reason=NULL,auto_paused_at=NULL WHERE tenant_id=? AND plan_id=? AND policy_version=?",encode(facts),Timestamp.from(Instant.now()),tenant,plan,expectedVersion)!=1)throw new BizException(1804,"盯盘设置已变化，请刷新后恢复");
+        if(jdbc.update("UPDATE optimization_policy SET hold_reason=NULL,baseline_json=?,policy_version=policy_version+1,next_check_at=?,result_json=NULL,auto_paused_reason=NULL,auto_paused_at=NULL WHERE tenant_id=? AND plan_id=? AND policy_version=? AND (hold_reason IS NULL OR hold_reason NOT IN ('TRANSFER_REVIEW','TRANSFER_INACTIVE'))",encode(facts),Timestamp.from(Instant.now()),tenant,plan,expectedVersion)!=1)throw new BizException(1804,"盯盘设置已变化，请刷新后恢复");
         jdbc.update("UPDATE optimization_outbox SET status='CANCELLED',updated_at=? WHERE tenant_id=? AND plan_id=? AND status='PENDING'",Timestamp.from(Instant.now()),tenant,plan);
         jdbc.update("UPDATE optimization_event SET status='SKIPPED',error_message='已重新授权新的调控版本',finished_at=? WHERE tenant_id=? AND plan_id=? AND status='READY'",Timestamp.from(Instant.now()),tenant,plan);
         notice(tenant,plan,"OPTIMIZATION_RECOVERED","自动调控授权已恢复","后续使用最新平台状态重新判断。");

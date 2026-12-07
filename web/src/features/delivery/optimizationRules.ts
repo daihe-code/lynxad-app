@@ -1,6 +1,6 @@
 import type { OptimizationRules } from './optimizationApi';
 
-const lifecycleHolds = new Set(['AUTHORIZATION_REQUIRED', 'SERVICE_EXPIRED', 'REVISION_REQUIRED', 'PLAN_ENDED']);
+const lifecycleHolds = new Set(['AUTHORIZATION_REQUIRED', 'SERVICE_EXPIRED', 'REVISION_REQUIRED', 'PLAN_ENDED', 'TRANSFER_REVIEW', 'TRANSFER_INACTIVE']);
 export const isOptimizationConfigHold = (reason?: string | null) => !!reason && !lifecycleHolds.has(reason);
 
 export function activeOptimizationRuleSection(sectionTops: readonly (number | undefined)[], scrollTop: number, scrollHeight: number, clientHeight: number) {

@@ -8,10 +8,21 @@
         <button class="close" aria-label="关闭盯盘详情" @click="emit('close')">×</button>
       </div>
       <div class="plan" :class="{ 'plan-recovery': recoveryBlocked }">
-        <div><strong>{{ data?.view.planName || plan?.name || '当前投放计划' }}</strong><small>广告账户：{{ data?.accountName || account?.accountName || data?.view.accountId || '—' }}<template v-if="plan?.qcPlanId"> · 计划ID：{{ plan.qcPlanId }}</template></small></div>
+        <div><button type="button" class="plan-name-link" title="查看计划投放数据" @click="emit('data', 'data')">{{ data?.view.planName || plan?.name || '当前投放计划' }} <span aria-hidden="true">›</span></button><small>广告账户：{{ data?.accountName || account?.accountName || data?.view.accountId || '—' }}<template v-if="plan?.qcPlanId"> · 计划ID：{{ plan.qcPlanId }}</template></small></div>
         <span v-if="recoveryBlocked" class="badge muted">广告计划：状态待核实</span>
         <el-tag v-else size="small" :type="restartAt ? 'success' : undefined">{{ restartAt ? '广告计划：投放中' : planDisplay.label }}</el-tag>
       </div>
+      <div v-if="data?.view.policy.rules" class="fixed-rules">
+        <div class="fixed-rules-heading"><strong>{{ transferReview || transferInactive ? '原盯盘规则（参考）' : '当前规则' }}</strong><span v-if="transferReview || transferInactive || paused || data.view.holdReason || planEnded" class="badge" :class="transferReview ? 'warning' : 'muted'">{{ transferReview ? '待核对' : paused ? '已暂停' : state.label }}</span></div>
+        <div class="fixed-rule-grid">
+          <div><small>最低净成交 ROI</small><strong>{{ number(data.view.policy.rules.roiFloor) }}</strong></div>
+          <div><small>消耗提醒 / 保护</small><strong>{{ money(data.view.policy.rules.spendReminder) }} / {{ money(data.view.policy.rules.spendProtection) }}</strong></div>
+          <div><small>触发保护时</small><strong>{{ data.view.policy.rules.protectionAction === 'AUTO_PAUSE' ? '自动暂停本计划' : '逐次确认暂停' }}</strong></div>
+          <div><small>跑飞提醒</small><strong>{{ data.view.policy.rules.runawayMinutes }} 分钟 / {{ money(data.view.policy.rules.runawaySpend) }}</strong></div>
+          <div><small>单次 / 当日累计追加上限</small><strong>{{ money(data.view.policy.rules.maxAddition) }} / {{ money(data.view.policy.rules.dailyAddition) }}</strong></div>
+        </div>
+      </div>
+      <div v-if="transferReview" class="transfer-guide" role="status"><span>转投后旧授权已冻结。核对规则不会恢复广告或已暂停的盯盘。</span><button type="button" @click="emit('edit')">核对规则 ›</button></div>
       <button v-if="risks.length" class="risk-banner" @click="tab = 'current'"><span>!　{{ risks.length }}项风险需核对处理</span><span>去处理 ›</span></button>
       <nav><button :class="{ active: tab === 'overview' }" @click="tab = 'overview'">盯盘成效</button><button :class="{ active: tab === 'current' }" @click="tab = 'current'">当前处理<template v-if="!recoveryBlocked">（{{ risks.length + (data?.pending.length || 0) }}）</template></button><button :class="{ active: tab === 'history' }" @click="tab = 'history'">工作记录</button></nav>
     </header>
@@ -28,6 +39,14 @@
             <div v-if="!paused" class="range"><button :class="{ active: !today }" @click="today = false">自开启以来</button><button :class="{ active: today }" @click="today = true">今日</button></div>
           </div>
           <div class="metrics"><article><el-icon><Clock /></el-icon><small>有效盯盘</small><strong>{{ monitoringDuration(data.effectiveSeconds) }}</strong></article><article><el-icon><Document /></el-icon><small>发现优化点</small><strong>{{ data.summary.found }}<em>项</em></strong></article><article><el-icon><CircleCheck /></el-icon><small>完成优化任务</small><strong>{{ data.summary.completed }}<em>项</em></strong><small>已核实生效</small></article></div>
+          <section class="work-evidence"><h3>实际检查与处理</h3>
+            <div class="state-row"><strong>已核实的投放状态检查（{{ today && !paused ? '今日' : '近 7 天' }}）</strong><span>{{ data.recentChecks?.count ? `${data.recentChecks.count} 次` : '暂无检查记录' }}</span></div>
+            <div v-if="data.recentChecks?.lastCheckedAt" class="state-row"><strong>最近一次检查</strong><span>{{ time(data.recentChecks.lastCheckedAt) }}</span></div>
+            <div v-if="data.recentChecks?.lastSpend != null" class="state-row"><strong>最近核实的当日消耗</strong><span>{{ money(data.recentChecks.lastSpend) }} <small>数据截至 {{ time(data.recentChecks.spendAsOf) }}</small></span></div>
+            <div v-for="event in completed" :key="event.id" class="completed-row"><el-icon><CircleCheck /></el-icon><span>{{ event.title }} · 已回查确认</span><small>{{ time(event.finishedAt) }}</small></div>
+            <p v-if="!completed.length">{{ data.pending.length ? '已有操作正在回查，尚未计入完成。' : '本范围暂无已回查生效的操作；检查与建议不计作已执行。' }}</p>
+            <button class="panel-link" @click="showHistory('ALL')">查看工作记录 ›</button>
+          </section>
           <template v-if="paused">
             <section v-if="data.pending.length || followingReviews">
               <h3>暂停后仍在跟进</h3>
@@ -49,7 +68,6 @@
           </template>
           <template v-else>
           <div class="pair"><section class="protection"><h3>消耗风险控制</h3><strong class="large">{{ data.summary.protectedCount }}<em>项已核实暂停</em></strong><p>减少损失金额：—</p><small>暂无可靠估算</small><button class="panel-link" @click="showHistory('RISK')">查看保护记录 ›</button></section><section class="improvement"><h3>投放效果改善</h3><strong class="large">ROI {{ latestEffect?.roi_change == null ? '—' : (Number(latestEffect.roi_change) > 0 ? '+' : '') + number(latestEffect.roi_change) }}</strong><p>{{ latestEffect ? number(latestEffect.before_roi) + ' → ' + number(latestEffect.after_roi) : '暂无同口径的可靠对比数据' }}</p><small>结果变化不等于全部由小灵带来。</small><button class="panel-link" @click="tab = 'current'">查看效果依据 ›</button></section></div>
-          <section><h3>近期完成的工作</h3><div v-for="event in completed.slice(0, 3)" :key="event.id" class="completed-row"><el-icon><CircleCheck /></el-icon><span>{{ event.title }}</span><small>{{ time(event.finishedAt || event.createdAt) }}</small></div><el-empty v-if="!completed.length" description="暂无已核实完成的任务" :image-size="40" /></section>
           <section><h3>当前盯盘与处理</h3><p v-if="state.reason">{{ state.reason }}</p><template v-if="risks.length"><button v-for="(item, index) in risks" :key="index" class="issue-link" @click="tab = 'current'"><span>{{ item.title }}</span><span>查看并处理 ›</span></button></template><p v-else>{{ state.label === '盯盘中' ? '持续检查投放表现，暂无待处理建议。' : '数据未满足条件时继续观察，已有工作记录保留。' }}</p><button class="panel-link" @click="tab = 'current'">查看当前处理 ›</button></section>
           </template>
         </template>
@@ -127,6 +145,7 @@
                         暂停时最近记录的消耗 {{ money(event.report.pause_snapshot.dailySpend) }}<template v-if="event.report.pause_snapshot.dataAt"> · 数据截至 {{ restartTime(event.report.pause_snapshot.dataAt) }}</template>
                       </p>
                       <p v-if="event.report?.activity === 'RESUME_CHECK' && event.report.plan_status">广告计划状态 {{ planStatusDisplay(event.report.plan_status).label }}</p>
+                      <p v-if="event.report?.activity === 'TRANSFER_REVIEW_CONFIRMED' && event.report.verification">核对时计划状态 {{ planStatusDisplay(event.report.verification.plan_status).label }} · 当日消耗 {{ money(event.report.verification.daily_spend) }} · 数据截至 {{ time(event.report.verification.fetched_at) }}</p>
                       <p v-if="event.report?.activity === 'ADVICE_EXPIRED'">失效的建议不可继续执行。</p>
                       <p v-if="event.report?.paused_at">暂停时段 {{ restartTime(event.report.paused_at) }} 至 {{ restartTime(event.createdAt) }}</p>
                       <p v-if="event.kind !== 'RULES_CHANGE'">当前结果 {{ event.status === 'SUCCEEDED' ? '已回查确认生效' : event.status === 'RECOMMENDED' ? (event.kind === 'RULE_DELIVERY_OBSERVING' ? '继续观察' : '已记录建议，尚无已执行结果') : eventStatus(event.status) }}</p>
@@ -140,7 +159,6 @@
           <el-empty v-if="!data.history.records.length" description="暂无工作记录" :image-size="50" /><el-pagination v-if="data.history.total > 20" small layout="prev, pager, next" :total="data.history.total" :page-size="20" v-model:current-page="page" />
           <small v-if="data.history.records.length" class="work-footnote">暂停、恢复和修改规则不计入已完成任务。暂停时段不计入有效盯盘时长。</small>
         </template>
-        <details v-if="tab !== 'history'" class="current-rules"><summary>{{ restartAt && tab === 'current' ? '已保存规则（3项）' : paused || planEnded ? '已保存规则' : '当前生效规则' }} <span>查看 ⌄</span></summary><div v-if="data.view.policy.rules" class="rule-grid"><div><small>净成交ROI不低于</small><strong>{{ number(data.view.policy.rules.roiFloor) }}</strong></div><div><small>提醒 / 保护金额</small><strong>{{ money(data.view.policy.rules.spendReminder) }} / {{ money(data.view.policy.rules.spendProtection) }}</strong></div><div><small>暂停方式</small><strong>{{ data.view.policy.rules.protectionAction === 'AUTO_PAUSE' ? '授权本计划自动暂停' : '逐次确认' }}</strong></div><div><small>跑飞提醒</small><strong>{{ data.view.policy.rules.runawayMinutes }}分钟 / {{ money(data.view.policy.rules.runawaySpend) }}</strong></div><div><small>单次 / 每日追加建议上限</small><strong>{{ money(data.view.policy.rules.maxAddition) }} / {{ money(data.view.policy.rules.dailyAddition) }}</strong></div></div><p v-else>当前为历史版本规则。</p></details>
       </template>
     </main>
     <el-dialog :model-value="!!decision" title="确认盯盘处理方案" width="min(480px, 90vw)" append-to-body :close-on-click-modal="false" :show-close="!confirming" @close="!confirming && (decision = undefined)">
@@ -152,11 +170,11 @@
       :busy="resuming" :error="resumeError" :running-task-count="runningTasks.length"
       @confirm="resumeOptimization" @refresh="loadResumePreview" @edit="emit('edit')" @tasks="emit('data', 'controls')" />
     <footer v-if="data && (!planEnded || data.pending.length)">
-      <el-button v-if="!planEnded && data.view.policy.enabled" :loading="closing" @click="openPauseConfirmation">暂停盯盘优化</el-button>
+      <el-button v-if="!planEnded && !transferInactive && data.view.policy.enabled" :loading="closing" @click="openPauseConfirmation">暂停盯盘优化</el-button>
       <small v-if="recoveryBlocked">{{ canCheckRecovery ? '请完成数据核对' : '请先重新授权并完成数据核对' }}</small>
       <div class="footer-actions">
         <el-button v-if="data.pending.length && !paused" :loading="refreshing" @click="load">查看最新状态</el-button>
-        <el-button v-if="!planEnded" :type="paused ? 'default' : 'primary'" :disabled="closing || resuming || recoveryChecking" @click="emit('edit')">
+        <el-button v-if="!planEnded && !transferReview && !transferInactive" :type="paused ? 'default' : 'primary'" :disabled="closing || resuming || recoveryChecking" @click="emit('edit')">
           {{ reviewingConfig ? '核对配置' : data.view.policy.enabled || paused ? '修改规则' : '设置并开启' }}
         </el-button>
         <el-button v-if="canResume" type="primary" :disabled="closing || recoveryBlocked" @click="openResumeConfirmation">{{ paused ? '恢复盯盘优化' : '核对并生效' }}</el-button>
@@ -202,8 +220,10 @@ const localPlanDisplay = computed(() => planStatusDisplay(data.value?.view.planS
 const planEnded = computed(() => isOptimizationPlanEnded(localPlanDisplay.value.group)
   || data.value?.view.holdReason === 'PLAN_ENDED' || data.value?.view.planStatus === 'FINISHED' || props.plan?.status === 'FINISHED');
 const paused = computed(() => !!data.value?.view.policy.rules && !data.value.view.policy.enabled);
+const transferReview = computed(() => !planEnded.value && data.value?.view.holdReason === 'TRANSFER_REVIEW');
+const transferInactive = computed(() => data.value?.view.holdReason === 'TRANSFER_INACTIVE');
 const reviewingConfig = computed(() => !!data.value?.view.policy.rules && data.value.view.policy.enabled && isOptimizationConfigHold(data.value.view.holdReason));
-const canResume = computed(() => !planEnded.value && (paused.value || !!data.value?.view.pendingRules ||
+const canResume = computed(() => !planEnded.value && !transferReview.value && !transferInactive.value && (paused.value || !!data.value?.view.pendingRules ||
   ['AUTHORIZATION_REQUIRED', 'SERVICE_EXPIRED', 'REVISION_REQUIRED'].includes(data.value?.view.holdReason || '')));
 const accountStatus = computed(() => data.value?.accountStatus || props.account?.status);
 const recoveryBlocked = computed(() => canResume.value && !!authorizationRecovery.value);
@@ -233,7 +253,7 @@ const canShowCurrent = computed(() => !!data.value && !planEnded.value && !error
 const recommendations = computed(() => canShowCurrent.value ? data.value?.view.result?.recommendations || [] : []);
 const watching = computed(() => recommendations.value.find(item => item.type === 'DELIVERY_OBSERVING'));
 const risks = computed(() => recommendations.value.filter(r => !r.type.includes('GROWTH') && r.type !== 'DELIVERY_OBSERVING')), growth = computed(() => recommendations.value.filter(r => r.type.includes('GROWTH')));
-const completed = computed(() => data.value?.history.records.filter(e => e.status === 'SUCCEEDED' && e.kind !== 'RULES_CHANGE') || []);
+const completed = computed(() => data.value?.verifiedActions || []);
 const number = (value: unknown) => value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 const money = (value: unknown) => number(value) === '—' ? '—' : `¥${number(value)}`;
 const time = (value?: string | null, short = false) => value ? new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, ...(short ? { hour: '2-digit', minute: '2-digit' } : {}) }) : '—';
@@ -256,6 +276,8 @@ function historyItem(event: OptimizationEvent) {
   entry.tag = report?.operator || '';
   const config = `配置 v${event.version}`;
   switch (report?.activity) {
+    case 'TRANSFER_REVIEW_CONFIRMED':
+      return { ...entry, subtitle: `${config} · ${report.enabled ? '规则已确认' : '仍暂停盯盘'}` };
     case 'RESUME':
       return { ...entry, title: '恢复盯盘优化', tag: entry.tag ? `${entry.tag}确认` : '',
         description: report.resume_outcome === 'LIMIT_PAUSE' ? '规则已开启，已确认按消耗保护规则处理本计划。'
@@ -537,4 +559,8 @@ onBeforeUnmount(() => {
   .started-at { order: 1; flex-basis: 100%; }
 }
 .monitor-details{height:100%;display:flex;flex-direction:column;color:#202444;background:#fff}header{flex:none;padding:18px 22px 0}.heading{display:flex;align-items:center;gap:12px}h2{font-size:18px;margin:0}.badge{border-radius:16px;padding:4px 10px;font-size:11px;white-space:nowrap;display:inline-block}.success{color:#15996a;background:#dff8eb}.warning{color:#d4801a;background:#fff0db}.muted{color:#8086aa;background:#eeeff8}.close{margin-left:auto;border:0;background:none;color:#71789c;font-size:27px;cursor:pointer}.plan{position:relative;background:linear-gradient(110deg,#f7f5ff,#f1f6ff);border:1px solid #e1e5f7;border-radius:6px;padding:12px 90px 12px 14px;margin:12px 0}.plan strong{font-size:14px;overflow-wrap:anywhere}.plan .el-tag{position:absolute;right:12px;top:18px}small{display:block;color:#7f86a9;font-size:12px;line-height:1.7}.plan small{margin-top:4px}.risk-banner{display:flex;justify-content:space-between;width:100%;padding:12px;border:1px solid #ffe0b6;background:#fff6eb;border-radius:6px;color:#ed8a1c;font-size:13px;font-weight:600;cursor:pointer}nav{display:flex;border-bottom:1px solid #dde2f6}nav button{flex:1;border:0;border-bottom:2px solid transparent;background:white;padding:15px 4px 12px;font-size:14px;color:#454e80;font-weight:600;cursor:pointer}nav button.active{border-bottom-color:#5947ff;color:#5947ff}main{flex:1;min-height:0;overflow:auto;padding:16px 22px 28px}h3{font-size:16px;margin:4px 0 14px}.section-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}.range{display:flex;background:#efefff;border-radius:6px;padding:3px}.range button{border:0;background:none;padding:7px 12px;color:#737da9;border-radius:5px;cursor:pointer}.range button.active{background:#5847ff;color:#fff}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0}.metrics article{position:relative;border:1px solid #e3e7f8;border-radius:8px;padding:17px 12px;background:linear-gradient(120deg,#f5f4ff,#fff)}.metrics .el-icon{font-size:22px;background:#eeebff;color:#654eff;padding:7px;border-radius:8px;margin-bottom:8px}.metrics strong{display:block;font-size:22px;line-height:1.6}.metrics em,.large em{font-size:13px;font-style:normal;margin-left:4px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}section{border:1px solid #e1e5f5;border-radius:8px;padding:16px;margin:12px 0}.pair section{margin:0}.protection{background:linear-gradient(130deg,#fff8ed,#fff)}.improvement{background:linear-gradient(130deg,#ebfbf4,#fff);color:#125e4c}.large{font-size:23px}.panel-link{display:block;border:0;background:#f4f3ff;color:#5947ff;padding:10px;width:100%;border-radius:5px;margin-top:12px;cursor:pointer;font-size:12px}p{color:#7a83ab;font-size:12px;line-height:1.9;margin:8px 0}.completed-row{display:flex;align-items:center;gap:10px;font-size:12px;padding:9px 0;border-bottom:1px solid #f0f1fa}.completed-row .el-icon{color:#17aa70}.completed-row small{margin-left:auto;font-size:11px}.issue-link{display:flex;justify-content:space-between;gap:12px;border:1px solid #e4e6f7;border-radius:6px;background:white;color:#4a4d78;padding:12px;width:100%;font-size:12px;cursor:pointer}.issue-link span:last-child{color:#5947ff}.stats-strip,.summary{padding:12px;background:linear-gradient(120deg,#f3f2ff,#f1f6ff);border-radius:6px;font-size:12px;line-height:1.8;margin:10px 0;color:#55618c}.stats-strip button{border:0;float:right;background:none;color:#5947ff;cursor:pointer}.status-notice{padding:13px;border-radius:6px;font-size:13px;margin:12px 0}.state-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #eef0fa;font-size:12px}.verification{margin-top:16px}.verification>.badge,.task>.badge{margin-left:10px}.steps{display:flex;gap:12px;padding:20px 0;font-size:12px;justify-content:space-between}.steps span{flex:1;border-top:2px solid #c7bfff;padding-top:12px}.steps span:last-child{border-top-style:dashed}.task{padding:14px;border:1px solid #e4e8f6;border-radius:6px;font-size:13px;margin:10px 0}.risk{background:#fffcf8}.actions{display:flex;gap:18px;align-items:center}.actions a{font-size:12px;color:#5947ff;text-decoration:none}.windows{display:flex;background:#f3f5ff;border-radius:6px;padding:12px;gap:14px}.windows>div{flex:1}.windows strong{display:block;margin-top:5px;font-size:14px}.history-filters{display:flex;gap:8px;margin:16px 0;flex-wrap:wrap}.history-filters>button{border:1px solid transparent;background:#f1f3fc;border-radius:18px;padding:8px 14px;color:#66749a;cursor:pointer;font-size:12px}.history-filters>button.active{border-color:#8c7aff;color:#5847ff;background:#f4f0ff}.history-filters .el-select{width:110px;margin-left:auto}.current-rules{border:1px solid #e3e7f6;border-radius:7px;padding:14px;margin-top:16px}.current-rules>summary{cursor:pointer;font-size:13px;font-weight:600;list-style:none}.current-rules>summary span{float:right;color:#9297b4;font-weight:400}.rule-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-top:14px}.rule-grid>div{padding:12px;border:1px solid #eef0fa;border-radius:6px}.rule-grid strong{font-size:13px;display:block;margin-top:6px}footer{flex:none;display:flex;align-items:center;gap:12px;border-top:1px solid #e5e7f5;padding:12px 22px}footer>.el-button{font-size:12px}footer small{font-size:11px;max-width:230px}.footer-actions{margin-left:auto;display:flex;gap:10px}.footer-actions :deep(.el-button+.el-button){margin-left:0}@media(max-width:600px){header{padding:14px 14px 0}main{padding:14px}nav button{font-size:12px}.heading{gap:8px}.heading h2{font-size:16px}.pair{grid-template-columns:1fr}.metrics strong{font-size:17px}.metrics article{padding:12px 8px}.metrics small{font-size:10px}.plan strong{font-size:12px}footer{padding:12px 14px;flex-wrap:wrap}footer small{display:none}.windows{flex-wrap:wrap}.actions{flex-wrap:wrap}.rule-grid{grid-template-columns:1fr}}
+.plan-name-link{font:inherit;font-size:14px;font-weight:700;text-align:left;color:#5546ef;background:none;border:0;padding:0;cursor:pointer;overflow-wrap:anywhere}
+.plan-name-link:hover{text-decoration:underline}.fixed-rules{border:1px solid #e5e6f6;border-radius:7px;padding:7px 10px;background:#fafaff;margin-bottom:6px}.fixed-rules-heading{display:flex;align-items:center;gap:8px;font-size:13px;min-height:20px}.fixed-rule-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px 12px;margin-top:4px}.fixed-rule-grid small{font-size:11px;line-height:1.4}.fixed-rule-grid strong{font-size:12px;line-height:1.4;overflow-wrap:anywhere}.transfer-guide{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 9px;border-radius:6px;background:#fff4e4;color:#88510c;font-size:12px;line-height:1.4}.transfer-guide button{border:0;background:none;padding:4px;color:#5546ef;font:inherit;font-weight:600;white-space:nowrap;cursor:pointer}
+.monitor-details header{padding-top:12px}.monitor-details main{padding-block:10px 16px}.monitor-details nav button{min-height:40px;padding-block:7px}.monitor-details .plan{padding-block:8px;margin-block:8px}.monitor-details .plan .el-tag{top:12px}.monitor-details section{padding:11px 13px;margin-block:8px}.monitor-details .pair section{margin:0}.monitor-details h3{margin-block:0 6px}.monitor-details p,.monitor-details small{line-height:1.5}.monitor-details p{margin-block:4px 6px}.monitor-details .metrics{margin-block:8px}.monitor-details .metrics article{padding-block:9px}.monitor-details .metrics .el-icon{margin-bottom:3px}.monitor-details .metrics strong{line-height:1.35}.monitor-details .state-row,.monitor-details .completed-row{padding-block:6px}.monitor-details .panel-link{padding-block:6px;margin-top:6px}.monitor-details .stats-strip,.monitor-details .summary,.monitor-details .status-notice{padding-block:7px;margin-block:6px}.monitor-details .risk-banner{padding:7px 10px}.monitor-details footer{padding-block:8px}.work-evidence .state-row>span{text-align:right}
+@media(max-width:600px){.fixed-rule-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 8px}.plan-name-link{font-size:12px}.monitor-details section{padding-inline:10px}}
 </style>

@@ -9,7 +9,8 @@
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
       <el-alert v-if="view && !view.available" :title="view.unavailableReason || '当前计划暂不可开启盯盘'" type="warning" :closable="false" />
       <template v-if="form">
-        <el-alert v-if="paused" title="保存规则后，盯盘优化仍为暂停状态" type="warning" :closable="false" show-icon />
+        <el-alert v-if="transferReview" title="请按新投放方式核对规则。确认只保存规则，不会恢复广告或已暂停的盯盘。" type="warning" :closable="false" show-icon />
+        <el-alert v-else-if="paused" title="保存规则后，盯盘优化仍为暂停状态" type="warning" :closable="false" show-icon />
         <div v-else class="base"><el-icon><CircleCheckFilled /></el-icon><div><strong>基础状态检查</strong><small>{{ view?.policy.enabled ? '随盯盘检查投放状态，数据异常时暂停受影响的判断。' : '保存并开启后，持续检查投放状态与可用数据。' }}</small></div></div>
         <section ref="roiSection">
           <h3><b>01</b>目标ROI保护</h3>
@@ -71,12 +72,13 @@ const view = ref<OptimizationView>(), form = ref<OptimizationRules>(), errors = 
 const planStatus = computed(() => planStatusDisplay(view.value?.planStatus || props.plan?.status, view.value?.qcStatus ?? props.plan?.qcStatus).label);
 const configured = computed(() => !!(view.value?.policy.rules || view.value?.policy.enabled));
 const paused = computed(() => configured.value && !view.value?.policy.enabled);
-const reviewingConfig = computed(() => !!view.value?.policy.rules && view.value.policy.enabled && isOptimizationConfigHold(view.value.holdReason));
+const transferReview = computed(() => view.value?.holdReason === 'TRANSFER_REVIEW');
+const reviewingConfig = computed(() => transferReview.value || !!view.value?.policy.rules && view.value.policy.enabled && isOptimizationConfigHold(view.value.holdReason));
 const loading = ref(true), saving = ref(false), error = ref(''), expanded = ref(false), active = ref(0);
 const scrollArea = ref<HTMLElement>(), roiSection = ref<HTMLElement>(), spendSection = ref<HTMLElement>(), growthSection = ref<HTMLElement>();
 let disposed = false, saved = '';
 const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== saved);
-const saveLabel = computed(() => paused.value ? '保存规则，不恢复' : reviewingConfig.value ? dirty.value ? '保存并核对' : '确认沿用' : configured.value ? '保存修改' : '保存并开启');
+const saveLabel = computed(() => transferReview.value ? '确认规则' : paused.value ? '保存规则，不恢复' : reviewingConfig.value ? dirty.value ? '保存并核对' : '确认沿用' : configured.value ? '保存修改' : '保存并开启');
 const format = (value: unknown) => value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 function jump(index: number) { active.value = index; const element = [roiSection.value, spendSection.value, growthSection.value][index]; if (element && scrollArea.value) scrollArea.value.scrollTo({ top: element.offsetTop - 8, behavior: 'smooth' }); }
 function onScroll() {
@@ -95,6 +97,7 @@ async function save() {
   const rules = numericOptimizationRules(form.value);
   const expectedVersion = view.value.version;
   const wasReviewing = reviewingConfig.value;
+  const confirmingTransfer = transferReview.value;
   try {
     if (!paused.value && rules.protectionAction === 'AUTO_PAUSE') {
       try {
@@ -107,9 +110,9 @@ async function save() {
     if (disposed) return;
     let value: OptimizationView;
     try {
-      value = await saveOptimizationRules(props.planId, rules, !paused.value, expectedVersion);
+      value = await saveOptimizationRules(props.planId, rules, !paused.value, expectedVersion, undefined, confirmingTransfer);
     } catch (cause) {
-      if (requestFailure(cause).code !== 1815) throw cause;
+      if (confirmingTransfer || requestFailure(cause).code !== 1815) throw cause;
       const { version, day, planStatus, outcome, spend } = await previewOptimizationRules(props.planId, rules, expectedVersion);
       if (disposed) return;
       if (outcome === 'LIMIT_PAUSE') {
