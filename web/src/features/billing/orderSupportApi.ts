@@ -1,0 +1,37 @@
+import { apiGet, apiPost } from '@/api/http';
+
+export const supportKinds = {
+  ORDER_HELP:'订单或权益问题', REFUND_REVIEW:'申请退款核对', SAME_SPEC_REDO:'申请同规格补做',
+  EXTEND_VALIDITY:'申请有效期顺延', POINT_CORRECTION:'申请积分冲正核对',
+} as const;
+export const supportStatuses = {
+  OPEN:'待受理', IN_REVIEW:'核对中', NEED_INFO:'待补充资料', PENDING_APPROVAL:'待复核', CLOSED:'已记录结论',
+} as const;
+export const supportOutcomes = {
+  NO_ACTION:'已核对，无后续操作', REFUND_REVIEW_NEEDED:'需另走退款核对流程',
+  COMPENSATION_APPROVED:'补偿审批已通过，未执行', COMPENSATION_REJECTED:'补偿审批未通过',
+} as const;
+export const supportActions = {
+  ACCEPT:'受理', REQUEST_INFO:'请用户补资料', PROPOSE_COMPENSATION:'提交补偿复核', APPROVE:'通过复核',
+  REJECT:'驳回补偿', CLOSE_NO_ACTION:'仅记录核对结论', REFER_REFUND:'标记需另行退款核对',
+} as const;
+export const supportEventLabel = (action: string) => ({ SUBMIT:'提交申请', REPLY:'补充资料', ...supportActions }[action as 'SUBMIT'|'REPLY'|SupportAction] || '记录处理');
+export type SupportKind = keyof typeof supportKinds;
+export type SupportStatus = keyof typeof supportStatuses;
+export type SupportOutcome = keyof typeof supportOutcomes;
+export type SupportAction = keyof typeof supportActions;
+export interface SupportTicket {
+  id:string; orderId:string; kind:SupportKind; taskKey?:string|null; status:SupportStatus; outcome?:SupportOutcome|null;
+  version:number; createdAt:string; updatedAt:string;
+}
+export interface SupportEvent { version:number; side:'CUSTOMER'|'SUPPORT'; action:string; note:string; at:string }
+export interface CustomerSupportView { ticket:SupportTicket; events:SupportEvent[] }
+const path = (order: string) => `/api/v1/billing/bills/orders/${encodeURIComponent(order)}/support`;
+const config = (signal?:AbortSignal) => ({ headers:{ 'X-Quiet-Request':'true' },signal });
+export const listOrderSupport = (order:string,signal?:AbortSignal) => apiGet<SupportTicket[]>(path(order),config(signal));
+export const getOrderSupport = (order:string,id:string,signal?:AbortSignal) =>
+  apiGet<CustomerSupportView>(`${path(order)}/${encodeURIComponent(id)}`,config(signal));
+export const createOrderSupport = (order:string,body:{requestId:string; kind:SupportKind; taskKey?:string; message:string},signal?:AbortSignal) =>
+  apiPost<CustomerSupportView>(path(order),body,config(signal));
+export const replyOrderSupport = (order:string,ticket:SupportTicket,message:string,signal?:AbortSignal) =>
+  apiPost<CustomerSupportView>(`${path(order)}/${encodeURIComponent(ticket.id)}/reply`,{version:ticket.version,message},config(signal));

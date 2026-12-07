@@ -23,6 +23,8 @@
       </ul>
     </section>
     <p v-if="reconciliationUnavailable" role="status">暂时无法读取财务核对进度。</p>
+    <OrderSupportPanel v-if="route.query.detail === '1' && order && order.orderId === route.query.order"
+      :key="order.orderId" :order-id="order.orderId" :paid="order.status === 'PAID'" />
     <p v-if="actionError" role="alert">{{ actionError }}</p>
     <p v-if="state === 'error'" role="alert">暂时无法核对支付结果，请重试。</p>
     <div class="payment-actions">
@@ -49,6 +51,7 @@ import { date } from '@/pages/accounts/accountFormat';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
 import { switchWorkspace } from '@/features/tenant/workspaceApi';
 import { useUserStore } from '@/stores/user';
+import OrderSupportPanel from './OrderSupportPanel.vue';
 
 const route = useRoute(), router = useRouter(), user = useUserStore();
 const order = ref<OrderView>();
