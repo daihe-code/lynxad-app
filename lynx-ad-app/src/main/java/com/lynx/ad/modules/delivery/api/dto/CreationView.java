@@ -37,7 +37,9 @@ public record CreationView(
                 "NONE", null, null, s.recommendations,
                 s.generationStatus, customerMessage(s), s.progress,
                 List.copyOf(s.generationProductIds), internalVideoStage(s.generationStage)?"media_generation":s.generationStage, List.copyOf(s.generationCounts),
-                s.generationIssues.stream().filter(i->!systemIssue(s,i.materialId())).toList(), s.activeMaterials().stream().map(material->MaterialView.of(material,names.get(material.id),s)).toList(),
+                s.generationIssues.stream().filter(i->!systemIssue(s,i.materialId())).toList(), s.activeMaterials().stream()
+                        .filter(material->!s.awaitingBatchDelivery()||!s.engineJobId.equals(material.engineJobId))
+                        .map(material->MaterialView.of(material,names.get(material.id),s)).toList(),
                 s.publishStatus, s.publishKey, s.qcPlanId, s.publishError,
                 s.generationAdditions.stream().map(r->AdditionView.of(r,systemIssue(s,r.materialId))).toList(),
                 ProductBasicAnalysisService.analyze(s.products), 0, MaterialProcessing.generationResult(s),s.regenerationRetryAt,titlePools(s),s.publishRecovery,null,s.materialEdit==null?null:new MaterialEditView(s.materialEdit.status,s.materialEdit.message),
@@ -93,7 +95,7 @@ public record CreationView(
             String engineMaterialId, List<String> titles, List<String> imageUrls,
             String generationRequestId,String generationDescription,JsonNode creativeProfile,String creativeProfileStatus,
             String deliverySource,String deliveryMode,String deliveryFamilyId,String typographyStatus, MaterialProcessing processing,String displayName,
-            Integer width,Integer height,Double durationSec,String source,String addedVia,boolean enginePreviewAvailable,boolean currentGeneration) {
+            Integer width,Integer height,Double durationSec,String source,String addedVia,boolean enginePreviewAvailable) {
         static MaterialView of(CreationState.Material m,String displayName,CreationState state) {
             boolean systemIssue=CreationSyncRecovery.systemIssue(m);
             boolean currentGeneration=state.engineJobId!=null&&state.engineJobId.equals(m.engineJobId)
@@ -103,7 +105,7 @@ public record CreationView(
                     m.previewUrl, m.posterUrl, m.engineMaterialId, List.copyOf(m.titles),
                     List.copyOf(m.imageUrls),m.generationRequestId,m.generationDescription,m.creativeProfile,m.creativeProfileStatus,
                     m.deliverySource,m.deliveryMode,m.deliveryFamilyId,m.typographyStatus,CreationSyncRecovery.customerProgress(m),displayName,
-                    m.width,m.height,m.durationSec,m.source!=null?m.source:m.engineMaterialId!=null?"LYNX":"UPLOAD",m.addedVia,preview,currentGeneration);
+                    m.width,m.height,m.durationSec,m.source!=null?m.source:m.engineMaterialId!=null?"LYNX":"UPLOAD",m.addedVia,preview);
         }
     }
 }

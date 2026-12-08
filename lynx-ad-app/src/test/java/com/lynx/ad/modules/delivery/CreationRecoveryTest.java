@@ -235,18 +235,40 @@ class CreationRecoveryTest {
         assertEquals(62,s.progress);assertEquals("media_generation",s.generationStage);
         assertEquals(3,s.generationCounts.size());assertTrue(s.generationCounts.stream().allMatch(c->c.total()==2&&c.completed()==0));
     }
-    @Test void videosAwaitingAnotherAccountLookLikeNormalGenerationOfTheSameJob() throws Exception {
+    @ParameterizedTest @ValueSource(strings={"succeeded","partial_failed"})
+    void batchVideosStayHiddenUntilTheWholeJobEnds(String result) throws Exception {
         var store=mock(CreationStore.class);var engine=mock(CreationEngineClient.class);var s=new CreationState();
-        s.tenantId="tenant";s.planId="plan";s.engineJobId="job";s.generationStatus="RUNNING";
+        var importer=mock(CreationAssetImporter.class);var assets=mock(AssetUploadService.class);var mapper=new ObjectMapper();
+        s.tenantId="tenant";s.userId="user";s.accountId="account";s.planId="plan";
+        s.engineJobId="job";s.enginePlanId="apt";s.generationStatus="RUNNING";
+        s.generationRequestedCounts=new CreationState.BatchGenerationCounts(5,0,0,0);
+        s.generationProductIds=List.of("123");
+        s.products.add(new CreationState.Product("123","123","商品",null,null,null,null,null,List.of(),List.of()));
         when(store.get("tenant","plan")).thenReturn(s);
         when(store.mutate(any(),any(),isNull(),any())).thenAnswer(call->{Consumer<CreationState> change=call.getArgument(3);change.accept(s);return s;});
-        when(engine.get(any())).thenReturn(new ObjectMapper().readTree("""
-          {"job_id":"job","status":"processing","progress":{"percent":32,"stage":"waiting_muse_account"},"groups":[
-          {"group_id":"group-1","status":"processing","expected":{"videos":5},"materials":[
-          {"material_id":"one","version":"v1","status":"succeeded","material_type":"video"},
-          {"material_id":"two","version":"v1","status":"succeeded","material_type":"video"}]}]}
-          """));
-        new CreationWorkflowService(store,null,null,null,engine,new ObjectMapper(),null,null,null,null,null,mock(PlatformTransactionManager.class)).process(s);
+        var waiting=mapper.createObjectNode().put("job_id","job").put("status","processing");
+        waiting.putObject("progress").put("percent",32).put("stage","waiting_muse_account");
+        var group=waiting.putArray("groups").addObject().put("group_id","group-1").put("status","processing");
+        group.putObject("expected").put("videos",5);
+        var completed=group.putArray("materials");
+        for(int index=1;index<=2;index++)completed.addObject().put("material_id","video-"+index)
+                .put("version","v1").put("status","succeeded").put("material_type","video")
+                .putObject("urls").put("video_url","https://example.test/video-"+index+".mp4")
+                .put("cover_url","https://example.test/video-"+index+".jpg");
+        var finished=waiting.deepCopy().put("status",result);
+        var finishedGroup=(com.fasterxml.jackson.databind.node.ObjectNode)finished.path("groups").get(0);
+        finishedGroup.put("status",result);
+        var materials=(com.fasterxml.jackson.databind.node.ArrayNode)finishedGroup.path("materials");
+        boolean success="succeeded".equals(result);
+        if(success)for(int index=3;index<=5;index++)materials.add(completed.get(0).deepCopy());
+        for(int index=2;index<materials.size();index++)((com.fasterxml.jackson.databind.node.ObjectNode)materials.get(index)).put("material_id","video-"+(index+1));
+        when(engine.get(any())).thenReturn(waiting,finished);
+        when(importer.reference(any(),any(),anyString(),anyString(),anyString(),anyString(),anyString(),any(),anyBoolean()))
+                .thenAnswer(call->call.getArgument(2));
+        when(assets.detail(any(),anyString())).thenAnswer(call->CreationPayloadTest.asset(call.getArgument(1),"VIDEO","APPROVED",null,null,null));
+        var service=new CreationWorkflowService(store,null,null,null,engine,mapper,importer,assets,null,
+                mock(CreationPayloadBuilder.class),null,mock(PlatformTransactionManager.class));
+        service.process(s);
         assertEquals("RUNNING",s.generationStatus);
         assertEquals("job",s.engineJobId);
         var wire=com.lynx.ad.modules.delivery.api.dto.CreationView.of(s);
@@ -254,16 +276,19 @@ class CreationRecoveryTest {
         assertEquals("正在生成投放素材",wire.generationMessage());
         var count=s.generationCounts.stream().filter(c->c.type().equals("VIDEO")).findFirst().orElseThrow();
         assertEquals(2,count.completed());assertEquals(5,count.total());assertEquals(0,count.failed());
-        s.enginePlanId="engine-plan";
-        for(String job:List.of("job","older-job")) {
-            var video=new CreationState.Material();
-            video.id=job;video.type="VIDEO";video.status="READY";video.enginePlanId=s.enginePlanId;video.engineJobId=job;
-            s.materials.add(video);
-        }
-        wire=com.lynx.ad.modules.delivery.api.dto.CreationView.of(s);
-        assertTrue(wire.materials().getFirst().currentGeneration());
-        assertFalse(wire.materials().getLast().currentGeneration());
-        assertFalse(new ObjectMapper().valueToTree(wire.materials().getFirst()).has("engineJobId"));
+        assertTrue(wire.materials().isEmpty());
+        verifyNoInteractions(importer);
+        var early=new CreationState.Material();early.id="video-1";early.status="READY";
+        early.type="VIDEO";early.engineJobId="job";early.enginePlanId="apt";early.productId="123";
+        s.materials.add(early);
+        assertTrue(com.lynx.ad.modules.delivery.api.dto.CreationView.of(s).materials().isEmpty());
+        assertThrows(com.lynx.ad.common.exception.BizException.class,()->service.generationPreview(
+                new com.lynx.ad.common.domain.Ids.TenantId("tenant"),"plan","video-1"));
+        s.materials.remove(early);
+        service.process(s);
+        assertEquals(success?"SUCCEEDED":"FAILED",s.generationStatus);
+        assertEquals(success?5:2,com.lynx.ad.modules.delivery.api.dto.CreationView.of(s).materials().size());
+        assertEquals(success?0:3,s.generationCounts.stream().filter(c->c.type().equals("VIDEO")).findFirst().orElseThrow().failed());
         verify(engine,never()).post(any(),any());
     }
     @Test void recheckingAFailedDraftImportsLaterEngineResultsWithoutGeneratingAgain() throws Exception {

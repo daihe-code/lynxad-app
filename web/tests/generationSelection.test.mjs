@@ -24,6 +24,16 @@ test('图片先就绪时继续展示本次整批进度，等待视频图文完�
   for(const generationStatus of ['SUCCEEDED','FAILED','CANCELLED'])assert.equal(batchGenerationRunning({...initial,generationStatus}),false);
 });
 
+test('五条视频完成两条时保持进度页，整批结束后才展示结果', () => {
+  const state = {...draft(), generationStatus:'RUNNING', generationCounts:[
+    {type:'VIDEO',completed:2,total:5},{type:'IMAGE',completed:0,total:0},{type:'CAROUSEL',completed:0,total:0},
+  ]};
+  assert.equal(batchGenerationRunning(state),true);
+  assert.equal(batchGenerationRunning({...state,generationStatus:'IMPORTING'}),true);
+  assert.equal(batchGenerationRunning({...state,generationStatus:'FAILED'}),false);
+  assert.equal(batchGenerationRunning({...state,generationStatus:'SUCCEEDED'}),false);
+});
+
 test('新增素材进入生成页，已有素材的版本修订继续使用原来的修订界面', () => {
   const existing={...draft(),generationStatus:'RUNNING',materials:[{status:'READY'}]};
   assert.equal(batchGenerationRunning({...existing,generationAdditions:[{status:'RUNNING'}]}),true);

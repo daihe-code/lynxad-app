@@ -21,7 +21,6 @@ export interface CreationMaterial {
   id: string; productId: string; type: 'VIDEO' | 'IMAGE' | 'CAROUSEL'; title: string; text?: string; displayName?: string;
   status: string; error?: string; previewUrl?: string; posterUrl?: string; engineMaterialId?: string;
   enginePreviewAvailable?: boolean;
-  currentGeneration?: boolean;
   titles: string[]; imageUrls?: string[];
     width?: number | null; height?: number | null; durationSec?: number | null;
   generationRequestId?: string; generationDescription?: string;
