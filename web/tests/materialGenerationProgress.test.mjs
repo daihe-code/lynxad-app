@@ -32,14 +32,15 @@ test('转入同步不倒退，未真正结束不显示 100%', () => {
 test('用户进度页统一显示生成中，不展示后台同步', () => {
   const page = readFileSync(new URL('../src/pages/campaigns/create/MaterialGenerationProgress.vue', import.meta.url), 'utf8');
   assert.match(page, /class="gauge__cap">生成中/);
-  assert.doesNotMatch(page, /千川|同步中|正在登记/);
+  assert.doesNotMatch(page, /千川|同步中|正在登记|waiting_muse|账号|限流/);
 });
 
-test('批量生成进度不展示预览按钮，结果页保留素材预览', () => {
+test('批量生成进行中只显示进度，结束后打开结果预览', () => {
   const page = readFileSync(new URL('../src/pages/campaigns/create/CreateMaterialsStep.vue', import.meta.url), 'utf8');
   const branches = page.match(/<template v-if="batchRunning">([\s\S]*?)<\/template>\s*<template v-else>([\s\S]*?)<\/main>/);
   assert.ok(branches, '应分别保留批量生成进度和素材结果分支');
   const [, running, results] = branches;
+  assert.doesNotMatch(page, /waiting_muse|video_slot_resume|showCompletedVideos/);
   assert.match(running, /<MaterialGenerationProgress\b/);
   assert.doesNotMatch(running, /<button\b|预览/);
   assert.match(results, /<MaterialPreview\b/);

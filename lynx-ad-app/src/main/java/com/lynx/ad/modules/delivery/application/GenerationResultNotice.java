@@ -23,7 +23,7 @@ public class GenerationResultNotice {
         boolean complete="succeeded".equals(state.engineTerminalStatus);
         String outcome=produced==0?"FAILED":state.regeneration!=null?"NEW_VERSION":complete?"GENERATED":"PARTIAL";
         String title=switch(outcome){case "FAILED"->"素材生成失败";case "NEW_VERSION"->"新版本已生成，待确认";case "PARTIAL"->"部分素材生成完成";default->"素材生成完成";};
-        String description=switch(outcome){case "FAILED"->"本次未生成素材，原有素材保持不变。请查看失败原因。";case "NEW_VERSION"->"新素材已生成，请预览后确认使用。";case "PARTIAL"->"已生成 "+produced+" 条素材，部分任务未完成。可查看结果和失败原因。";default->"已生成 "+produced+" 条素材，可查看本次结果。";};
+        String description=switch(outcome){case "FAILED"->"本次未生成素材。";case "NEW_VERSION"->"新素材已生成，请预览后确认使用。";case "PARTIAL"->"已生成 "+produced+" 条素材，部分素材生成失败。";default->"已生成 "+produced+" 条素材，可查看本次结果。";};
         String body="计划「"+state.name+"」\n"+description;
         var revision=state.regeneration;
         String materialId=revision==null?null:revision.resultMaterialId;

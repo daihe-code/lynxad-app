@@ -1236,8 +1236,11 @@ public class CreationWorkflowService {
                 String request=current.regeneration.requestId;
                 store.mutate(current.tenantId,id,null,s->{if(s.regeneration!=null&&request.equals(s.regeneration.requestId))s.generationMessage="正在等待本次修订的新素材记录，原素材已保留，不采用旧任务结果";});return;
             }
+            String status=job.path("status").asText();
+            boolean generationEnded=Set.of("succeeded","partial_failed","failed","cancelled").contains(status);
+            Iterable<JsonNode> importableGroups=current.awaitingBatchDelivery()&&!generationEnded?List.of():job.path("groups");
             var ready=new ArrayList<CreationState.Material>();
-            for(var group:job.path("groups")) {
+            for(var group:importableGroups) {
                 String groupId=group.path("group_id").asText();int index;
                 try{index=Integer.parseInt(groupId.substring("group-".length()))-1;}catch(Exception ignored){continue;}
                 String productId=current.generationGroupProducts.isEmpty()?(index>=0&&index<current.products.size()?current.products.get(index).qcProductId():null):current.generationGroupProducts.get(groupId);
@@ -1274,15 +1277,14 @@ public class CreationWorkflowService {
                     ready.add(m);
                 }
             }
-            String status=job.path("status").asText();
             var titleContext=current;
             if(current.generationRequestedCounts!=null&&current.generationRequestedCounts.automaticTitles()
-                    &&!ready.isEmpty()&&Set.of("succeeded","partial_failed","failed","cancelled").contains(status)) {
+                    &&!ready.isEmpty()&&generationEnded) {
                 // Account for new card titles before placing automatic titles in the platform pool.
                 titleContext=json.convertValue(current,CreationState.class);
                 titleContext.materials.addAll(ready.stream().filter(m->"IMAGE".equals(m.type)).toList());
             }
-            var titleImports=Set.of("succeeded","partial_failed","failed","cancelled").contains(status)
+            var titleImports=generationEnded
                     ? prepareBatchTitles(titleContext,job) : List.<BatchTitles>of();
             store.mutate(current.tenantId,id,null,s->{
                 if(!Objects.equals(s.engineJobId,polledJobId)||!Objects.equals(polledClosedRedos,s.closedSupportRedos)
@@ -1292,15 +1294,20 @@ public class CreationWorkflowService {
                 s.progress=engineProgress(s,job);
                 updateGenerationSummary(s,job);
                 s.generationStage=job.path("progress").path("stage").asText("generation");
-                if(Set.of("succeeded","partial_failed","failed","cancelled").contains(status)){
+                if(generationEnded){
                     if(s.generationChargeKey==null)releasePlanningAdmission(s);
                     s.engineTerminalStatus=status;s.engineTerminalJobId=polledJobId;s.generationStatus="IMPORTING";s.generationStage="syncing";s.generationMessage="正在准备本次生成结果";s.progress=Math.max(s.progress,80);if(generationNotices!=null)generationNotices.generated(s);
                 }
-                else {s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.generationStatus="RUNNING";s.generationMessage="正在生成投放素材";s.resetGenerationReconciliation();}
+                else {
+                    s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.generationStatus="RUNNING";
+                    s.generationMessage="正在生成投放素材";
+                    s.resetGenerationReconciliation();
+                }
             });
         }
         current=store.get(snapshot.tenantId,id);
-        for(var material:current.materials)if(!"READY".equals(material.status)&&CreationSyncRecovery.due(material,System.currentTimeMillis()))processMaterial(current,material);
+        for(var material:current.materials)if(!(current.awaitingBatchDelivery()&&current.engineJobId.equals(material.engineJobId))
+                &&!"READY".equals(material.status)&&CreationSyncRecovery.due(material,System.currentTimeMillis()))processMaterial(current,material);
         store.mutate(snapshot.tenantId,id,null,s->{
             if(!isSupportRedo(s))s.retireReferenceAlternatives();
             if(activeSupportWait(s)||isClosedSupportWait(s))return;
@@ -1482,6 +1489,7 @@ public class CreationWorkflowService {
     /** Read source previews without waiting for or mutating the independent import/sync pipeline. */
     public GenerationPreview generationPreview(TenantId tenant,String id,String materialId){
         var state=store.get(tenant.value(),sharedId(tenant,id,false));
+        if(state.awaitingBatchDelivery())throw new BizException(1503,"请在本次素材生成结束后预览");
         if(state.engineJobId==null||state.enginePlanId==null||state.removedMaterialIds.contains(materialId))
             throw new BizException(1503,"此素材不在当前计划的预览范围内");
         boolean held=state.generationIssues.stream().anyMatch(i->i.previewOnly()

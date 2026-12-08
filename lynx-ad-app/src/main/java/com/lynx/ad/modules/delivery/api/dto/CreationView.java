@@ -29,6 +29,8 @@ public record CreationView(
         List<MaterialVersionView> materialVersions,RevisionView materialRevision,TitleGenerationView titleGeneration,MaterialOutcome materialOutcome,Boolean publishedMaterialsCurrent,
         CreationState.VideoStyle generationVideoStyle,CreationState.BatchGenerationCounts generationRequestedCounts,boolean supportRedoActive) {
 
+    private static final String GENERATION_FAILED="生成失败";
+
     public static CreationView of(CreationState s) {
         var names=com.lynx.ad.modules.delivery.domain.service.MaterialDisplayNames.of(s);
         return new CreationView(s.planId, s.accountId, s.awemeId, s.name, s.revision, s.step,
@@ -36,8 +38,10 @@ public record CreationView(
                 s.scheduleType, s.startDate, s.endDate, s.hideInAweme, List.copyOf(s.products), true,
                 "NONE", null, null, s.recommendations,
                 s.generationStatus, customerMessage(s), s.progress,
-                List.copyOf(s.generationProductIds), s.generationStage, List.copyOf(s.generationCounts),
-                s.generationIssues.stream().filter(i->!systemIssue(s,i.materialId())).toList(), s.activeMaterials().stream().map(material->MaterialView.of(material,names.get(material.id),s)).toList(),
+                List.copyOf(s.generationProductIds), internalVideoStage(s.generationStage)?"media_generation":s.generationStage, List.copyOf(s.generationCounts),
+                s.generationIssues.stream().filter(i->!systemIssue(s,i.materialId())).map(CreationView::customerIssue).toList(), s.activeMaterials().stream()
+                        .filter(material->!s.awaitingBatchDelivery()||!s.engineJobId.equals(material.engineJobId))
+                        .map(material->MaterialView.of(material,names.get(material.id),s)).toList(),
                 s.publishStatus, s.publishKey, s.qcPlanId, s.publishError,
                 s.generationAdditions.stream().map(r->AdditionView.of(r,systemIssue(s,r.materialId))).toList(),
                 ProductBasicAnalysisService.analyze(s.products), 0, MaterialProcessing.generationResult(s),s.regenerationRetryAt,titlePools(s),s.publishRecovery,null,s.materialEdit==null?null:new MaterialEditView(s.materialEdit.status,s.materialEdit.message),
@@ -51,7 +55,18 @@ public record CreationView(
                         &&java.util.Set.of("SUPPORT_QUEUED","SENDING","ACCEPTED").contains(s.generationRetry.status));
     }
     private static boolean systemIssue(CreationState s,String id){return id!=null&&s.materials.stream().anyMatch(m->id.equals(m.id)&&CreationSyncRecovery.systemIssue(m));}
-    private static String customerMessage(CreationState s){return s.materials.stream().anyMatch(CreationSyncRecovery::systemIssue)?s.needsMaterialRecovery()?"素材处理中":"部分素材暂未完成":s.generationMessage;}
+    private static boolean internalVideoStage(String stage) {
+        return "waiting_muse_account".equals(stage)||"waiting_muse_receipt".equals(stage)||"video_slot_resume".equals(stage);
+    }
+    private static String customerMessage(CreationState s) {
+        if("RUNNING".equals(s.generationStatus)&&internalVideoStage(s.generationStage))return "正在生成投放素材";
+        if(s.materials.stream().anyMatch(CreationSyncRecovery::systemIssue))return s.needsMaterialRecovery()?"素材处理中":"部分素材暂未完成";
+        return "FAILED".equals(s.generationStatus)&&s.generationBudgetDeniedReason==null?GENERATION_FAILED:s.generationMessage;
+    }
+    private static CreationState.GenerationIssue customerIssue(CreationState.GenerationIssue issue) {
+        return new CreationState.GenerationIssue(issue.productId(),issue.productName(),issue.previewOnly()?"音轨待复核":GENERATION_FAILED,
+                issue.type(),issue.materialId(),issue.title(),issue.slotId(),issue.previewOnly());
+    }
     public record MaterialOutcome(long ready,long recovering,long failed,boolean generatedFailure) {}
     private static MaterialOutcome outcome(CreationState s){
         return new MaterialOutcome(s.activeMaterials().stream().filter(m->"READY".equals(m.status)&&(m.processing==null||"READY".equals(m.processing.stage()))).count(),
@@ -79,7 +94,8 @@ public record CreationView(
     }
     public record AdditionView(String id,String productId,String type,String description,String status,
                                String createdAt,String materialId,String error) {
-        static AdditionView of(CreationState.GenerationAddition r,boolean systemIssue){return new AdditionView(r.id,r.productId,r.type,r.description,r.status,r.createdAt,r.materialId,systemIssue?null:r.error);}
+        static AdditionView of(CreationState.GenerationAddition r,boolean systemIssue){return new AdditionView(r.id,r.productId,r.type,r.description,r.status,r.createdAt,r.materialId,
+                systemIssue?null:"FAILED".equals(r.status)?GENERATION_FAILED:r.error);}
     }
 
     public record MaterialView(String id, String productId, String type, String title, String text,
@@ -90,13 +106,20 @@ public record CreationView(
             Integer width,Integer height,Double durationSec,String source,String addedVia,boolean enginePreviewAvailable) {
         static MaterialView of(CreationState.Material m,String displayName,CreationState state) {
             boolean systemIssue=CreationSyncRecovery.systemIssue(m);
-            boolean preview=m.enginePreviewAvailable&&!m.excludedFromDelivery&&!m.pendingVersion()&&!state.removedMaterialIds.contains(m.id)
-                    && state.engineJobId!=null&&state.engineJobId.equals(m.engineJobId)
+            boolean currentGeneration=state.engineJobId!=null&&state.engineJobId.equals(m.engineJobId)
                     && state.enginePlanId!=null&&state.enginePlanId.equals(m.enginePlanId);
-            return new MaterialView(m.id, m.productId, m.type, m.title, m.text, systemIssue&&!m.excludedFromDelivery?"PROCESSING":m.status, systemIssue?null:m.error,
+            boolean preview=currentGeneration&&m.enginePreviewAvailable&&!m.excludedFromDelivery&&!m.pendingVersion()&&!state.removedMaterialIds.contains(m.id);
+            boolean failed=!systemIssue&&"FAILED".equals(m.status)&&(m.engineJobId!=null||m.engineMaterialId!=null)
+                    &&(m.failureStage==null||"GENERATION".equals(m.failureStage));
+            var processing=CreationSyncRecovery.customerProgress(m);
+            if(failed)processing=new MaterialProcessing(processing.generationStatus(),processing.storageStatus(),processing.reviewStatus(),
+                    processing.syncStatus(),processing.stage(),GENERATION_FAILED,processing.canRetrySync(),processing.components()==null?List.of():processing.components().stream().map(component->
+                    new MaterialProcessing.Component(component.component(),component.storageStatus(),component.reviewStatus(),component.syncStatus(),null)).toList());
+            return new MaterialView(m.id, m.productId, m.type, m.title, m.text, systemIssue&&!m.excludedFromDelivery?"PROCESSING":m.status,
+                    systemIssue?null:failed?GENERATION_FAILED:m.error,
                     m.previewUrl, m.posterUrl, m.engineMaterialId, List.copyOf(m.titles),
                     List.copyOf(m.imageUrls),m.generationRequestId,m.generationDescription,m.creativeProfile,m.creativeProfileStatus,
-                    m.deliverySource,m.deliveryMode,m.deliveryFamilyId,m.typographyStatus,CreationSyncRecovery.customerProgress(m),displayName,
+                    m.deliverySource,m.deliveryMode,m.deliveryFamilyId,m.typographyStatus,processing,displayName,
                     m.width,m.height,m.durationSec,m.source!=null?m.source:m.engineMaterialId!=null?"LYNX":"UPLOAD",m.addedVia,preview);
         }
     }

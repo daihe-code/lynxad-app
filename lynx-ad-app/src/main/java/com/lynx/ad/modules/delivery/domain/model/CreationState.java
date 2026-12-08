@@ -118,6 +118,13 @@ public class CreationState {
         public int fixedTitles() { return titles == null ? 0 : titles; }
     }
     public BatchGenerationCounts generationRequestedCounts;
+
+    public boolean awaitingBatchDelivery() {
+        return "RUNNING".equals(generationStatus)&&engineJobId!=null
+                &&(generationPlanFirst||generationRequestedCounts!=null)
+                &&generationRetry==null&&regeneration==null&&pendingRegenerationId==null&&pendingAdditionId==null;
+    }
+
     public Integer generationVideoCeilingSeconds;
     public boolean generationPlanFirst;
     public String generationPlanningActor;

@@ -5,7 +5,7 @@ import { generationNotice, generationNoticeRoute } from '../src/features/tenant/
 import { generationNoticeTarget } from '../src/features/delivery/generationNoticeTarget.ts';
 const legacy = (count) => ({id:'notice',bizType:'CREATION_GENERATED',bizId:'plan',title:'部分素材生成未完成',body:`计划「旧计划」生成阶段已结束，已产出 ${count} 条素材。成功结果已保留，可重试失败项。素材登记、检查和千川同步状态请返回本计划查看。`});
 test('历史0产出消息改为失败，部分结果只保留一份计划摘要和短说明',()=>{
-  const zero=generationNotice(legacy(0));assert.equal(zero.title,'素材生成失败');assert.equal(zero.action,'查看失败原因');assert.equal(zero.planName,'旧计划');assert.doesNotMatch(zero.body,/部分|成功结果已保留/);
+  const zero=generationNotice(legacy(0));assert.equal(zero.title,'素材生成失败');assert.equal(zero.action,'查看素材结果');assert.equal(zero.planName,'旧计划');assert.equal(zero.body,'本次未生成素材。');
   const partial=generationNotice(legacy(4));assert.equal(partial.title,'部分素材生成完成');assert.equal(partial.action,'查看素材结果');assert.match(partial.body,/4 条素材/);assert.doesNotMatch(partial.body,/旧计划|返回本计划/);
 });
 test('新旧生成成功通知只呈现生成结果，不暴露后台同步过程',()=>{
