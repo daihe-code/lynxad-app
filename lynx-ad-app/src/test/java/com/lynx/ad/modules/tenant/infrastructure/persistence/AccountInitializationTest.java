@@ -67,7 +67,7 @@ class AccountInitializationTest {
                 + ";MODE=" + mode + ";DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=5000", "sa", "");
         jdbc = new JdbcTemplate(ds);
         jdbc.execute("CREATE TABLE sys_user(id VARCHAR(36) PRIMARY KEY,phone VARCHAR(20) UNIQUE NOT NULL,password_hash VARCHAR(128),status VARCHAR(16),created_at TIMESTAMP)");
-        jdbc.execute("CREATE TABLE sys_tenant(id VARCHAR(36) PRIMARY KEY,name VARCHAR(128) NOT NULL,status VARCHAR(16),created_at TIMESTAMP)");
+        jdbc.execute("CREATE TABLE sys_tenant(id VARCHAR(36) PRIMARY KEY,name VARCHAR(128) NOT NULL,status VARCHAR(16),created_at TIMESTAMP,workspace_kind VARCHAR(16) DEFAULT 'PERSONAL' NOT NULL)");
         jdbc.execute("CREATE TABLE tenant_member(tenant_id VARCHAR(36) REFERENCES sys_tenant(id),user_id VARCHAR(36) REFERENCES sys_user(id),member_role VARCHAR(16),created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,user_id))");
         jdbc.execute("CREATE TABLE user_profile(user_id VARCHAR(36) PRIMARY KEY REFERENCES sys_user(id),nickname VARCHAR(64),email VARCHAR(128),avatar_url VARCHAR(512),company_name VARCHAR(128),industry VARCHAR(64),position VARCHAR(64),monthly_budget VARCHAR(64),ad_experience VARCHAR(64),core_demand VARCHAR(128),company_scale VARCHAR(64),completed_at TIMESTAMP)");
         jdbc.execute("CREATE TABLE billing_trial(tenant_id VARCHAR(36) PRIMARY KEY,started_at TIMESTAMP NOT NULL,expires_at TIMESTAMP NOT NULL)");
@@ -87,7 +87,7 @@ class AccountInitializationTest {
         jdbc.execute("CREATE TABLE real_ad_account(id VARCHAR(64),advertiser_id VARCHAR(64))");
         jdbc.execute("CREATE TABLE ad_plan(tenant_id VARCHAR(36),status VARCHAR(24))");
         jdbc.execute("CREATE TABLE billing_order(tenant_id VARCHAR(36),status VARCHAR(24))");
-        jdbc.execute("CREATE TABLE billing_subscription(tenant_id VARCHAR(36),status VARCHAR(24),period_end TIMESTAMP)");
+        jdbc.execute("CREATE TABLE billing_subscription(tenant_id VARCHAR(36),plan_code VARCHAR(16),status VARCHAR(24),period_end TIMESTAMP)");
         new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
                 new org.springframework.core.io.ClassPathResource("db/migration/V53__workspace_team_and_points.sql"),
                 new org.springframework.core.io.ClassPathResource("db/" + ("MySQL".equals(mode) ? "migration-mysql" : "migration") + "/V54__platform_account_moderation.sql"),

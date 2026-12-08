@@ -42,7 +42,8 @@ class PlanInsightsTest {
     @Test void pausedPlanHasActualZeroAndMissingMetricsStayUnknown() {
         report(row(qcId,null),List.of(row(qcId,today.toString())));var data=service.data(tenant,id,range,false);
         assertEquals(BigDecimal.ZERO,data.summary().get("cost"));assertNull(data.summary().get("gmv"));assertEquals(1,data.trend().size());assertNull(data.summary().get("refundRate"));
-        verifyNoInteractions(fallback);
+        verify(fallback).usageWindow(tenant,account.value());
+        verifyNoMoreInteractions(fallback);
     }
     @Test void reportCacheStillChecksOwnershipAndRefreshFetchesAgain() {
         report(row(qcId,null),List.of());assertSame(service.data(tenant,id,range,false),service.data(tenant,id,range,false));service.data(tenant,id,range,true);
@@ -82,7 +83,12 @@ class PlanInsightsTest {
         var result=service.data(tenant,id,range,false);assertEquals(new BigDecimal("48320"),result.summary().get("shows"));assertEquals(BigDecimal.ZERO,result.summary().get("clicks"));
         summary.withObject("/metrics").remove("click_cnt_for_roi2");assertNull(service.data(tenant,id,range,true).summary().get("clicks"));
     }
-    @Test void mismatchedSummaryCannotDisplayAnotherPlansMetrics() { report(row("456",null),List.of());assertThrows(BizException.class,()->service.data(tenant,id,range,false));verifyNoInteractions(fallback); }
+    @Test void mismatchedSummaryCannotDisplayAnotherPlansMetrics() {
+        report(row("456",null),List.of());
+        assertThrows(BizException.class,()->service.data(tenant,id,range,false));
+        verify(fallback).usageWindow(tenant,account.value());
+        verifyNoMoreInteractions(fallback);
+    }
     @Test void mismatchedTrendCannotDisplayAnotherPlansMetrics() { report(row(qcId,null),List.of(row("456",today.toString())));assertThrows(BizException.class,()->service.data(tenant,id,range,false)); }
     @Test void duplicateTimeAndOutOfRangeAreRejected() {
         report(row(qcId,null),List.of(row(qcId,today.toString()),row(qcId,today.toString())));assertThrows(BizException.class,()->service.data(tenant,id,range,false));
@@ -176,7 +182,8 @@ class PlanInsightsTest {
         var result=service.dailySpending(tenant,id,multi);
         assertEquals(new BigDecimal("3.56"),result.totalCost());assertEquals(3,result.days().size());
         assertEquals(new BigDecimal("3.56"),result.days().getFirst().cost());assertNull(result.days().get(1).cost());assertEquals(BigDecimal.ZERO,result.days().getLast().cost());
-        verifyNoInteractions(store,fallback);
+        verify(fallback).usageWindow(tenant,account.value());
+        verifyNoMoreInteractions(store,fallback);
     }
     @Test void dailySpendingRejectsDuplicateDatesWrongPlansAndOutOfRange() {
         var day=row(qcId,today.toString());

@@ -22,7 +22,6 @@ import com.lynx.ad.modules.tenant.application.WorkspaceAccess;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -68,9 +67,10 @@ class AlipaySettlementTest {
 
         assertEquals("/subscription/alipay-checkout?order=" + orderId + "&kind=recharge",
                 checkout.create(tenant, orderId, null, true).codeUrl());
-        verify(payments, never()).save(any());
+        assertEquals(1603, assertThrows(BizException.class, () -> checkout.openAlipayCheckout(tenant, orderId)).code());
+        when(payments.findById(tenant, paymentId)).thenReturn(Optional.of(payment));
         assertEquals(url, checkout.openAlipayCheckout(tenant, orderId).codeUrl());
-        verify(payments).save(argThat(payment -> payment.channel() == PayChannel.ALIPAY && payment.amountFen() == 9900));
+        verify(payments, never()).save(any());
 
         adminPlan.expire(now);
         assertEquals(1904, assertThrows(BizException.class, () -> checkout.create(tenant, orderId, null, true)).code());
@@ -167,21 +167,16 @@ class AlipaySettlementTest {
     }
 
     @Test
-    void checkoutHandoffPersistsPaymentAndRequiresProviderClosure() {
+    void checkoutHandoffReusesIssuedPaymentAndRequiresProviderClosure() {
         prepare(OrderType.FIRST_SUBSCRIBE);
         properties.getPayment().setMode("alipay");
-        var persisted = new AtomicReference<BillingPayment>();
-        when(payments.findById(tenant, paymentId)).thenAnswer(call -> Optional.ofNullable(persisted.get()));
-        doAnswer(call -> {
-            persisted.set(call.getArgument(0));
-            return null;
-        }).when(payments).save(any());
+        when(payments.findById(tenant, paymentId)).thenReturn(Optional.of(payment));
         String gateway = "https://openapi.alipay.com/gateway.do?fixture";
         when(alipay.checkoutUrl(any(), anyString(), eq(false))).thenReturn(gateway);
 
         assertEquals(gateway, service.openAlipayCheckout(tenant, orderId).codeUrl());
         assertEquals(gateway, service.openAlipayCheckout(tenant, orderId).codeUrl());
-        verify(payments, times(1)).save(any());
+        verify(payments, never()).save(any());
         when(alipay.query(paymentId)).thenReturn(new Trade(paymentId, Status.WAITING, null, null));
         when(alipay.close(paymentId)).thenReturn(true);
         assertEquals("CLOSED", service.close(tenant, orderId, false).status());

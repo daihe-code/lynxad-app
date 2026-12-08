@@ -33,7 +33,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.transaction.PlatformTransactionManager;
 
 class CreationBasicAnalysisWorkflowTest {
-    final ObjectMapper json=new ObjectMapper();
+    final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
     final CreationStore store=mock(CreationStore.class);
     final CreationEngineClient engine=mock(CreationEngineClient.class);
     final CreationAssetImporter importer=mock(CreationAssetImporter.class);
@@ -432,6 +432,7 @@ class CreationBasicAnalysisWorkflowTest {
         for(int i=0;i<2;i++) {
             var material=new CreationState.Material();
             material.id="video-"+i;material.type="VIDEO";material.productId="123";material.engineJobId="job";
+            material.videoAssetId="asset-"+i;
             material.status="READY";material.durationSec=i==0?(actualVideo?63.2:40.2):3.2;
             material.actualVideoDuration=actualVideo;
             saved.get().materials.add(material);
@@ -439,8 +440,12 @@ class CreationBasicAnalysisWorkflowTest {
         when(charges.quote("tenant",chargeKey)).thenReturn(new GenerationCharges.Quote(null,quote,Map.of(WorkspacePricing.VIDEO_SECOND,BigDecimal.ONE)));
         when(engine.get(JOB_POLL)).thenReturn(json.readTree("{\"job_id\":\"job\",\"status\":\"succeeded\",\"groups\":[]}"));
         service.process(copy(saved.get()));
-        if(actualVideo)verify(charges).finishActualVideo("tenant",chargeKey,Map.of(WorkspacePricing.VIDEO_SECOND,66));
-        else verify(charges).finish("tenant",chargeKey,Map.of(WorkspacePricing.VIDEO_SECOND,43));
+        var usage=actualVideo
+                ? new GenerationCharges.MeasuredUsage(Map.of(WorkspacePricing.VIDEO_SECOND,66),List.of())
+                : new GenerationCharges.MeasuredUsage(Map.of(),List.of(
+                        new GenerationCharges.UsageProbe(WorkspacePricing.VIDEO_SECOND,"asset-0"),
+                        new GenerationCharges.UsageProbe(WorkspacePricing.VIDEO_SECOND,"asset-1")));
+        verify(charges).finishMeasured("tenant",chargeKey,usage);
         verify(charges).releasePlanningAdmission("tenant",admission);
         assertNull(saved.get().generationAdmissionKey);
         assertNull(saved.get().generationChargeKey);
@@ -526,7 +531,8 @@ class CreationBasicAnalysisWorkflowTest {
         assertEquals(List.of("新生成的有效投放标题"),saved.get().titlePools.get("123").customGeneratedTitles);
         assertTrue(saved.get().materials.isEmpty());
         verify(importer,never()).ingestGeneratedBatchTitles(any(),any(),anyString(),anyString());
-        verify(charges).finish(eq("tenant"),anyString(),eq(Map.of("title",1)));
+        verify(charges).finishMeasured(eq("tenant"),anyString(),
+                eq(new GenerationCharges.MeasuredUsage(Map.of("title",1),List.of())));
     }
 
     @ParameterizedTest @ValueSource(ints={0,2,12})
@@ -554,6 +560,7 @@ class CreationBasicAnalysisWorkflowTest {
         service.process(copy(queued));
         var ready=new CreationState.Material();ready.id="new-card";ready.productId="123";ready.type="IMAGE";
         ready.status="READY";ready.engineJobId="job";ready.titles.add("商品卡专用投放标题测试");
+        ready.imageAssetIds.add("card-asset");
         saved.get().materials.add(ready);
         var job=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree("""
                 {"job_id":"job","status":"succeeded","groups":[{"group_id":"group-1",
@@ -569,7 +576,8 @@ class CreationBasicAnalysisWorkflowTest {
         assertEquals("SUCCEEDED",saved.get().generationStatus);
         assertTrue(saved.get().generationIssues.isEmpty());
         assertEquals(generated,saved.get().generationImportedTitles.getOrDefault("123",0));
-        verify(charges).finish(eq("tenant"),anyString(),argThat(usage->Integer.valueOf(generated).equals(usage.get("title"))));
+        verify(charges).finishMeasured(eq("tenant"),anyString(),eq(new GenerationCharges.MeasuredUsage(
+                Map.of("title",generated),List.of(new GenerationCharges.UsageProbe(WorkspacePricing.IMAGE_UNIT,"card-asset")))));
     }
 
     @ParameterizedTest @ValueSource(booleans={false,true})
