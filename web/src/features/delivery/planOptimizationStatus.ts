@@ -11,8 +11,10 @@ export function hasPlanOptimization(plan: OptimizationPlan) {
 }
 
 export function planOptimizationEntryTab(plan: OptimizationPlan, state?: PlanOptimizationStatus) {
-  return (state?.holdReason === 'TRANSFER_REVIEW' || state?.enabled && state.ruleBased && isOptimizationConfigHold(state.holdReason)) && hasPlanOptimization(plan)
-    && !isOptimizationPlanEnded(planStatusDisplay(plan.status, plan.qcStatus).group) ? 'optimization-review' : 'optimization';
+  if(!hasPlanOptimization(plan) || isOptimizationPlanEnded(planStatusDisplay(plan.status, plan.qcStatus).group))return 'optimization';
+  if(!state)return 'optimization-setup';
+  return state.holdReason === 'TRANSFER_REVIEW' || state.enabled && state.ruleBased && isOptimizationConfigHold(state.holdReason)
+    ? 'optimization-review' : 'optimization';
 }
 
 export function planOptimizationPresentation(plan: OptimizationPlan, state: PlanOptimizationStatus | undefined, loading = false, failed = false) {

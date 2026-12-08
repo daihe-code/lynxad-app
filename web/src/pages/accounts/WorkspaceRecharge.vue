@@ -3,7 +3,6 @@
     <section v-if="balance != null" class="acct-card recharge-balance" aria-label="工作空间积分余额">
       <span>可用积分</span>
       <strong>{{ number(balance) }}</strong>
-      <span class="balance-scope">主账户和子账户共享</span>
     </section>
     <section v-if="loadError" class="acct-card recharge-state">
       <p class="amount-error" role="alert">{{ loadError }}</p>
@@ -68,6 +67,7 @@ import type { CheckoutPurchase } from '@/features/billing/checkoutApi';
 import UnifiedCheckout from '@/pages/subscription/UnifiedCheckout.vue';
 
 const options=ref<RechargeOption[]>([]),order=ref<OrderView>(),selected=ref('');
+const emit=defineEmits<{terminal:[order:OrderView]}>();
 const availability=ref<RechargeCatalog['availability']>(),balance=ref<number>();
 const loading=ref(true),loadError=ref(''),ledgerRefresh=ref(0);
 const checkoutMode=ref<'new'|'resume'|'cancel'>(),checkoutId=ref<string>(),purchase=ref<CheckoutPurchase>();
@@ -95,6 +95,7 @@ function orderTerminal(updated:OrderView){
   if(order.value?.orderId===updated.orderId)order.value=undefined;
   requestKey=undefined;requestCode=undefined;
   if(updated.status==='PAID'){ledgerRefresh.value++;void refreshBalance();}
+  emit('terminal',updated);
 }
 async function refreshBalance(){
   try{const overview=await workspaceOverview();if(active)balance.value=overview.wallet?.available;}

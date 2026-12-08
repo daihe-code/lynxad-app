@@ -126,7 +126,7 @@
       <PlanInsights v-if="insightsPlanId" :key="insightsPlanId" :plan-id="insightsPlanId" :tab="insightsTab" :initial-range="insightsRange" @tab="setInsightsTab" @range="setInsightsRange" @changed="load()" />
     </el-drawer>
     <el-drawer :model-value="!!optimizationPlanId" :with-header="false" size="min(760px, 100vw)" class="optimization-drawer" destroy-on-close @update:model-value="onInsightsVisible">
-      <PlanOptimization v-if="optimizationPlanId" :key="`${optimizationPlanId}:${route.query.tab}`" :plan-id="optimizationPlanId" :plan="optimizationPlan" :account="accounts.find(account => account.accountId === optimizationPlan?.accountId)" :configured="!!optimizationStatuses[optimizationPlanId]" :start-in-history="startInOptimizationHistory" :start-in-rule-review="startInOptimizationReview" @saved="loadOptimizationStatuses(records)" @close="closeInsights" @data="setInsightsTab($event)" />
+      <PlanOptimization v-if="optimizationPlanId" :key="`${optimizationPlanId}:${route.query.tab}`" :plan-id="optimizationPlanId" :plan="optimizationPlan" :account="accounts.find(account => account.accountId === optimizationPlan?.accountId)" :start-in-setup="startInOptimizationSetup" :start-in-history="startInOptimizationHistory" :start-in-rule-review="startInOptimizationReview" @saved="loadOptimizationStatuses(records)" @close="closeInsights" @data="setInsightsTab($event)" />
     </el-drawer>
   </div>
 </template>
@@ -168,7 +168,8 @@ const user = useUserStore();
 const router = useRouter(), route = useRoute(), wizard = useWizardStore();
 const startInOptimizationHistory = computed(() => route.query.tab === 'optimization-history');
 const startInOptimizationReview = computed(() => route.query.tab === 'optimization-review');
-const showOptimization = computed(() => route.query.tab === 'optimization' || startInOptimizationHistory.value || startInOptimizationReview.value);
+const startInOptimizationSetup = computed(() => route.query.tab === 'optimization-setup');
+const showOptimization = computed(() => route.query.tab === 'optimization' || startInOptimizationHistory.value || startInOptimizationReview.value || startInOptimizationSetup.value);
 const insightsPlanId = computed(() => !showOptimization.value && typeof route.query.plan === 'string' ? route.query.plan : '');
 const optimizationPlanId = computed(() => showOptimization.value && typeof route.query.plan === 'string' ? route.query.plan : '');
 const optimizationPlan = computed(() => records.value.find(row => row.planId === optimizationPlanId.value));

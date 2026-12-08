@@ -5,18 +5,25 @@
         <h2>盯盘优化详情</h2>
         <span class="badge" :class="state.tone">● {{ state.label }}</span>
         <time v-if="data?.firstEnabledAt" class="started-at" :datetime="data.firstEnabledAt">首次开启 {{ time(data.firstEnabledAt) }}</time>
-        <small v-if="data?.view.result?.plan_checked_at">状态核实 {{ time(data.view.result.plan_checked_at, true) }}</small>
+        <small v-if="data?.generatedAt">统计截至 {{ time(data.generatedAt) }}</small>
         <button class="close" aria-label="关闭盯盘详情" @click="emit('close')">×</button>
       </div>
       <div class="plan" :class="{ 'plan-recovery': recoveryBlocked }">
-        <div><a v-if="dataLink" class="plan-name-link" :href="dataLink" target="_blank" rel="noopener">{{ planName }} ↗</a><strong v-else>{{ planName }}</strong><small>广告账户：{{ data?.accountName || account?.accountName || data?.view.accountId || '—' }}<template v-if="plan?.qcPlanId || data?.view.result?.plan_id"> · 计划ID：{{ plan?.qcPlanId || data?.view.result?.plan_id }}</template></small></div>
+        <div><RouterLink v-if="dataLink" class="plan-name-link" :to="dataLink" replace>{{ planName }} ↗</RouterLink><strong v-else>{{ planName }}</strong><small>广告账户：{{ data?.accountName || account?.accountName || data?.view.accountId || '—' }}<template v-if="plan?.qcPlanId || data?.view.result?.plan_id"> · 计划ID：{{ plan?.qcPlanId || data?.view.result?.plan_id }}</template></small></div>
         <div class="plan-links">
           <span class="badge" :class="verifiedDelivery === 'DELIVERING' ? 'success' : 'muted'">{{ planEnded ? planDisplay.label : verifiedDelivery ? planDisplay.label : '广告状态待核实' }}</span>
-          <a v-if="dataLink" :href="dataLink" target="_blank" rel="noopener">查看投放数据 ↗</a>
+          <RouterLink v-if="dataLink" :to="dataLink" replace>查看投放数据 ↗</RouterLink>
         </div>
       </div>
       <div v-if="transferReview" class="transfer-guide" role="status"><span>投放方式变更，经营规则待核对，旧授权已冻结。{{ basicChecked ? '基础检查继续。' : '基础检查以实际可用数据为准。' }}</span><button type="button" @click="tab = 'current'">查看待办 ›</button></div>
-      <nav><button :class="{ active: tab === 'overview' }" @click="tab = 'overview'">盯盘成效</button><button :class="{ active: tab === 'current' }" @click="tab = 'current'">当前处理<template v-if="data && todoCount">（{{ todoCount }}）</template></button><button :class="{ active: tab === 'history' }" @click="tab = 'history'">工作记录</button></nav>
+      <details v-if="data?.view.policy.rules" class="fixed-rules">
+        <summary>{{ ruleSummaryTitle }}<template v-if="transferReview && data.transferReview?.version"> · v{{ data.transferReview.version }}</template><span v-if="ruleSummaryNote" class="badge warning">{{ ruleSummaryNote }}</span></summary>
+        <div class="fixed-rules-body">
+          <PlanMonitoringRuleSummary :rules="transferReview ? data.view.pendingRules || data.view.policy.rules : data.view.policy.rules" :title="ruleSummaryTitle" hide-heading />
+          <PlanMonitoringRuleSummary v-if="data.view.pendingRules && !transferReview" :rules="data.view.pendingRules" title="待生效修改" note="当前未生效，须重新预检并确认" />
+        </div>
+      </details>
+      <nav aria-label="盯盘详情"><button :class="{ active: tab === 'overview' }" :aria-pressed="tab==='overview'" @click="tab = 'overview'">盯盘成效</button><button :class="{ active: tab === 'current' }" :aria-pressed="tab==='current'" @click="tab = 'current'">当前处理<template v-if="data && todoCount">（{{ todoCount }}）</template></button><button :class="{ active: tab === 'history' }" :aria-pressed="tab==='history'" @click="tab = 'history'">工作记录</button></nav>
     </header>
     <main ref="scrollArea">
       <el-alert v-if="error && !recoveryBlocked" :title="error" type="error" :closable="false" show-icon /><el-button v-if="error && !recoveryBlocked" link type="primary" @click="load">重试</el-button>
@@ -30,7 +37,7 @@
             <h3>{{ paused ? (data.pause?.snapshot ? '暂停前累计成效' : '累计盯盘成效') : '小灵盯盘成效' }}</h3>
             <div class="range"><button :class="{ active: !today }" @click="today = false">自开启以来</button><button :class="{ active: today }" @click="today = true">今日</button></div>
           </div>
-          <div class="metrics"><article><el-icon><Clock /></el-icon><small>累计有效盯盘</small><strong>{{ monitoringDuration(data.effectiveSeconds) }}</strong></article><article><el-icon><Document /></el-icon><small>发现优化点</small><strong>{{ data.summary.found }}<em>项</em></strong></article><article><el-icon><CircleCheck /></el-icon><small>已完成处理</small><strong>{{ data.summary.completed }}<em>项</em></strong><small>已核实生效</small></article></div>
+          <div class="metrics"><article><el-icon><Clock /></el-icon><small>累计有效盯盘</small><strong>{{ monitoringDuration(data.effectiveSeconds) }}</strong></article><article><el-icon><Document /></el-icon><small>发现优化点</small><strong>{{ data.summary.found }}<em>项</em></strong><button v-if="data.summary.found" type="button" class="text-link" @click="showHistory('ALL')">查看事件 ›</button></article><article><el-icon><CircleCheck /></el-icon><small>已完成处理</small><strong>{{ data.summary.completed }}<em>项</em></strong><button v-if="data.summary.completed" type="button" class="text-link" @click="showCompleted">查看已核实 ›</button></article></div>
           <small v-if="data.generatedAt">统计截至 {{ time(data.generatedAt) }}。巡检不计入优化成果；暂停、待核对及受限时段不计入完整盯盘时长。</small>
           <section class="work-evidence"><div class="section-heading"><h3>小灵当前在盯什么</h3><button type="button" class="text-link" @click="showHistory('PATROL')">查看巡检摘要 ›</button></div>
             <PlanMonitoringCoverage v-if="data.coverage?.length" :checks="data.coverage" />
@@ -56,7 +63,7 @@
             </small>
           </template>
           <template v-else>
-          <div class="pair"><section class="protection"><h3>消耗风险控制</h3><strong class="large">{{ data.summary.protectedCount }}<em>项已核实暂停</em></strong><p>减少损失金额暂无法可靠估算。</p><button class="panel-link" @click="showHistory('RISK')">查看保护记录 ›</button></section><section class="improvement"><h3>{{ latestEffect ? '投放效果变化' : '效果改善待验证' }}</h3><p>{{ latestEffect ? '净成交ROI ' + number(latestEffect.before_roi) + ' → ' + number(latestEffect.after_roi) : '缺少同口径、可比较且回传成熟的投放数据。' }}</p><small v-if="latestEffect">结果变化不等于全部由小灵带来。</small><button class="panel-link" @click="tab = 'current'">查看效果依据 ›</button></section></div>
+          <div class="pair"><section class="protection"><h3>消耗风险控制</h3><strong class="large">{{ data.summary.protectedCount }}<em>项已核实暂停</em></strong><p>减少损失金额暂无法可靠估算。</p><button class="panel-link" @click="showHistory('RISK')">查看保护记录 ›</button></section><section class="improvement"><h3>{{ latestEffect ? '投放效果变化' : '效果改善待验证' }}</h3><p>{{ latestEffect ? '净成交ROI ' + number(latestEffect.before_roi) + ' → ' + number(latestEffect.after_roi) : '缺少同口径、可比较且回传成熟的投放数据。' }}</p><small v-if="latestEffect">结果变化不等于全部由小灵带来。</small><RouterLink v-if="dataLink" class="panel-link" :to="dataLink" replace>查看数据与依据 ↗</RouterLink><button v-else class="panel-link" type="button" @click="showHistory('GROWTH')">查看复评记录 ›</button></section></div>
           <section><h3>当前盯盘与处理</h3><p v-if="state.reason">{{ state.reason }}</p><template v-if="risks.length"><button v-for="(item, index) in risks" :key="index" class="issue-link" @click="tab = 'current'"><span>{{ item.title }}</span><span>查看并处理 ›</span></button></template><p v-else>{{ state.label === '盯盘中' ? '持续检查投放表现，暂无待处理建议。' : '数据未满足条件时继续观察，已有工作记录保留。' }}</p><button class="panel-link" @click="tab = 'current'">查看当前处理 ›</button></section>
           </template>
         </template>
@@ -117,7 +124,7 @@
             <section v-if="growth.length"><h3>增长机会</h3><article v-for="(item, index) in growth" :key="index"><strong>{{ item.title }}</strong><p>{{ item.evidence }}</p><div class="summary">单次建议上限 {{ money(data.view.policy.rules?.maxAddition) }} · 每日累计建议上限 {{ money(data.view.policy.rules?.dailyAddition) }}</div><el-button type="primary" :loading="!!deciding" @click="item.action ? preview(item) : handoff(item)">{{ item.action ? '查看预算调整方案' : '查看素材调整方案' }}</el-button></article></section>
           </template>
           <section v-else-if="!transferReview && !restartAt && !paused && !planEnded && state.label !== '授权失效' && planDisplay.group !== 'PAUSED' && !data.pending.length"><h3>仅暂停受影响的判断</h3><p>{{ data.view.error || '等待最新可用数据；历史数值不能代表当前投放状态。' }}</p><el-button @click="load">刷新状态</el-button></section>
-          <section v-if="completed.length"><h3>已完成的处理过程</h3>
+          <section v-if="completed.length" class="verified-actions" tabindex="-1" aria-label="已完成的处理过程"><h3>已完成的处理过程</h3>
             <div v-for="event in completed" :key="event.id" class="completed-row action-proof">
               <strong>{{ event.title }} <span class="badge success">已核实</span></strong>
               <small>发现 {{ time(event.createdAt) }}<template v-if="event.dispatchedAt"> · 提交 {{ time(event.dispatchedAt, true) }}</template> · 平台结果核实 {{ time(event.finishedAt, true) }} · 规则 v{{ event.version }}</small>
@@ -164,8 +171,6 @@
           <el-empty v-if="!data.history.records.length" description="暂无工作记录" :image-size="50" /><el-pagination v-if="data.history.total > 20" small layout="prev, pager, next" :total="data.history.total" :page-size="20" v-model:current-page="page" />
           <small v-if="data.history.records.length" class="work-footnote">暂停、恢复和修改规则不计入已完成任务。暂停时段不计入有效盯盘时长。</small>
         </template>
-        <PlanMonitoringRuleSummary v-if="data.view.policy.rules" :rules="transferReview ? data.view.pendingRules || data.view.policy.rules : data.view.policy.rules" :title="ruleSummaryTitle" :version="transferReview ? data.transferReview?.version : undefined" :note="ruleSummaryNote" />
-        <PlanMonitoringRuleSummary v-if="data.view.pendingRules && !transferReview" :rules="data.view.pendingRules" title="待生效修改" note="当前未生效，须重新预检并确认" />
       </template>
     </main>
     <el-dialog :model-value="!!decision" title="确认盯盘处理方案" width="min(480px, 90vw)" append-to-body :close-on-click-modal="false" :show-close="!confirming" @close="!confirming && (decision = undefined)">
@@ -190,7 +195,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Clock, CircleCheck, Document } from '@element-plus/icons-vue';
@@ -239,7 +244,7 @@ const dataLink = computed(() => {
   const earliest = dayKey(new Date(cutoff.getTime() - 179 * 86400000));
   const first = data.value.firstEnabledAt ? dayKey(new Date(data.value.firstEnabledAt)) : end;
   const start = today.value ? end : first < earliest ? earliest : first;
-  return router.resolve({ path: '/campaigns', query: { ...router.currentRoute.value.query, plan: props.planId, tab: 'data', planStart: start, planEnd: end } }).href;
+  return { path: '/campaigns', query: { ...router.currentRoute.value.query, plan: props.planId, tab: 'data', planStart: start, planEnd: end } };
 });
 const basicChecked = computed(() => data.value?.coverage?.some(check => check.code === 'DELIVERY' && check.lastSuccessAt && check.status !== 'STOPPED'));
 const ruleSummaryTitle = computed(() => planEnded.value || transferInactive.value ? '历史规则' : transferReview.value ? '待核对规则' : paused.value || data.value?.view.holdReason ? '已保存规则' : '当前规则');
@@ -359,6 +364,13 @@ const historyGroups = computed(() => {
   return [...groups.values()];
 });
 function showHistory(value: string) { category.value = value; tab.value = 'history'; }
+async function showCompleted() {
+  tab.value='current';
+  await nextTick();
+  const section=scrollArea.value?.querySelector<HTMLElement>('.verified-actions');
+  if(section){section.scrollIntoView({block:'nearest'});section.focus({preventScroll:true});}
+  else showHistory('ALL');
+}
 function eventFor(item: MonitoringRecommendation) { return data.value?.actions?.find(e => e.title === item.title && (item.action ? JSON.stringify(e.proposal) === JSON.stringify(item.action) : !e.proposal)); }
 async function preview(item: MonitoringRecommendation) {
   const event = eventFor(item); if (!event || deciding.value) return;
@@ -605,6 +617,11 @@ onBeforeUnmount(() => {
 }
 .monitor-details{height:100%;display:flex;flex-direction:column;color:#202444;background:#fff}header{flex:none;padding:18px 22px 0}.heading{display:flex;align-items:center;gap:12px}h2{font-size:18px;margin:0}.badge{border-radius:16px;padding:4px 10px;font-size:11px;white-space:nowrap;display:inline-block}.success{color:#15996a;background:#dff8eb}.warning{color:#d4801a;background:#fff0db}.muted{color:#8086aa;background:#eeeff8}.close{margin-left:auto;border:0;background:none;color:#71789c;font-size:27px;cursor:pointer}.plan{position:relative;background:linear-gradient(110deg,#f7f5ff,#f1f6ff);border:1px solid #e1e5f7;border-radius:6px;padding:12px 90px 12px 14px;margin:12px 0}.plan strong{font-size:14px;overflow-wrap:anywhere}.plan .el-tag{position:absolute;right:12px;top:18px}small{display:block;color:#7f86a9;font-size:12px;line-height:1.7}.plan small{margin-top:4px}.risk-banner{display:flex;justify-content:space-between;width:100%;padding:12px;border:1px solid #ffe0b6;background:#fff6eb;border-radius:6px;color:#ed8a1c;font-size:13px;font-weight:600;cursor:pointer}nav{display:flex;border-bottom:1px solid #dde2f6}nav button{flex:1;border:0;border-bottom:2px solid transparent;background:white;padding:15px 4px 12px;font-size:14px;color:#454e80;font-weight:600;cursor:pointer}nav button.active{border-bottom-color:#5947ff;color:#5947ff}main{flex:1;min-height:0;overflow:auto;padding:16px 22px 28px}h3{font-size:16px;margin:4px 0 14px}.section-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}.range{display:flex;background:#efefff;border-radius:6px;padding:3px}.range button{border:0;background:none;padding:7px 12px;color:#737da9;border-radius:5px;cursor:pointer}.range button.active{background:#5847ff;color:#fff}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0}.metrics article{position:relative;border:1px solid #e3e7f8;border-radius:8px;padding:17px 12px;background:linear-gradient(120deg,#f5f4ff,#fff)}.metrics .el-icon{font-size:22px;background:#eeebff;color:#654eff;padding:7px;border-radius:8px;margin-bottom:8px}.metrics strong{display:block;font-size:22px;line-height:1.6}.metrics em,.large em{font-size:13px;font-style:normal;margin-left:4px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}section{border:1px solid #e1e5f5;border-radius:8px;padding:16px;margin:12px 0}.pair section{margin:0}.protection{background:linear-gradient(130deg,#fff8ed,#fff)}.improvement{background:linear-gradient(130deg,#ebfbf4,#fff);color:#125e4c}.large{font-size:23px}.panel-link{display:block;border:0;background:#f4f3ff;color:#5947ff;padding:10px;width:100%;border-radius:5px;margin-top:12px;cursor:pointer;font-size:12px}p{color:#7a83ab;font-size:12px;line-height:1.9;margin:8px 0}.completed-row{display:flex;align-items:center;gap:10px;font-size:12px;padding:9px 0;border-bottom:1px solid #f0f1fa}.completed-row .el-icon{color:#17aa70}.completed-row small{margin-left:auto;font-size:11px}.issue-link{display:flex;justify-content:space-between;gap:12px;border:1px solid #e4e6f7;border-radius:6px;background:white;color:#4a4d78;padding:12px;width:100%;font-size:12px;cursor:pointer}.issue-link span:last-child{color:#5947ff}.stats-strip,.summary{padding:12px;background:linear-gradient(120deg,#f3f2ff,#f1f6ff);border-radius:6px;font-size:12px;line-height:1.8;margin:10px 0;color:#55618c}.stats-strip button{border:0;float:right;background:none;color:#5947ff;cursor:pointer}.status-notice{padding:13px;border-radius:6px;font-size:13px;margin:12px 0}.state-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #eef0fa;font-size:12px}.verification{margin-top:16px}.verification>.badge,.task>.badge{margin-left:10px}.steps{display:flex;gap:12px;padding:20px 0;font-size:12px;justify-content:space-between}.steps span{flex:1;border-top:2px solid #c7bfff;padding-top:12px}.steps span:last-child{border-top-style:dashed}.task{padding:14px;border:1px solid #e4e8f6;border-radius:6px;font-size:13px;margin:10px 0}.risk{background:#fffcf8}.actions{display:flex;gap:18px;align-items:center}.actions a{font-size:12px;color:#5947ff;text-decoration:none}.windows{display:flex;background:#f3f5ff;border-radius:6px;padding:12px;gap:14px}.windows>div{flex:1}.windows strong{display:block;margin-top:5px;font-size:14px}.history-filters{display:flex;gap:8px;margin:16px 0;flex-wrap:wrap}.history-filters>button{border:1px solid transparent;background:#f1f3fc;border-radius:18px;padding:8px 14px;color:#66749a;cursor:pointer;font-size:12px}.history-filters>button.active{border-color:#8c7aff;color:#5847ff;background:#f4f0ff}.history-filters .el-select{width:110px;margin-left:auto}.current-rules{border:1px solid #e3e7f6;border-radius:7px;padding:14px;margin-top:16px}.current-rules>summary{cursor:pointer;font-size:13px;font-weight:600;list-style:none}.current-rules>summary span{float:right;color:#9297b4;font-weight:400}.rule-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-top:14px}.rule-grid>div{padding:12px;border:1px solid #eef0fa;border-radius:6px}.rule-grid strong{font-size:13px;display:block;margin-top:6px}footer{flex:none;display:flex;align-items:center;gap:12px;border-top:1px solid #e5e7f5;padding:12px 22px}footer>.el-button{font-size:12px}footer small{font-size:11px;max-width:230px}.footer-actions{margin-left:auto;display:flex;gap:10px}.footer-actions :deep(.el-button+.el-button){margin-left:0}@media(max-width:600px){header{padding:14px 14px 0}main{padding:14px}nav button{font-size:12px}.heading{gap:8px}.heading h2{font-size:16px}.pair{grid-template-columns:1fr}.metrics strong{font-size:17px}.metrics article{padding:12px 8px}.metrics small{font-size:10px}.plan strong{font-size:12px}footer{padding:12px 14px;flex-wrap:wrap}footer small{display:none}.windows{flex-wrap:wrap}.actions{flex-wrap:wrap}.rule-grid{grid-template-columns:1fr}}
 .plan-name-link{font:inherit;font-size:14px;font-weight:700;text-align:left;color:#5546ef;background:none;border:0;padding:0;cursor:pointer;overflow-wrap:anywhere}
+.fixed-rules summary{display:flex;align-items:center;gap:8px;list-style:none;cursor:pointer;color:var(--el-text-color-primary);font-size:13px;font-weight:600}
+.fixed-rules summary::after{content:'⌄';margin-left:auto;color:var(--el-text-color-secondary)}
+.fixed-rules[open] summary::after{transform:rotate(180deg)}
+.fixed-rules-body{max-height:min(24dvh,180px);overflow:auto;overscroll-behavior:contain}
+.improvement .panel-link{box-sizing:border-box;text-align:center;text-decoration:none}
 .plan-name-link:hover{text-decoration:underline}.fixed-rules{border:1px solid #e5e6f6;border-radius:7px;padding:7px 10px;background:#fafaff;margin-bottom:6px}.fixed-rules-heading{display:flex;align-items:center;gap:8px;font-size:13px;min-height:20px}.fixed-rule-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px 12px;margin-top:4px}.fixed-rule-grid small{font-size:11px;line-height:1.4}.fixed-rule-grid strong{font-size:12px;line-height:1.4;overflow-wrap:anywhere}.transfer-guide{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 9px;border-radius:6px;background:#fff4e4;color:#88510c;font-size:12px;line-height:1.4}.transfer-guide button{border:0;background:none;padding:4px;color:#5546ef;font:inherit;font-weight:600;white-space:nowrap;cursor:pointer}
 .monitor-details header{padding-top:12px}.monitor-details main{padding-block:10px 16px}.monitor-details nav button{min-height:40px;padding-block:7px}.monitor-details .plan{padding-block:8px;margin-block:8px}.monitor-details .plan .el-tag{top:12px}.monitor-details section{padding:11px 13px;margin-block:8px}.monitor-details .pair section{margin:0}.monitor-details h3{margin-block:0 6px}.monitor-details p,.monitor-details small{line-height:1.5}.monitor-details p{margin-block:4px 6px}.monitor-details .metrics{margin-block:8px}.monitor-details .metrics article{padding-block:9px}.monitor-details .metrics .el-icon{margin-bottom:3px}.monitor-details .metrics strong{line-height:1.35}.monitor-details .state-row,.monitor-details .completed-row{padding-block:6px}.monitor-details .panel-link{padding-block:6px;margin-top:6px}.monitor-details .stats-strip,.monitor-details .summary,.monitor-details .status-notice{padding-block:7px;margin-block:6px}.monitor-details .risk-banner{padding:7px 10px}.monitor-details footer{padding-block:8px}.work-evidence .state-row>span{text-align:right}
 @media(max-width:600px){.fixed-rule-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 8px}.plan-name-link{font-size:12px}.monitor-details section{padding-inline:10px}}

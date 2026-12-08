@@ -4,15 +4,15 @@
     <template v-if="overview">
       <section class="av4-card">
         <div class="av4-inline av4-between">
-          <div class="av4-inline"><span class="av4-icon overview-icon"><AccountIcon :name="isTeam?'users':'user'" /></span>
-            <div><div class="av4-inline"><h2 class="overview-name">{{ overview.name }}</h2><span class="av4-badge">{{ isTeam?teamRoleLabel(user.me?.memberRole):'个人工作' }}</span></div>
-              <p class="av4-muted">{{ isTeam?'成员各自绑定和操作账户，团队统一使用套餐与积分。':'自行绑定并操作广告账户，权益和积分仅本人使用。' }}</p>
+          <div class="av4-inline"><span class="av4-icon overview-icon"><AccountIcon :name="isTeam?'users':'home'" /></span>
+            <div><div class="av4-inline"><h2 class="overview-name">{{ overview.name }}</h2><span v-if="isTeam" class="av4-badge">{{ teamRoleLabel(user.me?.memberRole) }}</span></div>
+              <p class="av4-muted">{{ isTeam?'成员各自绑定和操作账户，团队统一使用套餐与积分。':'个人工作套餐 · 仅本人登录使用' }}</p>
             </div>
           </div>
           <span class="av4-badge" :class="{'av4-badge--ok':user.paidAccess}">{{ user.me?.subscriptionPlanCode ? (user.paidAccess?'订阅有效':'订阅不可用') : '未开通有效套餐' }}</span>
         </div>
         <hr class="av4-divider">
-        <div class="overview-metrics">
+        <div class="overview-metrics" :class="{'overview-metrics--personal':!isTeam}">
           <div v-for="metric in metrics" :key="metric.label">
             <span class="av4-muted">{{ metric.label }}</span>
             <strong :class="{'overview-primary':metric.accent}">{{ metric.value }} <small>{{ metric.suffix }}</small></strong>
@@ -22,7 +22,7 @@
         </div>
         <div class="av4-callout overview-note"><AccountIcon name="sparkle" /><span>
           {{ personalMember ? '你可以自行绑定有权操作的广告账户；付费任务使用当前团队共享积分。管理人员可查看团队业务，不能代你操作投放。' :
-            '每个广告账户同一时间只有一名绑定成员。你可以投放本人绑定的账户；团队其他成员账户仅可管理查看，不能代为发布、调预算或启停。' }}
+            isTeam?'每个广告账户同一时间只有一名绑定成员。团队其他成员账户仅可查看，不能代为发布、调预算或启停。':'套餐仅供本人使用。添加的多个广告账户共用本服务的积分。' }}
         </span></div>
       </section>
       <div class="av4-grid">
@@ -40,7 +40,7 @@
           <div class="av4-card-head"><h2>{{ personalMember?'本人用量与服务':'服务管理' }}</h2></div>
           <dl class="av4-kv">
             <div><dt>当前服务</dt><dd>{{ overview.name }}</dd></div>
-            <div><dt>本人身份</dt><dd>{{ isTeam?teamRoleLabel(user.me?.memberRole):'个人工作' }}</dd></div>
+            <div><dt>本人身份</dt><dd>{{ teamRoleLabel(user.me?.memberRole) }}</dd></div>
             <div><dt>业务操作范围</dt><dd>{{ role==='FINANCE' || role==='VIEWER' ? '仅限已分配的查看权限' : '仅本人绑定账户' }}</dd></div>
             <div v-if="teamManager"><dt>团队账户查看</dt><dd>全部成员账户，只读监督</dd></div>
             <div v-else-if="personalMember"><dt>付费任务</dt><dd>使用团队统一积分</dd></div>
@@ -50,37 +50,56 @@
             <button class="av4-button" type="button" :disabled="!directory || seatsLeft===0" @click="invite=true"><AccountIcon name="users" />添加协作者</button>
             <router-link class="av4-button" to="/accounts?tab=oauth&scope=team"><AccountIcon name="id-card" />查看团队账户</router-link>
           </div>
-          <div v-if="!personalMember" class="av4-inline overview-secondary">
-            <router-link v-if="owner" class="av4-link" :to="pointRechargePath">积分充值</router-link>
-            <router-link v-if="manager" class="av4-link" to="/accounts?tab=workspace-tools">工作空间设置</router-link>
-            <router-link v-if="commercial" class="av4-link" to="/accounts?tab=info">企业与发票资料</router-link>
+          <div v-if="(personalMember || !isTeam) && user.me?.periodEnd" class="av4-callout overview-note">
+            <AccountIcon name="sparkle" /><span>当前订阅有效期至 {{ time(user.me.periodEnd) }}；积分有效期以实际发放批次为准。</span>
           </div>
-          <div v-if="personalMember && user.me?.periodEnd" class="av4-callout overview-note">
-            <AccountIcon name="sparkle" /><span>本服务周期至 {{ time(user.me.periodEnd) }}；周期积分以团队套餐规则为准。</span>
+          <div v-if="transfer" class="av4-callout overview-note"><AccountIcon name="info-line" />
+            <span>{{ transfer.canAccept ? '你收到了团队所有权转让请求' : '所有权转让待接收人确认' }}</span>
+            <button class="av4-link" type="button" :disabled="ownershipBusy" @click="respondToTransfer">{{ transfer.canAccept ? '接受转让' : '撤回转让' }}</button>
           </div>
-          <div v-if="transfer" class="av4-callout overview-note"><AccountIcon name="info-line" /><router-link class="av4-link" to="/accounts?tab=workspace-tools">查看所有权转让</router-link></div>
         </section>
       </div>
       <AccountSpendDrawer v-if="detail" :account="detail" :workspace-name="overview.name" :binding-name="person" @close="detail=undefined" />
       <TeamMemberDialog v-if="invite" :owner="owner" :workspace-name="overview.name" :remaining-seats="seatsLeft" @close="invite=false" @saved="invite=false;load()" />
+      <PointBatchDetails v-if="focusedBatch && overview.wallet" :focus-batch="focusedBatch" @close="closeBatch" />
     </template>
   </div>
 </template>
 <script setup lang="ts">
 import { computed,onMounted,ref } from 'vue';
+import { useRoute,useRouter } from 'vue-router';
+import { ElMessage,ElMessageBox } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
-import { accountSecurityPath,accountTeamPath,canSuperviseTeam,pointRechargePath,teamRoleLabel } from '@/features/tenant/accountNavigation';
-import { pendingOwnership,workspaceAccounts,workspaceDirectory,workspaceOverview,type AccountBinding,type PendingOwnership,type WorkspaceDirectory,type WorkspaceOverview } from '@/features/tenant/workspaceApi';
+import { accountSecurityPath,accountTeamPath,canSuperviseTeam,teamRoleLabel } from '@/features/tenant/accountNavigation';
+import { isPointBatchId } from '@/features/tenant/inboxPresentation';
+import { acceptOwnership,cancelOwnership,pendingOwnership,workspaceAccounts,workspaceDirectory,workspaceOverview,type AccountBinding,type PendingOwnership,type WorkspaceDirectory,type WorkspaceOverview } from '@/features/tenant/workspaceApi';
 import { readPointTasks,type PointTaskPage } from '@/features/billing/pointTaskReportApi';
 import { formatLedgerPoints } from '@/features/billing/pointLedger';
 import { shanghaiDay } from '@/features/tenant/accountSpendDates';
 import AccountIcon from './AccountIcon.vue';
 import AccountSpendDrawer from './AccountSpendDrawer.vue';
+import PointBatchDetails from './PointBatchDetails.vue';
 import TeamMemberDialog from './TeamMemberDialog.vue';
 import { maskedPhone,time } from './accountFormat';
 const user=useUserStore(),overview=ref<WorkspaceOverview>(),accounts=ref<AccountBinding[]>([]),directory=ref<WorkspaceDirectory>();
 const taskUsage=ref<PointTaskPage>(),running=ref<PointTaskPage>(),transfer=ref<PendingOwnership|null>();
+const route=useRoute(),router=useRouter(),ownershipBusy=ref(false);
+const focusedBatch=computed(()=>isPointBatchId(route.query.pointBatch)?route.query.pointBatch:undefined);
+function closeBatch() { void router.replace({query:{...route.query,pointBatch:undefined}}); }
+async function respondToTransfer() {
+  const current=transfer.value;
+  if(!current||ownershipBusy.value)return;
+  ownershipBusy.value=true;
+  try {
+    if(current.canAccept){
+      try { await ElMessageBox.confirm('接受后你将成为当前团队所有者；账户绑定、账务和投放不变。','接受所有权',{type:'warning'}); } catch { return; }
+      await acceptOwnership(current.id);await user.loadMe();
+    }else await cancelOwnership(current.id);
+    await load();
+  }catch(cause){ElMessage.error(requestFailure(cause).message);}
+  finally{ownershipBusy.value=false;}
+}
 const loading=ref(true),error=ref(''),bindError=ref(''),detail=ref<AccountBinding>(),invite=ref(false);
 const role=computed(()=>user.me?.memberRole),owner=computed(()=>role.value==='OWNER'),manager=computed(()=>canSuperviseTeam(role.value));
 const isTeam=computed(()=>overview.value?.isTeam??user.me?.teamWorkspace??false);
@@ -102,9 +121,7 @@ const metrics=computed<Metric[]>(()=>{
   return [
     {label:'当前套餐',value:user.me?.displayPlanName||'—',cta:commercial.value?'管理订阅':'查看权益',to:commercial.value?'/subscription':'/accounts?tab=benefits'},
     {label:'广告账户名额',value:n(overview.value?.accountsUsed),suffix:overview.value?'/ '+n(overview.value.accountLimit)+' 个':undefined,cta:role.value==='FINANCE'?'':'管理账户',to:role.value==='FINANCE'?undefined:'/accounts?tab=oauth'},
-    teamManager.value ?
-      {label:'团队成员',value:directory.value?n(directory.value.used+1):'—',suffix:directory.value?'/ '+n(directory.value.limit+1)+' 人':undefined,cta:'管理成员',to:accountTeamPath} :
-      {label:'使用方式',value:isTeam.value?'团队共享':'仅本人',cta:'查看用量',to:'/accounts?tab=benefits'},
+    ...(teamManager.value ? [{label:'团队成员',value:directory.value?n(directory.value.used+1):'—',suffix:directory.value?'/ '+n(directory.value.limit+1)+' 人':undefined,cta:'管理成员',to:accountTeamPath}] : []),
     {label:'可用积分',value:n(overview.value?.wallet?.available??overview.value?.availablePoints),suffix:'积分',cta:'查看用量',to:'/accounts?tab=benefits',accent:true},
   ];
 });
@@ -130,20 +147,22 @@ onMounted(load);
 <style scoped>
 .overview-name { font-size: 19px; font-weight: 650; } .overview-icon { width: 44px; height: 44px; }
 .overview-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
+.overview-metrics--personal,.overview-metrics:has(>div:nth-child(3):last-child) { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .overview-metrics > div { display: grid; justify-items: start; align-content: start; gap: 5px; padding: 0 16px; }
 .overview-metrics > div:first-child { padding-left: 0; }
 .overview-metrics > div + div { border-left: 1px solid var(--av4-line); }
 .overview-metrics strong { font-size: 22px; line-height: 1.35; overflow-wrap: anywhere; }
 .overview-metrics strong small { color: var(--av4-muted); font-size: 11px; font-weight: 400; }
 .overview-primary { color: var(--av4-brand); }
-.overview-note,.overview-shortcuts,.overview-secondary { margin-top: 16px; }
+.overview-note,.overview-shortcuts { margin-top: 16px; }
 .overview-shortcuts { display: grid; gap: 10px; grid-template-columns: 1fr 1fr; }
 .overview-shortcuts svg,.overview-platform svg { width: 17px; height: 17px; }
 .overview-binding { display: grid; grid-template-columns: 32px 1fr auto; gap: 9px; align-items: center; padding: 11px 0; }
+.overview-binding + .overview-binding { border-top:1px solid var(--av4-line); }
 .overview-binding small { display: block; color: var(--av4-muted); font-size: 11px; overflow-wrap: anywhere; }
 .overview-platform { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 8px; background: #252335; color: white; }
 @media(max-width:640px) {
-  .overview-metrics { grid-template-columns: 1fr 1fr; gap: 12px; }
+  .overview-metrics.overview-metrics,.overview-metrics:has(>div:nth-child(3):last-child) { grid-template-columns: 1fr 1fr; gap: 12px; }
   .overview-metrics > div { padding: 4px 8px 4px 0; }
   .overview-metrics > div + div { border: 0; }
   .overview-shortcuts { grid-template-columns: 1fr; }

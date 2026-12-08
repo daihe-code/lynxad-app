@@ -56,12 +56,12 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { CircleCheckFilled } from '@element-plus/icons-vue';
 import { requestFailure } from '@/api/apiErrors';
 import { getOptimizationRules, previewOptimizationRules, saveOptimizationRules, type OptimizationRules, type OptimizationView } from '@/features/delivery/optimizationApi';
-import { activeOptimizationRuleSection, defaultOptimizationRules, isOptimizationConfigHold, numericOptimizationRules, validateOptimizationRules } from '@/features/delivery/optimizationRules';
+import { activeOptimizationRuleSection, defaultOptimizationRules, isOptimizationConfigHold, numericOptimizationRules, optimizationRuleScrollTarget, validateOptimizationRules } from '@/features/delivery/optimizationRules';
 import { planStatusDisplay } from '@/features/delivery/planStatus';
 import type { PlanListVo } from '@/features/delivery/deliveryApi';
 const props = defineProps<{ planId: string; plan?: PlanListVo; accountName?: string }>();
@@ -78,9 +78,15 @@ const loading = ref(true), saving = ref(false), error = ref(''), expanded = ref(
 const scrollArea = ref<HTMLElement>(), roiSection = ref<HTMLElement>(), spendSection = ref<HTMLElement>(), growthSection = ref<HTMLElement>();
 let disposed = false, saved = '';
 const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== saved);
-const saveLabel = computed(() => transferReview.value ? (paused.value ? '确认并保存' : '确认规则并恢复') : paused.value ? '保存规则，不恢复' : reviewingConfig.value ? dirty.value ? '保存并核对' : '确认沿用' : configured.value ? '保存修改' : '保存并开启');
+const saveLabel = computed(() => transferReview.value ? (paused.value ? '确认并保存' : '确认盯盘规则') : paused.value ? '保存规则，不恢复' : reviewingConfig.value ? dirty.value ? '保存并核对' : '确认沿用' : configured.value ? '保存修改' : '保存并开启');
 const format = (value: unknown) => value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
-function jump(index: number) { active.value = index; const element = [roiSection.value, spendSection.value, growthSection.value][index]; if (element && scrollArea.value) scrollArea.value.scrollTo({ top: element.offsetTop - 8, behavior: 'smooth' }); }
+function jump(index: number, behavior: ScrollBehavior = 'instant') {
+  const area=scrollArea.value, element=[roiSection.value,spendSection.value,growthSection.value][index];
+  if(!area||!element)return;
+  const top=optimizationRuleScrollTarget(element.getBoundingClientRect().top,area.getBoundingClientRect().top,area.scrollTop,area.scrollHeight,area.clientHeight);
+  area.scrollTo({top,behavior});
+  active.value=index;
+}
 function onScroll() {
   const area = scrollArea.value;
   if (!area) return;
@@ -92,7 +98,15 @@ function onScroll() {
 async function save() {
   if (!form.value || !view.value?.available || saving.value) return;
   errors.value = validateOptimizationRules(form.value);
-  if (Object.keys(errors.value).length) { const key = Object.keys(errors.value)[0]; jump(key === 'roiFloor' ? 0 : ['maxAddition', 'dailyAddition'].includes(key!) ? 2 : 1); return; }
+  if (Object.keys(errors.value).length) {
+    const key=Object.keys(errors.value)[0];
+    const section=key==='roiFloor'?0:['maxAddition','dailyAddition'].includes(key!)?2:1;
+    await nextTick();
+    const field=[roiSection.value,spendSection.value,growthSection.value][section]?.querySelector<HTMLElement>('.el-form-item.is-error input');
+    if(field){field.focus({preventScroll:true});field.closest('.el-form-item')?.scrollIntoView({block:'nearest'});onScroll();}
+    else jump(section);
+    return;
+  }
   saving.value = true; error.value = '';
   const rules = numericOptimizationRules(form.value);
   const expectedVersion = view.value.version;

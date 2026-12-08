@@ -1,6 +1,6 @@
 <template>
   <section class="rule-summary" aria-label="盯盘规则摘要">
-    <div class="title"><h3>{{ title }}<template v-if="version"> · v{{ version }}</template></h3><span v-if="note">{{ note }}</span></div>
+    <div v-if="!hideHeading" class="title"><h3>{{ title }}<template v-if="version"> · v{{ version }}</template></h3><span v-if="note">{{ note }}</span></div>
     <div class="rules">
       <dl><dt>目标ROI保护</dt><dd>净成交ROI ≥ {{ number(rules.roiFloor) }}</dd></dl>
       <dl><dt>消耗保护</dt><dd>提醒 {{ money(rules.spendReminder) }}，保护 {{ money(rules.spendProtection) }}；{{ rules.protectionAction === 'AUTO_PAUSE' ? '允许暂停本计划' : '暂停须逐次确认' }}。跑飞提醒：最近 {{ rules.runawayMinutes }} 分钟消耗 {{ money(rules.runawaySpend) }}，暂停须确认。</dd></dl>
@@ -11,7 +11,7 @@
 </template>
 <script setup lang="ts">
 import type { OptimizationRules } from '@/features/delivery/optimizationApi';
-defineProps<{ rules: OptimizationRules; title: string; version?: number; note?: string }>();
+defineProps<{ rules: OptimizationRules; title: string; version?: number; note?: string; hideHeading?: boolean }>();
 const number = (value: number) => value.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 const money = (value: number) => `¥${number(value)}`;
 </script>

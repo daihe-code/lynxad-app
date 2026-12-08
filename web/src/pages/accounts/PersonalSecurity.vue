@@ -9,7 +9,7 @@
       <div class="av4-card-head"><h2>登录与安全</h2></div>
       <div class="security-row"><span class="av4-icon"><AccountIcon name="phone" /></span>
         <div><strong>绑定手机</strong><p class="av4-muted">{{ phoneLabel }} · 用于登录和本人验证</p></div>
-        <router-link class="av4-link" to="/accounts?tab=info">管理绑定手机</router-link>
+        <span class="av4-muted">此处不支持更换</span>
       </div>
       <div class="security-row"><span class="av4-icon"><AccountIcon name="lock" /></span>
         <div><strong>登录密码</strong><p class="av4-muted">仅本人使用，不与其他人共享。</p></div>

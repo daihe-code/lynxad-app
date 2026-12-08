@@ -85,3 +85,13 @@ test('页面将周期传到报价链接，并继续使用原订单及原有权�
   assert.match(source, /workspace\?\.wallet\?\.available/);
   assert.match(source, /agreement\.current\?\.nextGrantAt/);
 });
+
+test('积分与订单详情保留在订阅页，订单详情使用原单只读查询', () => {
+  const source = readFileSync(new URL('../src/pages/subscription/SubscriptionBilling.vue', import.meta.url), 'utf8');
+  const result = readFileSync(new URL('../src/pages/subscription/PaymentResult.vue', import.meta.url), 'utf8');
+  assert.match(source, /<PointLedgerTable :fetch-page="workspacePointHistory"/);
+  assert.match(source, /<WorkspaceRecharge v-if="canManage && rechargeOpen"/);
+  assert.match(source, /@detail="viewPaymentResult"/);
+  assert.match(source, /<PaymentResult :embedded-order-id="detailOrder"/);
+  assert.match(result, /detail \? getBillOrder\(orderId, signal\) : checkOrderPayment\(orderId, signal\)/);
+});

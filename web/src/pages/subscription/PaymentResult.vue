@@ -1,7 +1,8 @@
 <template>
-  <section class="payment-result" aria-labelledby="payment-result-title">
-    <h1 id="payment-result-title">{{ title }}</h1>
+  <section class="payment-result" :class="{'payment-result--embedded':embeddedOrderId}" :aria-labelledby="titleId">
+    <component :is="embeddedOrderId?'h3':'h1'" :id="titleId">{{ title }}</component>
     <p v-if="order">{{ recharge ? '积分充值' : '套餐订单' }} · {{ amount }}</p>
+    <p v-if="embeddedOrderId && order">订单号：{{ order.orderId }}</p>
     <p v-if="state === 'pending'" role="status">支付结果待确认，可稍后查询此订单。</p>
     <p v-if="contractMessage" role="status">{{ contractMessage }}</p>
     <p v-if="cancellation" role="status">{{ cancellationLabels[cancellation.status] }}</p>
@@ -23,7 +24,7 @@
       </ul>
     </section>
     <p v-if="reconciliationUnavailable" role="status">暂时无法读取财务核对进度。</p>
-    <OrderSupportPanel v-if="route.query.detail === '1' && order && order.orderId === route.query.order"
+    <OrderSupportPanel v-if="detailView && order && order.orderId === orderId"
       :key="order.orderId" :order-id="order.orderId" :paid="order.status === 'PAID'" />
     <p v-if="actionError" role="alert">{{ actionError }}</p>
     <p v-if="state === 'error'" role="alert">暂时无法核对支付结果，请重试。</p>
@@ -31,7 +32,7 @@
       <el-button v-if="contract?.fulfilledTeamId" type="primary" :loading="working" @click="enterTeam">进入新团队</el-button>
       <el-button v-if="state !== 'invalid'" type="primary"
         :loading="state === 'checking' || working" @click="checkOriginal">核对原订单</el-button>
-      <router-link :to="returnPath">
+      <router-link v-if="!embeddedOrderId" :to="returnPath">
         {{ recharge ? '返回积分充值' : '返回套餐页面' }}
       </router-link>
     </div>
@@ -39,7 +40,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, useId, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessageBox } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
@@ -54,6 +55,10 @@ import { useUserStore } from '@/stores/user';
 import OrderSupportPanel from './OrderSupportPanel.vue';
 
 const route = useRoute(), router = useRouter(), user = useUserStore();
+const props=defineProps<{embeddedOrderId?:string}>();
+const titleId=useId();
+const orderId=computed(()=>props.embeddedOrderId ?? route.query.order);
+const detailView=computed(()=>!!props.embeddedOrderId || route.query.detail==='1');
 const order = ref<OrderView>();
 const afterSales = ref<PaymentAfterSales>();
 const reconciliation = ref<ReconciliationTicket[]>([]);
@@ -123,37 +128,37 @@ async function enterTeam() {
 }
 
 async function checkOriginal() {
-  const id = route.query.order;
+  const id = orderId.value;
   if (!isBillingOrderId(id) || working.value) return;
   working.value = true;
   actionError.value = '';
   try {
-    if (route.query.detail === '1' && order.value?.status !== 'PAID') await checkOrderPayment(id);
-    if (route.query.order !== id) return;
+    if (detailView.value && order.value?.status !== 'PAID') await checkOrderPayment(id);
+    if (orderId.value !== id) return;
     const result = await reconcileOriginalPayment(id);
-    if (route.query.order === id) { afterSales.value = result; retry(); }
+    if (orderId.value === id) { afterSales.value = result; retry(); }
   } catch (error) {
-    if (route.query.order === id) actionError.value = requestFailure(error).message;
+    if (orderId.value === id) actionError.value = requestFailure(error).message;
   } finally { working.value = false; }
 }
 
 async function requestRefund(item: PaymentCase) {
-  const id = route.query.order;
+  const id = orderId.value;
   if (!isBillingOrderId(id) || working.value || !item.canRequestRefund) return;
   working.value = true;
   actionError.value = '';
   try {
     await ElMessageBox.confirm(`将 ${yen(item.amountFen)} 原路退回。确认后，该笔付款不再补开权益。`,
       '申请原路退款', { confirmButtonText: '申请退款', cancelButtonText: '取消' });
-    if (route.query.order !== id) return;
+    if (orderId.value !== id) return;
     const result = await requestOriginalRefund(id,item.paymentId);
-    if (route.query.order === id) { afterSales.value = result; retry(); }
+    if (orderId.value === id) { afterSales.value = result; retry(); }
   } catch (error) {
-    if (error !== 'cancel' && error !== 'close' && route.query.order === id) actionError.value = requestFailure(error).message;
+    if (error !== 'cancel' && error !== 'close' && orderId.value === id) actionError.value = requestFailure(error).message;
   } finally { working.value = false; }
 }
 
-watch([() => route.query.order, () => route.query.detail === '1', retryToken], ([id, detail], previous, onCleanup) => {
+watch([orderId, detailView, retryToken], ([id, detail], previous, onCleanup) => {
   if (id !== previous?.[0]) order.value = undefined;
   if (id !== previous?.[0]) contract.value=undefined;
   if (id !== previous?.[0]) cancellation.value=undefined;
@@ -228,6 +233,7 @@ watch([() => route.query.order, () => route.query.detail === '1', retryToken], (
 <style scoped>
 .payment-result { max-width: 530px; margin: 48px auto; padding: 32px; border: 1px solid #e2e3f3; border-radius: 18px; background: #fff; }
 .payment-result h1 { margin: 0 0 14px; font-size: 22px; }
+.payment-result--embedded { max-width: none; margin: 0; padding: 0; border: 0; background: transparent; overflow-wrap: anywhere; }
 .payment-result p { margin: 8px 0; color: #595f79; }
 .payment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 22px; }
 .payment-actions a { color: #4f45d6; }

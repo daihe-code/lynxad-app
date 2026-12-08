@@ -15,6 +15,8 @@ test('monitoring column remains available with either metric template and withou
 });
 test('unconfigured, disabled and observing plans have distinct truthful entries', () => {
   assert.deepEqual(present(plan), { label: '待配置', tone: 'warning', action: '设置盯盘规则' });
+  assert.equal(planOptimizationEntryTab(plan), 'optimization-setup');
+  assert.equal(planOptimizationEntryTab({...plan,status:'FINISHED'}), 'optimization');
   assert.equal(present(plan, { ...state, enabled: false }).label, '已关闭');
   assert.equal(present(plan, { ...state, mode: 'OBSERVE' }).label, '观察中');
   assert.equal(present(plan, state).label, '优化中');

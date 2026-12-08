@@ -12,6 +12,9 @@ export function activeOptimizationRuleSection(sectionTops: readonly (number | un
   });
   return active;
 }
+export function optimizationRuleScrollTarget(sectionTop: number, areaTop: number, scrollTop: number, scrollHeight: number, clientHeight: number) {
+  return Math.max(0, Math.min(sectionTop - areaTop + scrollTop - 8, scrollHeight - clientHeight));
+}
 
 export const defaultOptimizationRules = (roi?: number | null, budget?: number | null): OptimizationRules => ({
   roiFloor: roi && roi > 0 ? roi : 4,

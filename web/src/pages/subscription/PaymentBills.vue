@@ -2,11 +2,12 @@
   <section class="acct-card" aria-labelledby="subscription-bills-heading">
     <div class="acct-card__hd">
       <h2 id="subscription-bills-heading" class="acct-card__t">账单记录</h2>
-      <button class="ltool__btn" :disabled="exporting || loading || !!failure || dirty || !result?.totals.count" @click="download">
+      <div class="bill-actions"><button class="obtn" type="button" :aria-expanded="filtersOpen" aria-controls="payment-bill-filters" @click="filtersOpen=!filtersOpen">筛选</button>
+      <button class="ltool__btn" type="button" :disabled="exporting || loading || !!failure || dirty || !result?.totals.count" @click="download">
         <AccountIcon name="download" />{{ exporting ? '导出中…' : '导出账单' }}
-      </button>
+      </button></div>
     </div>
-    <form class="bill-filters" aria-label="筛选支付账单" @submit.prevent="search">
+    <form v-show="filtersOpen" id="payment-bill-filters" class="bill-filters" aria-label="筛选支付账单" @submit.prevent="search">
       <label>项目<select v-model="form.project"><option value="">全部项目</option><option v-for="(name,key) in billProjects" :key="key" :value="key">{{ name }}</option></select></label>
       <label>状态<select v-model="form.status"><option value="">全部状态</option><option v-for="(name,key) in billStatuses" :key="key" :value="key">{{ name }}</option></select></label>
       <label>开始日期<input v-model="form.from" type="date" /></label>
@@ -22,16 +23,14 @@
       <p class="acct-hint bill-totals">{{ result.totals.count }} 笔 · 实付 {{ money(result.totals.paidFen) }} · 已退款 {{ money(result.totals.refundedFen) }} · 净支付 {{ money(result.totals.netFen) }}<span v-if="result.totals.refundPendingFen"> · 退款中 {{ money(result.totals.refundPendingFen) }}</span></p>
       <div v-if="result.items.length" class="acct-card__b overflow-x-auto">
         <table class="btable">
-          <thead><tr><th scope="col">支付 / 创建时间</th><th scope="col">订单 / 项目</th><th scope="col">应付</th><th scope="col">实付</th><th scope="col">已退款</th><th scope="col">支付方式</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+          <thead><tr><th scope="col">日期</th><th scope="col">套餐 / 项目</th><th scope="col">实付金额</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
           <tbody><tr v-for="row in result.items" :key="row.id">
             <td class="account-nowrap">{{ billTime(row.at) }}<span class="btable__note">{{ row.paymentTime ? '支付' : '创建' }}</span></td>
             <td>{{ row.title }}<span class="btable__note">{{ row.id }}</span></td>
-            <td>{{ money(row.dueFen) }}</td><td>{{ money(row.paidFen) }}</td>
-            <td>{{ money(row.refundedFen) }}<span v-if="row.refundPendingFen" class="btable__note">{{ money(row.refundPendingFen) }} 退款中</span></td>
-            <td>{{ paymentMethodLabel(row.method) }}</td>
+            <td>{{ money(row.paidFen) }}<span v-if="row.refundedFen" class="btable__note">已退款 {{ money(row.refundedFen) }}</span></td>
             <td><span class="bstat" :class="row.status === 'PAID' ? 'bstat--paid' : 'bstat--pending'">{{ billStatuses[row.status] }}</span></td>
             <td><div class="bill-actions">
-              <router-link class="obtn" :to="{ path: '/subscription/payment-result', query: { order: row.id, detail: '1' } }">查看原单</router-link>
+              <button class="link-act" type="button" @click="emit('detail',row.id)">查看详情</button>
               <template v-if="row.status==='PENDING_PAY'">
                 <button type="button" class="obtn" @click="openCheckout(row,false)">继续付款</button>
                 <button type="button" class="obtn" @click="openCheckout(row,true)">取消订单</button>
@@ -59,13 +58,14 @@ import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
 import { exportPaymentBills, listPaymentBills, type BillFilters, type BillPage, type BillProject, type BillStatus, type PaymentBill } from '@/features/billing/paymentBillsApi';
 import type { OrderView } from '@/features/billing/billingApi';
-import { billProjects, billStatuses, billTime, billYuan, defaultBillDates, paymentBillCsv, paymentMethodLabel } from '@/features/billing/paymentBillFormat';
+import { billProjects, billStatuses, billTime, billYuan, defaultBillDates, paymentBillCsv } from '@/features/billing/paymentBillFormat';
 import AccountIcon from '@/pages/accounts/AccountIcon.vue';
 import { csvDownload } from '@/pages/accounts/accountFormat';
 import UnifiedCheckout from './UnifiedCheckout.vue';
 
 const props=defineProps<{refreshKey?:number}>();
-const emit=defineEmits<{terminal:[order:OrderView]}>();
+const emit=defineEmits<{terminal:[order:OrderView];detail:[orderId:string]}>();
+const filtersOpen=ref(false);
 const selected=ref<PaymentBill>(),cancelOnly=ref(false);
 const user=useUserStore();
 const defaults=() => ({ project: '' as BillProject | '', status: '' as BillStatus | '', search: '', ...defaultBillDates() });

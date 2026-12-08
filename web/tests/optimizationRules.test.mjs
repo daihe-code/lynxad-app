@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeOptimizationRuleSection, defaultOptimizationRules, validateOptimizationRules, numericOptimizationRules } from '../src/features/delivery/optimizationRules.ts';
+import { activeOptimizationRuleSection, defaultOptimizationRules, validateOptimizationRules, numericOptimizationRules, optimizationRuleScrollTarget } from '../src/features/delivery/optimizationRules.ts';
+
+test('切换盯盘规则时按抽屉滚动区域定位，并限制在可滚动范围内', () => {
+  assert.equal(optimizationRuleScrollTarget(280, 180, 230, 1000, 420), 322);
+  assert.equal(optimizationRuleScrollTarget(950, 180, 230, 1000, 420), 580);
+  assert.equal(optimizationRuleScrollTarget(150, 180, 0, 1000, 420), 0);
+  assert.equal(optimizationRuleScrollTarget(250, 180, 0, 380, 420), 0);
+});
 import { isPausedPlanResume, manualPlanPauseLog, monitoringDuration, optimizationDetailState } from '../src/features/delivery/optimizationDetails.ts';
 
 test('initial rule amounts follow this plan and never default to automatic pause', () => {
