@@ -19,7 +19,18 @@
         <template v-else>
         <template v-if="kind === 'preview'">
           <div class="modal__head"><h2 id="asset-modal-title" class="modal__title">{{ item.filename }}</h2><button class="modal__close" type="button" aria-label="关闭" @click="emit('close')"><AssetIcon name="close" /></button></div>
-          <div class="ac-pmedia ac-t0" :class="{ 'asset-text-media': item.type === 'TEXT', 'asset-media-frame': geometry.ratio }" :style="mediaStyle"><pre v-if="item.type === 'TEXT'">{{ uploaded?.textContent || detailError || '正在读取文本…' }}</pre><audio v-else-if="item.type === 'AUDIO' && item.playUrl" :src="assetUrl(item.playUrl)" controls preload="metadata" @error="mediaError = true"></audio><video v-else-if="item.type === 'VIDEO' && previewUrls?.playUrl" :key="item.id" :src="assetUrl(previewUrls.playUrl)" :poster="assetUrl(previewUrls.posterUrl)" controls playsinline preload="metadata" @loadedmetadata="readDimensions" @error="previewFailed"></video><img v-else-if="previewUrls?.playUrl || previewUrls?.posterUrl" :src="assetUrl(previewUrls.playUrl || previewUrls.posterUrl)" :alt="item.filename" @load="readDimensions" @error="previewFailed" /><span v-else class="asset-media-error">{{ previewUrls?.message || '暂无可预览的文件' }}</span><span v-if="mediaError" class="asset-media-error" role="status">{{ previewUrls?.message || '素材文件暂不可播放或预览' }}</span></div>
+          <div class="ac-pmedia ac-t0" :class="{ 'asset-text-media': item.type === 'TEXT', 'asset-media-frame': geometry.ratio }" :style="mediaStyle">
+            <pre v-if="item.type === 'TEXT'">{{ uploaded?.textContent || detailError || '正在读取文本…' }}</pre>
+            <audio v-else-if="item.type === 'AUDIO' && item.playUrl" :src="assetUrl(item.playUrl)"
+              controls controlslist="nodownload" preload="metadata" @contextmenu.prevent @error="mediaError = true" />
+            <video v-else-if="item.type === 'VIDEO' && previewUrls?.playUrl" :key="item.id" :src="assetUrl(previewUrls.playUrl)"
+              :poster="assetUrl(previewUrls.posterUrl)" controls controlslist="nodownload" playsinline preload="metadata"
+              @contextmenu.prevent @loadedmetadata="readDimensions" @error="previewFailed" />
+            <img v-else-if="previewUrls?.playUrl || previewUrls?.posterUrl" :src="assetUrl(previewUrls.playUrl || previewUrls.posterUrl)"
+              :alt="item.filename" @contextmenu.prevent @load="readDimensions" @error="previewFailed" />
+            <span v-else class="asset-media-error">{{ previewUrls?.message || '暂无可预览的文件' }}</span>
+            <span v-if="mediaError" class="asset-media-error" role="status">{{ previewUrls?.message || '素材文件暂不可播放或预览' }}</span>
+          </div>
           <div class="ac-pinfo"><span v-if="geometry.label">画面 <b>{{ geometry.label }}</b></span><span>规格 <b>{{ dimensions }} · {{ displayItem ? assetRatio(displayItem) : '—' }}</b></span><span>大小 <b>{{ fileSize(item.sizeBytes) }}</b></span><span v-if="item.type === 'VIDEO'">时长 <b>{{ duration(item.durationSec) }}</b></span><span>引用计划 <b>{{ referenceLabel(item) }}</b></span><span v-if="assetStatus(item).label">状态 <b>{{ assetStatus(item).label }}</b></span></div>
           <div class="modal__foot"><button v-if="item.type === 'TEXT' && uploaded?.textContent" class="btn-modal-ghost" type="button" @click="copyText">复制文本</button><button class="btn-modal-ghost" type="button" @click="emit('close')">关闭</button><button class="btn-modal-primary" type="button" @click="emit('switch', 'detail')">查看素材详情</button></div>
         </template>

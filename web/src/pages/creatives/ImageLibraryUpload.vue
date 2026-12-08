@@ -19,7 +19,7 @@
         <div class="image-upload-files" aria-live="polite">
           <article v-for="row in rows" :key="row.key" class="image-upload-file">
             <div class="image-file-top">
-              <div class="image-file-cover"><img v-if="previews[row.key]" :src="previews[row.key]" :alt="row.file.name" /><AssetIcon v-else name="image" /></div>
+              <div class="image-file-cover"><img @contextmenu.prevent v-if="previews[row.key]" :src="previews[row.key]" :alt="row.file.name" /><AssetIcon v-else name="image" /></div>
               <div class="image-file-info">
                 <strong :title="row.file.name">{{ row.file.name }}</strong>
                 <p><template v-if="row.metadata?.width">{{ row.metadata.width }}×{{ row.metadata.height }} · </template>{{ fileSize(row.file.size) }}<template v-if="imageLibraryDescription(row.metadata)"> ｜ {{ imageLibraryDescription(row.metadata) }}</template></p>

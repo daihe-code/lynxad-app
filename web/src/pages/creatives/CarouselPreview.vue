@@ -6,14 +6,14 @@
       <div ref="stage" class="carousel-stage" tabindex="0" aria-label="图文图片" @keydown.left.prevent="move(-1)" @keydown.right.prevent="move(1)">
         <button v-if="images.length > 1" class="carousel-arrow previous" type="button" aria-label="上一张图片" :disabled="index === 0" @click="move(-1)"><AssetIcon name="chevron-right" /></button>
         <div class="carousel-picture" :style="{ '--ratio': geometry.ratioValue || 1 }">
-          <img v-if="imageUrl && !imageError" :key="currentImage?.id" :src="assetUrl(imageUrl)" :alt="`第 ${index + 1} 张图文图片`" @load="imageLoaded" @error="imageFailed" />
+          <img @contextmenu.prevent v-if="imageUrl && !imageError" :key="currentImage?.id" :src="assetUrl(imageUrl)" :alt="`第 ${index + 1} 张图文图片`" @load="imageLoaded" @error="imageFailed" />
           <p v-else class="preview-message" role="status">图片暂不可预览。<button type="button" @click="load">重试</button></p>
           <button v-if="content.audioUrl" class="carousel-speaker" type="button" :aria-label="playing ? '暂停图文音频' : '播放图文音频'" :aria-pressed="playing" :disabled="playPending" @click="toggleAudio"><AssetIcon name="volume" /><AssetIcon class="speaker-state" :name="playing ? 'pause' : 'play'" /></button>
         </div>
         <button v-if="images.length > 1" class="carousel-arrow next" type="button" aria-label="下一张图片" :disabled="index === images.length - 1" @click="move(1)"><AssetIcon name="chevron-right" /></button>
       </div>
       <p v-if="images.length" class="carousel-page" aria-live="polite">{{ index + 1 }} / {{ images.length }}</p>
-      <audio v-if="content.audioUrl" ref="audio" :src="assetUrl(content.audioUrl)" preload="none" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="audioFailed" />
+      <audio controlslist="nodownload" @contextmenu.prevent v-if="content.audioUrl" ref="audio" :src="assetUrl(content.audioUrl)" preload="none" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="audioFailed" />
       <p v-if="audioError" class="preview-error" role="alert">{{ audioError }} <button type="button" @click="load">重试</button></p>
       <div class="carousel-description"><h3>图文描述</h3><p>{{ content.description || '—' }}</p></div>
       <div class="ac-pinfo carousel-info"><span>图片 <b>{{ images.length }}张</b></span><span>规格 <b>{{ dimensions }}<template v-if="geometry.ratioLabel"> · {{ geometry.ratioLabel }}</template></b></span><span>大小 <b>{{ fileSize(item.sizeBytes) }}</b></span><span>引用计划 <b>{{ referenceLabel(item) }}</b></span><span v-if="item.usageKnown !== false">状态 <b>{{ item.used ? '已使用' : '未使用' }}</b></span></div>

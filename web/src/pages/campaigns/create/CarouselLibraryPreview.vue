@@ -4,7 +4,7 @@
     <p v-else-if="loadError" class="preview-error" role="alert">{{ loadError }} <button type="button" @click="load">重试</button></p>
     <template v-else-if="detail">
       <div v-if="images.length" class="carousel-gallery" tabindex="0" aria-label="图文图片" @keydown.left.prevent="previous" @keydown.right.prevent="next">
-        <img v-if="imageUrl && !imageError" :key="currentImage!.id" :src="assetUrl(imageUrl)" :alt="`第 ${imageIndex + 1} 张图文图片`" @error="imageFailed(currentImage!)" />
+        <img @contextmenu.prevent v-if="imageUrl && !imageError" :key="currentImage!.id" :src="assetUrl(imageUrl)" :alt="`第 ${imageIndex + 1} 张图文图片`" @error="imageFailed(currentImage!)" />
         <p v-else class="preview-error" role="alert">图片暂不可预览。<button type="button" @click="load">重新加载</button></p>
       </div>
       <nav v-if="images.length > 1" class="carousel-navigation" aria-label="图文图片切换">
@@ -12,7 +12,7 @@
         <span aria-live="polite">{{ imageIndex + 1 }} / {{ images.length }}</span>
         <button type="button" aria-label="下一张图片" :disabled="imageIndex === images.length - 1" @click="next"><ReferenceIcon name="forward" /></button>
       </nav>
-      <audio v-if="audio?.url" ref="audioElement" :key="audio.id" :src="assetUrl(audio.url)" controls preload="metadata" aria-label="图文音频" @error="audioError = true" />
+      <audio controlslist="nodownload" @contextmenu.prevent v-if="audio?.url" ref="audioElement" :key="audio.id" :src="assetUrl(audio.url)" controls preload="metadata" aria-label="图文音频" @error="audioError = true" />
       <p v-if="audioError || !audio?.url" class="preview-error" role="alert">音频暂不可播放。<button type="button" @click="load">重新加载</button></p>
       <p v-if="description" class="carousel-description">{{ description }}</p>
     </template>

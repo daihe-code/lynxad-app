@@ -112,10 +112,10 @@
       <p v-if="audioPreviewError" role="alert">{{ audioPreviewError }}</p>
       <p v-else-if="!audioPreview" role="status">正在读取原素材…</p>
       <div v-else class="audio-review-media">
-        <video v-if="audioPreview.videoUrl" controls playsinline preload="metadata" :src="audioPreview.videoUrl" :poster="audioPreview.coverUrl" />
+        <video controlslist="nodownload" @contextmenu.prevent v-if="audioPreview.videoUrl" controls playsinline preload="metadata" :src="audioPreview.videoUrl" :poster="audioPreview.coverUrl" />
         <template v-else>
           <div class="audio-review-frames"><figure v-for="(url,index) in audioPreview.imageUrls" :key="index"><img :src="url" :alt="`图文第 ${index+1} 张`" loading="lazy" /><figcaption v-if="audioPreview.frameTexts[index]?.length">{{ audioPreview.frameTexts[index]?.join(' · ') }}</figcaption></figure></div>
-          <audio v-if="audioPreview.audioUrl" controls preload="none" :src="audioPreview.audioUrl" aria-label="原始图文音轨" />
+          <audio controlslist="nodownload" @contextmenu.prevent v-if="audioPreview.audioUrl" controls preload="none" :src="audioPreview.audioUrl" aria-label="原始图文音轨" />
         </template>
       </div>
     </ReferenceModal>

@@ -7,9 +7,9 @@
       <el-button type="primary" plain :disabled="disabled" @click="openPicker">选择{{ kind === 'video' ? '视频' : '图片' }}</el-button>
     </div>
     <div v-else class="remake-file-picked">
-      <video v-if="kind === 'video' && url && !previewError" :src="url" controls playsinline preload="metadata"
+      <video controlslist="nodownload" @contextmenu.prevent v-if="kind === 'video' && url && !previewError" :src="url" controls playsinline preload="metadata"
         :aria-label="label" @loadedmetadata="readVideo" @error="failVideoPreview" />
-      <img v-if="kind === 'image' && url && !previewError" :src="url" :alt="label" @error="previewError = true">
+      <img @contextmenu.prevent v-if="kind === 'image' && url && !previewError" :src="url" :alt="label" @error="previewError = true">
       <AssetIcon v-if="previewError" class="remake-file-icon" :name="kind" />
       <div class="remake-file-meta">
         <strong :title="file.name">{{ file.name }}</strong>
