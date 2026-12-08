@@ -48,8 +48,8 @@ public class VideoRemakeService {
     private static final Logger LOG = LoggerFactory.getLogger(VideoRemakeService.class);
     private static final String TEMPLATE_AUTO_CONFIRM = "_template_auto_confirm";
     private static final Pattern INTERNAL_MODEL_NAME = Pattern.compile(
-            "(?i)(?<![a-z])(?:muse|kling|seedance|happy[ _-]?horse)(?![a-z])|可灵");
-    private static final String NO_VIDEO_INSUFFICIENT_POINTS = "可用积分不足，本次未生成视频。";
+            "(?i)(?<![a-z])(?:muse|useapi|kling|seedance|happy[ _-]?horse)(?![a-z])|可灵");
+    private static final String GENERATION_FAILED = "生成失败";
     private static final String NO_DELIVERABLE_VIDEO = "本次未生成可交付的视频。";
     public static final int CHUNK_BYTES = 1024 * 1024;
 
@@ -284,7 +284,7 @@ public class VideoRemakeService {
                     || capability.path("template_single_chat_available").asBoolean();
             if (request.followSource() && muse) {
                 if (!capability.path("template_single_chat_available").asBoolean()) {
-                    throw input("Muse 复刻服务暂不可用，请稍后重试");
+                    throw input("视频复刻暂不可用，请稍后重试");
                 }
                 payload.remove("max_shots");
                 payload.put("template_driven", true).put("model_profile", "muse_all_v1")
@@ -345,6 +345,7 @@ public class VideoRemakeService {
         if ("FAILED".equals(task.phase())) return failedView(task);
         if (!Set.of("REVIEW", "SUCCEEDED", "GENERATING", "PLANNING").contains(task.phase())) return summary(task);
         var data = detail(task);
+        if (Set.of("failed", "needs_attention").contains(data.path("status").asText())) return summary(task);
         var result = data.path("delivery");
         boolean finished = "SUCCEEDED".equals(task.phase());
         var adNotices = data.path("ad_notices").valueStream().filter(JsonNode::isTextual).map(JsonNode::asText).toList();
@@ -823,9 +824,13 @@ public class VideoRemakeService {
     }
 
     private View summary(Task task) {
+        return summary(task, null);
+    }
+
+    private View summary(Task task, String stage) {
         boolean legacyFailure = "NEEDS_ATTENTION".equals(task.phase());
-        return new View(task.id(), task.product(), legacyFailure ? "FAILED" : task.phase(), null,
-                legacyFailure ? NO_DELIVERABLE_VIDEO : publicTaskError(task, task.error()),
+        return new View(task.id(), task.product(), legacyFailure ? "FAILED" : task.phase(), stage,
+                publicTaskError(task, task.error()),
                 task.createdAt(), task.asset(), null, null, null, List.of(), null, null, List.of(), List.of(),
                 productImageUrls(task), List.of(), List.of(), List.of(), List.of());
     }
@@ -836,35 +841,25 @@ public class VideoRemakeService {
 
     // Keep engine diagnostics in the task record, not in the user-facing error.
     private static String publicTaskError(Task task, String message) {
-        if (message == null) return null;
         String phase = task.phase();
-        if ("FAILED".equals(phase) && insufficientPoints(message)) return NO_VIDEO_INSUFFICIENT_POINTS;
-        if (!INTERNAL_MODEL_NAME.matcher(message).find()) return message;
-        return "FAILED".equals(phase) ? NO_DELIVERABLE_VIDEO : "暂未取得最新进度。";
+        if ("FAILED".equals(phase)||"NEEDS_ATTENTION".equals(phase)) return GENERATION_FAILED;
+        return message==null||INTERNAL_MODEL_NAME.matcher(message).find()?null:message;
     }
 
-    // Keep the stored failure readable when the engine is temporarily unavailable.
+    // Recovery actions remain available without exposing the underlying failure details.
     private View failedView(Task task) {
         if (insufficientPoints(task.error())) return summary(task);
         try {
             var data = detail(task);
-            var issues = auditIssues(data);
-            var warnings = auditWarnings(data);
-            var consistency = consistencyIssues(data);
-            var generationWarnings = VideoRemakeGeneration.generationWarnings(data);
-            var shotRetries = VideoRemakeGeneration.shotRetries(data);
-            var stage = data.path("reference_repair_available").asBoolean(false) && !isReferenceRepair(task)
-                    ? "muse_reference_repair_available" : data.path("stage").asText(null);
-            boolean resumable = Set.of("muse_review_refreshed", "muse_reference_repair_available").contains(stage == null ? "" : stage);
-            if (!resumable && issues.isEmpty() && warnings.isEmpty() && consistency.isEmpty() && generationWarnings.isEmpty() && shotRetries.isEmpty()) return summary(task);
-            String failure = NO_DELIVERABLE_VIDEO.equals(task.error()) ? NO_DELIVERABLE_VIDEO : error(data, task.error());
-            return new View(task.id(), task.product(), task.phase(), stage,
-                    publicTaskError(task, failure), task.createdAt(), task.asset(), null, null, null, List.of(),
-                    null, null, issues, warnings, productImageUrls(task), consistency, generationWarnings, shotRetries,
-                    VideoRemakeGeneration.progressSteps(data));
+            String stage = data.path("stage").asText();
+            if ((data.path("reference_repair_available").asBoolean(false)||"muse_reference_repair_available".equals(stage))
+                    &&!isReferenceRepair(task))
+                return summary(task, "reference_repair_available");
+            if ("muse_review_refreshed".equals(stage)) return summary(task, "review_refreshed");
         } catch (RuntimeException ex) {
             return summary(task);
         }
+        return summary(task);
     }
     private List<String> auditIssues(JsonNode data) {
         return auditItems(data, "blocking");

@@ -257,14 +257,15 @@ class VideoRemakeServiceTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-            "FAILED | 可用积分不足 | 可用积分不足，本次未生成视频。",
-            "FAILED | 积分不足 | 可用积分不足，本次未生成视频。",
-            "FAILED | 生成任务尚未预占积分，请重新提交 | 生成任务尚未预占积分，请重新提交",
-            "FAILED | Seedance 生成异常 | 本次未生成可交付的视频。",
-            "NEEDS_ATTENTION | Muse 成片时长超出已确认预算，或没有完整视频；未裁掉关键场次 | 本次未生成可交付的视频。",
-            "NEEDS_ATTENTION | Muse 服务积分不足 | 本次未生成可交付的视频。"
+            "FAILED | 可用积分不足",
+            "FAILED | 积分不足",
+            "FAILED | 生成任务尚未预占积分，请重新提交",
+            "FAILED | 429 account@example.test receipt-private",
+            "FAILED | Seedance 生成异常",
+            "NEEDS_ATTENTION | Muse 成片时长超出已确认预算，或没有完整视频；未裁掉关键场次",
+            "NEEDS_ATTENTION | Muse 服务积分不足"
     })
-    void taskHistoryAndDetailDoNotExposeEngineErrorsOrMisreportInsufficientPoints(String phase, String error, String expected) {
+    void failedTaskHistoryAndDetailShowOnlyThePublicFailureLabel(String phase, String error) {
         var task = new Task("tenant", ID, "actor", "binding", "水杯", ENGINE, phase, "{}", "{}", null, error,
                 null, Instant.EPOCH);
         var access = mock(WorkspaceAccess.class);
@@ -278,27 +279,29 @@ class VideoRemakeServiceTest {
         var detail = readableService.get("tenant", "actor", ID);
         String shownPhase = "NEEDS_ATTENTION".equals(phase) ? "FAILED" : phase;
         assertEquals(shownPhase, detail.phase());
-        assertEquals(expected, detail.error());
+        assertEquals("生成失败", detail.error());
         assertNull(detail.videoUrl());
         var entry = readableService.history("tenant", "actor").getFirst();
         assertEquals(shownPhase, entry.phase());
-        assertEquals(expected, entry.error());
+        assertEquals("生成失败", entry.error());
         verifyNoInteractions(charges);
     }
 
     @Test
-    void failedTaskReadsBlockingAndWarningsFromScopedEngineDetail() throws Exception {
+    void failedTaskKeepsEngineAuditPrivateAndOffersNeutralRecoveryAction() throws Exception {
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(row("FAILED")));
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.readTree("""
-                {"id":"%s","store_id":"tenant","stage":"confirmed_plan","error":"商品事实审核未通过",
+                {"id":"%s","store_id":"tenant","stage":"muse_review_refreshed","error":"Muse 429 account@example.test",
                  "product_fact_audit":{"confirmed_plan":{"blocking":["分镜2超出商品实际规格"],
                                                          "warnings":["无法确认材质"]}}}
                 """.formatted(ENGINE)));
 
         var view = service.get("tenant", "actor", ID);
-        assertEquals(List.of("分镜2超出商品实际规格"), view.auditIssues());
-        assertEquals(List.of("无法确认材质"), view.auditWarnings());
-        assertTrue(view.error().contains("分镜2超出商品实际规格"));
+        assertEquals("review_refreshed", view.stage());
+        assertTrue(view.auditIssues().isEmpty());
+        assertTrue(view.auditWarnings().isEmpty());
+        assertEquals("生成失败",view.error());
+        assertFalse(view.toString().contains("Muse"));
         assertNull(view.videoUrl());
     }
 
@@ -556,7 +559,7 @@ class VideoRemakeServiceTest {
     }
 
     @Test
-    void templateFailureShowsTheMissingBeatFromTheActualTemplateTimeline() throws Exception {
+    void templateFailureKeepsTheActualTemplateTimelineInTheBackend() throws Exception {
         var failed = row("FAILED", "{\"follow_source\":true,\"template_driven\":true}");
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(failed));
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.readTree("""
@@ -565,7 +568,8 @@ class VideoRemakeServiceTest {
                  {"beat":"收尾","template_seconds":22,"output_seconds":15}],"issues":["开场到主体节奏突变"]}}
                 """.formatted(ENGINE)));
         var view = service.get("tenant", "actor", ID);
-        assertEquals(List.of("模板 12.5 秒缺少对应场次：商品特写", "开场到主体节奏突变"), view.consistencyIssues());
+        assertTrue(view.consistencyIssues().isEmpty());
+        assertEquals("生成失败",view.error());
         assertNull(view.videoUrl());
         verifyNoInteractions(charges);
     }

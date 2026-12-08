@@ -80,6 +80,25 @@ class CreationMaterialProcessingTest {
         assertFalse(wire.toString().contains("private.test"));assertFalse(wire.toString().contains("videoAssetId"));
         assertFalse(wire.path("materials").get(0).path("processing").toString().contains("real-platform-id"));
     }
+    @Test void generationFailureDoesNotExposeStoredProviderMessages() {
+        String upstream="Muse useapi 429 account@example.test receipt-private";
+        state.generationMessage=upstream;
+        state.engineTerminalStatus="partial_failed";
+        state.generationIssues.add(new CreationState.GenerationIssue("123","商品",upstream,"VIDEO",material.id,"短视频","video-03"));
+        material.error=upstream;
+        material.failureStage="GENERATION";
+        material.processing=new MaterialProcessing("FAILED","UNKNOWN","PENDING","NOT_REQUIRED","GENERATION",upstream,false,
+                List.of(new MaterialProcessing.Component("VIDEO","UNKNOWN","PENDING","NOT_REQUIRED",upstream)));
+        var wire=new ObjectMapper().valueToTree(CreationView.of(state));
+        assertEquals("生成失败",wire.path("generationMessage").asText());
+        assertEquals("PARTIAL_FAILED",wire.path("generationResultStatus").asText());
+        assertEquals("生成失败",wire.path("generationIssues").get(0).path("message").asText());
+        assertEquals("video-03",wire.path("generationIssues").get(0).path("slotId").asText());
+        assertEquals("生成失败",wire.path("materials").get(0).path("error").asText());
+        assertFalse(wire.toString().contains("Muse"));
+        assertFalse(wire.toString().contains("receipt-private"));
+        assertEquals(upstream,state.generationIssues.getFirst().message());
+    }
     @Test void textValidationFailureIsSeparateFromSuccessfulFileUploads() {
         when(assets.detail(tenant,"cover")).thenReturn(asset("cover","IMAGE","APPROVED","UPLOADED"));
         material.failureStage="VALIDATION";material.error="素材标题过短";

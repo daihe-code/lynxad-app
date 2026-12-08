@@ -256,7 +256,7 @@
             <span class="remake-status" :data-tone="taskTone(task.phase)" role="status">{{ phaseLabel(task.phase) }}</span>
           </div>
           <p v-if="shownTaskError" class="remake-error remake-task-error" role="alert">{{ shownTaskError }}</p>
-          <details v-if="task.consistencyIssues?.length || task.auditIssues?.length || task.generationWarnings?.length || task.shotRetries?.length"
+          <details v-if="!failedTask && (task.consistencyIssues?.length || task.auditIssues?.length || task.generationWarnings?.length || task.shotRetries?.length)"
             class="remake-details">
             <summary>查看详情</summary>
             <section v-if="task.consistencyIssues?.length" class="remake-ad-notices">
@@ -327,7 +327,7 @@
                 <el-button v-if="templateQuote" type="primary" :loading="busy" :disabled="taskLoading" @click="confirmTemplateBudget">确认预算并生成</el-button>
                 <el-button v-if="inProgress.has(task.phase)" :loading="taskLoading" :disabled="busy" @click="refreshTask">刷新状态</el-button>
                 <el-button v-else-if="resumableStage(task.stage)" type="primary" :loading="busy" @click="resumeCheckpoint">
-                  {{ task.stage === 'muse_reference_repair_available' ? '修复参考图并继续' : '从审核断点继续' }}
+                  {{ referenceRepairAvailable(task.stage) ? '修复参考图并继续' : '从审核断点继续' }}
                 </el-button>
                 <el-button v-else :disabled="busy" @click="newTask">新建复刻</el-button>
               </div>
@@ -504,15 +504,16 @@ let poll: ReturnType<typeof setTimeout> | undefined;
 const inProgress = new Set<RemakeTask['phase']>(['CREATING', 'PLANNING', 'REVIEW', 'CONFIRMING', 'SENDING', 'GENERATING']);
 const labels: Record<RemakeTask['phase'], string> = {
   CREATING: '等待分析', PLANNING: '正在分析视频', REVIEW: '正在准备生成', CONFIRMING: '正在确认生成',
-  SENDING: '正在提交生成', GENERATING: '正在生成', SUCCEEDED: '成片已就绪', FAILED: '复刻失败', NEEDS_ATTENTION: '复刻失败',
+  SENDING: '正在提交生成', GENERATING: '正在生成', SUCCEEDED: '成片已就绪', FAILED: '生成失败', NEEDS_ATTENTION: '生成失败',
 };
-// Older application instances can still return this terminal phase during a rolling upgrade.
-const shownTaskError = computed(() => task.value?.phase === 'NEEDS_ATTENTION' ? '本次未生成可交付的视频。' : task.value?.error);
+const failedTask = computed(() => task.value?.phase === 'FAILED' || task.value?.phase === 'NEEDS_ATTENTION');
+const shownTaskError = computed(() => failedTask.value ? undefined : task.value?.error);
 const phaseLabel = (phase: RemakeTask['phase']) => labels[phase] ?? phase;
 const formatDate = (date: string) => new Date(date).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' });
 function message(cause: unknown) {
   const text = cause instanceof Error ? cause.message : '操作未完成，请稍后重试。';
   const reason = (cause as { reason?: unknown } | null)?.reason;
+  if (/muse|useapi|\b429\b/i.test(`${text} ${typeof reason === 'string' ? reason : ''}`)) return '生成失败';
   return typeof reason === 'string' && reason ? `${text}（原因码：${reason}）` : text;
 }
 
@@ -860,7 +861,8 @@ async function refreshTask() {
   await fetchTask(taskId.value, revision, !!task.value && inProgress.has(task.value.phase));
   if (alive && revision === taskRequest && !taskError.value) previewVersion.value++;
 }
-const resumableStage = (stage?: string) => stage === 'muse_review_refreshed' || stage === 'muse_reference_repair_available';
+const referenceRepairAvailable = (stage?: string) => stage === 'reference_repair_available' || stage === 'muse_reference_repair_available';
+const resumableStage = (stage?: string) => stage === 'review_refreshed' || stage === 'muse_review_refreshed' || referenceRepairAvailable(stage);
 async function confirmTemplateBudget() {
   const id = task.value?.id, quote = templateQuote.value;
   if (!id || !quote || busy.value) return;
