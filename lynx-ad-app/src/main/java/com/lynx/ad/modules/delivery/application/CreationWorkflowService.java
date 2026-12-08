@@ -1298,11 +1298,7 @@ public class CreationWorkflowService {
                 }
                 else {
                     s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.generationStatus="RUNNING";
-                    s.generationMessage=switch(s.generationStage){
-                        case "waiting_muse_account" -> "剩余视频正在等待可用账号，已完成的视频已保留";
-                        case "waiting_muse_receipt" -> "正在核对原视频生成结果";
-                        default -> "正在生成投放素材";
-                    };
+                    s.generationMessage="正在生成投放素材";
                     s.resetGenerationReconciliation();
                 }
             });

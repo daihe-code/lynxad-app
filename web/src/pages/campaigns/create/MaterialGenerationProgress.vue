@@ -5,7 +5,7 @@
       <svg class="gauge__svg" viewBox="0 0 104 104" aria-hidden="true"><circle class="gauge__track" cx="52" cy="52" r="46" /><circle class="gauge__arc" cx="52" cy="52" r="46" stroke-dasharray="289" :stroke-dashoffset="289 * (1 - percent / 100)" /></svg>
       <span class="gauge__mid"><span class="gauge__pct">{{ percent }}<span class="gauge__unit">%</span></span><span class="gauge__cap">生成中</span></span>
     </div>
-    <p class="gen__desc">{{ reconnecting ? '暂时无法更新进度，正在重新连接。' : preparingResults ? '正在准备本次生成结果。' : ['QUEUED','SUBMITTING'].includes(state.generationStatus) ? '正在读取商品信息并提交生成任务。' : waitingForVideo ? state.generationMessage : `已完成 ${summary.completed}${summary.total !== null ? '/' + summary.total : ''} 条，其余素材正在处理中。` }}</p>
+    <p class="gen__desc">{{ reconnecting ? '暂时无法更新进度，正在重新连接。' : preparingResults ? '正在准备本次生成结果。' : ['QUEUED','SUBMITTING'].includes(state.generationStatus) ? '正在读取商品信息并提交生成任务。' : `已完成 ${summary.completed}${summary.total !== null ? '/' + summary.total : ''} 条，其余素材正在处理中。` }}</p>
     <p class="gen__desc">{{ state.generationResultStatus === 'UNCERTAIN' ? '本次请求不会自动重发，现有素材仍可使用，请核对引擎任务记录。' : '你可以先离开，生成任务会继续。完成后可从消息通知或本计划查看结果。' }}</p>
     <div v-if="state.generationResultStatus !== 'UNCERTAIN'" class="gencards" :class="{ 'gencards--single': cards.length === 1 }">
       <article v-for="card in cards" :key="card.type" class="gencard" :class="{ 'gencard--done': card.done }">
@@ -26,7 +26,6 @@ import { materialGenerationProgress } from '@/features/delivery/materialGenerati
 const props = defineProps<{ state: CreationState; compact?: boolean; reconnecting?: boolean; busy?: boolean; canRetry?: boolean }>();
 const emit=defineEmits<{retry:[type:'VIDEO'|'IMAGE'|'CAROUSEL']}>();
 const preparingResults = computed(() => props.state.generationStatus === 'IMPORTING');
-const waitingForVideo = computed(() => ['waiting_muse_account', 'waiting_muse_receipt'].includes(props.state.generationStage || ''));
 const addition = computed(() => activeGenerationAddition(props.state));
 const cards = computed(() => ([
   { type: 'VIDEO', label: '短视频', icon: 'video' }, { type: 'IMAGE', label: '商品卡片', icon: 'image' },

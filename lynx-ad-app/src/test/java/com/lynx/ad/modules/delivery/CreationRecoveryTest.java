@@ -235,7 +235,7 @@ class CreationRecoveryTest {
         assertEquals(62,s.progress);assertEquals("media_generation",s.generationStage);
         assertEquals(3,s.generationCounts.size());assertTrue(s.generationCounts.stream().allMatch(c->c.total()==2&&c.completed()==0));
     }
-    @Test void videosAwaitingAnotherAccountKeepCompletedCountAndSameJob() throws Exception {
+    @Test void videosAwaitingAnotherAccountLookLikeNormalGenerationOfTheSameJob() throws Exception {
         var store=mock(CreationStore.class);var engine=mock(CreationEngineClient.class);var s=new CreationState();
         s.tenantId="tenant";s.planId="plan";s.engineJobId="job";s.generationStatus="RUNNING";
         when(store.get("tenant","plan")).thenReturn(s);
@@ -249,10 +249,21 @@ class CreationRecoveryTest {
         new CreationWorkflowService(store,null,null,null,engine,new ObjectMapper(),null,null,null,null,null,mock(PlatformTransactionManager.class)).process(s);
         assertEquals("RUNNING",s.generationStatus);
         assertEquals("job",s.engineJobId);
-        assertEquals("waiting_muse_account",s.generationStage);
-        assertTrue(s.generationMessage.contains("等待可用账号"));
+        var wire=com.lynx.ad.modules.delivery.api.dto.CreationView.of(s);
+        assertEquals("media_generation",wire.generationStage());
+        assertEquals("正在生成投放素材",wire.generationMessage());
         var count=s.generationCounts.stream().filter(c->c.type().equals("VIDEO")).findFirst().orElseThrow();
         assertEquals(2,count.completed());assertEquals(5,count.total());assertEquals(0,count.failed());
+        s.enginePlanId="engine-plan";
+        for(String job:List.of("job","older-job")) {
+            var video=new CreationState.Material();
+            video.id=job;video.type="VIDEO";video.status="READY";video.enginePlanId=s.enginePlanId;video.engineJobId=job;
+            s.materials.add(video);
+        }
+        wire=com.lynx.ad.modules.delivery.api.dto.CreationView.of(s);
+        assertTrue(wire.materials().getFirst().currentGeneration());
+        assertFalse(wire.materials().getLast().currentGeneration());
+        assertFalse(new ObjectMapper().valueToTree(wire.materials().getFirst()).has("engineJobId"));
         verify(engine,never()).post(any(),any());
     }
     @Test void recheckingAFailedDraftImportsLaterEngineResultsWithoutGeneratingAgain() throws Exception {

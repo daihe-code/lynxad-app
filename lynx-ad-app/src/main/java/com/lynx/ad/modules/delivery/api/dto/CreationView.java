@@ -36,7 +36,7 @@ public record CreationView(
                 s.scheduleType, s.startDate, s.endDate, s.hideInAweme, List.copyOf(s.products), true,
                 "NONE", null, null, s.recommendations,
                 s.generationStatus, customerMessage(s), s.progress,
-                List.copyOf(s.generationProductIds), s.generationStage, List.copyOf(s.generationCounts),
+                List.copyOf(s.generationProductIds), internalVideoStage(s.generationStage)?"media_generation":s.generationStage, List.copyOf(s.generationCounts),
                 s.generationIssues.stream().filter(i->!systemIssue(s,i.materialId())).toList(), s.activeMaterials().stream().map(material->MaterialView.of(material,names.get(material.id),s)).toList(),
                 s.publishStatus, s.publishKey, s.qcPlanId, s.publishError,
                 s.generationAdditions.stream().map(r->AdditionView.of(r,systemIssue(s,r.materialId))).toList(),
@@ -51,7 +51,13 @@ public record CreationView(
                         &&java.util.Set.of("SUPPORT_QUEUED","SENDING","ACCEPTED").contains(s.generationRetry.status));
     }
     private static boolean systemIssue(CreationState s,String id){return id!=null&&s.materials.stream().anyMatch(m->id.equals(m.id)&&CreationSyncRecovery.systemIssue(m));}
-    private static String customerMessage(CreationState s){return s.materials.stream().anyMatch(CreationSyncRecovery::systemIssue)?s.needsMaterialRecovery()?"素材处理中":"部分素材暂未完成":s.generationMessage;}
+    private static boolean internalVideoStage(String stage) {
+        return "waiting_muse_account".equals(stage)||"waiting_muse_receipt".equals(stage)||"video_slot_resume".equals(stage);
+    }
+    private static String customerMessage(CreationState s) {
+        if("RUNNING".equals(s.generationStatus)&&internalVideoStage(s.generationStage))return "正在生成投放素材";
+        return s.materials.stream().anyMatch(CreationSyncRecovery::systemIssue)?s.needsMaterialRecovery()?"素材处理中":"部分素材暂未完成":s.generationMessage;
+    }
     public record MaterialOutcome(long ready,long recovering,long failed,boolean generatedFailure) {}
     private static MaterialOutcome outcome(CreationState s){
         return new MaterialOutcome(s.activeMaterials().stream().filter(m->"READY".equals(m.status)&&(m.processing==null||"READY".equals(m.processing.stage()))).count(),
@@ -87,17 +93,17 @@ public record CreationView(
             String engineMaterialId, List<String> titles, List<String> imageUrls,
             String generationRequestId,String generationDescription,JsonNode creativeProfile,String creativeProfileStatus,
             String deliverySource,String deliveryMode,String deliveryFamilyId,String typographyStatus, MaterialProcessing processing,String displayName,
-            Integer width,Integer height,Double durationSec,String source,String addedVia,boolean enginePreviewAvailable) {
+            Integer width,Integer height,Double durationSec,String source,String addedVia,boolean enginePreviewAvailable,boolean currentGeneration) {
         static MaterialView of(CreationState.Material m,String displayName,CreationState state) {
             boolean systemIssue=CreationSyncRecovery.systemIssue(m);
-            boolean preview=m.enginePreviewAvailable&&!m.excludedFromDelivery&&!m.pendingVersion()&&!state.removedMaterialIds.contains(m.id)
-                    && state.engineJobId!=null&&state.engineJobId.equals(m.engineJobId)
+            boolean currentGeneration=state.engineJobId!=null&&state.engineJobId.equals(m.engineJobId)
                     && state.enginePlanId!=null&&state.enginePlanId.equals(m.enginePlanId);
+            boolean preview=currentGeneration&&m.enginePreviewAvailable&&!m.excludedFromDelivery&&!m.pendingVersion()&&!state.removedMaterialIds.contains(m.id);
             return new MaterialView(m.id, m.productId, m.type, m.title, m.text, systemIssue&&!m.excludedFromDelivery?"PROCESSING":m.status, systemIssue?null:m.error,
                     m.previewUrl, m.posterUrl, m.engineMaterialId, List.copyOf(m.titles),
                     List.copyOf(m.imageUrls),m.generationRequestId,m.generationDescription,m.creativeProfile,m.creativeProfileStatus,
                     m.deliverySource,m.deliveryMode,m.deliveryFamilyId,m.typographyStatus,CreationSyncRecovery.customerProgress(m),displayName,
-                    m.width,m.height,m.durationSec,m.source!=null?m.source:m.engineMaterialId!=null?"LYNX":"UPLOAD",m.addedVia,preview);
+                    m.width,m.height,m.durationSec,m.source!=null?m.source:m.engineMaterialId!=null?"LYNX":"UPLOAD",m.addedVia,preview,currentGeneration);
         }
     }
 }

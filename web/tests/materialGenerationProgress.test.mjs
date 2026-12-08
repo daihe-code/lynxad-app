@@ -32,16 +32,16 @@ test('转入同步不倒退，未真正结束不显示 100%', () => {
 test('用户进度页统一显示生成中，不展示后台同步', () => {
   const page = readFileSync(new URL('../src/pages/campaigns/create/MaterialGenerationProgress.vue', import.meta.url), 'utf8');
   assert.match(page, /class="gauge__cap">生成中/);
-  assert.doesNotMatch(page, /千川|同步中|正在登记/);
+  assert.doesNotMatch(page, /千川|同步中|正在登记|waiting_muse|账号|限流/);
 });
 
-test('批量生成无结果时显示进度，视频续跑期间也可预览已完成素材', () => {
+test('批量生成无结果时显示进度，当前任务的已完成视频可先预览', () => {
   const page = readFileSync(new URL('../src/pages/campaigns/create/CreateMaterialsStep.vue', import.meta.url), 'utf8');
   const branches = page.match(/<template v-if="batchRunning">([\s\S]*?)<\/template>\s*<template v-if="!batchRunning \|\| showCompletedVideos">([\s\S]*?)<\/main>/);
   assert.ok(branches, '应分别保留批量生成进度和素材结果分支');
   const [, running, results] = branches;
-  assert.match(page, /showCompletedVideos = computed\(\(\) => \['video_slot_resume', 'waiting_muse_account', 'waiting_muse_receipt'\]/);
-  assert.match(page, /material\.type === 'VIDEO' && materialHasPreview\(material\)/);
+  assert.match(page, /material\.currentGeneration && material\.type === 'VIDEO' && \(materialHasPreview\(material\) \|\| canPreviewWhileSyncing\(material\)\)/);
+  assert.doesNotMatch(page, /waiting_muse|video_slot_resume/);
   assert.match(running, /<MaterialGenerationProgress\b/);
   assert.doesNotMatch(running, /<button\b|预览/);
   assert.match(results, /<MaterialPreview\b/);
