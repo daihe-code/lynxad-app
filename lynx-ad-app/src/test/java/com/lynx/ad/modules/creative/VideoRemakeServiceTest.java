@@ -233,11 +233,11 @@ class VideoRemakeServiceTest {
         when(store.find("tenant", ID, true)).thenAnswer(call -> Optional.of(leased(waiting, lease.get())));
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(awaitingConfirmation());
         when(charges.hold("tenant", "remake:" + ID, "binding", "actor", Map.of("video", 1)))
-                .thenThrow(new BizException(1901, "积分不足"));
+                .thenThrow(new BizException(1903, "可用积分不足"));
 
         service.advance();
 
-        verify(store).update(waiting, lease.get(), "FAILED", ENGINE, "积分不足", 0);
+        verify(store).update(waiting, lease.get(), "FAILED", ENGINE, "可用积分不足", 0);
         verify(store, never()).queueConfirmation(any(), anyString());
         verify(engine, never()).remake(eq("POST"), anyString(), any());
         verify(charges, never()).finish(any(), any(), any());
@@ -253,6 +253,34 @@ class VideoRemakeServiceTest {
     private static Task leased(Task task, String lease) {
         return new Task(task.tenant(), task.id(), task.actor(), task.binding(), task.product(), task.engine(), task.phase(),
                 task.request(), task.confirmation(), task.asset(), task.error(), lease, task.createdAt());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "FAILED | 可用积分不足 | 可用积分不足，本次未生成视频。",
+            "FAILED | 积分不足 | 可用积分不足，本次未生成视频。",
+            "FAILED | 生成任务尚未预占积分，请重新提交 | 生成任务尚未预占积分，请重新提交",
+            "FAILED | Seedance 生成异常 | 本次未生成可交付的视频。",
+            "NEEDS_ATTENTION | Muse 成片时长超出已确认预算，或没有完整视频；未裁掉关键场次 | 本次暂无可交付视频。",
+            "NEEDS_ATTENTION | Muse 服务积分不足 | 本次暂无可交付视频。"
+    })
+    void taskHistoryAndDetailDoNotExposeEngineErrorsOrMisreportInsufficientPoints(String phase, String error, String expected) {
+        var task = new Task("tenant", ID, "actor", "binding", "水杯", ENGINE, phase, "{}", "{}", null, error,
+                null, Instant.EPOCH);
+        var access = mock(WorkspaceAccess.class);
+        when(access.canReadBinding("tenant", "binding")).thenReturn(true);
+        var readableService = new VideoRemakeService(engine, catalog, mock(AccountBindingRegistry.class), access,
+                charges, new WorkspacePricing(), store, mock(CreationAssetImporter.class), mock(AssetUploadService.class),
+                mock(TransactionTemplate.class), json);
+        when(store.find("tenant", ID, false)).thenReturn(Optional.of(task));
+        when(store.history("tenant", "actor")).thenReturn(List.of(task));
+
+        var detail = readableService.get("tenant", "actor", ID);
+        assertEquals(phase, detail.phase());
+        assertEquals(expected, detail.error());
+        assertNull(detail.videoUrl());
+        assertEquals(expected, readableService.history("tenant", "actor").getFirst().error());
+        verifyNoInteractions(charges);
     }
 
     @Test

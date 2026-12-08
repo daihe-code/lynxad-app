@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,6 +47,9 @@ public class VideoRemakeService {
     private com.lynx.ad.modules.tenant.application.WorkspaceFoundation teamLifecycle;
     private static final Logger LOG = LoggerFactory.getLogger(VideoRemakeService.class);
     private static final String TEMPLATE_AUTO_CONFIRM = "_template_auto_confirm";
+    private static final Pattern INTERNAL_MODEL_NAME = Pattern.compile(
+            "(?i)(?<![a-z])(?:muse|kling|seedance|happy[ _-]?horse)(?![a-z])|可灵");
+    private static final String NO_VIDEO_INSUFFICIENT_POINTS = "可用积分不足，本次未生成视频。";
     public static final int CHUNK_BYTES = 1024 * 1024;
 
     private final CreationEngineClient engine;
@@ -355,7 +359,7 @@ public class VideoRemakeService {
             var reserved = charges.quote(tenant, chargeKey(task));
             if (reserved != null) quote = new RemakeQuote(reserved.total(), null);
         }
-        return new View(task.id(), task.product(), task.phase(), data.path("stage").asText(null), task.error(),
+        return new View(task.id(), task.product(), task.phase(), data.path("stage").asText(null), publicTaskError(task, task.error()),
                 task.createdAt(), task.asset(), data.get("plan"), finished ? result.path("video_url").asText(null) : null,
                 finished ? result.path("cover_url").asText(null) : null, adNotices, data.get("output_spec"),
                 quote, auditIssues(data), auditWarnings(data), productImageUrls(task), consistencyIssues(data),
@@ -808,13 +812,28 @@ public class VideoRemakeService {
     }
 
     private View summary(Task task) {
-        return new View(task.id(), task.product(), task.phase(), null, task.error(),
+        return new View(task.id(), task.product(), task.phase(), null, publicTaskError(task, task.error()),
                 task.createdAt(), task.asset(), null, null, null, List.of(), null, null, List.of(), List.of(),
                 productImageUrls(task), List.of(), List.of(), List.of(), List.of());
     }
 
+    private static boolean insufficientPoints(String message) {
+        return "可用积分不足".equals(message) || "积分不足".equals(message);
+    }
+
+    // Keep engine diagnostics in the task record, not in the user-facing error.
+    private static String publicTaskError(Task task, String message) {
+        if (message == null) return null;
+        String phase = task.phase();
+        if ("NEEDS_ATTENTION".equals(phase)) return "本次暂无可交付视频。";
+        if ("FAILED".equals(phase) && insufficientPoints(message)) return NO_VIDEO_INSUFFICIENT_POINTS;
+        if (!INTERNAL_MODEL_NAME.matcher(message).find()) return message;
+        return "FAILED".equals(phase) ? "本次未生成可交付的视频。" : "暂未取得最新进度。";
+    }
+
     // Keep the stored failure readable when the engine is temporarily unavailable.
     private View failedView(Task task) {
+        if (insufficientPoints(task.error())) return summary(task);
         try {
             var data = detail(task);
             var issues = auditIssues(data);
@@ -827,7 +846,7 @@ public class VideoRemakeService {
             boolean resumable = Set.of("muse_review_refreshed", "muse_reference_repair_available").contains(stage == null ? "" : stage);
             if (!resumable && issues.isEmpty() && warnings.isEmpty() && consistency.isEmpty() && generationWarnings.isEmpty() && shotRetries.isEmpty()) return summary(task);
             return new View(task.id(), task.product(), task.phase(), stage,
-                    error(data, task.error()), task.createdAt(), task.asset(), null, null, null, List.of(),
+                    publicTaskError(task, error(data, task.error())), task.createdAt(), task.asset(), null, null, null, List.of(),
                     null, null, issues, warnings, productImageUrls(task), consistency, generationWarnings, shotRetries,
                     VideoRemakeGeneration.progressSteps(data));
         } catch (RuntimeException ex) {
