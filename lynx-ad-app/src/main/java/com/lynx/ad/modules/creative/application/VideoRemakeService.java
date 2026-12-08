@@ -43,6 +43,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class VideoRemakeService {
     private static final Logger LOG = LoggerFactory.getLogger(VideoRemakeService.class);
     private static final String TEMPLATE_AUTO_CONFIRM = "_template_auto_confirm";
+    private static final String NO_DELIVERABLE_VIDEO = "本次未生成可交付的视频。";
     public static final int CHUNK_BYTES = 1024 * 1024;
 
     private final CreationEngineClient engine;
@@ -320,7 +321,6 @@ public class VideoRemakeService {
             store.lockWorkspace(tenant);
             var previous = store.find(tenant, id, false);
             if (previous.isPresent()) return summary(owned(tenant, actor, id));
-            if (store.pending(tenant, actor) >= 3) throw input("当前有 3 个复刻任务正在处理");
             if (store.recent(tenant, actor) >= 10) throw input("近 24 小时的复刻分析次数已用完");
             store.create(tenant, id, actor, request.bindingId(), productName, payload.toString());
             return summary(owned(tenant, actor, id));
@@ -400,7 +400,6 @@ public class VideoRemakeService {
             store.lockWorkspace(task.tenant());
             var locked = store.find(task.tenant(), task.id(), true).orElseThrow();
             if (!"REVIEW".equals(locked.phase())) return summary(locked);
-            if (store.pending(task.tenant(), task.actor()) >= 3) throw input("当前有 3 个复刻任务正在处理");
             charges.hold(task.tenant(), chargeKey(locked), locked.binding(), task.actor(), charge.units());
             var quote = charges.quote(task.tenant(), chargeKey(locked));
             if (quote == null || !quote.requested().equals(charge.units()) || quote.total().compareTo(accepted) != 0)
@@ -534,9 +533,9 @@ public class VideoRemakeService {
                 return summary(locked);
             }
             if (!"FAILED".equals(locked.phase()) || locked.asset() != null || !task.engine().equals(locked.engine())
-                    || !actor.equals(locked.actor()) || store.pending(tenant, actor) >= 3
+                    || !actor.equals(locked.actor())
                     || !java.util.Objects.equals(raced, existing) || isReferenceRepair(locked))
-                throw input("任务状态已变化或正在生成的任务已达上限");
+                throw input("任务状态已变化，请刷新后再试");
             if (quote.referenceRepair()) charges.requireRemakeReleased(tenant, continuationChargeKey(locked));
             var charge = quote.referenceRepair() ? referenceRepairChargeKey(locked) : continuationChargeKey(locked);
             charges.holdRemakeContinuation(tenant, originalChargeKey(locked), charge, locked.binding(), actor,
@@ -595,6 +594,18 @@ public class VideoRemakeService {
     }
 
     private void advance(Task task, String token) {
+        if ("NEEDS_ATTENTION".equals(task.phase())) {
+            // This legacy phase was recorded after a terminal response; preserve a recovered result if present.
+            JsonNode current = null;
+            if (task.engine() != null) {
+                try { current = detail(task); }
+                catch (BizException ex) { LOG.info("Legacy remake receipt unavailable for task {}", task.id()); }
+            }
+            if (current != null && "succeeded".equals(current.path("status").asText()))
+                finishDelivery(task, token, current, true);
+            else complete(task, token, "FAILED", NO_DELIVERABLE_VIDEO, true, false);
+            return;
+        }
         if ("CREATING".equals(task.phase())) {
             var payload = (ObjectNode) parse(task.request());
             payload.remove("_charge_by_second");
@@ -634,33 +645,39 @@ public class VideoRemakeService {
                     store.update(task, token, "REVIEW", task.engine(), null, 30);
                 } else autoConfirm(task, token, current);
             }
-            case "succeeded" -> {
-                if (templateDriven(task)) {
-                    var held = paid ? charges.quote(task.tenant(), chargeKey(task)) : null;
-                    var unit = WorkspacePricing.REMAKE_720P_SECOND;
-                    int seconds = held == null || !held.requested().keySet().equals(Set.of(unit)) ? 0
-                            : templateDeliveredSeconds(current, held.requested().get(unit));
-                    if (seconds <= 0) throw input("模板复刻成片或实际结算时长待核对");
-                    tx.executeWithoutResult(status -> {
-                        if (store.update(task, token, "SUCCEEDED", task.engine(), null, 0)) {
-                            charges.finish(task.tenant(), chargeKey(task), Map.of(unit, seconds));
-                        }
-                    });
-                    return;
-                }
-                if (!paid || !current.path("delivery").path("typography_passed").asBoolean()
-                        || current.path("delivery").path("video_url").asText().isBlank()
-                        || current.path("delivery").path("cover_url").asText().isBlank())
-                    throw input("成片尚未通过交付核对");
-                complete(task, token, "SUCCEEDED", null, true, true);
-            }
+            case "succeeded" -> finishDelivery(task, token, current, paid);
             case "failed" -> complete(task, token, "FAILED", error(current, "复刻任务执行失败"), paid, false);
-            case "needs_attention" -> store.update(task, token, paid ? "NEEDS_ATTENTION" : task.phase(), task.engine(),
-                    error(current, paid ? "生成结果待核对，积分仍在预占中" : "分析结果待核对"), 60);
-            case "review_queued", "review_processing" -> store.update(task, token,
+            case "needs_attention" -> complete(task, token, "FAILED", NO_DELIVERABLE_VIDEO, paid, false);
+            case "queued", "processing", "review_queued", "review_processing" -> store.update(task, token,
                     paid ? "GENERATING" : "PLANNING", task.engine(), error(current, null), 8);
-            default -> throw input("复刻任务状态待核对");
+            default -> throw input("未取得复刻任务状态");
         }
+    }
+
+    private void finishDelivery(Task task, String token, JsonNode current, boolean paid) {
+        // Keep the deployed settlement and pricing contract: this release changes failure, not charging.
+        if (templateDriven(task)) {
+            var held = paid ? charges.quote(task.tenant(), chargeKey(task)) : null;
+            var unit = WorkspacePricing.REMAKE_720P_SECOND;
+            int seconds = held == null || !held.requested().keySet().equals(Set.of(unit)) ? 0
+                    : templateDeliveredSeconds(current, held.requested().get(unit));
+            if (seconds <= 0) {
+                complete(task, token, "FAILED", NO_DELIVERABLE_VIDEO, paid, false);
+                return;
+            }
+            tx.executeWithoutResult(status -> {
+                if (store.update(task, token, "SUCCEEDED", task.engine(), null, 0))
+                    charges.finish(task.tenant(), chargeKey(task), Map.of(unit, seconds));
+            });
+            return;
+        }
+        var delivery = current.path("delivery");
+        if (!paid || !delivery.path("typography_passed").asBoolean()
+                || delivery.path("video_url").asText().isBlank() || delivery.path("cover_url").asText().isBlank()) {
+            complete(task, token, "FAILED", NO_DELIVERABLE_VIDEO, paid, false);
+            return;
+        }
+        complete(task, token, "SUCCEEDED", null, true, true);
     }
 
     private void autoConfirm(Task task, String token, JsonNode data) {
@@ -679,11 +696,6 @@ public class VideoRemakeService {
                 store.lockWorkspace(task.tenant());
                 var locked = store.find(task.tenant(), task.id(), true).orElseThrow();
                 if (!token.equals(locked.lease()) || !Set.of("PLANNING", "REVIEW").contains(locked.phase())) return null;
-                // A waiting review predates this worker and has not yet taken an active slot.
-                if ("REVIEW".equals(locked.phase()) && store.pending(task.tenant(), task.actor()) >= 3) {
-                    store.update(locked, token, locked.phase(), locked.engine(), null, 30);
-                    return null;
-                }
                 charges.hold(locked.tenant(), chargeKey(locked), locked.binding(), locked.actor(), charge.units());
                 var quote = charges.quote(locked.tenant(), chargeKey(locked));
                 if (quote == null || !quote.requested().equals(charge.units())
@@ -766,7 +778,9 @@ public class VideoRemakeService {
     }
 
     private View summary(Task task) {
-        return new View(task.id(), task.product(), task.phase(), null, task.error(),
+        boolean legacyFailure = "NEEDS_ATTENTION".equals(task.phase());
+        return new View(task.id(), task.product(), legacyFailure ? "FAILED" : task.phase(), null,
+                legacyFailure ? NO_DELIVERABLE_VIDEO : task.error(),
                 task.createdAt(), task.asset(), null, null, null, List.of(), null, null, List.of(), List.of(),
                 productImageUrls(task), List.of(), List.of(), List.of(), List.of());
     }
@@ -784,8 +798,9 @@ public class VideoRemakeService {
                     ? "muse_reference_repair_available" : data.path("stage").asText(null);
             boolean resumable = Set.of("muse_review_refreshed", "muse_reference_repair_available").contains(stage == null ? "" : stage);
             if (!resumable && issues.isEmpty() && warnings.isEmpty() && consistency.isEmpty() && generationWarnings.isEmpty() && shotRetries.isEmpty()) return summary(task);
+            String failure = NO_DELIVERABLE_VIDEO.equals(task.error()) ? NO_DELIVERABLE_VIDEO : error(data, task.error());
             return new View(task.id(), task.product(), task.phase(), stage,
-                    error(data, task.error()), task.createdAt(), task.asset(), null, null, null, List.of(),
+                    failure, task.createdAt(), task.asset(), null, null, null, List.of(),
                     null, null, issues, warnings, productImageUrls(task), consistency, generationWarnings, shotRetries,
                     VideoRemakeGeneration.progressSteps(data));
         } catch (RuntimeException ex) {
