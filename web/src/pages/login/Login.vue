@@ -29,8 +29,12 @@
       <section class="login-hero" aria-label="产品能力">
         <img class="login-hero__logo" src="/shigexiang-logo.svg" alt="" width="58" height="58">
         <div class="login-hero__copy">
-          <h1>{{ slide.title }}<br>{{ slide.line }}</h1>
-          <p>{{ slide.description }}</p>
+          <Transition name="login-hero-scroll" @before-leave="hideLeavingSlide">
+            <div :key="activeSlide" class="login-hero__slide">
+              <h1>{{ slide.title }}<br>{{ slide.line }}</h1>
+              <p>{{ slide.description }}</p>
+            </div>
+          </Transition>
         </div>
         <div class="login-dots" role="group" aria-label="切换产品介绍" @focusin="stopCarousel">
           <button v-for="(item, index) in slides" :key="item.title" class="login-dot" type="button"
@@ -243,6 +247,10 @@ const formHint = computed(() => resetting.value ? "验证手机号后设置新�
 let carouselTimer: number | undefined;
 let reducedMotion: MediaQueryList | undefined;
 let carouselStopped = false;
+
+function hideLeavingSlide(el: Element) {
+  el.setAttribute("aria-hidden", "true");
+}
 
 function clearCarouselTimer() {
   if (carouselTimer !== undefined) window.clearInterval(carouselTimer);
