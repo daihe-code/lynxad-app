@@ -261,8 +261,8 @@ class VideoRemakeServiceTest {
             "FAILED | 积分不足 | 可用积分不足，本次未生成视频。",
             "FAILED | 生成任务尚未预占积分，请重新提交 | 生成任务尚未预占积分，请重新提交",
             "FAILED | Seedance 生成异常 | 本次未生成可交付的视频。",
-            "NEEDS_ATTENTION | Muse 成片时长超出已确认预算，或没有完整视频；未裁掉关键场次 | 本次暂无可交付视频。",
-            "NEEDS_ATTENTION | Muse 服务积分不足 | 本次暂无可交付视频。"
+            "NEEDS_ATTENTION | Muse 成片时长超出已确认预算，或没有完整视频；未裁掉关键场次 | 本次未生成可交付的视频。",
+            "NEEDS_ATTENTION | Muse 服务积分不足 | 本次未生成可交付的视频。"
     })
     void taskHistoryAndDetailDoNotExposeEngineErrorsOrMisreportInsufficientPoints(String phase, String error, String expected) {
         var task = new Task("tenant", ID, "actor", "binding", "水杯", ENGINE, phase, "{}", "{}", null, error,
@@ -276,10 +276,13 @@ class VideoRemakeServiceTest {
         when(store.history("tenant", "actor")).thenReturn(List.of(task));
 
         var detail = readableService.get("tenant", "actor", ID);
-        assertEquals(phase, detail.phase());
+        String shownPhase = "NEEDS_ATTENTION".equals(phase) ? "FAILED" : phase;
+        assertEquals(shownPhase, detail.phase());
         assertEquals(expected, detail.error());
         assertNull(detail.videoUrl());
-        assertEquals(expected, readableService.history("tenant", "actor").getFirst().error());
+        var entry = readableService.history("tenant", "actor").getFirst();
+        assertEquals(shownPhase, entry.phase());
+        assertEquals(expected, entry.error());
         verifyNoInteractions(charges);
     }
 
@@ -375,19 +378,24 @@ class VideoRemakeServiceTest {
         verifyNoInteractions(charges);
     }
 
-    @Test
-    void successfulDeliverySettlesTheWholeReservation() throws Exception {
-        var generating = row("GENERATING", "{\"follow_source\":true}");
+    @ParameterizedTest
+    @CsvSource({"GENERATING", "NEEDS_ATTENTION"})
+    void verifiedDeliveryIsPreservedButUnknownUsageIsNotChargedAtItsQuote(String phase) throws Exception {
+        var generating = row(phase, "{\"follow_source\":true}");
         when(store.due()).thenReturn(List.of(generating));
         when(store.claim(eq(generating), anyString())).thenReturn(true);
         when(store.update(eq(generating), anyString(), eq("SUCCEEDED"), eq(ENGINE), isNull(), eq(0L))).thenReturn(true);
+        when(charges.quote("tenant", "remake:" + ID)).thenReturn(
+                new GenerationCharges.Quote(null, Map.of("video", 1), Map.of("video", RATE)));
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.readTree("""
                 {"id":"%s","store_id":"tenant","status":"succeeded","delivery":{"typography_passed":true,
                  "video_url":"https://example.com/clip.mp4","cover_url":"https://example.com/cover.png"}}
                 """.formatted(ENGINE)));
         service.advance();
-        verify(charges).finishAll("tenant", "remake:" + ID);
+        verify(charges).finishMeasured(eq("tenant"), eq("remake:" + ID), argThat(usage ->
+                usage.verified().isEmpty() && usage.missing().size() == 1));
         verify(charges, never()).finish(any(), any(), any());
+        verify(charges, never()).finishAll(any(), any());
     }
 
     @Test
@@ -517,13 +525,13 @@ class VideoRemakeServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"30,true,true", "46,true,false", "30,false,false"})
-    void templateModeSettlesOnlyValidatedActualSeconds(int seconds, boolean approved, boolean settles) throws Exception {
+    @CsvSource({"30,true", "46,true", "30,false"})
+    void templateModeSettlesActualSecondsOnlyForVerifiedDelivery(int seconds, boolean approved) throws Exception {
         var generating = row("GENERATING", "{\"follow_source\":true,\"template_driven\":true}");
         var unit = WorkspacePricing.REMAKE_720P_SECOND;
         when(store.due()).thenReturn(List.of(generating));
         when(store.claim(eq(generating), anyString())).thenReturn(true);
-        when(store.update(eq(generating), anyString(), eq("SUCCEEDED"), eq(ENGINE), isNull(), eq(0L))).thenReturn(true);
+        when(store.update(eq(generating), anyString(), anyString(), eq(ENGINE), nullable(String.class), eq(0L))).thenReturn(true);
         when(charges.quote("tenant", "remake:" + ID)).thenReturn(new GenerationCharges.Quote(null,
                 Map.of(unit, 45), Map.of(unit, BigDecimal.valueOf(40))));
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.readTree("""
@@ -533,9 +541,18 @@ class VideoRemakeServiceTest {
                  "cover_url":"https://example.com/poster.png"}}
                 """.formatted(ENGINE, approved, seconds, seconds)));
         service.advance();
-        verify(charges, times(settles ? 1 : 0)).finish("tenant", "remake:" + ID, Map.of(unit, seconds));
         verify(charges, never()).finishAll(any(), any());
-        if (!settles) verify(charges, never()).finish(any(), any(), any());
+        if (approved) {
+            verify(store).update(eq(generating), anyString(), eq("SUCCEEDED"), eq(ENGINE), isNull(), eq(0L));
+            verify(charges).finishMeasured("tenant", "remake:" + ID,
+                    new GenerationCharges.MeasuredUsage(Map.of(unit, seconds), List.of()));
+            verify(charges, never()).finish(any(), any(), any());
+        } else {
+            verify(store).update(eq(generating), anyString(), eq("FAILED"), eq(ENGINE),
+                    eq("本次未生成可交付的视频。"), eq(0L));
+            verify(charges).finish("tenant", "remake:" + ID, Map.of());
+            verify(charges, never()).finishMeasured(any(), any(), any());
+        }
     }
 
     @Test
@@ -743,20 +760,63 @@ class VideoRemakeServiceTest {
         assertTrue(service.get("tenant", "actor", ID).productImageUrls().isEmpty());
     }
 
-    @Test
-    void definitiveFailureReleasesReservationButUncertainReceiptDoesNot() throws Exception {
-        var generating = row("GENERATING");
+    @ParameterizedTest
+    @CsvSource({"GENERATING,failed", "GENERATING,needs_attention", "PLANNING,needs_attention"})
+    void terminalEngineFailureIsNotQueuedForReview(String phase, String status) throws Exception {
+        var generating = row(phase);
         when(store.due()).thenReturn(List.of(generating));
         when(store.claim(eq(generating), anyString())).thenReturn(true);
         when(store.update(eq(generating), anyString(), anyString(), eq(ENGINE), any(), anyLong())).thenReturn(true);
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(
-                json.readTree("{\"id\":\"" + ENGINE + "\",\"store_id\":\"tenant\",\"status\":\"needs_attention\"}"),
-                json.readTree("{\"id\":\"" + ENGINE + "\",\"store_id\":\"tenant\",\"status\":\"failed\"}"));
+                json.createObjectNode().put("id", ENGINE).put("store_id", "tenant").put("status", status));
 
         service.advance();
-        verify(charges, never()).finish(any(), any(), any());
+        verify(store).update(eq(generating), anyString(), eq("FAILED"), eq(ENGINE), anyString(), eq(0L));
+        verify(charges, times("PLANNING".equals(phase) ? 0 : 1)).finish("tenant", "remake:" + ID, Map.of());
+        verify(engine, never()).remake(eq("POST"), anyString(), any());
+    }
+
+    @Test
+    void threeStaleReceiptsAreClosedAndANewTaskStillReachesTheEngine() {
+        var stale = java.util.stream.IntStream.range(1, 4).mapToObj(i ->
+                new Task("tenant", "10000000-0000-0000-0000-00000000000" + i, "actor", "binding", "水杯",
+                        "rpt_" + String.valueOf(i).repeat(32), "NEEDS_ATTENTION", "{}", "{}", null,
+                        "旧回执", null, Instant.EPOCH)).toList();
+        var next = new Task("tenant", "10000000-0000-0000-0000-000000000004", "actor", "binding", "水杯",
+                null, "CREATING", "{}", null, null, null, null, Instant.EPOCH);
+        var due = new java.util.ArrayList<>(stale);
+        due.add(next);
+        when(store.due()).thenReturn(due);
+        when(store.claim(any(), anyString())).thenReturn(true);
+        when(store.update(any(), anyString(), eq("FAILED"), anyString(), anyString(), eq(0L))).thenReturn(true);
+        for (var old : stale)
+            when(engine.remake("GET", "/tasks/" + old.engine() + "?store_id=tenant", null)).thenThrow(
+                    new CreationEngineClient.RemakeEngineError(404));
+        when(engine.remake(eq("POST"), eq("/tasks"), any())).thenReturn(
+                json.createObjectNode().put("id", "rpt_" + "4".repeat(32)).put("store_id", "tenant"));
+
         service.advance();
-        verify(charges).finish("tenant", "remake:" + ID, Map.of());
+
+        for (var old : stale) {
+            verify(store).update(eq(old), anyString(), eq("FAILED"), eq(old.engine()), eq("本次未生成可交付的视频。"), eq(0L));
+            verify(charges).finish("tenant", "remake:" + old.id(), Map.of());
+        }
+        verify(engine, times(1)).remake(eq("POST"), eq("/tasks"), any());
+        verify(store).update(eq(next), anyString(), eq("PLANNING"), eq("rpt_" + "4".repeat(32)), isNull(), eq(3L));
+    }
+
+    @Test
+    void aTaskActuallyStillInTheEngineQueueKeepsItsReservation() {
+        var task = row("GENERATING");
+        when(store.due()).thenReturn(List.of(task));
+        when(store.claim(eq(task), anyString())).thenReturn(true);
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(
+                json.createObjectNode().put("id", ENGINE).put("store_id", "tenant").put("status", "review_queued"));
+
+        service.advance();
+
+        verify(store).update(eq(task), anyString(), eq("GENERATING"), eq(ENGINE), isNull(), eq(8L));
+        verifyNoInteractions(charges);
     }
 
     private Task row(String phase) {

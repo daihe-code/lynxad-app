@@ -30,13 +30,6 @@ public class VideoRemakeStore {
         jdbc.queryForList("SELECT id FROM sys_tenant WHERE id=? FOR UPDATE", String.class, tenant);
     }
 
-    public int pending(String tenant, String actor) {
-        return jdbc.queryForObject("""
-                SELECT COUNT(*) FROM creative_video_remake WHERE tenant_id=? AND actor_id=?
-                  AND phase IN ('CREATING','PLANNING','CONFIRMING','SENDING','GENERATING','NEEDS_ATTENTION')
-                """, Integer.class, tenant, actor);
-    }
-
     public int recent(String tenant, String actor) {
         return jdbc.queryForObject("""
                 SELECT COUNT(*) FROM creative_video_remake WHERE tenant_id=? AND actor_id=? AND created_at>=?

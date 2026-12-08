@@ -226,7 +226,7 @@
       <section v-else-if="panel === 'history'" class="remake-history">
         <div class="remake-history-bar">
           <label><span class="remake-sr-only">搜索任务</span><input v-model="historyQuery" type="search" placeholder="搜索商品名称或任务 ID"></label>
-          <label><span class="remake-sr-only">任务状态</span><select v-model="historyFilter"><option value="all">全部状态</option><option value="running">处理中</option><option value="completed">成片已就绪</option><option value="attention">失败或待核对</option></select></label>
+          <label><span class="remake-sr-only">任务状态</span><select v-model="historyFilter"><option value="all">全部状态</option><option value="running">处理中</option><option value="completed">成片已就绪</option><option value="failed">复刻失败</option></select></label>
           <el-button :loading="historyLoading" @click="history"><AssetIcon name="refresh" />刷新</el-button>
         </div>
         <p v-if="historyError" class="remake-error" role="alert">{{ historyError }}</p>
@@ -255,7 +255,7 @@
           <div class="remake-task-title"><h3>{{ task.product }}</h3>
             <span class="remake-status" :data-tone="taskTone(task.phase)" role="status">{{ phaseLabel(task.phase) }}</span>
           </div>
-          <p v-if="task.error" class="remake-error remake-task-error" role="alert">{{ task.error }}</p>
+          <p v-if="shownTaskError" class="remake-error remake-task-error" role="alert">{{ shownTaskError }}</p>
           <details v-if="task.consistencyIssues?.length || task.auditIssues?.length || task.generationWarnings?.length || task.shotRetries?.length"
             class="remake-details">
             <summary>查看详情</summary>
@@ -325,7 +325,7 @@
               <p v-if="taskError" class="remake-error" role="alert">{{ taskError }}</p>
               <div class="remake-progress-actions">
                 <el-button v-if="templateQuote" type="primary" :loading="busy" :disabled="taskLoading" @click="confirmTemplateBudget">确认预算并生成</el-button>
-                <el-button v-if="task.phase !== 'FAILED'" :loading="taskLoading" :disabled="busy" @click="refreshTask">刷新状态</el-button>
+                <el-button v-if="inProgress.has(task.phase)" :loading="taskLoading" :disabled="busy" @click="refreshTask">刷新状态</el-button>
                 <el-button v-else-if="resumableStage(task.stage)" type="primary" :loading="busy" @click="resumeCheckpoint">
                   {{ task.stage === 'muse_reference_repair_available' ? '修复参考图并继续' : '从审核断点继续' }}
                 </el-button>
@@ -504,8 +504,10 @@ let poll: ReturnType<typeof setTimeout> | undefined;
 const inProgress = new Set<RemakeTask['phase']>(['CREATING', 'PLANNING', 'REVIEW', 'CONFIRMING', 'SENDING', 'GENERATING']);
 const labels: Record<RemakeTask['phase'], string> = {
   CREATING: '等待分析', PLANNING: '正在分析视频', REVIEW: '正在准备生成', CONFIRMING: '正在确认生成',
-  SENDING: '正在提交生成', GENERATING: '正在生成', SUCCEEDED: '成片已就绪', FAILED: '复刻失败', NEEDS_ATTENTION: '结果待核对',
+  SENDING: '正在提交生成', GENERATING: '正在生成', SUCCEEDED: '成片已就绪', FAILED: '复刻失败', NEEDS_ATTENTION: '复刻失败',
 };
+// Older application instances can still return this terminal phase during a rolling upgrade.
+const shownTaskError = computed(() => task.value?.phase === 'NEEDS_ATTENTION' ? '本次未生成可交付的视频。' : task.value?.error);
 const phaseLabel = (phase: RemakeTask['phase']) => labels[phase] ?? phase;
 const formatDate = (date: string) => new Date(date).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' });
 function message(cause: unknown) {
@@ -516,8 +518,7 @@ function message(cause: unknown) {
 
 function taskTone(phase: RemakeTask['phase']) {
   if (phase === 'SUCCEEDED') return 'success';
-  if (phase === 'FAILED') return 'danger';
-  if (phase === 'NEEDS_ATTENTION') return 'warning';
+  if (phase === 'FAILED' || phase === 'NEEDS_ATTENTION') return 'danger';
   return 'progress';
 }
 function taskAction(phase: RemakeTask['phase']) {
@@ -528,7 +529,7 @@ const filteredTasks = computed(() => {
   const query = historyQuery.value.trim().toLowerCase();
   return tasks.value.filter(item => {
     const group = inProgress.has(item.phase) ? 'running' : item.phase === 'SUCCEEDED' ? 'completed'
-      : 'attention';
+      : 'failed';
     return (historyFilter.value === 'all' || historyFilter.value === group)
       && (!query || item.product.toLowerCase().includes(query) || item.id.toLowerCase().includes(query));
   });
