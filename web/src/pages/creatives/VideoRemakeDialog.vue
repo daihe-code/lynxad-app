@@ -365,7 +365,7 @@
         </section>
         <section>
           <h3>责任承担</h3>
-          <p><strong>因商家未经授权、超出授权范围或违法使用素材及成片引发的纠纷，由商家依法处理并承担相应法律责任。</strong>坤境智营提供视频生成与复刻技术服务，依法履行平台义务并承担相应责任。</p>
+          <p><strong>因商家未经授权、超出授权范围或违法使用素材及成片引发的纠纷，由商家依法处理并承担相应法律责任。</strong>拾个向提供视频生成与复刻技术服务，依法履行平台义务并承担相应责任。</p>
         </section>
       </div>
       <template #footer><el-button type="primary" @click="rightsAgreementOpen = false">返回确认</el-button></template>

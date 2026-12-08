@@ -63,7 +63,7 @@ class AlipaySettlementTest {
                 now.plusSeconds(3600), false, "ADMIN", 0, null, now);
         when(subscriptions.findByTenant(tenant)).thenReturn(Optional.of(adminPlan));
         String url = "https://openapi.alipay.com/gateway.do?test=recharge";
-        when(alipay.checkoutUrl(any(), eq("坤境智营积分充值"), eq(true))).thenReturn(url);
+        when(alipay.checkoutUrl(any(), eq("拾个向积分充值"), eq(true))).thenReturn(url);
 
         assertEquals("/subscription/alipay-checkout?order=" + orderId + "&kind=recharge",
                 checkout.create(tenant, orderId, null, true).codeUrl());
@@ -74,7 +74,7 @@ class AlipaySettlementTest {
 
         adminPlan.expire(now);
         assertEquals(1904, assertThrows(BizException.class, () -> checkout.create(tenant, orderId, null, true)).code());
-        verify(alipay).checkoutUrl(any(), eq("坤境智营积分充值"), eq(true));
+        verify(alipay).checkoutUrl(any(), eq("拾个向积分充值"), eq(true));
     }
 
     @Test

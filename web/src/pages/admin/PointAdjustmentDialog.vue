@@ -2,7 +2,7 @@
   <el-dialog :model-value="true" title="调整积分" width="min(480px, 95vw)" append-to-body
     :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" @close="emit('close')">
     <p class="target">{{ target.tenantName || target.tenantId }} · {{ target.nickname || target.phone }}</p>
-    <p class="target-note">同一坤境账户下的成员共享积分。</p>
+    <p class="target-note">同一拾个向账户下的成员共享积分。</p>
     <div v-if="wallet" class="balance">
       <div>可用积分 <strong>{{ points(wallet.available) }}</strong></div>
       <div>预占积分 <strong>{{ points(wallet.frozen) }}</strong></div>

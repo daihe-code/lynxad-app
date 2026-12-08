@@ -129,7 +129,7 @@ public class PaymentCommandService {
                 order.id(),
                 paymentId,
                 order.payableFen(),
-                order.type() == OrderType.POINT_RECHARGE ? "坤境积分充值" : order.planCode().displayName(),
+                order.type() == OrderType.POINT_RECHARGE ? "拾个向积分充值" : order.planCode().displayName(),
                 properties.getPayment().getWechat().getNotifyUrl()));
         Instant now = Instant.now();
         BillingPayment payment = new BillingPayment(
@@ -279,7 +279,7 @@ public class PaymentCommandService {
         String code=cashier.code;
         if(code==null||"LEGACY_WX".equals(cashier.mode)&&
                 (cashier.codeIssued==null||cashier.codeIssued.plusSeconds(6900).isBefore(Instant.now()))) {
-            String title=order.type()==OrderType.POINT_RECHARGE?"坤境积分充值":order.planCode().displayName();
+            String title=order.type()==OrderType.POINT_RECHARGE?"拾个向积分充值":order.planCode().displayName();
             code=switch(payment.channel()) {
                 case ALIPAY -> "LEGACY_ALI".equals(cashier.mode)
                         ? alipay.checkoutUrl(payment,title,order.type()==OrderType.POINT_RECHARGE)
@@ -382,7 +382,7 @@ public class PaymentCommandService {
         var payment = existing.orElseGet(() -> newAlipayPayment(order));
         if (alipay.expired(payment, Instant.now())) return PaymentView.from(payment, null, null);
         boolean recharge = order.type() == OrderType.POINT_RECHARGE;
-        String title = recharge ? "坤境智营积分充值" : "坤境智营 " + order.planCode().displayName();
+        String title = recharge ? "拾个向积分充值" : "拾个向 " + order.planCode().displayName();
         String url = alipay.checkoutUrl(payment, title, recharge);
         if (url == null || url.isBlank()) throw new BizException(1610, "暂时无法打开支付宝收银台，请稍后重试");
         // A persisted row means a signed gateway URL may be in a browser. This includes payments from older versions.

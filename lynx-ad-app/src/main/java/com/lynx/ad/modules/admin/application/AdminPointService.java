@@ -99,7 +99,7 @@ public class AdminPointService {
         validateTenant(tenant);
         if (jdbc.queryForList("SELECT id FROM sys_tenant WHERE id=? AND status='ACTIVE' FOR UPDATE",
                         String.class, tenant).isEmpty()) {
-            throw new BizException(1904, "该坤境账户不可用");
+            throw new BizException(1904, "该拾个向账户不可用");
         }
         requireMembership(user, tenant);
         foundation.ensure(tenant);
@@ -108,7 +108,7 @@ public class AdminPointService {
 
     private void validateTenant(String tenant) {
         if (tenant == null || tenant.isBlank() || tenant.length() > 36) {
-            throw new BizException(1904, "该坤境账户不可用");
+            throw new BizException(1904, "该拾个向账户不可用");
         }
     }
 
@@ -117,7 +117,7 @@ public class AdminPointService {
                 SELECT m.tenant_id FROM tenant_member m JOIN sys_user u ON u.id=m.user_id JOIN sys_tenant t ON t.id=m.tenant_id
                 WHERE m.user_id=? AND m.tenant_id=? AND m.status<>'REMOVED' AND u.status<>'DELETED' AND t.status='ACTIVE'
                 """, String.class, user, tenant);
-        if (membership.isEmpty()) throw new BizException(1904, "该用户不属于所选坤境账户，请刷新用户列表");
+        if (membership.isEmpty()) throw new BizException(1904, "该用户不属于所选拾个向账户，请刷新用户列表");
     }
 
     private String fingerprint(List<?> fields) {

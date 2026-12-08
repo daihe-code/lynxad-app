@@ -44,7 +44,7 @@ class AlipayPaymentAdapterTest {
     void officialCheckoutUsesTheStoredAmountAndOrderNumber() throws Exception {
         var payment = new BillingPayment(PAYMENT_ID, new TenantId("workspace"), ORDER_ID, PayChannel.ALIPAY,
                 PaymentStatus.CREATED, 9900, null, null, Instant.parse("2026-11-17T02:00:00Z"), null);
-        var url = URI.create(adapter().checkoutUrl(payment, "坤境智营积分充值", true));
+        var url = URI.create(adapter().checkoutUrl(payment, "拾个向积分充值", true));
         assertEquals("https", url.getScheme());
         assertEquals("openapi.alipay.com", url.getHost());
         assertEquals("/gateway.do", url.getPath());
