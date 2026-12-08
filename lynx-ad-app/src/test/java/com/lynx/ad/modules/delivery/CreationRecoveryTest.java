@@ -235,6 +235,26 @@ class CreationRecoveryTest {
         assertEquals(62,s.progress);assertEquals("media_generation",s.generationStage);
         assertEquals(3,s.generationCounts.size());assertTrue(s.generationCounts.stream().allMatch(c->c.total()==2&&c.completed()==0));
     }
+    @Test void videosAwaitingAnotherAccountKeepCompletedCountAndSameJob() throws Exception {
+        var store=mock(CreationStore.class);var engine=mock(CreationEngineClient.class);var s=new CreationState();
+        s.tenantId="tenant";s.planId="plan";s.engineJobId="job";s.generationStatus="RUNNING";
+        when(store.get("tenant","plan")).thenReturn(s);
+        when(store.mutate(any(),any(),isNull(),any())).thenAnswer(call->{Consumer<CreationState> change=call.getArgument(3);change.accept(s);return s;});
+        when(engine.get(any())).thenReturn(new ObjectMapper().readTree("""
+          {"job_id":"job","status":"processing","progress":{"percent":32,"stage":"waiting_muse_account"},"groups":[
+          {"group_id":"group-1","status":"processing","expected":{"videos":5},"materials":[
+          {"material_id":"one","version":"v1","status":"succeeded","material_type":"video"},
+          {"material_id":"two","version":"v1","status":"succeeded","material_type":"video"}]}]}
+          """));
+        new CreationWorkflowService(store,null,null,null,engine,new ObjectMapper(),null,null,null,null,null,mock(PlatformTransactionManager.class)).process(s);
+        assertEquals("RUNNING",s.generationStatus);
+        assertEquals("job",s.engineJobId);
+        assertEquals("waiting_muse_account",s.generationStage);
+        assertTrue(s.generationMessage.contains("等待可用账号"));
+        var count=s.generationCounts.stream().filter(c->c.type().equals("VIDEO")).findFirst().orElseThrow();
+        assertEquals(2,count.completed());assertEquals(5,count.total());assertEquals(0,count.failed());
+        verify(engine,never()).post(any(),any());
+    }
     @Test void recheckingAFailedDraftImportsLaterEngineResultsWithoutGeneratingAgain() throws Exception {
         var store=mock(CreationStore.class);var engine=mock(CreationEngineClient.class);var importer=mock(CreationAssetImporter.class);var assets=mock(AssetUploadService.class);var payload=mock(CreationPayloadBuilder.class);
         var s=new CreationState();s.tenantId="tenant";s.userId="user";s.planId="plan";s.accountId="account";s.engineJobId="job";s.generationStatus="FAILED";s.engineTerminalStatus="partial_failed";s.generationProductIds=List.of("123","456");

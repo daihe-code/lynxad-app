@@ -6,9 +6,9 @@
       <template v-if="batchRunning">
       <MaterialGenerationProgress ref="generationProgress" :state="state" :reconnecting="reconnecting" :busy="busy || running" :can-retry="canGenerate" @retry="type => emit('retryGeneration', type)" />
       </template>
-      <template v-else>
-      <div v-if="showStatusNotice" class="tip" role="status"><ReferenceIcon class="tip__icon" name="tipmark" /><p class="tip__text">{{ statusMessage }}<span v-if="typographyPendingCount"> 有 {{ typographyPendingCount }} 条素材的文字待完善，现有画面已保留。</span></p></div>
-      <p v-if="running" class="material-processing-message" role="status">正在为所选商品生成或处理素材，已有素材仍可预览；任务会在后台继续。</p>
+      <template v-if="!batchRunning || showCompletedVideos">
+      <div v-if="showStatusNotice && !batchRunning" class="tip" role="status"><ReferenceIcon class="tip__icon" name="tipmark" /><p class="tip__text">{{ statusMessage }}<span v-if="typographyPendingCount"> 有 {{ typographyPendingCount }} 条素材的文字待完善，现有画面已保留。</span></p></div>
+      <p v-if="running && !batchRunning" class="material-processing-message" role="status">正在为所选商品生成或处理素材，已有素材仍可预览；任务会在后台继续。</p>
       <p v-if="state.materialEdit && state.materialEdit.status !== 'SUCCEEDED'" class="material-processing-message" role="status">{{ state.materialEdit.message }}</p>
       <div class="srow"><p class="srow__label">素材可见性<el-tooltip effect="light" placement="top" :trigger="['hover', 'focus']" :show-after="150" popper-class="material-visibility-tooltip"><template #content><p>选择“抖音主页单次可见”后，用户可通过内容推荐看到相关视频与创意；仅当用户在信息流中刷到该视频时，当次进入主页可看到该视频，其他情况主页不展示该视频。</p><p class="material-visibility-tooltip__note">注意：计划下自动生成的视频创意、采纳使用的 AI 修复视频、AIGC 动态创意视频将默认设为单次可见，不跟随设置变化；原抖音主页视频的公开状态不受影响。</p></template><button class="visibility-help" type="button" aria-label="素材可见性说明"><ReferenceIcon name="help-fill" /></button></el-tooltip></p><div class="srow__body">
         <div class="seg seg--lg visibility-switch" :class="{'visibility-switch--always': !visibilityValue}" role="group" aria-label="素材可见性">
@@ -257,6 +257,8 @@ async function saveComposition() {
 }
 const running = computed(() => ['QUEUED','SUBMITTING','RUNNING','IMPORTING','REVISING','UNCERTAIN'].includes(props.state.generationStatus));
 const batchRunning = computed(() => batchGenerationRunning(props.state));
+const showCompletedVideos = computed(() => ['video_slot_resume', 'waiting_muse_account', 'waiting_muse_receipt'].includes(props.state.generationStage || '')
+  && props.state.materials.some(material => material.type === 'VIDEO' && materialHasPreview(material)));
 const showStatusNotice=computed(()=>props.reconnecting || typographyPendingCount.value>0 || props.state.publishStatus === 'FAILED');
 const statusMessage = computed(() => props.state.publishStatus === 'FAILED' ? props.state.publishError || '发布未完成，请核查投放结果。' : props.reconnecting ? '暂时无法更新进度，正在重新连接。已有结果已保留。' : running.value ? '素材准备中，任务会在后台继续，完成后可返回草稿查看。' : previewableCount.value ? '素材已准备，请预览并确认本次投放内容。后续处理问题会显示在对应素材下。' : props.state.materials.length ? '素材记录已保留，预览暂不可用，请核查处理状态。' : '请选择需要生成素材的商品，或从素材库补齐素材。');
 const visibilityValue = computed(() => props.visibilityValue ?? props.state.hideInAweme);

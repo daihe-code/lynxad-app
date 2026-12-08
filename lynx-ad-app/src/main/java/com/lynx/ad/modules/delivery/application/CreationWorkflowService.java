@@ -1296,7 +1296,15 @@ public class CreationWorkflowService {
                     if(s.generationChargeKey==null)releasePlanningAdmission(s);
                     s.engineTerminalStatus=status;s.engineTerminalJobId=polledJobId;s.generationStatus="IMPORTING";s.generationStage="syncing";s.generationMessage="正在准备本次生成结果";s.progress=Math.max(s.progress,80);if(generationNotices!=null)generationNotices.generated(s);
                 }
-                else {s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.generationStatus="RUNNING";s.generationMessage="正在生成投放素材";s.resetGenerationReconciliation();}
+                else {
+                    s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.generationStatus="RUNNING";
+                    s.generationMessage=switch(s.generationStage){
+                        case "waiting_muse_account" -> "剩余视频正在等待可用账号，已完成的视频已保留";
+                        case "waiting_muse_receipt" -> "正在核对原视频生成结果";
+                        default -> "正在生成投放素材";
+                    };
+                    s.resetGenerationReconciliation();
+                }
             });
         }
         current=store.get(snapshot.tenantId,id);

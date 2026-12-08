@@ -35,11 +35,13 @@ test('用户进度页统一显示生成中，不展示后台同步', () => {
   assert.doesNotMatch(page, /千川|同步中|正在登记/);
 });
 
-test('批量生成进度不展示预览按钮，结果页保留素材预览', () => {
+test('批量生成无结果时显示进度，视频续跑期间也可预览已完成素材', () => {
   const page = readFileSync(new URL('../src/pages/campaigns/create/CreateMaterialsStep.vue', import.meta.url), 'utf8');
-  const branches = page.match(/<template v-if="batchRunning">([\s\S]*?)<\/template>\s*<template v-else>([\s\S]*?)<\/main>/);
+  const branches = page.match(/<template v-if="batchRunning">([\s\S]*?)<\/template>\s*<template v-if="!batchRunning \|\| showCompletedVideos">([\s\S]*?)<\/main>/);
   assert.ok(branches, '应分别保留批量生成进度和素材结果分支');
   const [, running, results] = branches;
+  assert.match(page, /showCompletedVideos = computed\(\(\) => \['video_slot_resume', 'waiting_muse_account', 'waiting_muse_receipt'\]/);
+  assert.match(page, /material\.type === 'VIDEO' && materialHasPreview\(material\)/);
   assert.match(running, /<MaterialGenerationProgress\b/);
   assert.doesNotMatch(running, /<button\b|预览/);
   assert.match(results, /<MaterialPreview\b/);
