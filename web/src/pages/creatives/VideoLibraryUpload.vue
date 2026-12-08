@@ -14,7 +14,7 @@
         <div class="video-upload-files" aria-live="polite">
           <article v-for="row in rows" :key="row.key" class="video-upload-file">
             <div class="video-file-top">
-              <div class="video-file-cover"><img v-if="row.metadata?.posterDataUrl" :src="row.metadata.posterDataUrl" :alt="row.file.name" /><AssetIcon v-else name="video" /><span v-if="row.metadata?.duration">▣ {{ duration(row.metadata.duration) }}</span></div>
+              <div class="video-file-cover"><img @contextmenu.prevent v-if="row.metadata?.posterDataUrl" :src="row.metadata.posterDataUrl" :alt="row.file.name" /><AssetIcon v-else name="video" /><span v-if="row.metadata?.duration">▣ {{ duration(row.metadata.duration) }}</span></div>
               <div class="video-file-info"><strong :title="row.file.name">{{ row.file.name }}</strong><p>{{ fileSize(row.file.size) }}<template v-if="row.metadata?.width"> · {{ row.metadata.width }}×{{ row.metadata.height }}</template><template v-if="row.metadata?.duration"> · {{ duration(row.metadata.duration) }}</template></p><p>{{ videoLibraryDescription(row) }}</p></div>
               <div class="video-file-state" :class="{ stored: phase(row) === '已入库', failed: phase(row) === '上传失败' || row.stopped }"><span><i v-if="phase(row) === '已入库'" aria-hidden="true">✓</i><i v-else-if="!row.error && !row.stopped" class="video-spinner" aria-hidden="true" />{{ phase(row) }}<template v-if="phase(row) === '上传中'"> {{ row.progress }}%</template></span></div>
             </div>

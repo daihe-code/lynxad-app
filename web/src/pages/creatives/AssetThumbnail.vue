@@ -1,7 +1,7 @@
 <template>
   <div ref="container" class="asset-thumbnail" :style="{ '--asset-thumbnail-fit': fit }" :data-state="ready ? 'ready' : failed ? 'error' : 'loading'">
     <img v-if="imageUrl && !imageFailed" :key="imageUrl" :src="imageUrl" :alt="item.filename" loading="lazy" @load="imageReady" @error="imageFailed = true; ready = false" />
-    <video v-if="item.type === 'VIDEO' && urls.playUrl && visible && !videoFailed && (!imageUrl || imageFailed || readMetadata)"
+    <video controlslist="nodownload" @contextmenu.prevent v-if="item.type === 'VIDEO' && urls.playUrl && visible && !videoFailed && (!imageUrl || imageFailed || readMetadata)"
       ref="video" :key="urls.playUrl" :src="assetUrl(urls.playUrl)" :class="{ 'is-ready': ready && (!imageUrl || imageFailed) }"
       muted playsinline preload="metadata" tabindex="-1" aria-hidden="true"
       @loadedmetadata="seekFrame" @loadeddata="frameReady" @seeked="frameReady" @error="videoError"></video>

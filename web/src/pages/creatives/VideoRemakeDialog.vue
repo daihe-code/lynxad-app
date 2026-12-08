@@ -281,7 +281,7 @@
 
           <div v-if="task.phase === 'SUCCEEDED'" class="remake-result">
             <div class="remake-result-screen">
-              <video v-if="task.videoUrl" :key="previewVersion" class="remake-preview" :src="task.videoUrl" :poster="task.coverUrl" controls
+              <video controlslist="nodownload" @contextmenu.prevent v-if="task.videoUrl" :key="previewVersion" class="remake-preview" :src="task.videoUrl" :poster="task.coverUrl" controls
                 playsinline preload="metadata" aria-label="成片预览" @error="previewFailed = true" />
               <span v-else class="remake-muted">预览暂不可用</span>
             </div>
@@ -290,11 +290,11 @@
               <p class="remake-muted">{{ formatDate(task.createdAt) }}<template v-if="task.outputSpec"> · {{ orientationLabel(task.outputSpec) }} · {{ task.outputSpec.duration_seconds }} 秒 · {{ resolutionLabel(task.outputSpec) }}</template></p>
               <template v-if="task.coverUrl">
                 <button type="button" class="remake-cover-trigger" aria-haspopup="dialog" @click="coverPreviewOpen = true">
-                  <img :src="task.coverUrl" alt="" />
+                  <img @contextmenu.prevent :src="task.coverUrl" alt="" />
                   <span>预览封面</span>
                 </button>
                 <el-dialog v-model="coverPreviewOpen" title="成片封面" width="min(760px, calc(100vw - 32px))" append-to-body align-center>
-                  <img v-if="coverPreviewOpen" class="remake-cover-full" :src="task.coverUrl" alt="复刻成片封面" />
+                  <img @contextmenu.prevent v-if="coverPreviewOpen" class="remake-cover-full" :src="task.coverUrl" alt="复刻成片封面" />
                 </el-dialog>
               </template>
               <p v-if="task.assetId" class="remake-saved"><AssetIcon name="check-circle" />已保存到素材库</p>

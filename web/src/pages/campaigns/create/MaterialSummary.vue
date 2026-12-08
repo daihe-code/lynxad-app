@@ -1,8 +1,8 @@
 <template>
   <article class="material-summary" :class="{ 'material-summary--preview': preview }">
     <p v-if="label" class="material-summary__label">{{ label }}</p>
-    <video v-if="preview && material.type === 'VIDEO' && material.previewUrl" :src="material.previewUrl" :poster="poster" controls playsinline preload="metadata" :aria-label="`${label || ''}视频预览`" />
-    <img v-else-if="poster && !broken" :src="poster" alt="" @error="broken = true" />
+    <video controlslist="nodownload" @contextmenu.prevent v-if="preview && material.type === 'VIDEO' && material.previewUrl" :src="material.previewUrl" :poster="poster" controls playsinline preload="metadata" :aria-label="`${label || ''}视频预览`" />
+    <img @contextmenu.prevent v-else-if="poster && !broken" :src="poster" alt="" @error="broken = true" />
     <span v-else class="material-summary__placeholder" aria-hidden="true">▧</span>
     <div class="material-summary__copy"><strong :title="material.displayName || material.title">{{ material.displayName || material.title || '未命名素材' }}</strong><p>{{ metadata }}</p></div>
     <span v-if="!preview" class="material-summary__source">{{ materialSourceLabel(material) }}</span>

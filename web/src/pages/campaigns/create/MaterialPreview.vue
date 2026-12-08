@@ -13,8 +13,8 @@
         <div class="feed-top" aria-hidden="true"><FeedPreviewIcon name="plus-circle" /><span>商城</span><span>关注</span><b>推荐</b><FeedPreviewIcon name="search" /></div>
         <div class="feed-stage" @touchstart="touchStart" @touchend="touchEnd">
           <div class="feed-visual">
-            <video v-if="material?.type === 'VIDEO' && playbackUrl" ref="videoElement" :key="videoSource" :src="playbackUrl" :poster="material.posterUrl" :muted="muted" playsinline preload="metadata" aria-label="投放视频" @click="toggleVideo" @loadedmetadata="videoMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="videoError" />
-            <img v-else-if="imageUrl" :key="imageUrl" :src="imageUrl" :alt="material?.type === 'IMAGE' ? '商品卡图片预览' : `图文第 ${imageIndex + 1} 张图片`" @load="imageMetadata" @error="error = '图片暂时无法加载，请刷新后重试'" />
+            <video controlslist="nodownload" @contextmenu.prevent v-if="material?.type === 'VIDEO' && playbackUrl" ref="videoElement" :key="videoSource" :src="playbackUrl" :poster="material.posterUrl" :muted="muted" playsinline preload="metadata" aria-label="投放视频" @click="toggleVideo" @loadedmetadata="videoMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="videoError" />
+            <img @contextmenu.prevent v-else-if="imageUrl" :key="imageUrl" :src="imageUrl" :alt="material?.type === 'IMAGE' ? '商品卡图片预览' : `图文第 ${imageIndex + 1} 张图片`" @load="imageMetadata" @error="error = '图片暂时无法加载，请刷新后重试'" />
             <p v-else class="preview-empty"><b v-if="!material && product" class="preview-empty__product">当前商品：{{ product.name }}</b>{{ material ? material.status === 'PROCESSING' ? '素材正在登记，完成后自动显示预览' : '该素材尚无可预览的文件，请重新检查素材' : product ? '当前商品在此分类下暂无素材。可切换商品或素材类型查看已有结果，也可通过“新增素材”补齐。' : '选择素材或标题查看预览' }}</p>
             <button v-if="material?.type === 'VIDEO' && material.previewUrl && !playing" type="button" class="feed-play" :disabled="playPending" aria-label="播放视频" @click="toggleVideo"><FeedPreviewIcon name="play" solid /><span v-if="playPending">加载中…</span></button>
             <button v-if="landscape && material?.type === 'VIDEO' && material.previewUrl" class="feed-fullscreen" type="button" @click="fullscreen"><FeedPreviewIcon name="fullscreen" />全屏观看</button>
@@ -40,7 +40,7 @@
               <button class="feed-buy" type="button" aria-label="立即购买效果预览" @click="panel = 'product'">立即购买</button>
             </div>
           </div>
-          <audio v-if="material?.type === 'CAROUSEL' && playbackUrl" ref="audioElement" :key="videoSource" :src="playbackUrl" :muted="muted" preload="metadata" @loadedmetadata="audioMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="error = '音频暂时无法播放，请刷新后重试'" />
+          <audio controlslist="nodownload" @contextmenu.prevent v-if="material?.type === 'CAROUSEL' && playbackUrl" ref="audioElement" :key="videoSource" :src="playbackUrl" :muted="muted" preload="metadata" @loadedmetadata="audioMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="error = '音频暂时无法播放，请刷新后重试'" />
         </div>
         <div class="feed-bottom" :aria-hidden="material?.type !== 'CAROUSEL' || (material.imageUrls?.length || 0) <= 1"><div v-if="material?.type === 'CAROUSEL' && (material.imageUrls?.length || 0) > 1" class="feed-dots" aria-label="图文分页"><button v-for="(_, i) in material.imageUrls" :key="i" type="button" :class="{ active: i === imageIndex }" :aria-label="`查看第 ${i + 1} 张图片`" :aria-current="i === imageIndex ? 'true' : undefined" @click="imageIndex = i" /></div><b>首页</b><span>朋友</span><span class="feed-create">+</span><span>消息</span><span>我</span></div>
         <div v-if="panel" class="feed-sheet-mask" @click.self="panel = null">
