@@ -1,7 +1,7 @@
 <template>
-  <section class="acct-card">
+  <section class="acct-card" aria-labelledby="subscription-bills-heading">
     <div class="acct-card__hd">
-      <h2 class="acct-card__t">支付账单</h2>
+      <h2 id="subscription-bills-heading" class="acct-card__t">账单记录</h2>
       <button class="ltool__btn" :disabled="exporting || loading || !!failure || dirty || !result?.totals.count" @click="download">
         <AccountIcon name="download" />{{ exporting ? '导出中…' : '导出账单' }}
       </button>

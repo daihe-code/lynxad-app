@@ -11,7 +11,8 @@ const base = '/api/v1/tenant/workspaces';
 const teamPath = `${base}/current/team`;
 export const listWorkspaces = () => apiGet<Workspace[]>(base);
 export const switchWorkspace = (id: string) => apiPost<{ token: string }>(`${base}/${encodeURIComponent(id)}/switch`, {});
-export const workspaceOverview = () => apiGet<WorkspaceOverview>(`${base}/current`);
+export const workspaceOverview = (signal?: AbortSignal) => apiGet<WorkspaceOverview>(`${base}/current`,
+  signal ? { signal, headers: { 'X-Quiet-Request': 'true' } } : undefined);
 export const workspaceAccounts = () => apiGet<AccountBinding[]>(`${base}/current/accounts`);
 export const workspacePointHistory = (params: PointLedgerQuery) =>
   apiGet<PointLedgerPage>(`${base}/current/points/history`, { params, headers: { 'X-Quiet-Request': 'true' } });

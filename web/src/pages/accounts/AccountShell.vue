@@ -1,5 +1,5 @@
 <template>
-  <div class="account-pages acct" :class="{ 'acct--log': active === 'logs' }">
+  <div class="account-pages acct" :class="{ 'acct--log': active === 'logs', 'acct--billing': active === 'billing' }">
     <div class="acct-shell">
       <aside class="acct-side">
         <div class="acct-side__brand"><span class="acct-side__ic"><AccountIcon name="grid" /></span><span class="acct-side__t">账户管理</span></div>
@@ -8,7 +8,10 @@
         </nav>
       </aside>
       <section class="acct-main"><div class="acct-wrap">
-        <header class="acct-head"><h1 class="acct-head__h">{{ current?.label }}</h1><p v-if="current?.description" class="acct-head__d">{{ current.description }}</p></header>
+        <header class="acct-head" :class="{ 'acct-head--actions': $slots['head-actions'] }">
+          <div><h1 class="acct-head__h">{{ current?.label }}</h1><p v-if="current?.description" class="acct-head__d">{{ current.description }}</p></div>
+          <slot name="head-actions" />
+        </header>
         <slot />
       </div></section>
     </div>
@@ -29,3 +32,10 @@ const menus = computed(() => accountNavigationForRole(user.me?.memberRole, user.
 const current = computed(() => menus.value.find(item => item.key === props.active));
 </script>
 <style src="./account.css"></style>
+<style scoped>
+.acct-head--actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.acct--billing .acct-wrap { max-width: 1240px; }
+@media (min-width: 1024px) {
+  .acct--billing .acct-side { width: 182px; }
+}
+</style>
