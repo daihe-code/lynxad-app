@@ -7,6 +7,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -20,8 +21,11 @@ public class PlanTransferStore {
     public record Attempt(String tenant, String key, String root, String source, String target, String request,
                           String payload, boolean sourceEnabled, String qcId, String status, String phase,
                           String error, Instant updatedAt) {}
+    public record ModeTransferred(TenantId tenant, String source, String target) {}
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
+    private ApplicationEventPublisher events;
+    @org.springframework.beans.factory.annotation.Autowired public void events(ApplicationEventPublisher value) { events=value; }
     public PlanTransferStore(JdbcTemplate jdbc, PlatformTransactionManager manager) { this.jdbc=jdbc;tx=new TransactionTemplate(manager); }
     public Map<String,Group> groups(TenantId tenant) {
         Map<String,Group> result=new HashMap<>();
@@ -167,8 +171,12 @@ public class PlanTransferStore {
             var a=attempt(tenant,key).orElseThrow();
             jdbc.update("UPDATE delivery_transfer_attempt SET status=?,error_message=?,updated_at=? WHERE tenant_id=? AND request_key=?",status,
                     error==null?null:error.substring(0,Math.min(500,error.length())),now(),tenant.value(),key);
-            if("SUCCEEDED".equals(status))jdbc.update("UPDATE delivery_transfer_group SET active_plan_id=?,request_key=NULL,updated_at=? WHERE tenant_id=? AND root_plan_id=? AND request_key=?",
-                    a.target(),now(),tenant.value(),a.root(),key);
+            if("SUCCEEDED".equals(status)) {
+                int switched=jdbc.update("UPDATE delivery_transfer_group SET active_plan_id=?,request_key=NULL,updated_at=? WHERE tenant_id=? AND root_plan_id=? AND request_key=?",
+                        a.target(),now(),tenant.value(),a.root(),key);
+                if(switched==1 && events!=null && a.target()!=null && !a.source().equals(a.target()))
+                    events.publishEvent(new ModeTransferred(tenant,a.source(),a.target()));
+            }
             else if("FAILED".equals(status))jdbc.update("UPDATE delivery_transfer_group SET request_key=NULL,updated_at=? WHERE tenant_id=? AND root_plan_id=? AND request_key=?",now(),tenant.value(),a.root(),key);
         });
     }

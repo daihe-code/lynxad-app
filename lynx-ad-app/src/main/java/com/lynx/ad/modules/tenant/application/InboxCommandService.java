@@ -7,6 +7,7 @@ import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.common.security.MemberRole;
 import com.lynx.ad.common.security.RequestMeta;
 import com.lynx.ad.common.security.TenantContext;
+import com.lynx.ad.modules.agentops.application.OptimizationInboxNotice;
 import com.lynx.ad.modules.audit.application.AuditRecorder;
 import com.lynx.ad.modules.audit.application.SuccessAuditCommand;
 import com.lynx.ad.modules.audit.domain.model.AuditActionType;
@@ -72,15 +73,13 @@ public class InboxCommandService {
         var hidden=hiddenReminders(tenantId);
         var messages = repository.listByTenant(tenantId).stream()
                 .filter(m -> !isCollectionNotice(m)&&!hiddenReminder(m,hidden))
-                .map(m -> new InboxMessageVo(
-                        m.id().value(),
-                        m.title(),
-                        m.body(),
-                        m.ref() == null ? null : m.ref().bizType(),
-                        m.ref() == null ? null : m.ref().bizId(),
-                        m.unread(),
-                        m.sentAt(),
-                        m.ref() == null ? null : m.ref().result()))
+                .map(m -> {
+                    var ref=m.ref();
+                    var type=ref==null?null:ref.bizType();
+                    var copy=OptimizationInboxNotice.display(type,m.title(),m.body());
+                    return new InboxMessageVo(m.id().value(),copy.title(),copy.body(),type,ref==null?null:ref.bizId(),
+                            m.unread(),m.sentAt(),ref==null?null:ref.result());
+                })
                 .toList();
         if (closureInbox==null || TenantContext.current().isEmpty()) return messages;
         return java.util.stream.Stream.concat(closureInbox.list(tenantId.value(),

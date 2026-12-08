@@ -51,6 +51,10 @@ public class OptimizationRuleResumeService {
 
     public void configure(TenantId tenant,PlanId id,OptimizationRules rules,boolean enabled,long version,
                           Confirmation confirmation,String operator) {
+        configure(tenant,id,rules,enabled,version,confirmation,operator,false);
+    }
+    public void configure(TenantId tenant,PlanId id,OptimizationRules rules,boolean enabled,long version,
+                          Confirmation confirmation,String operator,boolean transferConfirmed) {
         if(rules==null)throw new BizException(1802,"请填写盯盘规则");
         rules.validate();
         var plan=gateway.rulePlan(tenant.value(),id.value());
@@ -59,6 +63,14 @@ public class OptimizationRuleResumeService {
         var state=store.get(tenant,id).orElse(null);
         requireVersion(state,version);
         if (state!=null && OptimizationStore.TERMINAL_HOLD.equals(state.holdReason()))throw new BizException(1801,"计划已结束");
+        if(state!=null && OptimizationStore.transferHold(state.holdReason())) {
+            if(!OptimizationStore.TRANSFER_REVIEW_HOLD.equals(state.holdReason()))
+                throw new BizException(1804,"请在转投后的计划核对盯盘规则");
+            if(transferConfirmed){confirmTransferred(plan,state,rules,confirmation,operator);return;}
+            if(!enabled && state.enabled() && state.policy().rules()!=null){store.pauseTransferredRules(plan,state,operator);return;}
+            throw new BizException(1804,"请先核对并确认转投后的盯盘规则");
+        }
+        if(transferConfirmed)throw changed();
         if (!enabled) {
             if(state==null || state.policy().rules()==null)throw changed();
             store.pauseOrEditPausedRules(plan,state,rules,operator);
@@ -105,8 +117,41 @@ public class OptimizationRuleResumeService {
         }
     }
 
+    private void confirmTransferred(AdPlan plan,OptimizationStore.State state,OptimizationRules rules,Confirmation confirmation,String operator) {
+        String tenant=state.tenant(),account=plan.accountId().value(),owner="review-transfer:"+UUID.randomUUID();
+        if(!journal.claimAccount(tenant,account,owner))throw new BizException(1803,"账户操作处理中，请稍后重试");
+        try {
+            gateway.requireCurrentTransferTarget(plan);
+            if(journal.unresolved(tenant,account))throw new BizException(1803,"请先核实账户中已提交的操作");
+            var evidence=inspect(plan,rules,state.version());
+            if(evidence.facts()==null || !plan.setting().bidType().name().equals(evidence.facts().path("bidType").asText()))
+                throw new BizException(1804,"平台投放方式尚未核实，请刷新后重试");
+            if(state.enabled() && evidence.preview().outcome()==Outcome.LIMIT_PAUSE && confirmation==null)
+                throw new BizException(CONFIRM_IMMEDIATE_PAUSE,"当天消耗已达到保护金额，请明确确认本次停投范围");
+            if(state.enabled() && confirmation!=null)requireConfirmation(evidence.preview(),confirmation);
+            // Only the next verified observation may create new actions. Confirming never writes to the ad platform.
+            var verification=json.createObjectNode().put("bid_type",evidence.facts().path("bidType").asText())
+                    .put("plan_checked_at",evidence.checkedAt().toString()).put("plan_status",evidence.preview().planStatus())
+                    .put("daily_spend",evidence.preview().spend()).put("fetched_at",evidence.preview().fetchedAt().toString())
+                    .put("outcome",evidence.preview().outcome().name());
+            store.confirmTransferredRules(plan,state,rules,operator,verification);
+        } finally {journal.releaseAccount(tenant,account,owner);}
+    }
+
     private void requireVersion(OptimizationStore.State state,long version) {
         if((state==null?0:state.version())!=version)throw changed();
+    }
+
+    public void pause(TenantId tenant,PlanId id,long version,String operator) {
+        var plan=gateway.rulePlan(tenant.value(),id.value());
+        gateway.requireRuleOperator(plan);
+        var state=store.get(tenant,id).orElseThrow(this::changed);
+        if(state.policy().rules()==null || OptimizationMonitoringService.rulePlanEnded(plan)
+            || OptimizationStore.TERMINAL_HOLD.equals(state.holdReason()) || OptimizationStore.TRANSFER_INACTIVE_HOLD.equals(state.holdReason()))
+            throw new BizException(1801,"当前计划不能暂停盯盘优化");
+        if(!state.enabled())return; // A repeated stop is safe and does not alter rules.
+        requireVersion(state,version);
+        store.pauseConfiguredRules(plan,state,operator);
     }
 
     public Preview preview(TenantId tenant,PlanId id){
@@ -145,6 +190,7 @@ public class OptimizationRuleResumeService {
 
     private OptimizationStore.State recoverableRules(TenantId tenant,PlanId id){
         return store.get(tenant,id).filter(state -> state.policy().rules()!=null
+                && !OptimizationStore.transferHold(state.holdReason())
                 && (!state.enabled() || state.pendingRules()!=null || OptimizationStore.lifecycleHold(state.holdReason())))
             .orElseThrow(()->new BizException(1804,"盯盘规则状态已变化，请刷新详情"));
     }

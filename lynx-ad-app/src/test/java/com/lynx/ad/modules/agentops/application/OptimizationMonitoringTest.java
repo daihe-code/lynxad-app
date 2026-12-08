@@ -52,6 +52,41 @@ class OptimizationMonitoringTest {
         when(plan.productIds()).thenReturn(List.of());when(store.get(tenant,id)).thenReturn(Optional.of(rulesState()));
         assertTrue(service.rulesView(tenant,id).available());verifyNoInteractions(management,insights,engine);
     }
+    @Test void transferReviewCanReadSpendButCannotEvaluateOrWrite() {
+        var rules=rulesState().policy().rules();
+        var s=new OptimizationStore.State("a","p",1,true,rules.policy(true),null,null,null,null,
+            OptimizationStore.TRANSFER_REVIEW_HOLD,null,null,null,null,rules);
+        var execution=mock(OptimizationExecutionService.class);
+        var gateway=mock(OptimizationExecutionGateway.class);
+        service.execution(execution,gateway,mock(OptimizationAutomationStore.class));
+        when(store.claim(eq(s),anyString(),any())).thenReturn(true);
+        when(management.monitoringFacts(tenant,id,false)).thenReturn(new PlanManagementService.MonitoringFacts(
+            "1878663839175696","DELIVERING","CUSTOM",BigDecimal.valueOf(400),null,List.of("item")));
+        when(insights.data(eq(tenant),eq(id),any(),eq(true))).thenReturn(new PlanInsightsService.Statistics(
+            Map.of("cost",BigDecimal.valueOf(900)),List.of(),"stat_time_day",Instant.now(),null));
+        when(store.enqueue(eq(s),anyString(),anyMap())).thenAnswer(call->
+            new OptimizationStore.Pending("patrol",1,new ObjectMapper().writeValueAsString(call.getArgument(2)),Instant.now()));
+        service.cycle(s);
+        verify(store).complete(eq(s),anyString(),any(),argThat(result->result.path("basic_only").asBoolean()
+            && "900".equals(result.path("daily_spend").asText()) && result.path("recommendations").isEmpty()
+            && !result.path("effective_monitoring").asBoolean()));
+        verifyNoInteractions(execution,engine);
+        verify(gateway,never()).write(any(),any());
+        verify(insights,never()).data(any(),any(),any(),eq(false));
+    }
+    @Test void transferReviewPreservesTheBlockerIfServiceStopsBeforePatrol() {
+        var rules=rulesState().policy().rules();
+        var s=new OptimizationStore.State("a","p",1,true,rules.policy(true),null,null,null,null,
+            OptimizationStore.TRANSFER_REVIEW_HOLD,null,null,null,null,rules);
+        var gateway=mock(OptimizationExecutionGateway.class);
+        service.execution(mock(OptimizationExecutionService.class),gateway,mock(OptimizationAutomationStore.class));
+        when(store.claim(eq(s),anyString(),any())).thenReturn(true);
+        doThrow(new BizException(1904,"service ended")).when(gateway).writable(plan);
+        service.cycle(s);
+        verifyNoInteractions(engine,management,insights);
+        verify(store,never()).suspend(any(),any(),anyString());
+        verify(store).release(eq(s),anyString(),eq(OptimizationCollectionError.SERVICE));
+    }
     @Test void aConfirmedPlatformBlockDoesNotDependOnTheStatisticsEndpoint() {
         when(management.monitoringFacts(tenant,id,false)).thenReturn(new PlanManagementService.MonitoringFacts(
             "1878663839175696","UNKNOWN","CUSTOM",BigDecimal.valueOf(400),null,List.of("item"),null,"EXTERNAL_URL_DISABLE"));

@@ -31,6 +31,14 @@ public final class OptimizationRulesEvaluator {
     public static JsonNode evaluate(String payload,JsonNode previous,OptimizationPolicy policy) {
         try{return evaluate(JSON.readTree(payload),previous,policy);}catch(java.io.IOException e){throw new IllegalArgumentException("Invalid rule observation",e);}
     }
+    public static JsonNode basicObservation(String payload) {
+        try {
+            var result=(ObjectNode)JSON.readTree(payload);
+            result.put("basic_only",true).put("effective_monitoring",false).put("state","BASIC_ONLY").put("source","QIANCHUAN");
+            result.putArray("recommendations");
+            return result;
+        }catch(java.io.IOException e){throw new IllegalArgumentException("Invalid basic observation",e);}
+    }
     public static JsonNode evaluate(String payload,JsonNode previous,OptimizationPolicy policy,MonitoringStrategy.Parameters parameters) {
         try {
             var data=JSON.readTree(payload);var result=(ObjectNode)evaluate(data,previous,policy,parameters.windowHours(),parameters.maturityMinutes());
@@ -39,7 +47,11 @@ public final class OptimizationRulesEvaluator {
                 try { if(OffsetDateTime.parse(recent.path("window_start").asText()).minusDays(1).equals(OffsetDateTime.parse(row.path("window_start").asText())))windows.add(row); }
                 catch(RuntimeException ignored){}
             }
-            OptimizationDiagnostics.enrich(result,policy.rules(),parameters);return result;
+            OptimizationDiagnostics.enrich(result,policy.rules(),parameters);
+            // A real spend check may still run when ROI/growth data or the short window is restricted.
+            result.put("effective_monitoring",result.path("effective_monitoring").asBoolean()
+                && result.path("business_ready").asBoolean() && result.path("short_window_ready").asBoolean());
+            return result;
         }catch(java.io.IOException e){throw new IllegalArgumentException("Invalid rule observation",e);}
     }
     public static JsonNode evaluate(JsonNode data,JsonNode previous,OptimizationPolicy policy) {
@@ -161,6 +173,7 @@ public final class OptimizationRulesEvaluator {
         if(continuous && last!=null && Duration.between(last,observed).getSeconds()<=90){
             var oldSpend=decimal(baseline,"spend");
             if(oldSpend!=null && oldSpend.signum()>=0){var delta=spend.subtract(oldSpend);
+                result.put("short_window_ready",delta.signum()>=0);
                 if(delta.signum()>0 && delta.compareTo(rules.runawaySpend())>=0){
                     runaway=true;advice(advice,"RUNAWAY_CHECK","消耗加快，成交数据待核对","最近约 "+rules.runawayMinutes()+" 分钟消耗 ¥"+delta+"；继续核对成交回补，尚不能确认跑飞，暂停仍需确认。");
                 }

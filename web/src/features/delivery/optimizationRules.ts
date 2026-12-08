@@ -1,5 +1,18 @@
 import type { OptimizationRules } from './optimizationApi';
 
+const lifecycleHolds = new Set(['AUTHORIZATION_REQUIRED', 'SERVICE_EXPIRED', 'REVISION_REQUIRED', 'PLAN_ENDED', 'TRANSFER_REVIEW', 'TRANSFER_INACTIVE']);
+export const isOptimizationConfigHold = (reason?: string | null) => !!reason && !lifecycleHolds.has(reason);
+
+export function activeOptimizationRuleSection(sectionTops: readonly (number | undefined)[], scrollTop: number, scrollHeight: number, clientHeight: number) {
+  // A short last section may never cross the usual activation line, even at the bottom.
+  const atBottom = scrollHeight > clientHeight && scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 2;
+  let active = 0;
+  sectionTops.forEach((top, index) => {
+    if (top !== undefined && (atBottom || top <= 65)) active = index;
+  });
+  return active;
+}
+
 export const defaultOptimizationRules = (roi?: number | null, budget?: number | null): OptimizationRules => ({
   roiFloor: roi && roi > 0 ? roi : 4,
   spendReminder: budget && budget > 0 ? budget : 400,
@@ -8,14 +21,20 @@ export const defaultOptimizationRules = (roi?: number | null, budget?: number | 
 });
 export function validateOptimizationRules(rules: OptimizationRules) {
   const errors: Partial<Record<keyof OptimizationRules, string>> = {};
-  for (const key of ['roiFloor', 'spendReminder', 'spendProtection', 'runawaySpend', 'maxAddition', 'dailyAddition'] as const) {
+  for (const key of ['roiFloor', 'spendReminder', 'spendProtection', 'maxAddition', 'dailyAddition'] as const) {
     const value = rules[key], max = key === 'roiFloor' ? 100 : 999999999.99;
     if (value == null || !Number.isFinite(Number(value)) || Number(value) < .01 || Number(value) > max || !/^\d+(\.\d{1,2})?$/.test(String(value)))
       errors[key] = key === 'roiFloor' ? '请输入0.01–100，最多两位小数' : '请输入0.01–999,999,999.99，最多两位小数';
   }
   if (!errors.spendProtection && !errors.spendReminder && Number(rules.spendProtection) < Number(rules.spendReminder)) errors.spendProtection = '保护金额不能低于提醒金额';
   if (!errors.dailyAddition && !errors.maxAddition && Number(rules.dailyAddition) < Number(rules.maxAddition)) errors.dailyAddition = '每日累计金额不能低于单次金额';
-  if (!Number.isInteger(Number(rules.runawayMinutes)) || Number(rules.runawayMinutes) < 1 || Number(rules.runawayMinutes) > 60) errors.runawayMinutes = '请输入1–60的整数';
+  const minutes = String(rules.runawayMinutes ?? '');
+  if (!minutes.trim()) errors.runawayMinutes = '请输入观察时长';
+  else if (!Number.isInteger(Number(minutes)) || Number(minutes) < 1 || Number(minutes) > 60) errors.runawayMinutes = '请输入 1–60 的整数';
+  const spend = String(rules.runawaySpend ?? '');
+  if (!spend.trim()) errors.runawaySpend = '请输入消耗金额';
+  else if (!/^\d+(\.\d{1,2})?$/.test(spend)) errors.runawaySpend = '请输入有效金额，最多两位小数';
+  else if (Number(spend) < .01 || Number(spend) > 999999999.99) errors.runawaySpend = '金额须在 0.01–999,999,999.99 元之间';
   if (!['CONFIRM', 'AUTO_PAUSE'].includes(rules.protectionAction)) errors.protectionAction = '请选择处理方式';
   return errors;
 }

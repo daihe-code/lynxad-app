@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultOptimizationRules, validateOptimizationRules, numericOptimizationRules } from '../src/features/delivery/optimizationRules.ts';
+import { activeOptimizationRuleSection, defaultOptimizationRules, validateOptimizationRules, numericOptimizationRules } from '../src/features/delivery/optimizationRules.ts';
 import { isPausedPlanResume, manualPlanPauseLog, monitoringDuration, optimizationDetailState } from '../src/features/delivery/optimizationDetails.ts';
 
 test('initial rule amounts follow this plan and never default to automatic pause', () => {
@@ -15,27 +15,64 @@ test('rule validation catches amount relationships, incomplete values and fracti
   }
   assert.equal(numericOptimizationRules({ ...rules, spendProtection: '480.50' }).spendProtection, 480.5);
 });
-const fixture = () => ({ view: { policy: { enabled: true }, stale: false, result: { state: 'READY', daily_spend: '120', daily_net_revenue: '600' } }, pending: [], effectiveSeconds: 0, summary: { found: 0, completed: 0, protectedCount: 0 }, history: { records: [], total: 0 } });
-test('verification never appears as confirmed, even when monitoring was closed', () => {
-  const data = fixture(); data.pending = [{ status: 'VERIFY_PENDING' }]; data.view.policy.enabled = false;
-  assert.equal(optimizationDetailState(data, 'DELIVERING', 'ACTIVE').label, '正在核实');
+test('runaway validation gives independent field messages and keeps the original limits', () => {
+  const rules = defaultOptimizationRules();
+  assert.deepEqual(validateOptimizationRules({ ...rules, runawayMinutes: '', runawaySpend: '' }), {
+    runawayMinutes: '请输入观察时长', runawaySpend: '请输入消耗金额',
+  });
+  assert.deepEqual(validateOptimizationRules({ ...rules, runawayMinutes: 61, runawaySpend: '1.001' }), {
+    runawayMinutes: '请输入 1–60 的整数', runawaySpend: '请输入有效金额，最多两位小数',
+  });
+  assert.equal(validateOptimizationRules({ ...rules, runawaySpend: '1000000000' }).runawaySpend, '金额须在 0.01–999,999,999.99 元之间');
+  assert.deepEqual(validateOptimizationRules({ ...rules, runawayMinutes: 1, runawaySpend: '0.01' }), {});
+  assert.deepEqual(validateOptimizationRules({ ...rules, runawayMinutes: 60, runawaySpend: '999999999.99' }), {});
 });
-test('incomplete or temporarily unavailable monitoring data shows a neutral waiting state', () => {
-  for (const change of [
-    { result: { state: 'WAITING_DATA', complete: true, daily_spend: '0', daily_net_revenue: null, strategy_approved: false, business_ready: false } },
-    { result: { ...fixture().view.result, complete: false } },
-    { result: { ...fixture().view.result, business_ready: false } },
-    { result: undefined },
-    { stale: true },
-    { error: '暂时无法获取最新投放数据，系统会自动重试。' },
+test('the last rules tab activates at the scroll limit even if its heading cannot reach the activation line', () => {
+  assert.equal(activeOptimizationRuleSection([-480, -210, 78], 498.7, 1020, 520), 2);
+  assert.equal(activeOptimizationRuleSection([-460, -190, 98], 479, 1020, 520), 1);
+  assert.equal(activeOptimizationRuleSection([16, 272, 565], 0, 1020, 520), 0);
+  assert.equal(activeOptimizationRuleSection([-710, -315, 44], 735, 1520, 520), 2);
+});
+test('the last-tab fallback does not activate on a page that does not actually scroll', () => {
+  assert.equal(activeOptimizationRuleSection([16, 260, 460], 0, 620, 620), 0);
+  assert.equal(activeOptimizationRuleSection([16, 260, 460], 0, 621, 620), 0);
+  assert.equal(activeOptimizationRuleSection([-480, -210, undefined], 500, 1020, 520), 1);
+});
+const fixture = () => ({ view: { policy: { enabled: true }, stale: false, result: { state: 'READY', daily_spend: '120', daily_net_revenue: '600' } }, pending: [], effectiveSeconds: 0, summary: { found: 0, completed: 0, protectedCount: 0 }, history: { records: [], total: 0 } });
+test('in-flight verification is separate from user pause and actually completed processing', () => {
+  const data = fixture(); data.pending = [{ status: 'VERIFY_PENDING' }]; data.view.policy.enabled = false; data.view.policy.rules = {};
+  assert.equal(optimizationDetailState(data, 'DELIVERING', 'ACTIVE').label, '已暂停');
+  assert.equal(data.summary.completed, 0);
+});
+test('reliable spend stays available when business data is limited; stale or missing spend waits', () => {
+  for (const [change, label, tone] of [
+    [{ result: { state: 'WAITING_DATA', complete: true, daily_spend: '0', daily_net_revenue: null, strategy_approved: false, business_ready: false } }, '部分受限', 'warning'],
+    [{ result: { ...fixture().view.result, complete: false } }, '等待数据', 'muted'],
+    [{ result: { ...fixture().view.result, business_ready: false } }, '部分受限', 'warning'],
+    [{ result: undefined }, '等待数据', 'muted'],
+    [{ stale: true }, '等待数据', 'muted'],
+    [{ error: '暂时无法获取最新投放数据，系统会自动重试。' }, '等待数据', 'muted'],
   ]) {
     const data = fixture();
     Object.assign(data.view, change);
     const state = optimizationDetailState(data, 'DELIVERING', 'ACTIVE');
-    assert.equal(state.label, '等待数据');
-    assert.equal(state.tone, 'muted');
+    assert.equal(state.label, label);
+    assert.equal(state.tone, tone);
     assert.equal(optimizationDetailState(data, 'DELIVERING', 'EXPIRED').label, '授权失效');
   }
+});
+test('a later service or authorization block does not erase transfer review or independent user pause', () => {
+  const data = fixture();
+  data.view.holdReason = 'TRANSFER_REVIEW';
+  assert.equal(optimizationDetailState(data, 'DELIVERING', 'ACTIVE').label, '规则待核对');
+  data.view.policy.enabled = false;
+  data.view.policy.rules = {};
+  assert.equal(optimizationDetailState(data, 'DELIVERING', 'ACTIVE').label, '已暂停');
+  assert.equal(optimizationDetailState(data, 'DELIVERING', 'EXPIRED').label, '授权失效');
+  data.view.error = '盯盘服务已停止，当前不做新的巡检。';
+  assert.equal(optimizationDetailState(data, 'DELIVERING', 'EXPIRED').label, '服务已停止');
+  assert.equal(optimizationDetailState(data, 'FINISHED', 'EXPIRED').label, '已结束');
+  assert.equal(data.view.holdReason, 'TRANSFER_REVIEW');
 });
 test('ready results show active monitoring even while the strategy is being calibrated', () => {
   const data = fixture();
@@ -64,5 +101,6 @@ test('pause details use the latest explicit plan operation observed at the time 
   assert.equal(manualPlanPauseLog([pause, { ...resume, time: '2026-11-08 14:21:00' }], checked), undefined);
 });
 test('monitoring duration uses observed seconds and never invents historical time', () => {
-  assert.equal(monitoringDuration(0), '—'); assert.equal(monitoringDuration(90), '1分钟'); assert.equal(monitoringDuration(194400), '2天6小时');
+  assert.equal(monitoringDuration(0), '0分钟'); assert.equal(monitoringDuration(undefined), '—');
+  assert.equal(monitoringDuration(20), '不足1分钟'); assert.equal(monitoringDuration(90), '1分钟'); assert.equal(monitoringDuration(194400), '2天6小时');
 });

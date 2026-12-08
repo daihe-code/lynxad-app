@@ -80,6 +80,11 @@ public class OptimizationExecutionGateway {
         if(entitlements!=null)entitlements.requireMonitoring(p.tenantId());
     }
     public List<String> related(AdPlan p){var g=transfers.group(p.tenantId(),p.id());if(g==null)return List.of(p.id().value());return java.util.stream.Stream.of(g.root(),g.conservative(),g.custom()).filter(Objects::nonNull).distinct().toList();}
+    public void requireCurrentTransferTarget(AdPlan p) {
+        var group=transfers.group(p.tenantId(),p.id());
+        if(group==null || group.requestKey()!=null || !p.id().value().equals(group.active()) || p.transferArchived())
+            throw new BizException(1804,"转投状态已变化，请刷新并打开当前投放方案核对规则");
+    }
     public boolean manualChangePending(AdPlan p){
         var group=transfers.group(p.tenantId(),p.id());
         return group!=null && group.requestKey()!=null && !group.requestKey().startsWith("optimization:");
