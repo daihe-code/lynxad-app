@@ -121,6 +121,7 @@ class AccountInitializationTest {
         context.registerBean(JdbcTemplate.class, () -> jdbc);
         context.registerBean(WorkspaceFoundation.class, () -> new WorkspaceFoundation(jdbc));
         context.registerBean(WorkspaceAccess.class);
+        context.registerBean(WorkspaceTeamIdentity.class);
         context.registerBean(com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.class,
                 () -> mock(com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.class));
         context.registerBean(PhoneAccess.class);
@@ -298,6 +299,8 @@ class AccountInitializationTest {
         assertFalse(me.path("needOnboarding").asBoolean());
         assertTrue(me.path("trialActive").asBoolean());
         assertFalse(me.path("hasPassword").asBoolean());
+        assertTrue(me.path("teamWorkspace").isBoolean());
+        assertFalse(me.path("teamWorkspace").asBoolean());
         assertTrue(me.path("email").isNull());
         assertTrue(me.path("companyName").isNull());
         assertEquals(0, count("user_profile"));
@@ -362,6 +365,8 @@ class AccountInitializationTest {
         var member=jwt.parse(memberToken);
         assertEquals(jwt.parse(owner).tenantId(),member.tenantId());
         assertEquals(MemberRole.MEMBER,member.memberRole().orElseThrow());
+        assertTrue(call("GET","/api/v1/tenant/users/me",null,owner).path("data").path("teamWorkspace").asBoolean());
+        assertTrue(call("GET","/api/v1/tenant/users/me",null,memberToken).path("data").path("teamWorkspace").asBoolean());
         assertEquals(1,count("sys_tenant"));assertEquals(1,count("billing_trial"));assertEquals(2,count("tenant_member"));
         assertFalse(users.findByPhone(new PhoneNumber(phone)).orElseThrow().canPasswordLogin());
         assertEquals(403,call("GET",path,null,memberToken).path("code").asInt());
