@@ -3,7 +3,7 @@
     <header class="welcome-header">
       <div class="welcome-header__inner">
         <router-link to="/" class="welcome-brand" aria-label="拾个向 · 返回首页">
-          <img src="/lynxad-favicon.svg" alt="" width="28" height="22">
+          <img src="/shigexiang-logo.svg" alt="" width="32" height="32">
           <span>拾个向</span>
         </router-link>
         <UserMenu fallback-name="新用户" />
@@ -13,7 +13,7 @@
     <main class="welcome-content" aria-labelledby="welcome-title">
       <section class="welcome-introduction">
         <p class="welcome-eyebrow">注册成功 · 欢迎加入拾个向</p>
-        <div class="welcome-mark" aria-hidden="true"><img src="/lynxad-favicon.svg" alt="" width="48" height="36"></div>
+        <div class="welcome-mark" aria-hidden="true"><img src="/shigexiang-logo.svg" alt="" width="58" height="58"></div>
         <h1 id="welcome-title">你好，我是小灵<span>你的智能广告投放专家</span></h1>
         <p class="welcome-intro">我会帮你推荐投放商品、生成广告素材，持续关注投放表现，发现异常及时提醒，<br class="desktop-break">让日常投放更省心。</p>
         <p class="welcome-assurance">预算和目标由你决定，关键操作先请你确认，处理过程随时可查。</p>

@@ -1,34 +1,6 @@
 <template>
   <div class="login-page">
-    <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
-      <symbol id="lynx-mark" viewBox="0 0 1300 935">
-        <g fill="none" stroke="currentColor" stroke-linecap="round">
-          <path d="M1223.8 855.9C1219.3 837.9 1208.2 783 1196.8 747.6C1185.4 712.3 1170.6 677.8 1155.6 643.8C1140.7 609.7 1124.4 576.1 1107.2 543.1C1090 510.1 1072 477.5 1052.5 445.8C1033 414.1 1012.4 382.9 990.4 353C968.3 323 945.2 293.5 920.4 265.8C895.7 238.1 870.2 210.1 841.8 186.6C813.4 163.1 781.9 143.6 750 125C718 106.4 683.3 75 650 75C616.7 75 582 106.4 550 125C518.1 143.6 486.6 163.1 458.2 186.6C429.8 210.1 404.3 238.1 379.6 265.8C354.8 293.5 331.7 323 309.6 353C287.6 382.9 267 414.1 247.5 445.8C228 477.5 210 510.1 192.8 543.1C175.6 576.1 159.3 609.7 144.4 643.8C129.4 677.8 114.6 712.3 103.2 747.6C91.8 783 80.7 837.9 76.2 855.9" stroke-width="150"/>
-          <path d="M82.8 175.9L285 455" stroke-width="58"/>
-          <path d="M1217.2 175.9L1015 455" stroke-width="58"/>
-        </g>
-        <circle cx="440" cy="559" r="82.5" fill="currentColor"/>
-        <circle cx="860" cy="559" r="82.5" fill="currentColor"/>
-      </symbol>
-      <symbol id="ic-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 2.9 4.8 5.9v6.2c0 4.3 3 8 7.2 9.1 4.2-1.1 7.2-4.8 7.2-9.1V5.9L12 2.9Z"/>
-        <path d="m9.1 12 2 2 3.9-3.9"/>
-      </symbol>
-      <symbol id="ic-media" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 20H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v6"/>
-        <circle cx="8" cy="8" r="1.5"/>
-        <path d="m3 16 4-4 4 4 3-3"/>
-        <circle cx="18" cy="18" r="5"/>
-        <path d="m17 15.8 3.2 2.2-3.2 2.2Z" fill="currentColor" stroke="none"/>
-      </symbol>
-      <symbol id="ic-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M18.2 8.8a6.2 6.2 0 1 0-12.4 0c0 5.3-2.1 6.9-2.1 6.9h16.6s-2.1-1.6-2.1-6.9Z"/>
-        <path d="M13.7 19.2a1.9 1.9 0 0 1-3.4 0"/>
-      </symbol>
-      <symbol id="ic-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="3" y="4.5" width="18" height="17" rx="2"/>
-        <path d="M7 2v5M17 2v5M3 10h18M8 14h3v3H8zM14 14h3v3h-3z"/>
-      </symbol>
+    <svg class="auth-icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <symbol id="ic-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
         <path d="M2.6 12S6.1 5.9 12 5.9 21.4 12 21.4 12 17.9 18.1 12 18.1 2.6 12 2.6 12Z"/>
         <circle cx="12" cy="12" r="3.1"/>
@@ -39,235 +11,197 @@
         <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>
         <path d="m3.6 3.6 16.8 16.8"/>
       </symbol>
-      <symbol id="ic-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="m9.6 6 6 6-6 6"/>
-      </symbol>
       <symbol id="ic-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="9"/>
         <path d="M12 7.8v4.7M12 16.2h.01"/>
       </symbol>
     </svg>
 
-    <main class="auth">
+    <header class="login-header">
+      <router-link to="/" class="login-brand" aria-label="拾个向 · 返回首页">
+        <img src="/shigexiang-logo.svg" alt="" width="32" height="32">
+        <span>拾个向</span>
+      </router-link>
+      <span class="login-header__tagline">AI 广告投放助手</span>
+    </header>
 
-      <aside class="auth__brand" aria-label="拾个向 产品介绍">
-        <div class="auth__brand-inner">
+    <main class="login-main">
+      <section class="login-hero" aria-label="产品能力">
+        <img class="login-hero__logo" src="/shigexiang-logo.svg" alt="" width="58" height="58">
+        <div class="login-hero__copy">
+          <h1>{{ slide.title }}<br>{{ slide.line }}</h1>
+          <p>{{ slide.description }}</p>
+        </div>
+        <div class="login-dots" role="group" aria-label="切换产品介绍" @focusin="stopCarousel">
+          <button v-for="(item, index) in slides" :key="item.title" class="login-dot" type="button"
+                  :aria-label="item.title + item.line" :aria-current="index === activeSlide ? 'true' : undefined"
+                  @click="selectSlide(index)">
+            <span aria-hidden="true"></span>
+          </button>
+        </div>
+      </section>
 
-          <div class="auth-brand">
-            <span class="auth-brand__mark">
-              <svg class="h-[26px] w-[26px]" viewBox="0 0 1300 935" aria-hidden="true"><use href="#lynx-mark"/></svg>
-            </span>
-            <span class="auth-brand__name">拾个向</span>
-            <p class="auth-brand__slogan">让每一位商家都能获得专家级投放效果</p>
+      <section class="login-panel" aria-labelledby="auth-title" @focusin="stopCarousel" @pointerdown="stopCarousel" @submit.capture="stopCarousel">
+        <header class="login-panel__head">
+          <h2 id="auth-title">{{ formTitle }}</h2>
+          <p>{{ formHint }}</p>
+          <p v-if="resetSuccess" class="login-panel__status" role="status">密码已重置，请使用新密码登录。</p>
+        </header>
+
+        <form class="auth-form" aria-labelledby="auth-title"
+              novalidate v-if="!resetting && tab === 'sms'" @submit.prevent="onSmsLogin">
+
+          <div class="field" :data-invalid="errors.smsPhone ? 'true' : undefined" data-field="phone">
+            <label class="field__label" for="code-phone">手机号</label>
+            <div class="field__control">
+              <span class="input-affix" aria-hidden="true">+86</span>
+              <input class="input tnum" id="code-phone" v-model="phone" :readonly="loading" :aria-invalid="errors.smsPhone ? true : undefined" @input="clearFieldError('smsPhone')" @blur="validateOnBlur('smsPhone')" name="phone" type="tel" inputmode="numeric"
+                     autocomplete="tel-national" maxlength="11" placeholder="请输入手机号"
+                     aria-describedby="code-phone-error">
+            </div>
+            <p class="field__error" id="code-phone-error" role="alert">
+              <svg class="h-4 w-4 shrink-0" aria-hidden="true"><use href="#ic-alert"/></svg>
+              <span>{{ errors.smsPhone }}</span>
+            </p>
           </div>
 
-          <ul class="auth-features">
-            <li class="auth-feature">
-              <span class="auth-feature__icon">
-                <svg class="h-8 w-8" aria-hidden="true"><use href="#ic-media"/></svg>
-              </span>
-              <div>
-                <h3 class="auth-feature__title">素材制作，投放管理更省心</h3>
-                <p class="auth-feature__desc">拾个向智能生成投放素材，协助完成投放设置与计划管理，减少重复操作。</p>
-              </div>
-            </li>
-            <li class="auth-feature">
-              <span class="auth-feature__icon">
-                <svg class="h-8 w-8" aria-hidden="true"><use href="#ic-bell"/></svg>
-              </span>
-              <div>
-                <h3 class="auth-feature__title">全天盯盘，异常及时提醒</h3>
-                <p class="auth-feature__desc">持续关注消耗与投放表现，发现异常及时提醒，让日常投放管理更省心。</p>
-              </div>
-            </li>
-            <li class="auth-feature">
-              <span class="auth-feature__icon">
-                <svg class="h-8 w-8" aria-hidden="true"><use href="#ic-shield"/></svg>
-              </span>
-              <div>
-                <h3 class="auth-feature__title">预算自主，关键操作先确认</h3>
-                <p class="auth-feature__desc">投入多少，由你决定。关键操作先确认，调整有依据，过程可查看。</p>
-              </div>
-            </li>
-            <li class="auth-feature">
-              <span class="auth-feature__icon">
-                <svg class="h-8 w-8" aria-hidden="true"><use href="#ic-calendar"/></svg>
-              </span>
-              <div>
-                <h3 class="auth-feature__title">免费体验，满意再选订阅</h3>
-                <p class="auth-feature__desc">平台服务免费体验 3 天，体验后自主选择是否订阅。广告费仍由各媒体平台收取。</p>
-              </div>
-            </li>
-          </ul>
-
-        </div>
-
-        <p class="auth__copyright">© 2026 拾个向 LynxAd. All rights reserved.</p>
-      </aside>
-
-      <div class="auth__panel">
-        <div class="auth-card">
-
-          <router-link class="auth-back" to="/">
-            <svg class="h-4 w-4 rotate-180" aria-hidden="true"><use href="#ic-chevron"/></svg>
-            <span>返回首页</span>
-          </router-link>
-
-          <h1 class="auth-title">{{ invitation ? '激活子账户' : '登录/注册' }}</h1>
-          <p class="auth-subtitle">开启智能广告投放新体验</p>
-          <p v-if="resetSuccess" class="auth-subtitle" role="status">密码已重置，请使用新密码登录。</p>
-
-          <div v-show="!resetting" class="auth-tabs" role="tablist" aria-label="登录方式">
-            <button class="auth-tab" type="button" role="tab" id="tab-code"
-                    :aria-selected="tab === 'sms'" :tabindex="tab === 'sms' ? 0 : -1" aria-controls="panel-code" @click="switchTab('sms')" @keydown="onTabKeydown($event, 'sms')">
-              验证码登录/注册
-            </button>
-            <button v-if="!invitation" class="auth-tab" type="button" role="tab" id="tab-password"
-                    :aria-selected="tab === 'password'" :tabindex="tab === 'password' ? 0 : -1" aria-controls="panel-password" @click="switchTab('password')" @keydown="onTabKeydown($event, 'password')">
-              密码登录
-            </button>
+          <div class="field" :data-invalid="errors.code ? 'true' : undefined" data-field="sms">
+            <label class="field__label" for="code-sms">验证码</label>
+            <div class="field__control">
+              <input class="input tnum" id="code-sms" v-model="code" :readonly="loading" :aria-invalid="errors.code ? true : undefined" @input="clearFieldError('code')" @blur="validateOnBlur('code')" name="sms" type="text" inputmode="numeric"
+                     autocomplete="one-time-code" maxlength="6" placeholder="请输入验证码"
+                     aria-describedby="code-sms-error">
+              <button class="btn-code" type="button" @click="onSend" :disabled="cooldown > 0 || sending || loading">{{ sending ? "发送中…" : cooldown > 0 ? `${cooldown}s 后重新获取` : "获取验证码" }}</button>
+            </div>
+            <p class="field__error" :class="{ 'field__error--visible': sendError }" id="code-sms-error" role="alert">
+              <svg class="h-4 w-4 shrink-0" aria-hidden="true"><use href="#ic-alert"/></svg>
+              <span>{{ sendError || errors.code }}</span>
+            </p>
           </div>
 
-          <form class="auth-form" id="panel-code" role="tabpanel" aria-labelledby="tab-code"
-                novalidate :hidden="resetting || tab !== 'sms'" @submit.prevent="onSmsLogin">
-
-            <div class="field" :data-invalid="errors.smsPhone ? 'true' : undefined" data-field="phone">
-              <label class="field__label" for="code-phone">手机号</label>
-              <div class="field__control">
-                <span class="input-affix" aria-hidden="true">+86</span>
-                <input class="input tnum" id="code-phone" v-model="phone" :readonly="loading" :aria-invalid="errors.smsPhone ? true : undefined" @input="clearFieldError('smsPhone')" @blur="validateOnBlur('smsPhone')" name="phone" type="tel" inputmode="numeric"
-                       autocomplete="tel" maxlength="11" placeholder="请输入手机号"
-                       aria-describedby="code-phone-error">
-              </div>
-              <p class="field__error" id="code-phone-error" role="alert">
-                <svg class="h-4 w-4 shrink-0" aria-hidden="true"><use href="#ic-alert"/></svg>
-                <span>{{ errors.smsPhone }}</span>
-              </p>
-            </div>
-
-            <div class="field" :data-invalid="errors.code ? 'true' : undefined" data-field="sms">
-              <label class="field__label" for="code-sms">验证码</label>
-              <div class="field__control">
-                <input class="input tnum" id="code-sms" v-model="code" :readonly="loading" :aria-invalid="errors.code ? true : undefined" @input="clearFieldError('code')" @blur="validateOnBlur('code')" name="sms" type="text" inputmode="numeric"
-                       autocomplete="one-time-code" maxlength="6" placeholder="请输入验证码"
-                       aria-describedby="code-sms-error">
-                <button class="btn-code" type="button" @click="onSend" :disabled="cooldown > 0 || sending || loading">{{ sending ? "发送中…" : cooldown > 0 ? `${cooldown}s 后重新获取` : "获取验证码" }}</button>
-              </div>
-              <p class="field__error" :class="{ 'field__error--visible': sendError }" id="code-sms-error" role="alert">
-                <svg class="h-4 w-4 shrink-0" aria-hidden="true"><use href="#ic-alert"/></svg>
-                <span>{{ sendError || errors.code }}</span>
-              </p>
-            </div>
-
-            <button class="btn-brand" type="submit" :disabled="loading" :data-loading="loading">{{ loading ? "登录中…" : "登录/注册" }}</button>
-
-            <div class="auth-legal" :data-attention="legalAttention ? 'true' : undefined">
-              <label class="auth-legal__control" for="code-agree"><input class="checkbox" id="code-agree" v-model="agreed" name="agree" type="checkbox" @change="legalError = ''"></label>
-              <label for="code-agree" class="auth-legal__text cursor-pointer">
-                我已阅读并同意
-                <router-link class="auth-legal__link" to="/legal/terms" target="_blank" rel="noopener">《用户服务协议》</router-link>
+          <div class="auth-legal">
+            <div class="auth-legal__row" :data-attention="legalAttention ? 'true' : undefined">
+              <input class="checkbox" id="code-agree" v-model="agreed" name="agree" type="checkbox"
+                     :aria-invalid="legalError ? true : undefined" :aria-describedby="legalError ? 'code-legal-error' : undefined" @change="legalError = ''">
+              <span>
+                <label for="code-agree">我已阅读并同意</label>
+                <router-link to="/legal/terms" target="_blank" rel="noopener">《用户服务协议》</router-link>
                 和
-                <router-link class="auth-legal__link" to="/legal/privacy" target="_blank" rel="noopener">《隐私政策》</router-link>
-              </label>
-              <p v-if="legalError" class="legal-error" role="alert"><svg width="16" height="16" aria-hidden="true"><use href="#ic-alert"/></svg><span>{{ legalError }}</span></p>
+                <router-link to="/legal/privacy" target="_blank" rel="noopener">《隐私政策》</router-link>
+              </span>
             </div>
-          </form>
+            <p v-if="legalError" id="code-legal-error" class="field__error legal-error" role="alert">{{ legalError }}</p>
+          </div>
+          <button class="btn-brand" type="submit" :disabled="loading" :data-loading="loading">{{ loading ? "登录中…" : (invitation ? "激活子账户" : "登录 / 注册") }}</button>
+        </form>
 
-          <form class="auth-form" id="panel-password" role="tabpanel" aria-labelledby="tab-password"
-                novalidate :hidden="resetting || tab !== 'password'" @submit.prevent="onPasswordLogin">
+        <form class="auth-form" aria-labelledby="auth-title"
+              novalidate v-else-if="!resetting" @submit.prevent="onPasswordLogin">
 
-            <div class="field" :data-invalid="errors.pwdPhone ? 'true' : undefined" data-field="phone">
-              <label class="field__label" for="pwd-phone">手机号</label>
-              <div class="field__control">
-                <input class="input tnum" id="pwd-phone" v-model="pwdPhone" :readonly="loading" :aria-invalid="errors.pwdPhone ? true : undefined" @input="clearFieldError('pwdPhone')" @blur="validateOnBlur('pwdPhone')" name="phone" type="tel" inputmode="numeric"
-                       autocomplete="tel" maxlength="11" placeholder="请输入手机号"
-                       aria-describedby="pwd-phone-error">
-              </div>
-              <p class="field__error" id="pwd-phone-error" role="alert">
-                <svg class="h-4 w-4 shrink-0" aria-hidden="true"><use href="#ic-alert"/></svg>
-                <span>{{ errors.pwdPhone }}</span>
-              </p>
+          <div class="field" :data-invalid="errors.pwdPhone ? 'true' : undefined" data-field="phone">
+            <label class="field__label" for="pwd-phone">手机号</label>
+            <div class="field__control">
+              <span class="input-affix" aria-hidden="true">+86</span>
+              <input class="input tnum" id="pwd-phone" v-model="pwdPhone" :readonly="loading" :aria-invalid="errors.pwdPhone ? true : undefined" @input="clearFieldError('pwdPhone')" @blur="validateOnBlur('pwdPhone')" name="phone" type="tel" inputmode="numeric"
+                     autocomplete="tel-national" maxlength="11" placeholder="请输入手机号"
+                     aria-describedby="pwd-phone-error">
             </div>
+            <p class="field__error" id="pwd-phone-error" role="alert">
+              <svg class="h-4 w-4 shrink-0" aria-hidden="true"><use href="#ic-alert"/></svg>
+              <span>{{ errors.pwdPhone }}</span>
+            </p>
+          </div>
 
-            <div class="field" :data-invalid="errors.password ? 'true' : undefined" data-field="password">
-              <label class="field__label" for="pwd-password">密码</label>
-              <div class="field__control">
-                <input class="input pr-14" id="pwd-password" v-model="password" :readonly="loading" :aria-invalid="errors.password ? true : undefined" @input="clearFieldError('password')" @blur="validateOnBlur('password')" name="password" :type="showPassword ? 'text' : 'password'"
-                       autocomplete="current-password" maxlength="20" placeholder="请输入密码"
-                       aria-describedby="pwd-password-error">
-                <button class="input-icon-btn" type="button" @click="showPassword = !showPassword"
-                        :aria-label="showPassword ? '隐藏密码' : '显示密码'" :aria-pressed="showPassword">
-                  <svg class="h-[22px] w-[22px]" aria-hidden="true"><use :href="showPassword ? '#ic-eye-off' : '#ic-eye'"/></svg>
-                </button>
-              </div>
-              <p class="field__error" id="pwd-password-error" role="alert">
-                <svg class="h-4 w-4 shrink-0" aria-hidden="true"><use href="#ic-alert"/></svg>
-                <span>{{ errors.password }}</span>
-              </p>
+          <div class="field" :data-invalid="errors.password ? 'true' : undefined" data-field="password">
+            <label class="field__label" for="pwd-password">密码</label>
+            <div class="field__control">
+              <input class="input" id="pwd-password" v-model="password" :readonly="loading" :aria-invalid="errors.password ? true : undefined" @input="clearFieldError('password')" @blur="validateOnBlur('password')" name="password" :type="showPassword ? 'text' : 'password'"
+                     autocomplete="current-password" maxlength="20" placeholder="请输入密码"
+                     aria-describedby="pwd-password-error">
+              <button class="input-icon-btn" type="button" @click="showPassword = !showPassword"
+                      :aria-label="showPassword ? '隐藏密码' : '显示密码'" :aria-pressed="showPassword">
+                <svg width="17" height="17" aria-hidden="true"><use :href="showPassword ? '#ic-eye-off' : '#ic-eye'"/></svg>
+              </button>
             </div>
+            <p class="field__error" id="pwd-password-error" role="alert">
+              <svg class="h-4 w-4 shrink-0" aria-hidden="true"><use href="#ic-alert"/></svg>
+              <span>{{ errors.password }}</span>
+            </p>
+          </div>
 
-            <a class="auth-forgot" href="#" @click.prevent="openPasswordReset">忘记密码？</a>
+          <button class="auth-forgot auth-forgot--right" type="button" :disabled="loading" @click="openPasswordReset">忘记密码？</button>
 
-            <button class="btn-brand" type="submit" :disabled="loading" :data-loading="loading">{{ loading ? "登录中…" : "登录" }}</button>
-
-            <div class="auth-legal" :data-attention="legalAttention ? 'true' : undefined">
-              <label class="auth-legal__control" for="pwd-agree"><input class="checkbox" id="pwd-agree" v-model="agreed" name="agree" type="checkbox" @change="legalError = ''"></label>
-              <label for="pwd-agree" class="auth-legal__text cursor-pointer">
-                我已阅读并同意
-                <router-link class="auth-legal__link" to="/legal/terms" target="_blank" rel="noopener">《用户服务协议》</router-link>
+          <div class="auth-legal">
+            <div class="auth-legal__row" :data-attention="legalAttention ? 'true' : undefined">
+              <input class="checkbox" id="pwd-agree" v-model="agreed" name="agree" type="checkbox"
+                     :aria-invalid="legalError ? true : undefined" :aria-describedby="legalError ? 'pwd-legal-error' : undefined" @change="legalError = ''">
+              <span>
+                <label for="pwd-agree">我已阅读并同意</label>
+                <router-link to="/legal/terms" target="_blank" rel="noopener">《用户服务协议》</router-link>
                 和
-                <router-link class="auth-legal__link" to="/legal/privacy" target="_blank" rel="noopener">《隐私政策》</router-link>
-              </label>
-              <p v-if="legalError" class="legal-error" role="alert"><svg width="16" height="16" aria-hidden="true"><use href="#ic-alert"/></svg><span>{{ legalError }}</span></p>
+                <router-link to="/legal/privacy" target="_blank" rel="noopener">《隐私政策》</router-link>
+              </span>
             </div>
-          </form>
+            <p v-if="legalError" id="pwd-legal-error" class="field__error legal-error" role="alert">{{ legalError }}</p>
+          </div>
+          <button class="btn-brand" type="submit" :disabled="loading" :data-loading="loading">{{ loading ? "登录中…" : "登录" }}</button>
+        </form>
 
-          <form v-if="resetting" class="auth-form" novalidate aria-label="重置密码" @submit.prevent="onResetPassword">
-            <div class="field" :data-invalid="errors.smsPhone ? 'true' : undefined">
-              <label class="field__label" for="reset-phone">手机号</label>
-              <div class="field__control">
-                <input id="reset-phone" v-model="phone" class="input tnum" name="phone" type="tel" inputmode="numeric" autocomplete="tel" maxlength="11" placeholder="请输入手机号" :readonly="loading" :aria-invalid="errors.smsPhone ? true : undefined" aria-describedby="reset-phone-error" @input="clearFieldError('smsPhone')" @blur="validateOnBlur('smsPhone')">
-              </div>
-              <p id="reset-phone-error" class="field__error" role="alert"><span>{{ errors.smsPhone }}</span></p>
+        <form v-else class="auth-form" novalidate aria-label="重置密码" @submit.prevent="onResetPassword">
+          <div class="field" :data-invalid="errors.smsPhone ? 'true' : undefined">
+            <label class="field__label" for="reset-phone">手机号</label>
+            <div class="field__control">
+              <span class="input-affix" aria-hidden="true">+86</span>
+              <input id="reset-phone" v-model="phone" class="input tnum" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="11" placeholder="请输入手机号" :readonly="loading" :aria-invalid="errors.smsPhone ? true : undefined" aria-describedby="reset-phone-error" @input="clearFieldError('smsPhone')" @blur="validateOnBlur('smsPhone')">
             </div>
-            <div class="field" :data-invalid="errors.code ? 'true' : undefined">
-              <label class="field__label" for="reset-code">验证码</label>
-              <div class="field__control">
-                <input id="reset-code" v-model="code" class="input tnum" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="请输入验证码" :readonly="loading" :aria-invalid="errors.code ? true : undefined" aria-describedby="reset-code-error" @input="clearFieldError('code')" @blur="validateOnBlur('code')">
-                <button class="btn-code" type="button" :disabled="cooldown > 0 || sending || loading" @click="onSend">{{ sending ? "发送中…" : cooldown > 0 ? `${cooldown}s 后重新获取` : "获取验证码" }}</button>
-              </div>
-              <p id="reset-code-error" class="field__error" :class="{ 'field__error--visible': sendError }" role="alert"><span>{{ sendError || errors.code }}</span></p>
+            <p id="reset-phone-error" class="field__error" role="alert"><span>{{ errors.smsPhone }}</span></p>
+          </div>
+          <div class="field" :data-invalid="errors.code ? 'true' : undefined">
+            <label class="field__label" for="reset-code">验证码</label>
+            <div class="field__control">
+              <input id="reset-code" v-model="code" class="input tnum" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="请输入验证码" :readonly="loading" :aria-invalid="errors.code ? true : undefined" aria-describedby="reset-code-error" @input="clearFieldError('code')" @blur="validateOnBlur('code')">
+              <button class="btn-code" type="button" :disabled="cooldown > 0 || sending || loading" @click="onSend">{{ sending ? "发送中…" : cooldown > 0 ? `${cooldown}s 后重新获取` : "获取验证码" }}</button>
             </div>
-            <div class="field" :data-invalid="errors.newPassword ? 'true' : undefined">
-              <label class="field__label" for="reset-password">新密码</label>
-              <div class="field__control">
-                <input id="reset-password" v-model="newPassword" class="input" name="newPassword" type="password" autocomplete="new-password" placeholder="8–20 位，包含字母和数字" :readonly="loading" :aria-invalid="errors.newPassword ? true : undefined" aria-describedby="reset-password-error" @input="clearFieldError('newPassword'); clearFieldError('confirmPassword')" @blur="validateOnBlur('newPassword')">
-              </div>
-              <p id="reset-password-error" class="field__error" role="alert"><span>{{ errors.newPassword }}</span></p>
+            <p id="reset-code-error" class="field__error" :class="{ 'field__error--visible': sendError }" role="alert"><span>{{ sendError || errors.code }}</span></p>
+          </div>
+          <div class="field" :data-invalid="errors.newPassword ? 'true' : undefined">
+            <label class="field__label" for="reset-password">新密码</label>
+            <div class="field__control">
+              <input id="reset-password" v-model="newPassword" class="input" name="newPassword" type="password" autocomplete="new-password" placeholder="8–20 位，包含字母和数字" :readonly="loading" :aria-invalid="errors.newPassword ? true : undefined" aria-describedby="reset-password-error" @input="clearFieldError('newPassword'); clearFieldError('confirmPassword')" @blur="validateOnBlur('newPassword')">
             </div>
-            <div class="field" :data-invalid="errors.confirmPassword ? 'true' : undefined">
-              <label class="field__label" for="reset-confirm">确认新密码</label>
-              <div class="field__control">
-                <input id="reset-confirm" v-model="confirmPassword" class="input" name="confirmPassword" type="password" autocomplete="new-password" placeholder="请再次输入新密码" :readonly="loading" :aria-invalid="errors.confirmPassword ? true : undefined" aria-describedby="reset-confirm-error" @input="clearFieldError('confirmPassword')" @blur="validateOnBlur('confirmPassword')">
-              </div>
-              <p id="reset-confirm-error" class="field__error" role="alert"><span>{{ errors.confirmPassword }}</span></p>
+            <p id="reset-password-error" class="field__error" role="alert"><span>{{ errors.newPassword }}</span></p>
+          </div>
+          <div class="field" :data-invalid="errors.confirmPassword ? 'true' : undefined">
+            <label class="field__label" for="reset-confirm">确认新密码</label>
+            <div class="field__control">
+              <input id="reset-confirm" v-model="confirmPassword" class="input" name="confirmPassword" type="password" autocomplete="new-password" placeholder="请再次输入新密码" :readonly="loading" :aria-invalid="errors.confirmPassword ? true : undefined" aria-describedby="reset-confirm-error" @input="clearFieldError('confirmPassword')" @blur="validateOnBlur('confirmPassword')">
             </div>
-            <button class="btn-brand" type="submit" :disabled="loading" :data-loading="loading">{{ loading ? '重置中…' : '重置密码' }}</button>
-            <button class="auth-forgot" type="button" :disabled="loading" @click="switchTab('password', true)">返回密码登录</button>
-          </form>
-
-          <router-link v-if="hasClosureReceipt" class="auth-forgot" to="/account-closure-progress">查看账号注销进度</router-link>
-          <router-link class="auth-forgot" to="/account-access-appeal">原手机号无法使用</router-link>
-          <router-link v-if="hasTerminationReceipt" class="auth-forgot" to="/team-termination-progress">查看团队终止进度</router-link>
+            <p id="reset-confirm-error" class="field__error" role="alert"><span>{{ errors.confirmPassword }}</span></p>
+          </div>
+          <button class="btn-brand" type="submit" :disabled="loading" :data-loading="loading">{{ loading ? '重置中…' : '重置密码' }}</button>
+          <button class="auth-forgot" type="button" :disabled="loading" @click="switchTab('password', true)">返回密码登录</button>
+        </form>
+        <div v-if="!invitation && !resetting" class="login-switch">
+          <button type="button" :disabled="loading" @click="switchTab(tab === 'sms' ? 'password' : 'sms', true)">
+            {{ tab === 'sms' ? '使用密码登录' : '使用验证码登录 / 注册' }} <span aria-hidden="true">→</span>
+          </button>
         </div>
-      </div>
-
+      </section>
     </main>
+
+    <footer class="login-footer">
+      <p>© 2026 拾个向 <span aria-hidden="true">·</span> 让每一步投放更有依据</p>
+      <nav aria-label="账号帮助">
+        <router-link v-if="hasClosureReceipt" to="/account-closure-progress">查看账号注销进度</router-link>
+        <router-link to="/account-access-appeal">原手机号无法使用</router-link>
+        <router-link v-if="hasTerminationReceipt" to="/team-termination-progress">查看团队终止进度</router-link>
+      </nav>
+    </footer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { resetPassword, sendSms } from "@/features/tenant/authApi";
 import { resetPasswordError } from "./loginRecovery";
@@ -296,13 +230,55 @@ let timer: number | undefined, attentionTimer: number | undefined;
 let previousTitle = "";
 let disposed = false;
 
+const slides = [
+  { title: "官方平台接入，", line: "投放一站完成。", description: "连接已支持的媒体账户，在一处创建并提交投放计划。" },
+  { title: "创意素材批量生成，", line: "省心更省力。", description: "围绕商品生成短视频、图片和图文，轻松准备投放素材。" },
+  { title: "专业盯盘优化，", line: "投放更有依据。", description: "持续分析消耗与效果，及时识别风险、发现调整机会。" },
+  { title: "投放持续有人盯，", line: "关键决策你做主。", description: "智能助手持续跟进，调整按你的确认与授权范围执行。" },
+] as const;
+const activeSlide = ref(0);
+const slide = computed(() => slides[activeSlide.value]!);
+const formTitle = computed(() => resetting.value ? "找回密码" : invitation ? "激活子账户" : tab.value === "sms" ? "登录 / 注册" : "密码登录");
+const formHint = computed(() => resetting.value ? "验证手机号后设置新密码" : invitation ? "验证手机号并激活受邀账户" : tab.value === "sms" ? "手机号验证通过后，未注册用户将自动注册" : "使用已注册的手机号登录");
+let carouselTimer: number | undefined;
+let reducedMotion: MediaQueryList | undefined;
+let carouselStopped = false;
+
+function clearCarouselTimer() {
+  if (carouselTimer !== undefined) window.clearInterval(carouselTimer);
+  carouselTimer = undefined;
+}
+function syncCarousel() {
+  clearCarouselTimer();
+  if (!carouselStopped && !document.hidden && !reducedMotion?.matches) {
+    carouselTimer = window.setInterval(() => {
+      if (!document.hidden) activeSlide.value = (activeSlide.value + 1) % slides.length;
+    }, 6000);
+  }
+}
+function stopCarousel() {
+  carouselStopped = true;
+  clearCarouselTimer();
+}
+function selectSlide(index: number) {
+  stopCarousel();
+  activeSlide.value = index;
+}
+
 onMounted(() => {
   previousTitle = document.title;
   document.title = "拾个向";
+  reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  reducedMotion.addEventListener("change", syncCarousel);
+  document.addEventListener("visibilitychange", syncCarousel);
+  syncCarousel();
 });
 onUnmounted(() => {
   disposed = true;
   document.title = previousTitle;
+  clearCarouselTimer();
+  document.removeEventListener("visibilitychange", syncCarousel);
+  reducedMotion?.removeEventListener("change", syncCarousel);
   if (timer) window.clearInterval(timer);
   if (attentionTimer) window.clearTimeout(attentionTimer);
 });
@@ -343,11 +319,6 @@ async function switchTab(next: LoginTab, focus = false) {
   tab.value = next;
   legalError.value = "";
   if (focus) { await nextTick(); document.getElementById(next === "sms" ? "code-phone" : "pwd-phone")?.focus(); }
-}
-function onTabKeydown(event: KeyboardEvent, current: LoginTab) {
-  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-  event.preventDefault();
-  switchTab(event.key === "Home" ? "sms" : event.key === "End" ? "password" : current === "sms" ? "password" : "sms", true);
 }
 function clearSensitiveFields() {
   sendError.value = "";

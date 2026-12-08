@@ -4,15 +4,7 @@
       <div class="topbar-inner">
       <div class="left">
         <router-link :to="usesReferenceHeader ? '/' : '/campaigns'" class="brand">
-          <svg v-if="usesReferenceHeader" viewBox="0 0 1300 935" aria-hidden="true">
-            <g fill="none" stroke="currentColor" stroke-linecap="round">
-              <path d="M1223.8 855.9C1219.3 837.9 1208.2 783 1196.8 747.6C1185.4 712.3 1170.6 677.8 1155.6 643.8C1140.7 609.7 1124.4 576.1 1107.2 543.1C1090 510.1 1072 477.5 1052.5 445.8C1033 414.1 1012.4 382.9 990.4 353C968.3 323 945.2 293.5 920.4 265.8C895.7 238.1 870.2 210.1 841.8 186.6C813.4 163.1 781.9 143.6 750 125C718 106.4 683.3 75 650 75C616.7 75 582 106.4 550 125C518.1 143.6 486.6 163.1 458.2 186.6C429.8 210.1 404.3 238.1 379.6 265.8C354.8 293.5 331.7 323 309.6 353C287.6 382.9 267 414.1 247.5 445.8C228 477.5 210 510.1 192.8 543.1C175.6 576.1 159.3 609.7 144.4 643.8C129.4 677.8 114.6 712.3 103.2 747.6C91.8 783 80.7 837.9 76.2 855.9" stroke-width="150" />
-              <path d="M82.8 175.9L285 455" stroke-width="58" />
-              <path d="M1217.2 175.9L1015 455" stroke-width="58" />
-            </g>
-            <circle cx="440" cy="559" r="82.5" fill="currentColor" />
-            <circle cx="860" cy="559" r="82.5" fill="currentColor" />
-          </svg>
+          <img src="/shigexiang-logo.svg" alt="" width="32" height="32">
           <span class="brand-name">拾个向</span>
         </router-link>
         <el-menu id="app-navigation" mode="horizontal" :ellipsis="false" :default-active="active" @select="navOpen = false" :class="{ 'mobile-menu-open': usesReferenceHeader && navOpen }" router>
@@ -135,6 +127,10 @@ async function onLogout() {
   gap: 16px;
 }
 .brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
   font-weight: 800;
   font-size: 22px;
   color: var(--color-primary);
@@ -179,7 +175,7 @@ async function onLogout() {
 .reference-header .left { flex: 1; }
 .reference-header .topbar-inner { box-sizing: border-box; position: relative; display: flex; align-items: center; width: 100%; max-width: none; height: 100%; margin: auto; padding: 0 24px; }
 .reference-header .brand { display: flex; align-items: center; white-space: nowrap; gap: 8px; font-size: 17px; font-weight: 600; letter-spacing: -.025em; color: #1a1b2e; }
-.reference-header .brand svg { display: block; flex-shrink: 0; width: 23.3px; height: 16.8px; color: #575cf6; }
+.brand img { display: block; flex-shrink: 0; }
 .reference-header :deep(.el-menu) { position: absolute; left: 50%; transform: translateX(-50%); height: auto; background: transparent; --el-menu-bg-color: transparent; --el-menu-horizontal-height: 31px; --el-menu-active-color: #575cf6; --el-menu-hover-bg-color: #f7f8fe; gap: 4px; }
 .reference-header :deep(.el-menu-item) { height: 31px; padding: 8px 12px; font-size: 15px; font-weight: 500; line-height: 1; border-bottom: 0; border-radius: 8px; color: #2b2e45; }
 .reference-header :deep(.el-menu-item.is-active) { color: #4348db; font-weight: 500; background: transparent; }

@@ -2,15 +2,6 @@
   <div class="home-page">
 <svg class="absolute h-0 w-0 overflow-hidden" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
 
-      <symbol id="lynx-mark" viewBox="0 0 1300 935">
-        <g fill="none" stroke="currentColor" stroke-linecap="round">
-          <path d="M1223.8 855.9C1219.3 837.9 1208.2 783 1196.8 747.6C1185.4 712.3 1170.6 677.8 1155.6 643.8C1140.7 609.7 1124.4 576.1 1107.2 543.1C1090 510.1 1072 477.5 1052.5 445.8C1033 414.1 1012.4 382.9 990.4 353C968.3 323 945.2 293.5 920.4 265.8C895.7 238.1 870.2 210.1 841.8 186.6C813.4 163.1 781.9 143.6 750 125C718 106.4 683.3 75 650 75C616.7 75 582 106.4 550 125C518.1 143.6 486.6 163.1 458.2 186.6C429.8 210.1 404.3 238.1 379.6 265.8C354.8 293.5 331.7 323 309.6 353C287.6 382.9 267 414.1 247.5 445.8C228 477.5 210 510.1 192.8 543.1C175.6 576.1 159.3 609.7 144.4 643.8C129.4 677.8 114.6 712.3 103.2 747.6C91.8 783 80.7 837.9 76.2 855.9" stroke-width="150"/>
-          <path d="M82.8 175.9L285 455" stroke-width="58"/>
-          <path d="M1217.2 175.9L1015 455" stroke-width="58"/>
-        </g>
-        <circle cx="440" cy="559" r="82.5" fill="currentColor"/>
-        <circle cx="860" cy="559" r="82.5" fill="currentColor"/>
-      </symbol>
 
       <symbol id="ic-trend-down" viewBox="0 0 24 24"><path d="M22 17l-8.5-8.5-5 5L2 7"/><path d="M16.5 17H22v-5.5"/></symbol>
       <symbol id="ic-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="M9.6 9.2a2.5 2.5 0 1 1 3.3 2.4c-.6.2-.9.8-.9 1.4v.4"/><path d="M12 17h.01"/></symbol>
@@ -39,7 +30,7 @@
     <header class="sticky top-0 z-40 h-header border-b border-line/70 bg-white/90 backdrop-blur-md">
       <div class="container-page relative flex h-full items-center">
         <router-link to="/#top" class="flex shrink-0 items-center gap-2" aria-label="拾个向 · 返回首页" @click="menuOpen = false">
-          <svg class="h-[17px] w-[23.6px] shrink-0 text-primary" viewBox="0 0 1300 935" aria-hidden="true"><use href="#lynx-mark"/></svg>
+          <img src="/shigexiang-logo.svg" alt="" width="32" height="32">
           <span class="text-[18px] font-semibold tracking-tight text-ink">拾个向</span>
         </router-link>
 
@@ -567,7 +558,7 @@
           <div>
             <div class="flex items-center gap-2.5">
               <span class="grid h-7 w-7 shrink-0 place-items-center rounded-[8px] bg-white text-primary-ink">
-                <svg class="h-4 w-4" viewBox="0 0 1300 935" aria-hidden="true"><use href="#lynx-mark"/></svg>
+                <img src="/shigexiang-logo.svg" alt="" width="27" height="27">
               </span>
               <span class="text-[19px] font-semibold tracking-tight text-white">拾个向</span>
             </div>

@@ -4,7 +4,7 @@
       <el-badge :value="unread" :max="99" :hidden="unread === 0"><el-button ref="bell" circle :aria-label="`消息通知，${unread} 条未读`" aria-haspopup="dialog" :aria-expanded="open"><el-icon><Bell /></el-icon></el-button></el-badge>
     </template>
     <section ref="panel" class="ntc" role="dialog" aria-label="通知中心" tabindex="-1" @keydown.esc.stop.prevent="close">
-      <div class="ntc__hd"><span class="ntc__av" aria-hidden="true"><svg viewBox="0 0 1300 935"><g fill="none" stroke="currentColor" stroke-linecap="round"><path d="M1223.8 855.9C1170 610 970 300 750 125C718 106 683 75 650 75C617 75 582 106 550 125C330 300 130 610 76.2 855.9" stroke-width="150"/><path d="M82.8 175.9 285 455M1217.2 175.9 1015 455" stroke-width="58"/></g><circle cx="440" cy="559" r="82.5" fill="currentColor"/><circle cx="860" cy="559" r="82.5" fill="currentColor"/></svg></span><span class="ntc__who"><b>小灵</b><i>{{ watchedPlans === null ? '为你及时送达投放动态' : `正在替你盯着 ${watchedPlans} 个投放计划` }}</i></span><button class="ntc__close" type="button" aria-label="关闭消息面板" @click="close">×</button></div>
+      <div class="ntc__hd"><span class="ntc__av" aria-hidden="true"><img src="/shigexiang-logo.svg" alt="" width="24" height="24"></span><span class="ntc__who"><b>小灵</b><i>{{ watchedPlans === null ? '为你及时送达投放动态' : `正在替你盯着 ${watchedPlans} 个投放计划` }}</i></span><button class="ntc__close" type="button" aria-label="关闭消息面板" @click="close">×</button></div>
       <div class="ntc__bar"><div class="ntc__tabs" role="tablist" aria-label="通知筛选"><button v-for="value in ['all', 'unread'] as const" :key="value" :id="`notification-${value}`" class="ntc__tab" :class="{ 'is-on': tab === value }" type="button" role="tab" :aria-selected="tab === value" aria-controls="notification-list" :tabindex="tab === value ? 0 : -1" @click="tab = value" @keydown="tabKey($event)">{{ value === 'all' ? '全部' : '未读' }}<i class="ntc__tab-n">{{ value === 'all' ? inbox.length : unread }}</i></button></div><button class="ntc__allread" type="button" title="将所有类别的消息全部标为已读" aria-description="覆盖所有类别，不受当前筛选影响" :disabled="!unread || readingAll || pending.size > 0" @click="markAll">{{ readingAll ? '正在标记…' : '全部标为已读' }}</button></div>
       <div class="ntc__filters"><label for="notification-category">消息类别</label><select id="notification-category" v-model="category" aria-label="消息类别"><option value="all">全部类别</option><option value="system">系统通知</option><option value="warning">投放预警</option><option value="approval">审批提醒</option><option value="optimization">优化建议</option><option value="points">积分</option></select></div>
       <div v-if="failed" class="ntc__error" role="status">{{ inbox.length ? '消息更新失败，当前显示已有消息' : '消息暂时加载失败' }}<button type="button" @click="refresh(false)">重试</button></div>
@@ -136,8 +136,8 @@ onUnmounted(() => { disposed = true; window.clearInterval(pollTimer); window.rem
 .ntc { text-align: left; color: #1a1b2e; background: #fff; outline: none; }
 .ntc *, .ntc *::before, .ntc *::after { box-sizing: border-box; }
 .ntc__hd { display: flex; align-items: center; gap: 9px; padding: 14px 16px 11px; }
-.ntc__av { width: 28px; height: 28px; flex: none; border-radius: 50%; display: grid; place-items: center; color: white; background: linear-gradient(135deg,#575cf6,#a165ef); }
-.ntc__av svg { width: 16px; height: 16px; display: block; }
+.ntc__av { width: 28px; height: 28px; flex: none; border-radius: 50%; display: grid; place-items: center; background: #eeedff; }
+.ntc__av img { display: block; }
 .ntc__who b { display: block; font-size: 13.5px; font-weight: 600; line-height: 1.3; }
 .ntc__who i { display: block; font-style: normal; font-size: 11.5px; color: #7c7f99; margin-top: 2px; }
 .ntc__bar { display: flex; align-items: center; gap: 8px; padding: 0 16px 10px; border-bottom: 1px solid #e6e8f2; }

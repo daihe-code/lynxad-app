@@ -1,7 +1,7 @@
 <template>
   <main class="admin-login">
     <section class="login-card">
-      <span class="admin-brand">拾个向 · 平台管理</span><h1>账户管理员登录</h1><p>仅限平台管理员访问用户资料与套餐管理。</p>
+      <span class="admin-brand"><img src="/shigexiang-logo.svg" alt="" width="28" height="28">拾个向 · 平台管理</span><h1>账户管理员登录</h1><p>仅限平台管理员访问用户资料与套餐管理。</p>
       <el-form label-position="top" @submit.prevent="login">
         <el-form-item label="账户管理员手机号" :error="phoneError">
           <el-input v-model="phone" type="tel" autocomplete="tel-national" inputmode="numeric" maxlength="11" placeholder="输入账户管理员手机号" :disabled="busy || sending" />
@@ -62,6 +62,7 @@ async function login() {
 }
 </script>
 <style scoped>
+.admin-brand img { vertical-align: middle; margin-right: 4px; }
 .code-row{display:flex;gap:10px;width:100%}.code-row .el-input{min-width:0}
 .admin-login{min-height:100dvh;display:grid;place-items:center;padding:24px;background:linear-gradient(135deg,#f1f2fb,#fbfcff);box-sizing:border-box}.login-card{width:min(420px,100%);padding:36px;box-sizing:border-box;border:1px solid #e7e8f4;border-radius:18px;background:#fff;box-shadow:0 14px 50px #242d5910}.admin-brand{font-size:14px;color:#5b55ef;font-weight:600}.login-card h1{font-size:25px;color:#20263d;margin:25px 0 10px}.login-card>p{font-size:13px;line-height:1.7;color:#777f94;margin-bottom:25px}.login-button{width:100%;margin-top:8px}@media(max-width:480px){.login-card{padding:25px}.admin-login{padding:16px}}
 </style>
