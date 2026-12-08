@@ -263,6 +263,9 @@ public class PlanStatisticsService {
     private Archive archived(TenantId tenant,BindingUsageStore.Window requested,PlanStatisticsRange range) {
         var current=usageWindow(tenant,requested.bindingId());
         if(current==null)return new Archive(List.of(),null);
+        return archiveWindow(tenant,current,range);
+    }
+    private Archive archiveWindow(TenantId tenant,BindingUsageStore.Window current,PlanStatisticsRange range) {
         var days=usage.history(tenant,current,range);
         var points=new ArrayList<TrendPoint>();Set<String> dailyKeys=new HashSet<>();
         for(var row:days){
@@ -279,6 +282,21 @@ public class PlanStatisticsService {
         hoursByDay.forEach((day,rows)->totals(rows).forEach((id,m)->points.add(new TrendPoint(id,day.toString(),m))));
         return new Archive(List.copyOf(points),java.util.stream.Stream.concat(days.stream().map(BindingUsageStore.Day::fetchedAt),
                 hourly.stream().map(BindingUsageStore.Hour::fetchedAt)).max(Comparator.naturalOrder()).orElse(null));
+    }
+    public record ArchivedBinding(BindingUsageStore.Window window,Snapshot snapshot) {}
+    public ArchivedBinding accountSummaryArchive(TenantId tenant,String binding,PlanStatisticsRange range) {
+        var actor=scope.current();
+        if(!actor.tenantId().equals(tenant.value()))throw new BizException(403,"工作空间权限已变化");
+        var original=scope.requireAccountSummary(actor,binding);
+        var window=usage.window(tenant,binding);
+        if(window==null||!window.known())return new ArchivedBinding(window,null);
+        var history=archiveWindow(tenant,window,range);
+        var pieces=new LinkedHashMap<String,List<Metrics>>();
+        history.points.forEach(point->pieces.computeIfAbsent(point.planId,k->new ArrayList<>()).add(point.metrics));
+        if(!actor.equals(scope.current())||!original.equals(scope.requireAccountSummary(actor,binding))
+                ||!window.equals(usage.window(tenant,binding)))throw new BizException(403,"广告账户绑定已变化，请重新查询");
+        // Team supervisors view already-captured data only. Never reuse another member's grant.
+        return new ArchivedBinding(window,new Snapshot(totals(pieces),history.time,Set.of(),true,"仅展示已同步且可归属本次绑定的报表数据。"));
     }
     private static List<LocalDate> edges(BindingUsageStore.Window binding,PlanStatisticsRange range) {
         Set<LocalDate> dates=new TreeSet<>();

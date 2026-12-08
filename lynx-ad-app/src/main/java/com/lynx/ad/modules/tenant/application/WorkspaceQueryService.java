@@ -45,6 +45,9 @@ public class WorkspaceQueryService {
         if(member.role()==MemberRole.OWNER||member.roles().contains(MemberRole.FINANCE)) {
             if (pointOrders != null) pointOrders.ensureCurrentGrant(tenant);
             result.put("wallet",points.balance(tenant));
+        } else if(member.role()==MemberRole.ADMIN) {
+            // Supervisory balance only; no wallet batches, purchases or financial actions.
+            result.put("availablePoints",points.balance(tenant).available());
         }
         return result;
     }

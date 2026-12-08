@@ -36,6 +36,31 @@ public class WorkspaceTeamService {
         }
     }
     public record Team(int used, int limit, List<Child> members, List<Child> invites) {}
+    public record DirectoryMember(String id,String userId,String phone,String nickname,String avatarUrl,String role,
+                                  String status,List<MemberRole> roles) {}
+    public record Directory(int used,int limit,List<DirectoryMember> members) {}
+
+    /** Read-only roster, separate from the existing management list and its mutation permissions. */
+    public Directory directory() {
+        var manager = access.require(MemberRole.OWNER, MemberRole.ADMIN);
+        String tenant = manager.tenantId();
+        var members = jdbc.query("""
+                SELECT m.membership_id,m.user_id,u.phone,p.nickname,p.avatar_url,m.member_role,m.status,m.child_roles
+                FROM tenant_member m JOIN sys_user u ON u.id=m.user_id
+                LEFT JOIN user_profile p ON p.user_id=m.user_id
+                WHERE m.tenant_id=? AND m.status IN ('ACTIVE','DISABLED') AND u.status<>'DELETED'
+                ORDER BY CASE WHEN m.member_role='OWNER' THEN 0 ELSE 1 END,m.created_at,m.membership_id
+                """, (r,i) -> new DirectoryMember(r.getString(1),r.getString(2),mask(r.getString(3)),
+                        r.getString(4),r.getString(5),r.getString(6),r.getString(7),
+                        readRoles(r.getString(8),r.getString(6))), tenant);
+        var scoped = new Directory(used(tenant), limits.childAccountLimit(new TenantId(tenant)), members);
+        if (!manager.equals(access.current())) throw new BizException(403,"团队权限已变化，请重新查询");
+        return scoped;
+    }
+
+    private static String mask(String phone) {
+        return phone != null && phone.matches("[0-9]{11}") ? phone.substring(0,3)+"****"+phone.substring(7) : null;
+    }
 
     public Team list() {
         var manager = access.require(MemberRole.OWNER, MemberRole.ADMIN);

@@ -7,8 +7,8 @@ export interface ClosureScope {
   recentSmsLoginUntil?: string | null;
   services: Array<{
     tenantId: string; name: string; kind: 'PERSONAL' | 'TEAM_OWNER' | 'JOINED_TEAM';
-    role: string; tenantStatus?: string; ownBindings: number; requiresOwnerDisposition: boolean;
-    personalBilling?: { planCode: string | null; periodEnd: string | null; availablePoints: number | null } | null;
+    role: string; tenantStatus?: string; ownBindings: number; activeColleagues?: number | null; requiresOwnerDisposition: boolean;
+    personalBilling?: { planCode: string | null; planName?: string | null; periodEnd: string | null; availablePoints: number | null } | null;
   }>;
 }
 export interface ClosureProgress {

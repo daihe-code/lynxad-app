@@ -61,6 +61,18 @@ public class WorkspaceAccess {
     public void requireReadableBinding(String tenant,String binding) {
         if(!canReadBinding(tenant,binding))throw new BizException(403,"当前成员没有此广告账户的访问权限");
     }
+    public record ReportBinding(String boundUserId,long version,String status) {}
+    /** A read-only account summary does not inherit the account's execution credentials. */
+    public ReportBinding requireAccountSummary(Membership member,String id) {
+        var binding = jdbc.query("""
+                SELECT bound_user_id,binding_version,status FROM ad_account_binding
+                WHERE tenant_id=? AND id=? AND status<>'RELEASED'
+                """,(r,i)->new ReportBinding(r.getString(1),r.getLong(2),r.getString(3)),member.tenantId(),id)
+                .stream().findFirst().orElseThrow(()->new BizException(403,"当前成员没有此广告账户的访问权限"));
+        if (member.role()!=MemberRole.OWNER && member.role()!=MemberRole.ADMIN && !member.userId().equals(binding.boundUserId()))
+            throw new BizException(403,"当前成员没有此广告账户的访问权限");
+        return binding;
+    }
     /** Tenant-wide legacy list APIs cannot safely expose another responsible user's resources. */
     public boolean ownsBusinessScope(Membership member) {
         return jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED','RELEASING','HANDOFF_PENDING') AND (bound_user_id IS NULL OR bound_user_id<>?)",Integer.class,member.tenantId(),member.userId())==0;

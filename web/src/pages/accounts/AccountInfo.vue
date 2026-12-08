@@ -20,9 +20,8 @@
   <section class="acct-card">
     <h2 class="acct-card__t">安全设置</h2>
     <div class="mt-[6px]"><div v-for="item in security" :key="item.key" class="secrow"><span class="secrow__ic"><AccountIcon :name="item.key === 'pwd' ? 'lock' : 'phone'" /></span><div class="min-w-0"><p class="secrow__t">{{ item.title }}</p><p class="secrow__d">{{ item.description }}</p></div><div class="secrow__r"><span class="badge-ok">{{ item.status }}</span><button class="link-act" @click="open(item.key)">{{ item.action }}</button></div></div></div>
-    <div class="secrow"><span class="secrow__ic"><AccountIcon name="lock" /></span><div class="min-w-0"><p class="secrow__t">注销本人账号</p><p class="secrow__d">查看注销影响或已有申请进度</p></div><div class="secrow__r"><button class="link-act" @click="closureOpen = true">查看</button></div></div>
+    <div class="secrow"><span class="secrow__ic"><AccountIcon name="lock" /></span><div class="min-w-0"><p class="secrow__t">注销本人账号</p><p class="secrow__d">查看注销影响或已有申请进度</p></div><div class="secrow__r"><router-link class="link-act" to="/accounts?tab=closure">查看</router-link></div></div>
   </section>
-  <AccountClosureModal v-if="closureOpen" @close="closureOpen = false" />
   <AccountModal v-if="modal" :key="modal" :title="titles[modal] || ''" :description="descriptions[modal]" :busy="saving" @close="close">
     <form :id="formId" class="account-form-grid" @submit.prevent="save">
       <template v-if="modal === 'org'">
@@ -68,9 +67,7 @@ import { isCnMobile, PHONE_ERROR } from '@/utils/phone';
 import { date, maskedPhone } from './accountFormat';
 import AccountIcon from './AccountIcon.vue';
 import AccountModal from './AccountModal.vue';
-import AccountClosureModal from './AccountClosureModal.vue';
 const user = useUserStore(), route = useRoute(), router = useRouter(), formId = useId();
-const closureOpen = ref(false);
 const modal = computed(() => ['org', 'invoice', 'pwd', 'phone'].includes(String(route.query.modal)) ? String(route.query.modal) : '');
 const titles: Record<string, string> = { org: '编辑基本信息', invoice: '编辑发票信息', pwd: '修改登录密码', phone: '更换手机号' };
 const descriptions: Record<string, string> = { org: '企业资料提交后由平台人工审核，预计1个工作日。审核中企业名称和信用代码锁定，联系人可更新。', invoice: '保存到企业账户，发票抬头与税号须与已核验企业一致。', pwd: PASSWORD_HINT, phone: '更换后请使用新手机号登录，验证码将发送至新手机号。' };

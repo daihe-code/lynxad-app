@@ -1,5 +1,5 @@
 <template>
-  <AccountShell active="billing">
+  <AccountShell active="billing" title="订阅与套餐">
     <template #head-actions>
       <nav class="subscription-page-links" aria-label="订阅页快捷入口">
         <a v-if="user.me?.memberRole === 'OWNER'" class="link-act" href="#subscription-bills">账单记录</a>

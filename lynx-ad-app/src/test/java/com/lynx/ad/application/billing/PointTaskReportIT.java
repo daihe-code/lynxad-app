@@ -65,7 +65,8 @@ class PointTaskReportIT extends AbstractContainerIT {
         assertEquals(ids(exported),ids(data(author,"/export?"+filter)));
         assertEquals("SUBMITTED",exported.get(0).path("basis").asText());
         assertEquals(Set.of(ops.id),ids(data(admin,"/export?status=REVIEW&type=TITLE")));
-        assertEquals(403,call(admin,"/export?actor="+author.user).path("code").asInt());
+        assertEquals(ids(exported),ids(data(admin,"/export?"+filter)));
+        assertEquals(0,data(admin,"/export?binding="+foreignBinding).size());
         assertEquals(403,call(author,"?actor="+owner.user).path("code").asInt());
         assertEquals(0,data(author,"/export?binding="+foreignBinding).size());
         assertEquals(Set.of(unbound.id),ids(data(author,"/export?binding=UNBOUND")));
@@ -106,6 +107,32 @@ class PointTaskReportIT extends AbstractContainerIT {
         assertEquals("100",csv.get(0).path("returned").asText()); // Original unused hold plus later refund, one row.
         assertEquals(frozen,wallet.balance(team));
         assertEquals(ledgerBefore,jdbc.queryForObject("SELECT COUNT(*) FROM point_ledger WHERE tenant_id=?",Integer.class,team));
+    }
+
+    @Test void rosterIsReadOnlyMaskedAndLimitedToActualTeamManagers() throws Exception {
+        var team=tenant();var outside=tenant();
+        var owner=member(team,"13901009721",MemberRole.OWNER);
+        var admin=member(team,"13901009722",MemberRole.ADMIN);
+        var collaborator=member(team,"13901009723",MemberRole.MEMBER);
+        var disabled=member(team,"13901009724",MemberRole.MEMBER);
+        member(outside,"13901009725",MemberRole.OWNER);
+        jdbc.update("UPDATE tenant_member SET status='DISABLED' WHERE tenant_id=? AND user_id=?",team,disabled.user);
+        String path="/api/v1/tenant/workspaces/current/team/directory";
+        for(var manager:List.of(owner,admin)) {
+            var response=mvc.perform(get(path).header("Authorization","Bearer "+manager.token)).andReturn().getResponse();
+            var body=json.readTree(response.getContentAsString());
+            assertEquals(0,body.path("code").asInt(),body.toString());
+            assertEquals("no-store",response.getHeader("Cache-Control"));
+            var rows=body.at("/data/members");
+            assertEquals(4,rows.size());
+            assertEquals("OWNER",rows.get(0).path("role").asText());
+            assertEquals("139****9721",rows.get(0).path("phone").asText());
+            assertTrue(rows.toString().contains(disabled.user));
+            assertFalse(rows.toString().contains("139010097"));
+            assertFalse(rows.toString().contains("9725"));
+        }
+        var denied=mvc.perform(get(path).header("Authorization","Bearer "+collaborator.token)).andReturn().getResponse();
+        assertEquals(403,json.readTree(denied.getContentAsString()).path("code").asInt());
     }
 
     private record User(String tenant,String user,String token) {}

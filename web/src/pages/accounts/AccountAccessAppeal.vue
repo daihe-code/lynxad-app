@@ -29,12 +29,14 @@
 </template>
 <script setup lang="ts">
 import {ref,watch} from 'vue';
+import {useRoute} from 'vue-router';
 import {apiPost} from '@/api/http';
 import {requestFailure} from '@/api/apiErrors';
 type Progress={id:string;status:'PROCESSING'|'REVIEWED';updatedAt:string};
 const base='/api/v1/tenant/auth/account-recovery';
 const opts={headers:{'X-Quiet-Request':'true'}};
-const tab=ref('submit'),phone=ref(''),purpose=ref<'ACCESS'|'CLOSURE'>('ACCESS'),id=ref(''),token=ref('');
+const route=useRoute();
+const tab=ref('submit'),phone=ref(''),purpose=ref<'ACCESS'|'CLOSURE'>(route.query.purpose==='CLOSURE'?'CLOSURE':'ACCESS'),id=ref(''),token=ref('');
 const receipt=ref<{progress:Progress;token:string}>(),progress=ref<Progress>(),busy=ref(false),error=ref('');
 watch(tab,()=>{error.value='';});
 async function submit(){

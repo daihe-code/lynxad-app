@@ -65,7 +65,8 @@ public class PointTaskReportController {
     }
 
     private static Scope scope(WorkspaceAccess.Membership member){
-        return new Scope(member.tenantId(),member.role()==MemberRole.OWNER?null:member.userId());
+        boolean teamRead = member.role()==MemberRole.OWNER || member.role()==MemberRole.ADMIN;
+        return new Scope(member.tenantId(),teamRead?null:member.userId());
     }
     private void verify(WorkspaceAccess.Membership member){
         if(!member.equals(access.current())||access.revoked(TenantContext.require().sessionId().orElse(null)))

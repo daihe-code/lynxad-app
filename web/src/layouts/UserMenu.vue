@@ -4,38 +4,41 @@
   <el-popover v-model:visible="open" placement="bottom-end" :width="236" :offset="24" trigger="click" popper-class="lynx-user-popover" :show-arrow="false">
     <template #reference>
       <button ref="trigger" type="button" class="user-menu-trigger" :class="{ 'is-open': open, 'user-menu-trigger--home': appearance === 'home' }" aria-label="用户菜单" aria-haspopup="menu" :aria-expanded="open" aria-controls="user-menu-panel" @keydown="triggerKey">
-        <span class="user-menu-avatar" aria-hidden="true"><el-icon><UserFilled /></el-icon></span><span class="user-menu-name">{{ name }}</span>
+        <span class="user-menu-avatar" aria-hidden="true"><img v-if="user.me?.avatarUrl && !avatarError" :src="user.me.avatarUrl" alt="" @error="avatarError=true"><template v-else>{{ name.slice(0,1) }}</template></span><span class="user-menu-name">{{ name }}</span>
+        <AccountIcon name="caret" class="um-caret" />
       </button>
     </template>
     <section id="user-menu-panel" ref="panel" class="um" role="menu" aria-label="用户菜单" @keydown="menuKey">
-      <div class="um__hd"><span class="um__av" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.7"/><path d="M4.5 20.5c1.2-3.7 4-5.6 7.5-5.6s6.3 1.9 7.5 5.6"/></svg></span><span class="um__who"><b :title="name">{{ name }}</b><i>{{ subtitle }}</i></span></div>
+      <div class="um__hd"><span class="um__who"><b :title="name">{{ name }}</b><i>{{ subtitle }}</i></span></div>
       <div class="um__list">
-        <router-link v-for="item in entries" :key="item.to" :to="item.to" class="um__it" role="menuitem" @click="open = false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><template v-if="item.icon === 'user'"><circle cx="12" cy="8" r="3.4"/><path d="M5 20c1-3.4 3.7-5.2 7-5.2s6 1.8 7 5.2"/></template><template v-else-if="item.icon === 'card'"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18"/></template><template v-else-if="item.icon === 'shield'"><path d="M12 3.5 5 6v6c0 4.2 2.9 7.4 7 8.5 4.1-1.1 7-4.3 7-8.5V6l-7-2.5Z"/><path d="m9.2 12 2 2 3.6-4"/></template><template v-else><circle cx="12" cy="12" r="8.6"/><path d="M12 7.6V12l3 1.8"/></template></svg>{{ item.label }}</router-link>
+        <router-link :to="accountSecurityPath" class="um__it" role="menuitem" @click="open=false"><AccountIcon name="shield" />个人信息与安全</router-link>
+        <button v-if="canSwitch" type="button" class="um__it um__switch" role="menuitem" @click="open=false;switching=true"><AccountIcon name="users" />切换个人或团队</button>
+        <router-link :to="accountLogsPath" class="um__it" role="menuitem" @click="open=false"><AccountIcon name="note" />操作记录</router-link>
       </div>
       <div class="um__ft"><button type="button" class="um__out" role="menuitem" @click="logout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 17 5-5-5-5M20 12H9M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5"/></svg>退出登录</button></div>
     </section>
   </el-popover>
     </span>
   </el-tooltip>
+  <AccountWorkspaceSwitch v-if="switching" @close="switching=false" />
 </template>
 
 <script setup lang="ts">
-import { workspaceAccountLabel } from '@/features/tenant/workspaceApi';
-import { accountNavigationForRole } from '@/features/tenant/accountNavigation';
+import { accountLogsPath,accountSecurityPath,teamRoleLabel } from '@/features/tenant/accountNavigation';
+import { useAccountWorkspaces } from '@/features/tenant/useAccountWorkspaces';
 import { computed, nextTick, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { UserFilled } from '@element-plus/icons-vue';
 import { useUserStore } from '@/stores/user';
+import AccountIcon from '@/pages/accounts/AccountIcon.vue';
+import AccountWorkspaceSwitch from '@/pages/accounts/AccountWorkspaceSwitch.vue';
 
 const props = withDefaults(defineProps<{ appearance?: 'default' | 'home'; fallbackName?: string }>(), { appearance: 'default' });
 const user = useUserStore(), route = useRoute(), router = useRouter();
 const open = ref(false), trigger = ref<HTMLButtonElement>(), panel = ref<HTMLElement>();
 const name = computed(() => user.me?.nickname || props.fallbackName || user.me?.phone || '用户');
-const subtitle = computed(() => {
-  const role = workspaceAccountLabel(user.me?.memberRole);
-  return [user.me?.displayPlanName || user.me?.subscriptionPlanName, role].filter(Boolean).join(' · ') || '账户信息';
-});
-const entries = computed(() => accountNavigationForRole(user.me?.memberRole, user.me?.memberRoles));
+const {canSwitch}=useAccountWorkspaces(),switching=ref(false),avatarError=ref(false);
+const subtitle = computed(() => [user.me?.teamWorkspace ? teamRoleLabel(user.me.memberRole) : '个人工作',user.me?.tenantName].filter(Boolean).join(' · '));
+watch(() => user.me?.avatarUrl,() => {avatarError.value=false;});
 watch(() => route.fullPath, () => { open.value = false; });
 function close() { open.value = false; trigger.value?.focus(); }
 async function triggerKey(event: KeyboardEvent) {
@@ -64,6 +67,9 @@ async function logout() { open.value = false; await user.logout(); void router.p
 .user-menu-trigger { display: flex; align-items: center; gap: 8px; border: 0; background: transparent; border-radius: 999px; padding: 4px 12px 4px 4px; font-family: inherit; font-size: 15px; font-weight: 500; line-height: 1; color: #1a1b2e; cursor: pointer; }
 .user-menu-trigger:hover, .user-menu-trigger.is-open { background: #f7f8fe; }
 .user-menu-avatar { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: none; border-radius: 50%; color: #fff; background: linear-gradient(135deg,#575cf6,#a165ef); }
+.user-menu-avatar img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.um-caret { width: 12px; height: 12px; color: var(--color-muted); }
+.um__switch { width: 100%; text-align: left; border: 0; background: transparent; font-family: inherit; cursor: pointer; }
 .user-menu-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user-menu-trigger--home { height: 40px; padding: 0 14px 0 4px; background: rgb(var(--c-primary-soft,238 236 255)); }
 .user-menu-trigger--home:hover, .user-menu-trigger--home.is-open { background: rgb(var(--c-primary-soft,238 236 255)); }

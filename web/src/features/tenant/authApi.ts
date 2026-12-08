@@ -16,6 +16,8 @@ export interface CurrentUser {
   userId: string;
   phone: string;
   nickname?: string;
+  avatarUrl?: string | null;
+  teamWorkspace?: boolean;
   tenantId?: string;
   tenantName?: string;
   memberRole?: string;

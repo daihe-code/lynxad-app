@@ -1,338 +1,181 @@
 <template>
-  <section v-loading="loading" class="workspace-team" aria-label="子账户列表">
-    <div class="heading">
-      <span v-if="team" class="quota">已用名额 {{ team.used }} / {{ team.limit }}</span>
-      <el-button class="team-primary" type="primary" :disabled="actionsDisabled || !team || team.used >= team.limit" @click="open()">添加成员</el-button>
+  <AccountShell active="team">
+    <template #head-actions><button type="button" class="av4-button av4-button--primary" :disabled="busy || !directory || available===0" @click="invite=true">＋ 添加成员</button></template>
+  <div v-loading="loading" class="av4-stack">
+    <section class="av4-card" aria-label="团队成员">
+      <div class="av4-card-head"><h2>团队成员</h2></div>
+      <p v-if="error" class="av4-error" role="alert">{{ error }} <button type="button" class="av4-link" @click="load">重试</button></p>
+      <template v-if="directory">
+        <div class="av4-callout av4-inline av4-between">
+          <span>有效成员 <b>{{ directory.used+1 }}</b> 人　 剩余名额 <b>{{ available }}</b> 人</span>
+          <span>团队协作 · {{ user.me?.displayPlanName || '无有效套餐' }} · 共 {{ directory.limit+1 }} 人，含所有者</span>
+        </div>
+        <div class="av4-inline member-tabs" aria-label="成员状态">
+          <button type="button" :aria-pressed="status==='ACTIVE'" @click="setStatus('ACTIVE')">有效成员 {{ active.length }}</button>
+          <button type="button" :aria-pressed="status==='DISABLED'" @click="setStatus('DISABLED')">已停用 {{ inactive.length }}</button>
+        </div>
+        <div class="av4-table-scroll">
+          <table class="av4-table members-table">
+            <thead><tr><th scope="col">成员</th><th scope="col">角色</th><th scope="col">绑定广告账户</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+            <tbody>
+              <tr v-for="row in visibleMembers" :key="row.id">
+                <td><div class="av4-inline member-person">
+                  <span class="member-avatar" aria-hidden="true"><img v-if="row.avatarUrl && !failedAvatars.has(row.id)" :src="row.avatarUrl" alt="" @error="failedAvatars.add(row.id)"><template v-else>{{ name(row).slice(0,1) }}</template></span>
+                  <span><strong>{{ name(row) }}</strong> <small v-if="self(row)" class="av4-badge av4-badge--neutral">我</small><br><small class="av4-muted">{{ row.phone || '—' }}</small></span>
+                </div></td>
+                <td><span class="av4-badge" :class="{'av4-badge--neutral':row.role==='MEMBER'}">{{ teamRoleLabel(row.role) }}</span></td>
+                <td>{{ accountsError?'—':bound(row).length+' 个' }}<br><small v-if="!accountsError && bound(row).length" class="av4-muted">本人唯一绑定</small></td>
+                <td><span class="av4-badge" :class="row.status==='ACTIVE'?'av4-badge--ok':'av4-badge--neutral'">{{ row.status==='ACTIVE'?'正常':'已停用' }}</span></td>
+                <td><div class="av4-inline member-actions">
+                  <router-link v-if="self(row)" class="av4-link" :to="accountSecurityPath">个人信息</router-link>
+                  <button v-if="!self(row) && bound(row).length" type="button" class="av4-link" @click="viewing=row">查看绑定广告账户</button>
+                  <button v-if="actions(row).changeRole && row.status==='ACTIVE'" type="button" class="av4-link" :disabled="busy" @click="editing=row">修改角色</button>
+                  <button v-if="actions(row).manageable" type="button" class="av4-link" :disabled="busy" @click="row.status==='ACTIVE' ? disabling=row : restore(row)">{{ row.status==='ACTIVE'?'停用':'恢复' }}</button>
+                  <button v-if="actions(row).manageable && row.status==='DISABLED'" type="button" class="av4-link" :disabled="busy" @click="remove(row)">移除</button>
+                  <router-link v-if="!self(row) && owner && row.status==='DISABLED'" class="av4-link" :to="{path:'/accounts',query:{tab:'benefits',actor:row.userId}}">积分明细</router-link>
+                  <span v-if="!self(row)&&!actions(row).manageable&&!bound(row).length" class="av4-muted">不可修改</span>
+                </div></td>
+              </tr>
+              <tr v-if="!filtered.length"><td class="av4-empty" colspan="5">暂无记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="av4-inline av4-between member-pagination av4-muted">
+          <span>共 {{ filtered.length }} 条记录</span>
+          <div class="av4-inline"><span>每页 {{ pageSize }} 条</span>
+            <button v-if="pages>1" class="av4-button" type="button" :disabled="page===1" @click="page--">上一页</button>
+            <span class="av4-badge">{{ page }}</span>
+            <button v-if="pages>1" class="av4-button" type="button" :disabled="page>=pages" @click="page++">下一页</button>
+          </div>
+        </div>
+        <p v-if="accountsError" class="av4-error" role="status">{{ accountsError }}</p>
+        <p v-if="!owner" class="av4-muted">你可以添加和管理协作成员，不能修改所有者或其他管理员。</p>
+        <hr class="av4-divider">
+        <div class="member-summary av4-muted">
+          <p><strong>所有者</strong><br>可直接停用管理员，无需先降级。</p>
+          <p><strong>管理员</strong><br>只能管理协作成员，不能管理其他管理员。</p>
+          <p><strong>绑定账户</strong><br>成员停用后仍保留原绑定记录，不会自动改绑。</p>
+        </div>
+      </template>
+      <p v-if="actionError" class="av4-error" role="alert">{{ actionError }}</p>
+    </section>
+
+    <div class="av4-callout"><AccountIcon name="sparkle" />停用收回当前团队访问权并释放成员名额，原角色保留。广告账户名额不会随成员停用立即释放，千川已有广告不会自动暂停。</div>
+    <div class="av4-inline">
+      <button class="av4-link" type="button" @click="permissions=true">查看角色权限</button>
+      <router-link class="av4-link" :to="accountLogsPath">操作记录</router-link>
+      <button v-if="owner" class="av4-link" type="button" :disabled="busy || !recipients.length" @click="transferring=true">转让所有权</button>
+      <router-link class="av4-link" to="/accounts?tab=benefits">查看团队用量</router-link>
     </div>
-    <div v-if="loadError" class="load-error" role="status">
-      {{ loadError }} <el-button text type="primary" :disabled="loading" @click="load">重试</el-button>
-    </div>
-    <el-table v-if="team" :data="team.members" row-key="id" empty-text="暂无子账户">
-      <el-table-column prop="phone" label="手机号" min-width="125" />
-      <el-table-column label="权限" min-width="130">
-        <template #default="{ row }">{{ (row.roles || [row.role]).map((role: string) => workspaceRoles[role] || role).join('、') }}</template>
-      </el-table-column>
-      <el-table-column label="状态" width="110">
-        <template #default="{ row }">{{ row.status === 'ACTIVE' ? '已启用' : '已停用' }}</template>
-      </el-table-column>
-      <el-table-column v-if="isOwner" label="累计净消耗" min-width="140" align="right">
-        <template #default="{ row }">{{ formatLedgerPoints(row.netConsumed ?? null) }}</template>
-      </el-table-column>
-      <el-table-column label="操作" min-width="220">
-        <template #default="{ row }">
-          <el-button v-if="isOwner" text type="primary" :disabled="actionsDisabled" @click="open(row)">设置权限</el-button>
-          <el-button v-if="isOwner && row.status === 'ACTIVE' && ['ADMIN', 'MEMBER'].includes(row.role)" text :disabled="actionsDisabled || transferring" @click="transfer(row)">转让所有权</el-button>
-          <el-button text :disabled="actionsDisabled" @click="toggle(row)">{{ row.status === 'ACTIVE' ? '停用' : '启用' }}</el-button>
-          <el-button v-if="row.status === 'DISABLED'" text type="danger" :disabled="actionsDisabled" @click="remove(row)">移除</el-button>
-          <el-button v-if="row.userId" text type="primary" @click="ledgerAccount = row">积分明细</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
-    <p v-if="actionError" class="action-error" role="alert">{{ actionError }}</p>
-    <section v-if="closureQueue.length || closureQueueError" class="mt-5" aria-label="账号注销审批">
-      <h2 class="text-base font-semibold">账号注销审批</h2>
-      <p v-if="closureQueueError" role="alert">{{ closureQueueError }} <el-button text type="primary" @click="loadClosures">重试</el-button></p>
-      <div v-for="item in closureQueue" :key="item.requestId" class="mt-2 flex flex-wrap items-center gap-2">
-        <span>成员 {{ item.maskedPhone }} 申请注销本人账号</span>
-        <el-button text type="primary" :disabled="!!closingId" @click="reviewClosure(item,true)">同意</el-button>
-        <el-button text type="danger" :disabled="!!closingId" @click="reviewClosure(item,false)">拒绝</el-button>
+    <section v-if="closureQueue.length || closureError" class="av4-card">
+      <div class="av4-card-head"><h2>账号注销审批</h2></div>
+      <p v-if="closureError" class="av4-error" role="alert">{{ closureError }} <button type="button" class="av4-link" @click="loadClosures">重试</button></p>
+      <div v-for="item in closureQueue" :key="item.requestId" class="av4-inline">
+        <span>成员 {{ item.maskedPhone }} 申请注销本人账号</span><button type="button" class="av4-link" :disabled="!!closing" @click="review(item,true)">同意</button><button type="button" class="av4-link" :disabled="!!closing" @click="review(item,false)">拒绝</button>
       </div>
     </section>
-    <el-dialog v-if="ledgerAccount?.userId" :model-value="true" :title="`积分明细 · ${ledgerAccount.phone}`"
-      width="min(1050px, 96vw)" append-to-body @close="ledgerAccount = undefined">
-      <PointLedgerTable :key="ledgerAccount.userId" :fetch-page="workspacePointHistory"
-        :subject-account="ledgerAccount.userId" show-date-filter />
-    </el-dialog>
-    <el-dialog v-model="dialog" :title="editing ? '设置权限' : '添加成员'" width="min(550px, calc(100vw - 24px))"
-      class="workspace-team-dialog" align-center append-to-body
-      :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @closed="clearForm">
-      <el-form id="workspace-team-form" label-position="top" @submit.prevent="submit">
-        <el-form-item label="团队角色" :error="formError">
-          <el-select v-model="fixedRole" :disabled="busy || !!challenge" :clearable="!!editing && !isFixedMember"
-            placeholder="保留原权限，或改为固定团队角色">
-            <el-option v-if="isOwner" label="团队管理员" value="ADMIN" />
-            <el-option label="协作成员" value="MEMBER" />
-          </el-select>
-        </el-form-item>
-        <el-form-item v-if="editing && !fixedRole" label="原权限">
-          <el-checkbox-group v-model="selectedRoles" :disabled="busy">
-            <el-checkbox v-for="option in legacyRoles" :key="option" :value="option">{{ workspaceRoles[option] }}</el-checkbox>
-          </el-checkbox-group>
-        </el-form-item>
-        <template v-if="!editing">
-          <el-form-item label="手机号" required :error="phoneError">
-            <div class="team-input-row">
-              <el-input v-model.trim="phone" inputmode="numeric" maxlength="11" autocomplete="off" :readonly="!!challenge" :disabled="busy" @input="phoneError = ''" />
-              <el-button v-if="challenge" :disabled="busy" @click="changeDetails">更改手机号或角色</el-button>
-            </div>
-          </el-form-item>
-          <el-form-item label="加入验证码" required :error="codeError">
-            <div class="team-input-row">
-              <el-input v-model.trim="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" :disabled="busy || !challenge" @input="codeError = ''" />
-              <el-button type="primary" :disabled="busy || !fixedRole || remaining > 0" @click="send">{{ remaining ? `${remaining} 秒后重发` : '获取验证码' }}</el-button>
-            </div>
-          </el-form-item>
-        </template>
-      </el-form>
-      <template #footer>
-        <el-button :disabled="busy" @click="dialog = false">取消</el-button>
-        <el-button class="team-primary" type="primary" form="workspace-team-form" native-type="submit" :loading="busy" :disabled="busy || !canSubmit">
-          {{ editing ? '保存权限' : '添加成员' }}
-        </el-button>
-      </template>
-    </el-dialog>
-  </section>
+
+    <TeamMemberDialog v-if="invite || editing" :owner="owner" :workspace-name="workspaceName" :member="editing" :remaining-seats="available" @close="closeForm" @saved="closeForm();load()" />
+    <AccountRolePermissions v-if="permissions" @close="permissions=false" />
+    <OwnershipTransferDialog v-if="transferring" :recipients="recipients" @close="transferring=false" @sent="transferring=false" />
+    <AccountModal v-if="disabling" class="av4-member-modal" expanded :title="'停用'+teamRoleLabel(disabling.role)" :busy="busy"
+      :description="name(disabling)+' 将失去当前团队访问权；原角色保留，无需先降级。'" @close="disabling=undefined">
+      <div class="av4-stack">
+        <dl class="av4-kv disabled-summary"><div><dt>成员及原角色</dt><dd>{{ name(disabling) }} · {{ teamRoleLabel(disabling.role) }}</dd></div>
+          <div><dt>本人绑定账户</dt><dd>{{ bound(disabling).map(a=>a.account_name || a.advertiser_id).join('、') || (accountsError?'读取失败':'暂无绑定') }}</dd></div>
+          <div><dt>交接协调人</dt><dd>{{ directory?.members.find(row=>row.role==='OWNER')?.nickname || '团队所有者' }}</dd></div></dl>
+        <div class="av4-callout av4-callout--warn"><AccountIcon name="sparkle" /><span><strong>立即收回访问权，账户不改绑</strong><br>停用后该成员无法发起新操作；已发送请求按原回执核实。恢复成员后，广告账户仍需本人重新授权。</span></div>
+        <div class="av4-callout av4-callout--warn"><AccountIcon name="sparkle" />停用立即释放成员名额，不立即释放广告账户名额，也不会自动暂停平台广告。</div>
+      </div>
+      <template #footer><button type="button" class="av4-button" :disabled="busy" @click="disabling=undefined">取消</button><button type="button" class="av4-button av4-button--danger" :disabled="busy" @click="disable(disabling)">确认停用</button></template>
+    </AccountModal>
+    <AccountModal v-if="viewing&&!detail" :title="name(viewing)+' · 绑定广告账户'" description="只读查看，不可代为操作该成员的广告账户。" @close="viewing=undefined">
+      <div v-for="binding in bound(viewing)" :key="binding.id" class="av4-inline av4-between"><span>{{ binding.account_name || binding.advertiser_id }}</span><button type="button" class="av4-link" @click="detail=binding">详情</button></div>
+      <template #footer><button type="button" class="av4-button" @click="viewing=undefined">关闭</button></template>
+    </AccountModal>
+    <AccountSpendDrawer v-if="detail" :account="detail" :workspace-name="workspaceName" :binding-name="viewing?name(viewing):undefined" @close="detail=undefined" />
+  </div>
+  </AccountShell>
 </template>
-
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import AccountShell from './AccountShell.vue';
+import { computed,onMounted,reactive,ref,watch } from 'vue';
+import { ElMessage,ElMessageBox } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
-import PointLedgerTable from '@/components/PointLedgerTable.vue';
-import { formatLedgerPoints } from '@/features/billing/pointLedger';
-import { isCnMobile } from '@/utils/phone';
 import { useUserStore } from '@/stores/user';
+import { accountLogsPath,accountSecurityPath,teamMemberActions,teamRoleLabel } from '@/features/tenant/accountNavigation';
 import { closureApprovals,decideClosure,type ClosureApproval } from '@/features/tenant/accountClosureApi';
-import { workspacePointHistory, workspaceTeam, changeChild, removeChild, sendTeamJoinCode, joinTeam, cancelTeamJoinCode, sendOwnershipCode, confirmOwnership, cancelOwnership,
-  workspaceRoles, childRoleDescriptions, type ChildRole, type FixedTeamRole, type WorkspaceChild, type WorkspaceTeam } from '@/features/tenant/workspaceApi';
-
-const user = useUserStore();
-const closureQueue = ref<ClosureApproval[]>([]), closureQueueError = ref(''), closingId = ref('');
-async function loadClosures() {
-  if (!['OWNER','ADMIN'].includes(user.me?.memberRole || '')) return;
-  closureQueueError.value = '';
-  try { closureQueue.value = await closureApprovals(); }
-  catch (error) { closureQueue.value = []; closureQueueError.value = requestFailure(error).message; }
+import { changeChild,removeChild,workspaceAccounts,workspaceDirectory,type AccountBinding,type WorkspaceDirectory,type WorkspaceDirectoryMember } from '@/features/tenant/workspaceApi';
+import AccountIcon from './AccountIcon.vue';
+import AccountModal from './AccountModal.vue';
+import AccountRolePermissions from './AccountRolePermissions.vue';
+import AccountSpendDrawer from './AccountSpendDrawer.vue';
+import OwnershipTransferDialog from './OwnershipTransferDialog.vue';
+import TeamMemberDialog from './TeamMemberDialog.vue';
+const user=useUserStore(),owner=computed(()=>user.me?.memberRole==='OWNER'),workspaceName=computed(()=>user.me?.tenantName||'当前团队');
+const directory=ref<WorkspaceDirectory>(),accounts=ref<AccountBinding[]>([]),loading=ref(true),busy=ref(false),error=ref(''),actionError=ref(''),accountsError=ref('');
+const invite=ref(false),editing=ref<WorkspaceDirectoryMember>(),disabling=ref<WorkspaceDirectoryMember>(),viewing=ref<WorkspaceDirectoryMember>(),detail=ref<AccountBinding>();
+const permissions=ref(false),transferring=ref(false),failedAvatars=reactive(new Set<string>());
+const closureQueue=ref<ClosureApproval[]>([]),closureError=ref(''),closing=ref('');
+const status=ref<'ACTIVE'|'DISABLED'>('ACTIVE'),pageSize=10,page=ref(1);
+const active=computed(()=>directory.value?.members.filter(r=>r.status==='ACTIVE')??[]);
+const inactive=computed(()=>directory.value?.members.filter(r=>r.status==='DISABLED')??[]);
+const filtered=computed(()=>status.value==='ACTIVE'?active.value:inactive.value);
+const pages=computed(()=>Math.max(1,Math.ceil(filtered.value.length/pageSize)));
+const visibleMembers=computed(()=>filtered.value.slice((page.value-1)*pageSize,page.value*pageSize));
+const available=computed(()=>directory.value?Math.max(0,directory.value.limit-directory.value.used):undefined);
+const self=(row:WorkspaceDirectoryMember)=>row.userId===user.me?.userId;
+const actions=(row:WorkspaceDirectoryMember)=>teamMemberActions(user.me?.memberRole,row.role,self(row));
+const recipients=computed(()=>active.value.filter(row=>actions(row).transfer));
+const bound=(row:WorkspaceDirectoryMember)=>accounts.value.filter(a=>a.bound_user_id===row.userId&&a.status!=='RELEASED');
+const name=(row:WorkspaceDirectoryMember)=>row.nickname||row.phone||'团队成员';
+function setStatus(next:'ACTIVE'|'DISABLED'){status.value=next;page.value=1;}
+function closeForm(){invite.value=false;editing.value=undefined;}
+watch(pages,count=>{page.value=Math.min(page.value,count);});
+async function load(){
+  loading.value=true;error.value='';accountsError.value='';
+  const [team,bindings]=await Promise.allSettled([workspaceDirectory(),workspaceAccounts()]);
+  if(team.status==='fulfilled')directory.value=team.value;else{directory.value=undefined;error.value=requestFailure(team.reason).message;}
+  if(bindings.status==='fulfilled')accounts.value=bindings.value;else{accounts.value=[];accountsError.value='广告账户：'+requestFailure(bindings.reason).message;}
+  loading.value=false;
 }
-async function reviewClosure(item: ClosureApproval, approve: boolean) {
-  try {
-    await ElMessageBox.confirm(approve
-      ? '同意该成员的注销申请？所有相关团队审批通过后，将撤销成员权限，已有投放不会暂停。'
-      : '拒绝该成员的注销申请？此操作不会撤销成员的现有权限。', '账号注销审批', { type: 'warning' });
-  } catch { return; }
-  if (closingId.value) return;
-  closingId.value = item.requestId;
-  try { await decideClosure(item.requestId,approve); await load(); }
-  catch (error) { ElMessage.error(requestFailure(error).message); }
-  finally { await loadClosures(); closingId.value = ''; }
+async function mutate(action:()=>Promise<unknown>){
+  if(busy.value||loading.value)return false;
+  busy.value=true;actionError.value='';
+  try{await action();await load();return true;}catch(e){actionError.value=requestFailure(e).message;ElMessage.error(actionError.value);return false;}
+  finally{busy.value=false;}
 }
-const transferring = ref(false);
-async function transfer(row: WorkspaceChild) {
-  try {
-    await ElMessageBox.confirm('向该成员发起所有权转让？对方本人接受之前，你仍是所有者。广告账户、投放和账务归属不变。', '转让所有权', { type: 'warning', confirmButtonText: '发送验证短信' });
-  } catch { return; }
-  transferring.value = true;
-  let id: string | undefined;
-  try {
-    id = (await sendOwnershipCode(row.id)).id;
-    const { value } = await ElMessageBox.prompt('请输入发到你本人手机的验证码，本次验证码只用于发起转让。', '验证本人', { inputPattern: /^\d{6}$/, inputErrorMessage: '请输入 6 位验证码' });
-    await confirmOwnership(id, value);
-    ElMessage.success('已发起转让，等待接收人确认');
-  } catch (error) {
-    if (error === 'cancel' || error === 'close') { if (id) await cancelOwnership(id).catch(() => {}); }
-    else ElMessage.error(requestFailure(error).message);
-  } finally { transferring.value = false; }
+async function disable(row:WorkspaceDirectoryMember){if(actions(row).manageable&&await mutate(()=>changeChild(row.id,{active:false}))){disabling.value=undefined;setStatus('DISABLED');}}
+async function restore(row:WorkspaceDirectoryMember){if(actions(row).manageable)await mutate(()=>changeChild(row.id,{active:true}));}
+async function remove(row:WorkspaceDirectoryMember){
+  if(!actions(row).manageable||row.status!=='DISABLED'||busy.value)return;
+  try{await ElMessageBox.confirm('移除成员不会删除已有素材、账务或投放记录。','移除成员',{type:'warning'});}catch{return;}
+  await mutate(()=>removeChild(row.id));
 }
-const isOwner = computed(() => user.me?.memberRole === 'OWNER');
-const team = ref<WorkspaceTeam>();
-const ledgerAccount = ref<WorkspaceChild>();
-const dialog = ref(false), busy = ref(false), loading = ref(true);
-const phone = ref(''), phoneError = ref(''), formError = ref('');
-const challenge = ref(''), code = ref(''), codeError = ref('');
-const remaining = ref(0);
-let timer: ReturnType<typeof setInterval> | undefined;
-const loadError = ref(''), actionError = ref('');
-const editing = ref<WorkspaceChild>();
-const legacyRoles = Object.keys(childRoleDescriptions) as ChildRole[];
-const selectedRoles = ref<ChildRole[]>([]);
-const fixedRole = ref<FixedTeamRole | ''>('');
-const isFixedMember = computed(() => editing.value?.role === 'ADMIN' || editing.value?.role === 'MEMBER');
-const actionsDisabled = computed(() => busy.value || loading.value || !!loadError.value);
-const canSubmit = computed(() => {
-  const row = editing.value;
-  if (!row) return !!fixedRole.value && !!challenge.value && /^\d{6}$/.test(code.value);
-  if (fixedRole.value) return row.role !== fixedRole.value;
-  const saved = row.roles ?? [row.role];
-  return !isFixedMember.value && selectedRoles.value.length > 0 &&
-    (selectedRoles.value.length !== saved.length || selectedRoles.value.some(role => !saved.includes(role)));
-});
-async function load() {
-  loading.value = true; loadError.value = '';
-  try { team.value = await workspaceTeam(); }
-  catch (error) { loadError.value = requestFailure(error).message; }
-  finally { loading.value = false; }
+async function loadClosures(){
+  closureError.value='';
+  try{closureQueue.value=await closureApprovals();}catch(e){closureError.value=requestFailure(e).message;}
 }
-function resetCode() {
-  clearInterval(timer);
-  challenge.value = ''; code.value = ''; codeError.value = ''; remaining.value = 0;
+async function review(item:ClosureApproval,approve:boolean){
+  if(closing.value)return;
+  try{await ElMessageBox.confirm(approve?'所有相关团队审批通过后，账号将注销；已有投放不会暂停。':'拒绝后，该申请不会注销账号。','账号注销审批',{type:'warning'});}catch{return;}
+  if(closing.value)return;
+  closing.value=item.requestId;
+  try{await decideClosure(item.requestId,approve);await load();}catch(e){ElMessage.error(requestFailure(e).message);}
+  finally{await loadClosures();closing.value='';}
 }
-function clearForm() {
-  if (challenge.value) void cancelTeamJoinCode(challenge.value).catch(() => undefined);
-  resetCode();
-  phoneError.value = ''; formError.value = ''; phone.value = '';
-}
-function open(row?: WorkspaceChild) {
-  clearForm();
-  editing.value = row;
-  fixedRole.value = row ? row.role === 'ADMIN' || row.role === 'MEMBER' ? row.role : '' : 'MEMBER';
-  selectedRoles.value = row ? legacyRoles.filter(value => row.roles?.includes(value) ?? value === row.role) : [];
-  dialog.value = true;
-}
-async function send() {
-  if (!fixedRole.value || busy.value || remaining.value) return;
-  if (!isCnMobile(phone.value)) { phoneError.value = '请输入正确的手机号'; return; }
-  busy.value = true; codeError.value = ''; phoneError.value = '';
-  try {
-    const result = await sendTeamJoinCode(phone.value,fixedRole.value);
-    resetCode();
-    challenge.value = result.id;
-    remaining.value = result.cooldownSec;
-    const until = Date.now() + remaining.value * 1000;
-    timer = setInterval(() => {
-      remaining.value = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-      if (!remaining.value) clearInterval(timer);
-    }, 250);
-  } catch (error) {
-    const failure = requestFailure(error, { method: 'POST' });
-    if (failure.code === 1911 || failure.code === 1001) phoneError.value = failure.message;
-    else codeError.value = failure.message;
-  } finally { busy.value = false; }
-}
-async function changeDetails() {
-  if (!challenge.value || busy.value) return;
-  busy.value = true;
-  try { await cancelTeamJoinCode(challenge.value); resetCode(); }
-  catch (error) { codeError.value = requestFailure(error, { method: 'DELETE' }).message; }
-  finally { busy.value = false; }
-}
-async function submit() {
-  if (!canSubmit.value || busy.value) return;
-  busy.value = true; formError.value = ''; codeError.value = '';
-  const row = editing.value;
-  try {
-    if (row) {
-      await changeChild(row.id, fixedRole.value ? { role: fixedRole.value } : { roles: selectedRoles.value });
-    } else if (fixedRole.value) {
-      await joinTeam(challenge.value,phone.value,fixedRole.value,code.value);
-      resetCode();
-    }
-    dialog.value = false;
-    ElMessage.success(row ? '权限已保存' : '已添加成员');
-    await load();
-  } catch (error) {
-    const failure = requestFailure(error, { method: row ? 'PUT' : 'POST' });
-    if (row) formError.value = failure.message; else codeError.value = failure.message;
-  } finally { busy.value = false; }
-}
-async function toggle(row: WorkspaceChild) {
-  if (actionsDisabled.value) return;
-  const active = row.status !== 'ACTIVE';
-  if (!active) {
-    try { await ElMessageBox.confirm(`停用 ${row.phone} 后，该成员不能操作本团队。已有投放不会暂停；恢复成员后，广告账户仍需本人重新授权。`, '停用子账户', { type: 'warning' }); } catch { return; }
-  }
-  await runAction(() => changeChild(row.id, { active }));
-}
-async function remove(row: WorkspaceChild) {
-  if (actionsDisabled.value || row.status !== 'DISABLED') return;
-  try { await ElMessageBox.confirm(`移除子账户 ${row.phone}？已有素材、账务和投放不会被删除。`, '移除子账户', { type: 'warning' }); } catch { return; }
-  await runAction(() => removeChild(row.id));
-}
-async function runAction(action: () => Promise<unknown>) {
-  if (actionsDisabled.value) return;
-  busy.value = true; actionError.value = '';
-  try { await action(); await load(); }
-  catch (error) { actionError.value = requestFailure(error).message; }
-  finally { busy.value = false; }
-}
-onMounted(load);
-onMounted(loadClosures);
-onBeforeUnmount(clearForm);
+onMounted(()=>{void load();void loadClosures();});
 </script>
-
 <style scoped>
-.workspace-team { min-height: 160px; }
-.heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
-.heading .el-button { margin-left: auto; }
-.el-button.team-primary { background: #575cf6; border: 1px solid #575cf6; color: white; padding-inline: 16px; }
-.el-button.team-primary:hover:not(:disabled) { background: #494de2; border-color: #494de2; color: white; }
-.el-button.team-primary:disabled { background: #bfc0f6; border-color: #bfc0f6; color: white; }
-.el-button.team-action { color: #575cf6; }
-.el-button.team-action:disabled { opacity: 0.55; }
-.quota { color: #676b84; font-size: 14px; }
-.load-error, .action-error { color: #c23c45; font-size: 14px; }
-
-.team-dialog-title, .team-section-heading { display: flex; align-items: center; gap: 12px; }
-.team-dialog-title { flex-wrap: wrap; }
-.team-dialog-title h2 { margin: 0; color: #1f2333; font-size: 20px; font-weight: 650; }
-.team-dialog-icon { display: grid; flex: none; width: 40px; height: 40px; place-items: center; border-radius: 12px; background: var(--color-primary-soft); color: var(--color-primary); font-size: 21px; }
-.team-seat-count { padding: 4px 9px; border-radius: 999px; background: #f0f1fc; color: #525884; font-size: 12px; font-variant-numeric: tabular-nums; }
-.team-dialog-section { padding: 14px 16px 16px; border: 1px solid #e6e7f3; border-radius: 12px; background: #f8f9fe; }
-.team-dialog-section + .team-dialog-section { margin-top: 12px; }
-.team-dialog-section h3 { margin: 0 0 12px; color: #242740; font-size: 15px; line-height: 20px; }
-.team-section-heading { justify-content: space-between; margin-bottom: 12px; }
-.team-section-heading h3 { margin: 0; }
-.team-section-heading > span { color: #62698b; font-size: 12px; }
-.team-dialog-section :deep(.el-form-item) { margin: 0; }
-.team-dialog-section :deep(.el-form-item.is-error) { margin-bottom: 16px; }
-.team-dialog-section :deep(.el-form-item__error) { line-height: 1.3; }
-.team-dialog-section :deep(.el-form-item__label) { margin-bottom: 6px; color: #373b56; font-size: 13px; }
-.team-dialog-section :deep(.el-input__wrapper) { box-sizing: border-box; min-height: 38px; border-radius: 8px; }
-.team-dialog-section :deep(.el-input__inner:focus) { outline: none; box-shadow: none; }
-.team-input-row { display: flex; align-items: center; gap: 8px; width: 100%; }
-.team-input-row .el-input { min-width: 0; }
-.team-input-row .team-secondary { flex: none; height: 38px; padding-inline: 12px; border-radius: 8px; }
-.team-sms-row { gap: 10px; max-width: 300px; }
-.team-sms-row .el-input { flex: 1; width: auto; }
-.el-button.team-sms-button {
-  --el-button-border-color: var(--color-primary-dark);
-  flex: none;
-  min-width: 104px;
-  height: 38px;
-  padding-inline: 10px;
-  border: 1px solid var(--el-button-border-color);
-  border-radius: 8px;
-}
-.team-dialing-code { padding-right: 8px; border-right: 1px solid #e2e4f1; color: #565d79; font-size: 13px; line-height: 16px; }
-.team-account-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 24px; }
-.team-account-summary > div { display: grid; gap: 4px; }
-.team-account-summary span { color: #62698b; font-size: 12px; }
-.team-account-summary strong { color: #242740; font-size: 14px; font-variant-numeric: tabular-nums; }
-.team-account-summary .el-tag { margin-inline-start: auto; }
-.team-permissions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 100%; }
-.team-permission-card { box-sizing: border-box; display: flex; align-items: flex-start; height: auto; min-width: 0; min-height: 78px; margin: 0; padding: 10px; border: 1px solid #dfe2f1; border-radius: 9px; background: #fff; white-space: normal; transition: border-color 150ms, background-color 150ms; }
-.team-permission-card:hover:not(.is-disabled) { border-color: var(--el-color-primary-light-3); }
-.team-permission-card.is-checked { border-color: var(--color-primary); background: var(--color-primary-soft); }
-.team-permission-card :deep(.el-checkbox__input) { margin-top: 2px; }
-.team-permission-card :deep(.el-checkbox__inner) { border: 1px solid var(--el-color-primary-light-3); }
-.team-permission-card :deep(.el-checkbox__inner::after) { border-width: 0 1px 1px 0; }
-.team-permission-card :deep(.el-checkbox__label) { display: grid; gap: 4px; min-width: 0; line-height: 1.4; white-space: normal; }
-.team-permission-name { font-weight: 600; }
-.team-permission-description { color: #565d79; font-size: 12px; }
-.team-activation-fields { display: grid; grid-template-columns: 1.08fr 1fr; align-items: start; gap: 12px; }
-.team-activation-fields .el-form-item { min-width: 0; }
-.team-password-rules { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 7px; color: #62698b; }
-.team-password-rules span, .team-code-status { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; line-height: 17px; }
-.team-code-status { margin-top: 7px; }
-.team-password-rules .rule-met, .team-code-status { color: #147750; }
-
-@media (max-width: 590px) {
-  .team-activation-fields { grid-template-columns: 1fr; }
-  .team-permissions { grid-template-columns: 1fr; }
-  .team-permission-card { min-height: 0; }
-  .team-permission-card :deep(.el-checkbox__label) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
-  .team-dialog-section { padding: 12px; }
-}
-</style>
-
-<style>
-.workspace-team-dialog.el-dialog { display: flex; flex-direction: column; max-height: calc(100dvh - 24px); margin: auto; padding: 0; border-radius: 18px; box-shadow: 0 20px 64px #27245330; }
-.workspace-team-dialog .el-dialog__header { margin: 0; padding: 16px 52px 16px 20px; border-bottom: 1px solid #eceef7; }
-.workspace-team-dialog .el-dialog__headerbtn { top: 10px; right: 8px; }
-.workspace-team-dialog .el-dialog__body { min-height: 0; overflow: auto; padding: 14px 20px; }
-.workspace-team-dialog .el-dialog__footer { padding: 12px 20px; border-top: 1px solid #eceef7; }
-.workspace-team-dialog .el-dialog__footer .el-button { min-height: 38px; border-radius: 8px; }
-@media (max-width: 590px) {
-  .workspace-team-dialog .el-dialog__header { padding-inline-start: 14px; }
-  .workspace-team-dialog .el-dialog__body, .workspace-team-dialog .el-dialog__footer { padding-inline: 14px; }
-}
+.members-table { min-width: 650px; }
+.member-tabs { border-bottom: 1px solid var(--av4-line); margin: 12px 0; gap: 16px; }
+.member-tabs button { color: var(--av4-muted); background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 8px 0; font: inherit; cursor: pointer; }
+.member-tabs button[aria-pressed="true"] { color: var(--av4-brand); border-bottom-color: var(--av4-brand); font-weight: 600; }
+.member-avatar { width: 28px; height: 28px; flex: none; border-radius: 50%; background: var(--av4-selected); color: var(--av4-brand); display: grid; place-items: center; overflow: hidden; }
+.member-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.member-person,.member-actions { gap: 7px; }
+.member-pagination { margin: 12px 0; }
+.member-summary { display: grid; gap: 16px; grid-template-columns: repeat(3,minmax(0,1fr)); }
+.disabled-summary { padding: 14px; border-radius: 8px; background: var(--av4-soft); }
+@media(max-width:600px) { .member-summary { grid-template-columns: 1fr; } }
 </style>

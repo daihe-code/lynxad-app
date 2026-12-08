@@ -61,6 +61,10 @@ public class WorkspaceController {
     public record CrossTeamRequest(UUID receivingTeamId) {}
     public record TransferCode(String code) {}
     @GetMapping("/current/team") public ApiResponse<?> team() { return ApiResponse.ok(team.list()); }
+    @GetMapping("/current/team/directory") public org.springframework.http.ResponseEntity<ApiResponse<WorkspaceTeamService.Directory>> directory() {
+        return org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(ApiResponse.ok(team.directory()));
+    }
     @PostMapping("/current/team/leave") public ApiResponse<?> leave() { team.leave(); return ApiResponse.ok(null); }
     @GetMapping("/current/team/ownership") public ApiResponse<?> pendingOwnership() { return ApiResponse.ok(ownership.pending()); }
     @PostMapping("/current/team/ownership") public ApiResponse<?> ownershipCode(@RequestBody Recipient body) {

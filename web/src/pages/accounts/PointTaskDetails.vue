@@ -54,10 +54,11 @@ import AccountIcon from './AccountIcon.vue';
 import PointBatchDetails from './PointBatchDetails.vue';
 import { csvDownload } from './accountFormat';
 
-const props=defineProps<{ owner: boolean; refreshKey: number }>();
+const props=defineProps<{ owner: boolean; refreshKey: number; initialFilter?: Pick<PointTaskFilters,'binding'|'actor'|'from'|'to'> }>();
 const user=useUserStore();
 const empty=()=>({ binding:'',actor:'',type:'' as PointTaskType | '',status:'' as PointTaskStatus | '',from:'',to:'' });
-const form=reactive(empty()),applied=ref<PointTaskFilters>({});
+const form=reactive({...empty(),binding:props.initialFilter?.binding||'',actor:props.initialFilter?.actor||'',from:props.initialFilter?.from||'',to:props.initialFilter?.to||''}),
+  applied=ref<PointTaskFilters>(props.initialFilter||{});
 const data=ref<PointTaskPage>(),page=ref(1),loading=ref(true),exporting=ref(false),failure=ref(''),filterError=ref('');
 const selectedTask=ref<PointTaskRow>();
 const canChooseActor=computed(()=>props.owner&&!data.value?.ownOnly);

@@ -1,0 +1,22 @@
+<template>
+  <router-link v-if="showBalance && balance != null" class="account-header-balance" to="/accounts?tab=benefits"><span aria-hidden="true">✦</span>{{ formatted }} 积分</router-link>
+  <span v-else-if="user.me?.teamWorkspace && !showBalance" class="account-header-team">{{ user.me.tenantName }}</span>
+</template>
+<script setup lang="ts">
+import { computed } from 'vue';
+import { useQuery } from '@tanstack/vue-query';
+import { workspaceOverview } from '@/features/tenant/workspaceApi';
+import { canSuperviseTeam } from '@/features/tenant/accountNavigation';
+import { useUserStore } from '@/stores/user';
+const user=useUserStore();
+const showBalance=computed(()=>canSuperviseTeam(user.me?.memberRole)||user.me?.memberRoles?.includes('FINANCE'));
+const {data}=useQuery({queryKey:computed(()=>['account-header-balance',user.me?.tenantId,user.me?.userId,user.me?.memberRole]),
+  queryFn:({signal})=>workspaceOverview(signal),enabled:computed(()=>!!user.me?.tenantId&&showBalance.value),staleTime:60_000,retry:false});
+const balance=computed(()=>data.value?.wallet?.available??data.value?.availablePoints);
+const formatted=computed(()=>Number(balance.value).toLocaleString('zh-CN',{maximumFractionDigits:4}));
+</script>
+<style scoped>
+.account-header-balance { display:inline-flex;align-items:center;gap:6px;white-space:nowrap;padding:4px 9px;border-radius:99px;background:var(--color-primary-soft);color:var(--color-text);font-size:12px; }
+.account-header-team { color:var(--color-muted);white-space:nowrap;font-size:12px;max-width:11em;overflow:hidden;text-overflow:ellipsis; }
+@media(max-width:640px){.account-header-balance,.account-header-team{display:none}}
+</style>

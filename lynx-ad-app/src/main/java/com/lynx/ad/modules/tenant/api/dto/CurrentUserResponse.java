@@ -33,4 +33,6 @@ public record CurrentUserResponse(
         Boolean autoRenew,
         String payMethod,
         String subscriptionStatus,
-        List<String> memberRoles) {}
+        List<String> memberRoles,
+        String avatarUrl,
+        boolean teamWorkspace) {}

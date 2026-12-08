@@ -16,8 +16,9 @@
       </div>
       <div class="right">
         <button v-if="usesReferenceHeader" class="nav-toggle" type="button" :aria-label="navOpen ? '收起导航' : '展开导航'" aria-controls="app-navigation" :aria-expanded="navOpen" @click="navOpen = !navOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg></button>
-        <WorkspacePicker />
+        <WorkspacePicker v-if="!isAccount" />
         <AdvertisingAccountPicker v-if="showAdvertisingAccount" />
+        <AccountHeaderBalance v-if="isAccount" />
         <NotificationCenter v-if="businessWriteRole" />
         <UserMenu v-if="usesReferenceHeader" />
         <template v-else><span class="who">{{ user.me?.nickname || user.me?.phone || "用户" }}</span><el-button text @click="onLogout">退出</el-button></template>
@@ -51,6 +52,7 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import UserMenu from "./UserMenu.vue";
+import AccountHeaderBalance from "./AccountHeaderBalance.vue";
 import NotificationCenter from "./NotificationCenter.vue";
 import WorkspacePicker from '@/components/WorkspacePicker.vue';
 import AdvertisingAccountPicker from '@/components/AdvertisingAccountPicker.vue';
@@ -179,6 +181,9 @@ async function onLogout() {
 .reference-header :deep(.el-menu) { position: absolute; left: 50%; transform: translateX(-50%); height: auto; background: transparent; --el-menu-bg-color: transparent; --el-menu-horizontal-height: 31px; --el-menu-active-color: #575cf6; --el-menu-hover-bg-color: #f7f8fe; gap: 4px; }
 .reference-header :deep(.el-menu-item) { height: 31px; padding: 8px 12px; font-size: 15px; font-weight: 500; line-height: 1; border-bottom: 0; border-radius: 8px; color: #2b2e45; }
 .reference-header :deep(.el-menu-item.is-active) { color: #4348db; font-weight: 500; background: transparent; }
+@media (min-width: 1024px) {
+  .account-shell :deep(.el-menu-item.is-active::after) { content: ''; position: absolute; height: 3px; bottom: -15px; inset-inline: 12px; border-radius: 3px 3px 0 0; background: var(--color-primary); }
+}
 .reference-header .right { gap: 12px; font-size: 12px; }
 .reference-header .right :deep(.el-button.is-circle) { width: 36px; height: 36px; border: 0; background: transparent; color: #7c7f99; font-size: 21px; }
 :is(.create-shell, .asset-shell, .account-shell, .reference-content) .main { padding: 0; }

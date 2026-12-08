@@ -3,6 +3,7 @@ package com.lynx.ad.modules.tenant.application;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.common.security.SysRole;
 import com.lynx.ad.common.security.TenantContext;
+import com.lynx.ad.modules.billing.domain.model.PlanCode;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -20,7 +21,14 @@ public class AccountClosurePreviewService {
     public AccountClosurePreviewService(JdbcTemplate jdbc) { this.jdbc=jdbc; }
 
     public enum Kind { PERSONAL, TEAM_OWNER, JOINED_TEAM }
-    public record PersonalBilling(String planCode, Instant periodEnd, boolean effective, BigDecimal availablePoints, BigDecimal frozenPoints) {}
+    public record PersonalBilling(String planCode, Instant periodEnd, boolean effective, BigDecimal availablePoints, BigDecimal frozenPoints) {
+        @com.fasterxml.jackson.annotation.JsonProperty("planName")
+        public String planName() {
+            if (planCode == null) return null;
+            try { return PlanCode.valueOf(planCode).displayName(); }
+            catch (IllegalArgumentException unknown) { return null; }
+        }
+    }
     public record ServiceImpact(String tenantId, String name, Kind kind, String tenantStatus, String role, String membershipStatus,
                                 int ownBindings, Integer activeColleagues, boolean requiresOwnerDisposition, PersonalBilling personalBilling) {}
     public record Preview(String maskedPhone, List<ServiceImpact> services, int detachedBindings,
