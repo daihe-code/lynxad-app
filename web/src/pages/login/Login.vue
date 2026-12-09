@@ -22,15 +22,18 @@
         <img src="/shigexiang-logo.svg" alt="" width="32" height="32">
         <span>拾个向</span>
       </router-link>
-      <span class="login-header__tagline">AI 广告投放助手</span>
     </header>
 
     <main class="login-main">
       <section class="login-hero" aria-label="产品能力">
         <img class="login-hero__logo" src="/shigexiang-logo.svg" alt="" width="58" height="58">
         <div class="login-hero__copy">
-          <h1>{{ slide.title }}<br>{{ slide.line }}</h1>
-          <p>{{ slide.description }}</p>
+          <Transition name="login-hero-scroll" @before-leave="hideLeavingSlide">
+            <div :key="activeSlide" class="login-hero__slide">
+              <h1>{{ slide.title }}<br>{{ slide.line }}</h1>
+              <p>{{ slide.description }}</p>
+            </div>
+          </Transition>
         </div>
         <div class="login-dots" role="group" aria-label="切换产品介绍" @focusin="stopCarousel">
           <button v-for="(item, index) in slides" :key="item.title" class="login-dot" type="button"
@@ -236,6 +239,7 @@ const slides = [
   { title: "专业盯盘优化，", line: "投放更有依据。", description: "持续分析消耗与效果，及时识别风险、发现调整机会。" },
   { title: "投放持续有人盯，", line: "关键决策你做主。", description: "智能助手持续跟进，调整按你的确认与授权范围执行。" },
 ] as const;
+const carouselIntervalMs = 3000;
 const activeSlide = ref(0);
 const slide = computed(() => slides[activeSlide.value]!);
 const formTitle = computed(() => resetting.value ? "找回密码" : invitation ? "激活子账户" : tab.value === "sms" ? "登录 / 注册" : "密码登录");
@@ -243,6 +247,10 @@ const formHint = computed(() => resetting.value ? "验证手机号后设置新�
 let carouselTimer: number | undefined;
 let reducedMotion: MediaQueryList | undefined;
 let carouselStopped = false;
+
+function hideLeavingSlide(el: Element) {
+  el.setAttribute("aria-hidden", "true");
+}
 
 function clearCarouselTimer() {
   if (carouselTimer !== undefined) window.clearInterval(carouselTimer);
@@ -253,7 +261,7 @@ function syncCarousel() {
   if (!carouselStopped && !document.hidden && !reducedMotion?.matches) {
     carouselTimer = window.setInterval(() => {
       if (!document.hidden) activeSlide.value = (activeSlide.value + 1) % slides.length;
-    }, 6000);
+    }, carouselIntervalMs);
   }
 }
 function stopCarousel() {
