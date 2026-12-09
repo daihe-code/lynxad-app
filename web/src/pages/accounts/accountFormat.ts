@@ -11,6 +11,13 @@ export function time(raw?: string | null) {
   return `${date(raw)} ${[d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':')}`;
 }
 export function maskedPhone(raw?: string) { return raw?.replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2') || '—'; }
+
+const spendCurrency = new Intl.NumberFormat('zh-CN', {style:'currency',currency:'CNY'});
+export function formatAccountSpend(cost?: number | null): string {
+  const value = Number(cost ?? 0);
+  return spendCurrency.format(Number.isFinite(value) ? value : 0);
+}
+
 export function csvDownload(filename: string, rows: (string | number | null | undefined)[][]) {
   const csv = rows.map(row => row.map(value => {
     let cell = String(value ?? '');

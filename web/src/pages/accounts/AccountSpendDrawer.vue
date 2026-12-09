@@ -1,13 +1,14 @@
 <template>
-  <el-drawer :model-value="true" :size="'min(520px, 100vw)'" append-to-body @close="emit('close')">
-    <template #header><div><h2>{{ account.account_name || '广告账户详情' }}</h2><p class="drawer-muted">{{ mine ? '本人绑定账户' : '团队账户 · 只读' }} · 绑定与消耗记录</p></div></template>
+  <el-drawer :model-value="true" :size="'min(520px, 100vw)'" class="account-v4 account-spend-drawer"
+    modal-class="account-spend-overlay" append-to-body @close="emit('close')">
+    <template #header="{ titleId }"><div><h2 :id="titleId">{{ account.account_name || '广告账户详情' }}</h2><p class="drawer-subtitle drawer-muted">{{ mine ? '本人绑定账户' : '团队账户 · 只读' }} · 绑定与消耗记录</p></div></template>
     <div class="drawer-stack">
       <dl class="drawer-detail">
         <div><dt>实际广告账户 ID</dt><dd>{{ account.advertiser_id }}</dd></div>
         <div><dt>所属服务</dt><dd>{{ workspaceName || '当前服务' }}</dd></div>
         <div><dt>唯一绑定成员</dt><dd>{{ bindingName || (mine ? '本人' : '团队成员') }}</dd></div>
-        <div><dt>当前权限</dt><dd>{{ mine ? '本人绑定' : '只读查看' }}</dd></div>
-        <div><dt>服务状态</dt><dd>{{ state }}</dd></div>
+        <div><dt>当前权限</dt><dd><span class="av4-badge" :class="{ 'av4-badge--neutral': !mine }">{{ mine ? '本人绑定' : '只读查看' }}</span></dd></div>
+        <div><dt>服务状态</dt><dd><span class="av4-badge" :class="account.status === 'ACTIVE' ? 'av4-badge--ok' : 'av4-badge--neutral'">{{ state }}</span></dd></div>
       </dl>
       <section>
         <div class="drawer-row drawer-between"><h3>消耗概况</h3><small class="drawer-muted">广告费用与拾个向积分分别计量</small></div>
@@ -22,8 +23,8 @@
         </form>
         <p v-if="dateError" role="alert" class="drawer-muted">{{ dateError }}</p>
         <p class="drawer-muted">{{ range.from }} — {{ range.to }} · 北京时间</p>
-        <div v-loading="busy" class="drawer-metrics">
-          <div><span>广告消耗金额 · 元</span><strong>{{ amounts?.cost == null ? '—' : Number(amounts.cost).toLocaleString('zh-CN',{style:'currency',currency:'CNY'}) }}</strong>
+        <div v-loading="busy" class="drawer-metrics" :aria-busy="busy">
+          <div><span>广告消耗金额 · 元</span><strong>{{ formatAccountSpend(amounts?.cost) }}</strong>
             <small>仅统计可核实的本次绑定数据</small></div>
           <div><span>{{ mine && personalUsage ? '本人任务已结算积分' : '账户已结算积分' }}</span><strong>{{ points ? formatLedgerPoints(points.totals.used) : '—' }}</strong>
             <small v-if="points">冻结 {{ formatLedgerPoints(points.totals.held) }} / 释放 {{ formatLedgerPoints(points.totals.returned) }}</small>
@@ -35,12 +36,12 @@
         <b>广告数据范围</b>
         <p v-if="amounts?.bindingStartedAt">当前服务可用起始日：{{ shanghaiDay(new Date(amounts.bindingStartedAt)) }}。不补齐绑定前历史。</p>
         <p v-if="amounts?.fetchedAt">最近可确认同步：{{ localTime(amounts.fetchedAt) }}</p>
-        <p v-if="amounts?.warning">{{ amounts.warning }}</p>
-        <p v-if="spendError || pointsError" role="status">{{ [spendError,pointsError].filter(Boolean).join('；') }}</p>
+        <p v-if="amounts?.warning" class="drawer-warning">{{ amounts.warning }}</p>
+        <p v-if="spendError || pointsError" role="status" class="drawer-warning">{{ [spendError,pointsError].filter(Boolean).join('；') }}</p>
         <p>账户管理只处理绑定、授权与使用记录；广告创建和投放操作请进入「广告投放」。</p>
       </div>
     </div>
-    <template #footer><el-button @click="emit('close')">关闭</el-button></template>
+    <template #footer><el-button class="drawer-close" @click="emit('close')">关闭</el-button></template>
   </el-drawer>
 </template>
 <script setup lang="ts">
@@ -52,6 +53,8 @@ import { useUserStore } from '@/stores/user';
 import { shanghaiDay,spendRange,validSpendRange,type SpendPreset,type SpendRange } from '@/features/tenant/accountSpendDates';
 import { workspaceAccountSpend,type AccountBinding,type AccountSpend } from '@/features/tenant/workspaceApi';
 import { canSuperviseTeam } from '@/features/tenant/accountNavigation';
+import { formatAccountSpend } from './accountFormat';
+import './account-v4.css';
 const props=defineProps<{account:AccountBinding;workspaceName?:string;bindingName?:string}>(),emit=defineEmits<{close:[]}>();
 const user=useUserStore();
 const mine=computed(()=>props.account.bound_user_id===user.me?.userId);
@@ -85,24 +88,64 @@ watch([()=>props.account.id,range],async ([id,dates])=>{
 onBeforeUnmount(()=>active?.abort());
 </script>
 <style scoped>
-h2,h3 { margin: 0; color: var(--el-text-color-primary); }
-h2 { font-size: 19px; } h3 { font-size: 15px; }
-.drawer-stack { display: grid; gap: 18px; }
+:global(.account-spend-overlay) { background: rgb(26 27 46 / 38%); backdrop-filter: blur(3px); }
+:global(.account-spend-drawer.el-drawer) {
+  --el-drawer-padding-primary: 24px;
+  background: var(--av4-card); color: var(--av4-ink); border-radius: 12px 0 0 12px;
+  font: 12px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+}
+:global(.account-spend-drawer .el-drawer__header) {
+  margin: 0; padding: 22px var(--el-drawer-padding-primary) 17px; border-bottom: 1px solid var(--av4-line); align-items: flex-start;
+}
+:global(.account-spend-drawer .el-drawer__close-btn) { line-height: 1; font-size: 16px; color: var(--av4-muted); }
+:global(.account-spend-drawer .el-drawer__body) { padding: 24px var(--el-drawer-padding-primary) 16px; }
+:global(.account-spend-drawer .el-drawer__footer) {
+  padding: 12px var(--el-drawer-padding-primary); border-top: 1px solid var(--av4-line);
+  background: color-mix(in srgb, var(--av4-soft) 35%, var(--av4-card));
+}
+h2,h3 { margin: 0; color: var(--av4-ink); font-weight: 650; }
+h2 { font-size: 18px; line-height: 1.4; }
+h3 { font-size: 14px; line-height: 1.45; }
+.drawer-subtitle { margin: 6px 0 0; }
+.drawer-stack { display: grid; gap: 20px; }
 .drawer-row { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
 .drawer-between { justify-content: space-between; }
 .drawer-dates { margin-top: 12px; }
 .drawer-dates .el-button { margin-left: 0; }
-.drawer-muted { color: var(--el-text-color-secondary); font-size: 12px; }
-.drawer-detail,.drawer-metrics,.drawer-note { margin: 0; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; padding: 15px; background: var(--el-fill-color-lighter); }
-.drawer-detail { display: grid; gap: 12px; }
-.drawer-detail div { display: flex; justify-content: space-between; gap: 10px; }
-.drawer-detail dt { color: var(--el-text-color-secondary); flex: none; }
-.drawer-detail dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.drawer-muted { color: var(--av4-muted); font-size: 11px; }
+.drawer-dates .el-button, .drawer-close {
+  height: 30px; padding-inline: 10px; border-radius: 6px; border-color: var(--av4-line); background: var(--av4-card);
+  color: var(--av4-muted); font: inherit; font-weight: 500;
+}
+.drawer-dates .el-button:hover, .drawer-close:hover { border-color: var(--av4-brand); color: var(--av4-brand); }
+.drawer-dates .el-button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--av4-brand) 24%, var(--av4-line)); background: var(--av4-selected); color: var(--av4-brand);
+}
+.drawer-detail,.drawer-metrics,.drawer-note {
+  margin: 0; border: 1px solid var(--av4-line); border-radius: 9px; padding: 16px; background: var(--av4-soft);
+}
+.drawer-detail { display: grid; gap: 10px; }
+.drawer-detail div { display: flex; justify-content: space-between; align-items: center; min-height: 22px; gap: 12px; }
+.drawer-detail dt { color: var(--av4-muted); flex: none; }
+.drawer-detail dd { margin: 0; color: var(--av4-ink); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.drawer-detail .av4-badge { font-size: 10px; font-weight: 500; }
 .drawer-metrics { display: grid; grid-template-columns: 1fr 1fr; text-align: center; }
-.drawer-metrics > div { display: grid; gap: 7px; padding-inline: 6px; content-visibility: auto; }
-.drawer-metrics > div + div { border-left: 1px solid var(--el-border-color-lighter); }
-.drawer-metrics :is(small,span) { color: var(--el-text-color-secondary); font-size: 12px; }
-.drawer-metrics strong { font-size: 22px; color: var(--el-text-color-primary); overflow-wrap: anywhere; }
-.drawer-metrics a,.drawer-note { font-size: 12px; }
+.drawer-metrics > div { display: grid; grid-template-rows: auto auto 1fr; align-items: baseline; gap: 7px; min-width: 0; padding-inline: 6px; }
+.drawer-metrics > div + div { border-left: 1px solid var(--av4-line); }
+.drawer-metrics :is(small,span) { color: var(--av4-muted); font-size: 11px; }
+.drawer-metrics strong {
+  font-size: 20px; font-weight: 680; line-height: 1.35; font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--av4-ink) 70%, var(--av4-brand)); overflow-wrap: anywhere;
+}
+.drawer-metrics a { color: var(--av4-brand); font-size: 11px; }
+.drawer-note { border: 0; font-size: 11px; color: var(--av4-muted); }
+.drawer-note b { color: var(--av4-ink); font-weight: 600; }
+.drawer-note p { margin: 7px 0 0; }
+.drawer-note .drawer-warning { color: var(--av4-warn); }
 .drawer-note p:last-child { margin-bottom: 0; }
+@media (max-width: 540px) {
+  :global(.account-spend-drawer.el-drawer) { --el-drawer-padding-primary: 16px; border-radius: 0; }
+  .drawer-dates .el-button, .drawer-close { min-height: 36px; }
+  .drawer-detail,.drawer-metrics,.drawer-note { padding: 12px; }
+}
 </style>
