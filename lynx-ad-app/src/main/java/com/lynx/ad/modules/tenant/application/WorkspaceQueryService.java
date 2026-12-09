@@ -27,6 +27,17 @@ public class WorkspaceQueryService {
     public List<Workspace> list(String user) {
         return jdbc.query("SELECT t.id,t.name,m.membership_id,m.member_role FROM sys_tenant t JOIN tenant_member m ON m.tenant_id=t.id JOIN sys_user u ON u.id=m.user_id WHERE m.user_id=? AND m.status='ACTIVE' AND t.status='ACTIVE' AND u.status='ACTIVE' ORDER BY m.created_at,t.id",(r,i)->new Workspace(r.getString("id"),r.getString("name"),r.getString("membership_id"),r.getString("member_role")),user);
     }
+    public record SwitchOption(String tenantId,String name,String membershipId,String role,
+                               boolean isTeam,String displayPlanName,int memberLimit,int accountLimit) {}
+    @Transactional(readOnly = true)
+    public List<SwitchOption> switchOptions(String user) {
+        return list(user).stream().map(space -> {
+            boolean isTeam=teams.isTeam(space.tenantId());
+            var plan=entitlements.workspacePlan(new TenantId(space.tenantId()));
+            return new SwitchOption(space.tenantId(),space.name(),space.membershipId(),space.role(),
+                    isTeam,plan.displayName(),isTeam?plan.childAccountLimit()+1:1,plan.accountLimit());
+        }).toList();
+    }
     public LoginResponse switchTo(String tenant,String user) {
         var member=access.member(tenant,user);
         var person=users.findById(new UserId(user)).orElseThrow(()->new BizException(401,"未登录"));

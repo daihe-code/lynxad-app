@@ -3,6 +3,7 @@ import type { PointLedgerPage, PointLedgerQuery } from '@/features/billing/point
 import type { SendSmsResult } from './authApi';
 
 export interface Workspace { tenantId: string; name: string; membershipId: string; role: string }
+export interface WorkspaceSwitchOption extends Workspace { isTeam?: boolean; displayPlanName?: string; memberLimit?: number; accountLimit?: number }
 export interface ClientSpace { id: string; name: string; is_default: boolean }
 export interface Wallet { available: number; frozen: number; consumed: number }
 export interface WorkspaceOverview extends Workspace { isTeam?: boolean; accountLimit: number; accountsUsed: number; clientSpaces: ClientSpace[]; wallet?: Wallet; availablePoints?: number }
@@ -10,6 +11,7 @@ export interface AccountBinding { id: string; bound_user_id: string; client_spac
 const base = '/api/v1/tenant/workspaces';
 const teamPath = `${base}/current/team`;
 export const listWorkspaces = () => apiGet<Workspace[]>(base);
+export const listWorkspaceSwitchOptions = () => apiGet<WorkspaceSwitchOption[]>(base, { params: { switchDetails: true }, headers: { 'X-Quiet-Request': 'true' } });
 export const switchWorkspace = (id: string) => apiPost<{ token: string }>(`${base}/${encodeURIComponent(id)}/switch`, {});
 export const workspaceOverview = (signal?: AbortSignal) => apiGet<WorkspaceOverview>(`${base}/current`,
   signal ? { signal, headers: { 'X-Quiet-Request': 'true' } } : undefined);

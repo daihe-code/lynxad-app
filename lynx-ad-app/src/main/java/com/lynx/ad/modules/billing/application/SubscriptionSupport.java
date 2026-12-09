@@ -35,4 +35,9 @@ public class SubscriptionSupport {
     public Optional<Subscription> effective(TenantId tenantId, Instant now) {
         return loadAndSettle(tenantId, now).filter(s -> s.isEffective(now));
     }
+
+    /** Read-side entitlement display must not persist billing changes. */
+    public Optional<Subscription> peekEffective(TenantId tenantId, Instant now) {
+        return subscriptionRepository.findByTenant(tenantId).filter(s -> s.isEffective(now));
+    }
 }

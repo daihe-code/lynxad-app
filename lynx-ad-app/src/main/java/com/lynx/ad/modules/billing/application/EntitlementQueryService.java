@@ -3,6 +3,7 @@ package com.lynx.ad.modules.billing.application;
 import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.modules.billing.api.dto.TrialVo;
 import com.lynx.ad.modules.billing.domain.model.BillingPlan;
+import com.lynx.ad.modules.billing.domain.model.PlanCode;
 import com.lynx.ad.modules.billing.domain.model.Subscription;
 import com.lynx.ad.modules.billing.domain.port.PlanRepository;
 import java.time.Instant;
@@ -36,10 +37,7 @@ public class EntitlementQueryService {
             if(sub.get().planCode().contractSku()) {
                 var sku=contractSku(tenantId);return sku==null?0:sku.accounts();
             }
-            return planRepository
-                    .findByCode(sub.get().planCode())
-                    .map(BillingPlan::adAccountLimit)
-                    .orElse(1);
+            return legacyAccountLimit(sub.get().planCode());
         }
         return 0;
     }
@@ -64,5 +62,24 @@ public class EntitlementQueryService {
         }
         if (subscription.isPresent()) return workspacePricing.seats(subscription.get().planCode().name());
         return 0;
+    }
+
+    public record WorkspacePlan(String displayName, int accountLimit, int childAccountLimit) {}
+
+    /** A switching preview reads existing limits without expiring plans or granting points. */
+    public WorkspacePlan workspacePlan(TenantId tenantId) {
+        return subscriptionSupport.peekEffective(tenantId, Instant.now()).map(sub -> {
+            var code = sub.planCode();
+            if (code.contractSku()) {
+                var sku = contractSku(tenantId);
+                return sku == null ? new WorkspacePlan("无有效套餐", 0, 0)
+                        : new WorkspacePlan(sku.name(), sku.accounts(), sku.members()-1);
+            }
+            return new WorkspacePlan(code.displayName(), legacyAccountLimit(code), workspacePricing.seats(code.name()));
+        }).orElseGet(() -> new WorkspacePlan("无有效套餐", 0, 0));
+    }
+
+    private int legacyAccountLimit(PlanCode code) {
+        return planRepository.findByCode(code).map(BillingPlan::adAccountLimit).orElse(1);
     }
 }

@@ -32,7 +32,10 @@ public class WorkspaceController {
         this.join = join;
         this.pointLedger = pointLedger;
     }
-    @GetMapping public ApiResponse<?> list() {return ApiResponse.ok(service.list(TenantContext.userId().value()));}
+    @GetMapping public ApiResponse<?> list(@RequestParam(name="switchDetails",defaultValue="false") boolean switchDetails) {
+        String user=TenantContext.userId().value();
+        return ApiResponse.ok(switchDetails?service.switchOptions(user):service.list(user));
+    }
     @PostMapping("/{id}/switch") public ApiResponse<?> switchTo(@PathVariable String id) {return ApiResponse.ok(service.switchTo(id,TenantContext.userId().value()));}
     @GetMapping("/current") public ApiResponse<?> current() {return ApiResponse.ok(service.overview());}
     @GetMapping("/current/accounts") public ApiResponse<?> accounts() {return ApiResponse.ok(service.bindings());}
