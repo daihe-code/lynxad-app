@@ -1,9 +1,9 @@
 <template>
-  <section class="acct-card" aria-labelledby="subscription-bills-heading">
-    <div class="acct-card__hd">
+  <section class="acct-card subscription-bills" aria-labelledby="subscription-bills-heading">
+    <div class="subscription-bills__head">
       <h2 id="subscription-bills-heading" class="acct-card__t">账单记录</h2>
-      <div class="bill-actions"><button class="obtn" type="button" :aria-expanded="filtersOpen" aria-controls="payment-bill-filters" @click="filtersOpen=!filtersOpen">筛选</button>
-      <button class="ltool__btn" type="button" :disabled="exporting || loading || !!failure || dirty || !result?.totals.count" @click="download">
+      <div class="bill-actions"><button class="link-act" type="button" :aria-expanded="filtersOpen" aria-controls="payment-bill-filters" @click="filtersOpen=!filtersOpen">{{ filtersOpen?'收起筛选':'筛选' }}</button>
+      <button class="obtn subscription-bills__export" type="button" :disabled="exporting || loading || !!failure || dirty || !result?.totals.count" @click="download">
         <AccountIcon name="download" />{{ exporting ? '导出中…' : '导出账单' }}
       </button></div>
     </div>
@@ -20,13 +20,13 @@
     <p v-if="loading" class="acct-hint" role="status">正在加载账单…</p>
     <p v-else-if="failure" class="account-error" role="alert">{{ failure }} <button class="link-act" @click="read(page)">重试</button></p>
     <template v-else-if="result">
-      <p class="acct-hint bill-totals">{{ result.totals.count }} 笔 · 实付 {{ money(result.totals.paidFen) }} · 已退款 {{ money(result.totals.refundedFen) }} · 净支付 {{ money(result.totals.netFen) }}<span v-if="result.totals.refundPendingFen"> · 退款中 {{ money(result.totals.refundPendingFen) }}</span></p>
-      <div v-if="result.items.length" class="acct-card__b overflow-x-auto">
+      <p v-if="filtersOpen || result.totals.refundedFen || result.totals.refundPendingFen" class="acct-hint bill-totals">{{ result.totals.count }} 笔 · 实付 {{ money(result.totals.paidFen) }} · 已退款 {{ money(result.totals.refundedFen) }} · 净支付 {{ money(result.totals.netFen) }}<span v-if="result.totals.refundPendingFen"> · 退款中 {{ money(result.totals.refundPendingFen) }}</span></p>
+      <div v-if="result.items.length" class="subscription-bills__table" tabindex="0" role="region" aria-label="账单记录表">
         <table class="btable">
           <thead><tr><th scope="col">日期</th><th scope="col">套餐 / 项目</th><th scope="col">实付金额</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
           <tbody><tr v-for="row in result.items" :key="row.id">
-            <td class="account-nowrap">{{ billTime(row.at) }}<span class="btable__note">{{ row.paymentTime ? '支付' : '创建' }}</span></td>
-            <td>{{ row.title }}<span class="btable__note">{{ row.id }}</span></td>
+            <td class="account-nowrap">{{ billTime(row.at) }}<span v-if="filtersOpen" class="btable__note">{{ row.paymentTime ? '支付' : '创建' }}</span></td>
+            <td>{{ row.title }}<span v-if="filtersOpen" class="btable__note">{{ row.id }}</span></td>
             <td>{{ money(row.paidFen) }}<span v-if="row.refundedFen" class="btable__note">已退款 {{ money(row.refundedFen) }}</span></td>
             <td><span class="bstat" :class="row.status === 'PAID' ? 'bstat--paid' : 'bstat--pending'">{{ billStatuses[row.status] }}</span></td>
             <td><div class="bill-actions">
@@ -59,6 +59,7 @@ import { useUserStore } from '@/stores/user';
 import { exportPaymentBills, listPaymentBills, type BillFilters, type BillPage, type BillProject, type BillStatus, type PaymentBill } from '@/features/billing/paymentBillsApi';
 import type { OrderView } from '@/features/billing/billingApi';
 import { billProjects, billStatuses, billTime, billYuan, defaultBillDates, paymentBillCsv } from '@/features/billing/paymentBillFormat';
+import { formatPlanPrice } from '@/features/billing/subscriptionPresentation';
 import AccountIcon from '@/pages/accounts/AccountIcon.vue';
 import { csvDownload } from '@/pages/accounts/accountFormat';
 import UnifiedCheckout from './UnifiedCheckout.vue';
@@ -78,7 +79,7 @@ const result=ref<BillPage>(),page=ref(1),loading=ref(true),exporting=ref(false),
 const principal=() => [user.me?.tenantId,user.me?.userId,user.me?.memberRole].join('/');
 let request: AbortController | undefined;
 const lifetime=new AbortController();
-const money=(fen?: number | null) => { const value=billYuan(fen); return value ? `¥${value}` : '—'; };
+const money=(fen?: number | null) => fen != null && billYuan(fen) ? formatPlanPrice(fen) : '—';
 
 async function read(next: number) {
   request?.abort();
@@ -121,6 +122,15 @@ onBeforeUnmount(()=>{request?.abort();lifetime.abort();});
 </script>
 
 <style scoped>
+.subscription-bills__head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px; margin-bottom: 18px; }
+.subscription-bills__head h2 { font-size: 16px; }
+.subscription-bills__export { display: inline-flex; align-items: center; gap: 4px; }
+.subscription-bills__export svg { width: 13px; height: 13px; }
+.subscription-bills__table { overflow-x: auto; }
+.subscription-bills__table .btable { min-width: 560px; color: var(--av4-muted); }
+.subscription-bills__table .btable :is(th,td) { padding: 11px 10px; border-bottom: 1px solid var(--av4-line); font-size: 11px; }
+.subscription-bills__table .btable th { background: var(--av4-soft); color: var(--av4-muted); }
+.subscription-bills__table .btable .bstat--paid { color: var(--av4-ok); background: transparent; padding: 0; }
 .bill-filters,.bill-pages {display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:12px 0}
 .bill-filters label {display:grid;gap:4px}
 .bill-filters input,.bill-filters select {min-height:34px;padding:4px 8px;border:1px solid var(--el-border-color);border-radius:6px;background:var(--el-bg-color);color:var(--el-text-color-primary)}

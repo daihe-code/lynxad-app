@@ -8,11 +8,11 @@
           <span class="subscription-mark"><AccountIcon name="sparkle" /></span>
           <div>
             <div class="subscription-overview__eyebrow">
-              <h2 id="subscription-current-heading">当前订阅</h2>
+              <h2 id="subscription-current-heading">当前套餐</h2>
               <span v-if="currentStatus" class="subscription-status" :class="{ 'subscription-status--active': currentStatus === '使用中' }">{{ currentStatus }}</span>
             </div>
             <p class="subscription-overview__name">{{ currentPlanName }} <small>{{ seriesLabel(workspaceSeries) }}</small></p>
-            <p v-if="currentEndsAt" class="subscription-muted">服务期至 {{ date(currentEndsAt) }} · {{ termLabel(currentTerm) }}</p>
+            <p v-if="currentEndsAt" class="subscription-muted">当前服务期至 {{ date(currentEndsAt) }} · {{ termLabel(currentTerm) }}</p>
           </div>
         </div>
         <div v-if="canSeeBalance" class="subscription-overview__metric">
@@ -21,19 +21,18 @@
           <p class="subscription-muted"><span v-if="agreement.current?.nextGrantAt">下次发放 {{ date(agreement.current.nextGrantAt) }} · </span><button type="button" class="link-act" @click="pointsOpen=true">查看积分明细</button></p>
         </div>
         <div class="subscription-overview__metric">
-          <p>广告账户名额</p>
+          <p>可接入广告账户</p>
           <strong>{{ formatCount(workspace?.accountsUsed) }}</strong><small> / {{ formatCount(workspace?.accountLimit) }} 个</small>
-          <p v-if="canManage" class="subscription-muted"><router-link class="link-act" to="/accounts?tab=oauth">查看广告账户</router-link></p>
+          <p v-if="canManage" class="subscription-muted"><router-link class="link-act" to="/accounts?tab=oauth">已接入 / 套餐总容量 · 管理</router-link></p>
         </div>
         <div v-if="canManage || hasCurrentSubscription" class="subscription-overview__actions">
           <template v-if="canManage">
             <a class="obtn" href="#subscription-recharge" @click="rechargeOpen=true">增购积分</a>
-            <a href="#subscription-plans" class="subscription-button subscription-button--primary">{{ hasCurrentSubscription ? '变更套餐' : '查看套餐' }} <AccountIcon name="arrow-right" /></a>
+            <a href="#subscription-plans" class="subscription-button subscription-button--primary">{{ hasCurrentSubscription ? '升级套餐' : '查看套餐' }} <span aria-hidden="true">↗</span></a>
           </template>
           <button v-if="hasCurrentSubscription" class="link-act subscription-overview__manage" type="button"
             :aria-expanded="showCurrentDetails" aria-controls="subscription-current-details" @click="showCurrentDetails=!showCurrentDetails">
             {{ canManage ? '管理订阅' : '查看订阅详情' }}
-            <AccountIcon name="caret" />
           </button>
         </div>
       </div>
@@ -49,6 +48,8 @@
           </dd></div>
           <div><dt>支付方式</dt><dd>{{ payMethod(sub?.payMethod) }}</dd></div>
         </dl>
+        <button v-if="canManage && agreement.current" class="subscription-button" type="button"
+          :disabled="busy || !!agreement.next || !!agreement.outstanding" @click="onPlan(agreement.current.sku,currentTerm)">预约续订</button>
       </div>
       <div v-if="pendingOrder" class="account-pending-order">
         <p>有一笔待支付订单，应付 {{ money(pendingOrder.payableYuan) }}</p>
@@ -61,8 +62,9 @@
     </section>
     <section id="subscription-plans" class="acct-card subscription-section" aria-labelledby="subscription-plans-heading" tabindex="-1">
       <header class="subscription-section__head">
-        <div><h2 id="subscription-plans-heading" class="acct-card__t">给现在的生意，选合适的方案</h2><p class="subscription-muted">按素材用量和广告账户数量选择。</p></div>
-        <a v-if="visiblePlans.length" class="link-act" href="#subscription-benefits">权益对比 <AccountIcon name="arrow-right" /></a>
+        <div><h2 id="subscription-plans-heading" class="acct-card__t">给现在的生意，选合适的方案</h2>
+          <p class="subscription-muted">{{ series === 'TEAM' ? '先看协作人数与账户规模，再选共享积分用量。' : '先看素材用量，再看需要接入几个广告账户。' }}</p></div>
+        <span class="subscription-shared"><AccountIcon name="sparkle" />积分与账户容量，整个订阅共享</span>
       </header>
       <div v-if="agreement.next || agreement.outstanding" class="subscription-notice" role="status">
         <p v-if="agreement.next">已支付下期方案：{{ agreement.next.sku.name }} · {{ termLabel(agreement.next.term) }} · {{ agreement.next.status === 'BLOCKED_CAPACITY' ? '容量待调整，尚未开通' : date(agreement.next.startsAt) + ' 生效' }}</p>
@@ -88,71 +90,89 @@
             <el-radio-button value="MONTH">包月</el-radio-button>
             <el-radio-button value="YEAR">包年</el-radio-button>
           </el-radio-group>
-          <span v-if="savings" class="subscription-pill">省 {{ savings }}%</span>
+          <span v-if="term==='YEAR' && savings" class="subscription-pill subscription-pill--savings">省{{ savings }}%</span>
         </div>
       </div>
-      <p class="subscription-catalog-hint subscription-muted">{{ series === 'TEAM' ? '成员与广告账户按团队套餐名额管理，积分由当前团队共享。' : '适合个人独立投放，套餐名额与积分归当前个人服务。' }}</p>
+      <div class="subscription-catalog-hint subscription-muted">
+        <span>{{ series === 'TEAM' ? '适合直营企业、代运营及多人投放团队，一套订阅共享积分与容量。' : '适合商家老板、独立投手。企业开票不要求升级团队套餐。' }}</span>
+        <span v-if="recommended" class="subscription-catalog-hint__recommend">{{ shortPlanName(recommended) }}：{{ series==='TEAM'
+          ? `${formatCount(recommended.members)} 人协作 + ${formatCount(recommended.accounts)} 个广告账户`
+          : `${formatCount(recommended.accounts)} 个广告账户 + ${formatCount(recommended.monthlyPoints)} 积分 / 月` }}</span>
+      </div>
       <div v-if="cards.length" class="subscription-catalog" :class="{ 'subscription-catalog--team': series === 'TEAM' }">
-        <article v-for="{ sku, price, isCurrentTier, isCurrent } in cards" :key="sku.code" class="subscription-plan" :class="{ 'subscription-plan--current': isCurrentTier, 'subscription-plan--recommended': sku.code==='P2'||sku.code==='E2' }">
-          <span v-if="sku.code==='P2'||sku.code==='E2'" class="subscription-plan__ribbon">{{ sku.code==='P2'?'推荐 · 双账户持续投放':'推荐 · 多账户协作' }}</span>
+        <article v-for="{ sku, price, isCurrentTier, isCurrent, copy, highlight } in cards" :key="sku.code" :data-plan="sku.code"
+          class="subscription-plan" :class="{ 'subscription-plan--highlight': highlight }">
+          <span v-if="highlight" class="subscription-plan__ribbon">{{ sku.code==='P2'?'主推 · 双账户持续投放':sku.code==='E2'?'推荐 · 多人多账户协作':'当前档位' }}</span>
           <header>
             <div class="subscription-plan__head">
               <h3>{{ shortPlanName(sku) }}</h3>
-              <span class="subscription-pill" :class="{ 'subscription-pill--current': isCurrent }">{{ isCurrent ? '当前套餐' : isCurrentTier ? '当前档位' : seriesLabel(sku.series) }}</span>
+              <span class="subscription-plan__series">{{ isCurrent ? '当前使用' : seriesLabel(sku.series) }}</span>
             </div>
-            <p class="subscription-muted subscription-plan__note">{{ sku.series==='TEAM' ? formatCount(sku.members)+' 人协作' : '仅本人使用' }} · {{ formatCount(sku.accounts) }} 个广告账户</p>
+            <p class="subscription-muted subscription-plan__note">{{ copy?.intro || `${formatCount(sku.accounts)} 个广告账户 · ${formatCount(sku.members)} 人使用` }}</p>
           </header>
           <div class="subscription-plan__price">
-            <p><strong>{{ price.headline }}</strong> <small>{{ price.unit }}</small><del v-if="term==='YEAR' && sku.yearFen<sku.monthFen*12">{{ formatPlanPrice(sku.monthFen) }}/月</del></p>
-            <p class="subscription-muted">{{ price.payment }}</p>
+            <p class="subscription-plan__price-line"><strong>{{ price.headline }}</strong><small>/月</small><del v-if="price.comparison">原价{{ price.comparison }}/月</del></p>
+            <p class="subscription-muted subscription-plan__renewal">{{ price.contract }}　{{ price.renewal }}</p>
+            <p class="subscription-muted subscription-plan__payment">{{ price.payment }}</p>
           </div>
-          <button v-if="canManage" type="button" class="subscription-button subscription-plan__action" :class="{ 'subscription-button--primary': isCurrentTier }"
-            :disabled="busy || (redirectTeam(sku) ? switchingTeam : !!agreement.next || !!agreement.outstanding)" @click="onPlan(sku)">{{ actionLabel(sku) }}</button>
+          <button v-if="canManage" type="button" class="subscription-button subscription-plan__action"
+            :class="{ 'subscription-button--primary': isCurrentTier }"
+            :disabled="isCurrent || busy || (redirectTeam(sku) ? switchingTeam : !!agreement.next || !!agreement.outstanding)"
+            @click="onPlan(sku)">{{ isCurrent ? '当前套餐' : actionLabel(sku) }}</button>
           <div class="subscription-plan__benefits">
-          <p class="subscription-plan__points"><strong>{{ formatCount(sku.monthlyPoints) }}</strong> <small>积分 / 服务月</small>
-            <span v-if="pointRatio(sku)" class="subscription-pill">约 {{ pointRatio(sku) }} 倍{{ series==='TEAM'?'标准版':'入门版' }}</span></p>
+            <div class="subscription-plan__points">
+              <div><strong>{{ formatCount(sku.monthlyPoints) }}</strong> <small>积分/月</small></div>
+              <span v-if="pointRatio(sku)" class="subscription-pill subscription-pill--ratio">↗ {{ series==='TEAM'?'标准版':'入门版' }} <b>约{{ pointRatio(sku) }}倍</b></span>
+              <span v-else-if="copy?.points" class="subscription-plan__points-tag">{{ copy.points }}</span>
+            </div>
+            <p class="subscription-muted subscription-plan__points-note">逐服务月发放，整个订阅共享，不按账户或成员叠加</p>
             <dl class="subscription-plan__limits">
-              <div><dt>广告账户</dt><dd>{{ formatCount(sku.accounts) }} <small>个</small></dd></div>
-              <div><dt>成员（含所有者）</dt><dd>{{ formatCount(sku.members) }} <small>人</small></dd></div>
+              <div><dt>可接入广告账户</dt><dd>{{ formatCount(sku.accounts) }}<small> 个</small></dd></div>
+              <div><dt>使用成员</dt><dd>{{ formatCount(sku.members) }}<small> 人</small></dd></div>
             </dl>
           </div>
           <ul class="subscription-plan__features">
-            <li><AccountIcon :name="sku.monitoring ? 'check' : 'info-line'" />{{ sku.monitoring ? '包含盯盘和优化' : '不含盯盘和优化' }}</li>
-            <li v-if="sku.series === 'TEAM'"><AccountIcon name="check" />{{ formatCount(sku.spaces) }} 个客户空间</li>
+            <li><AccountIcon name="check" />智能素材生成、爆款复刻</li>
+            <li><AccountIcon name="check" />创建并发布广告计划</li>
+            <li :class="{ 'subscription-plan__feature--muted': !sku.monitoring }"><AccountIcon v-if="sku.monitoring" name="check" /><span v-else aria-hidden="true">—</span>{{ sku.monitoring ? '持续盯盘与投放优化' : '不含持续盯盘与自动优化' }}</li>
+            <li v-if="sku.series === 'TEAM'"><AccountIcon name="check" />{{ formatCount(sku.spaces) }} 个客户空间 · 权限与审计</li>
           </ul>
-          <div v-if="planNotes[sku.code]" class="subscription-plan__scenario">{{ planNotes[sku.code] }}</div>
+          <div v-if="copy" class="subscription-plan__scenario"><strong>{{ copy.title }}</strong><p>{{ copy.description }}</p></div>
+          <p class="subscription-plan__fineprint">{{ sku.series==='TEAM' ? '共享积分，成员总额包含所有者' : '个人独立使用，多账户共用套餐积分' }}</p>
         </article>
       </div>
       <p v-else class="nodata">当前暂无可展示的套餐。</p>
-      <p v-if="cards.length" class="subscription-rules subscription-muted">
-        <span v-if="term === 'YEAR'">包年一次支付，积分按服务月发放。 </span>新订阅及续订积分在对应服务月内有效，套餐不含广告投放费用。
-      </p>
+      <div v-if="cards.length" class="subscription-rules subscription-muted">
+        <div class="subscription-rules__checks"><strong>付费后可使用</strong><span v-for="label in includedFeatures" :key="label"><AccountIcon name="check" />{{ label }}</span></div>
+        <p v-if="term === 'YEAR'">包年一次支付，积分逐月发放、当月有效；套餐与广告费用分别计量，实付及续订金额以报价为准。</p>
+        <p v-else>套餐按服务月计费，订阅积分当月有效。增购积分单独记录，广告费用另计。</p>
+      </div>
       <div v-if="canManage" id="subscription-recharge" class="subscription-recharge">
         <span class="subscription-mark subscription-mark--small"><AccountIcon name="sparkle" /></span>
-        <div><strong>账户够用，只想增加积分？</strong><p class="subscription-muted">可单独充值，不改变套餐容量。</p></div>
-        <a href="#subscription-benefits" class="link-act">比较套餐权益 →</a>
+        <div><strong>账户够用，只想增加素材额度？</strong><p class="subscription-muted">可单独增购积分，不增加账户或成员名额。</p></div>
+        <a href="#subscription-benefits" class="link-act">比较增购与升级 →</a>
         <button class="obtn" type="button" :aria-expanded="rechargeOpen" aria-controls="subscription-recharge-panel" @click="rechargeOpen=!rechargeOpen">{{ rechargeOpen?'收起':'增购积分' }}</button>
       </div>
       <WorkspaceRecharge v-if="canManage && rechargeOpen" id="subscription-recharge-panel" :key="user.me?.tenantId" @terminal="orderTerminal" />
     </section>
     <section v-if="visiblePlans.length" id="subscription-benefits" class="acct-card subscription-section" aria-labelledby="subscription-benefits-heading" tabindex="-1">
       <header class="subscription-section__head">
-        <div><h2 id="subscription-benefits-heading" class="acct-card__t">权益对比</h2><p class="subscription-muted">对照各档的积分、名额和盯盘能力。</p></div>
-        <a class="link-act" href="#subscription-plans">返回选购</a>
+        <div><h2 id="subscription-benefits-heading" class="acct-card__t">权益对比</h2><p class="subscription-muted">套餐包含什么，积分用在哪里，一次看清。</p></div>
+        <a class="link-act" href="#subscription-plans">返回选购 ↑</a>
       </header>
       <div class="subscription-table-wrap" tabindex="0" role="region" aria-label="套餐权益对比表">
         <table class="subscription-table">
-          <thead><tr><th scope="col">套餐权益</th><th v-for="plan in cards" :key="plan.sku.code" scope="col" :class="{ 'subscription-table__current': plan.isCurrentTier }">{{ shortPlanName(plan.sku) }}</th></tr></thead>
+          <thead><tr><th scope="col">套餐权益</th><th v-for="plan in cards" :key="plan.sku.code" scope="col" :class="{ 'subscription-table__current': plan.highlight }">{{ shortPlanName(plan.sku) }}</th></tr></thead>
           <tbody><tr v-for="row in comparison" :key="row.label">
             <th scope="row">{{ row.label }}</th>
-            <td v-for="(value, index) in row.values" :key="index" :class="{ 'subscription-table__current': cards[index]?.isCurrentTier }">{{ value }}</td>
+            <td v-for="(value, index) in row.values" :key="index" :class="{ 'subscription-table__current': cards[index]?.highlight }"><span v-if="value==='包含'" aria-hidden="true">✓ </span>{{ value }}</td>
           </tr></tbody>
         </table>
       </div>
-      <p class="subscription-footnote subscription-muted">商品组合推荐可跳过，不作为套餐档位权益。已购权益按原合同执行。</p>
+      <p class="subscription-footnote subscription-muted">账户容量与持续盯盘能力分别列示。增购积分不增加广告账户、成员或客户空间名额；已购权益按原合同执行。</p>
     </section>
     <section id="subscription-billing-rules" class="acct-card subscription-section" aria-labelledby="subscription-faq-heading" tabindex="-1">
-      <header class="subscription-section__head"><h2 id="subscription-faq-heading" class="acct-card__t">常见问题</h2><button class="link-act" type="button" @click="billingRulesOpen=true">查看计费规则 ↗</button></header>
+      <header class="subscription-section__head"><h2 id="subscription-faq-heading" class="acct-card__t">常见问题</h2><button class="link-act" type="button" @click="billingRulesOpen=true">查看完整计费规则 ↗</button></header>
       <div class="subscription-faq">
         <details v-for="item in billingQuestions" :key="item.title">
           <summary>{{ item.title }} <AccountIcon name="plus" /></summary>
@@ -216,7 +236,7 @@ import { listContractSkus,getContracts,quoteContract,checkoutContract,refreshCon
   type ContractSku,type ContractSeries,type ContractTerm,type ContractQuote,type ContractState,
   type RetentionChoice,type RetentionOptions } from '@/features/billing/contractApi';
 import type { CheckoutPurchase } from '@/features/billing/checkoutApi';
-import { annualSavings, benefitRows, currentTier, formatCount, formatPlanPrice, parseTerm, planAction, planPrice, seriesLabel,
+import { annualSavings, benefitRows, catalogCardPrice, currentTier, formatCount, parseTerm, planAction, seriesLabel,
   seriesPlans, shortPlanName, termLabel } from '@/features/billing/subscriptionPresentation';
 import AccountIcon from '@/pages/accounts/AccountIcon.vue';
 import AccountModal from '@/pages/accounts/AccountModal.vue';
@@ -237,7 +257,7 @@ const workspaceSeries=computed(() => agreement.value.workspaceSeries ?? agreemen
   ?? (workspace.value?.isTeam ? 'TEAM' : 'PERSONAL'));
 const currentTerm=computed(() => agreement.value.current?.term ?? 'MONTH');
 const currentEndsAt=computed(() => agreement.value.current?.endsAt ?? sub.value?.periodEnd);
-const currentPlanName=computed(() => agreement.value.current?.sku.name || sub.value?.planName || '未开通套餐');
+const currentPlanName=computed(() => agreement.value.current ? shortPlanName(agreement.value.current.sku) : sub.value?.planName || '未开通套餐');
 const hasCurrentSubscription=computed(() => !!agreement.value.current || !!sub.value?.hasPaidSubscription);
 const currentStatus=computed(() => hasCurrentSubscription.value ? '使用中' : undefined);
 const showCurrentDetails=ref(false);
@@ -251,11 +271,14 @@ const canSeeBalance=computed(() => canManage.value || user.me?.memberRole === 'F
 const pendingOrder=ref<OrderView|null>(null),checkoutOrder=ref<string>(),checkoutCancel=ref(false),billRefresh=ref(0);
 const aliases:Record<string,string>={basic:'P1',pro:'P2',flagship:'P3'};
 const visiblePlans=computed(() => seriesPlans(plans.value, series.value));
+const recommended=computed(() => visiblePlans.value.find(sku => sku.code===(series.value==='TEAM'?'E2':'P2')));
+const featuredCode=computed(() => visiblePlans.value.find(sku=>currentTier(agreement.value,sku))?.code ?? recommended.value?.code);
 const savings=computed(() => annualSavings(visiblePlans.value));
 const comparison=computed(() => benefitRows(series.value, visiblePlans.value));
 const cards=computed(() => visiblePlans.value.map(sku => {
   const isCurrentTier=currentTier(agreement.value, sku);
-  return {sku, price:planPrice(sku,term.value), isCurrentTier, isCurrent:isCurrentTier && currentTerm.value===term.value};
+  return {sku, price:catalogCardPrice(sku,term.value), isCurrentTier, isCurrent:isCurrentTier && currentTerm.value===term.value,
+    copy:planNotes[sku.code],highlight:sku.code===featuredCode.value};
 }));
 const routePlanCode=computed(() => typeof route.query.plan === 'string' ? aliases[route.query.plan] || route.query.plan : undefined);
 const selectedPlan=computed(()=>canManage.value?plans.value.find(p=>p.code===routePlanCode.value):undefined);
@@ -269,20 +292,26 @@ const emptyRetention=():RetentionChoice=>({ accounts:[],members:[],spaces:[] });
 const draftOptions=ref<RetentionOptions>(), draftRetention=ref<RetentionChoice>(emptyRetention());
 const manageOpen=ref(false), manageOptions=ref<RetentionOptions>(), scheduledRetention=ref<RetentionChoice>(emptyRetention());
 const manageOrder=ref<string>(), manageError=ref(''),manageBusy=ref<'load'|'save'|'cancel'>();
-const planNotes: Record<string, string> = {
-  P0:'从小规模投放开始', P1:'适合日常单账户投放', P2:'适合多账户并行投放', P3:'适合高频素材生产与投放',
-  E1:'适合小团队分工协作', E2:'适合多账户协同运营', E3:'适合多客户、多项目协作',
+const planNotes: Record<string, {intro:string;title:string;description:string;points?:string}> = {
+  P0:{intro:'先验证素材与投放流程',title:'小成本，先跑通首投',description:'用少量素材测试商品，从准备素材、创建计划到发布，熟悉完整流程。',points:'小成本验证'},
+  P1:{intro:'单账户，轻量持续投放',title:'一个账户，从日常经营开始',description:'适合独立运营一个广告账户，用于日常更新素材和基础投放。',points:'积分基准'},
+  P2:{intro:'双账户，月用量更充裕',title:'双账户持续投放推荐',description:'适合两条业务线或多个商品并行投放，多个广告账户共同使用套餐积分。'},
+  P3:{intro:'更多素材，单人高产能',title:'多账户经营，高频更新素材',description:'适合同时管理多个广告账户，集中准备素材并开展多账户投放。'},
+  E1:{intro:'小团队，分工协作投放',title:'多人分工，从小团队开始',description:'套用按成员和广告账户授权的管理方式，小团队可在同一服务内分工。',points:'积分基准'},
+  E2:{intro:'多人协作，多业务持续投放',title:'多人、多账户协作推荐',description:'适合更多成员和广告账户协同使用，按客户空间划分业务并共享积分。'},
+  E3:{intro:'多项目团队，规模化管理客户',title:'集中管理，更清晰地交接',description:'适合多业务线与多客户场景，集中管理团队权限、账户和客户空间。'},
 };
+const includedFeatures = ['创建与发布广告', '智能素材生成', '爆款复刻', '积分按任务结算'];
 function pointRatio(sku: ContractSku) {
   const baseline=visiblePlans.value.find(plan=>plan.code===(sku.series==='TEAM'?'E1':'P1'));
   return baseline?.monthlyPoints && sku.monthlyPoints>baseline.monthlyPoints
     ? (sku.monthlyPoints/baseline.monthlyPoints).toLocaleString('zh-CN',{maximumFractionDigits:1}) : '';
 }
 const billingQuestions = [
-  {title:'积分用完了，还能继续生成吗？',answer:'可用积分不足时，不会启动新的付费生成任务。已受理任务按实际可核验的产出结算。'},
-  {title:'包年积分怎么发放？',answer:'包年一次支付，订阅积分按服务月发放。新订阅及续订发放的积分在对应服务月内有效。'},
-  {title:'充值积分和套餐积分有什么区别？',answer:'充值积分单独记录，有效期以充值页为准，不增加广告账户、成员或客户空间名额。'},
-  {title:'升级或切换套餐什么时候生效？',answer:'同系列、同周期的合格升档可按规则补差即时生效；续订、降档或切换周期按下期规则处理，生效时间以收银台报价为准。'},
+  {title:'积分用完，小灵还会继续盯盘吗？',answer:'可用积分不足时，不会启动新的付费生成任务。盯盘和自动优化能力以当前套餐、服务状态和账户授权为准。'},
+  {title:'包年提前取消，怎么结算？',answer:'包年一次支付，套餐积分按服务月发放。是否可取消及退款金额以订单状态和适用服务规则为准。'},
+  {title:'增购积分有有效期，停订后能用吗？',answer:'增购积分的有效期以增购页为准，不延长订阅服务期。付费任务仍以当前服务是否有效为准。'},
+  {title:'更换广告账户，会立即释放名额吗？',answer:'解绑保护期或交接未结束时，账户仍占用名额；释放时间以对应账户的实际状态为准。'},
 ];
 function initialRetention(value:RetentionOptions):RetentionChoice{
   const choose=(key:keyof RetentionChoice)=>value[key].filter(x=>x.required
@@ -308,7 +337,8 @@ function payMethod(raw?:string|null){
 }
 function redirectTeam(p:ContractSku){return p.series==='TEAM'&&agreement.value.workspaceSeries==='PERSONAL'?agreement.value.ownedTeamId:null;}
 function actionLabel(p:ContractSku){
-  return planAction(agreement.value,p,term.value,hasCurrentSubscription.value);
+  if (currentTier(agreement.value,p) || redirectTeam(p)) return planAction(agreement.value,p,term.value,hasCurrentSubscription.value);
+  return '选择'+shortPlanName(p);
 }
 let overviewRequest: AbortController|undefined;
 async function readOverview(){
@@ -335,18 +365,18 @@ async function reload(){
   } catch { loadError.value='订阅与账单加载失败，请重试'; }
   finally { loading.value=false; }
 }
-async function onPlan(p:ContractSku){
+async function onPlan(p:ContractSku,cycle=term.value){
   error.value='';
   const team=redirectTeam(p);
   if(!team){
     if(pendingOrder.value){openPending(false);return;}
-    teamName.value='';void router.push({query:{...route.query,plan:p.code,term:term.value},hash:route.hash});return;
+    teamName.value='';void router.push({query:{...route.query,plan:p.code,term:cycle},hash:route.hash});return;
   }
   switchingTeam.value=true;
   try {
     const session=await switchWorkspace(team);
     localStorage.setItem('lynx.token',session.token);
-    window.location.assign('/subscription?term='+term.value);
+    window.location.assign('/subscription?term='+cycle);
   } catch(failure){ElMessage.error(requestFailure(failure).message);switchingTeam.value=false;}
 }
 function closeCheckout(){
@@ -469,140 +499,172 @@ onBeforeUnmount(()=>{teamQuoteRequest?.abort();overviewRequest?.abort();});
 <style scoped>
 .subscription-page {
   container-type: inline-size;
-  --sub-accent: rgb(var(--c-primary-ink));
-  --sub-line: var(--el-border-color-lighter);
-  --sub-tint: color-mix(in srgb, rgb(var(--c-primary)) 6%, var(--el-bg-color));
-  --sub-text: var(--el-text-color-primary);
-  --sub-muted: var(--el-text-color-secondary);
+  --sub-cta: #6354f6;
+  --sub-accent: color-mix(in srgb,var(--av4-brand) 70%,#8752df);
+  --sub-line: var(--av4-line);
+  --sub-card-line: color-mix(in srgb, var(--sub-accent) 14%, var(--sub-line));
+  --sub-tint: var(--av4-soft);
+  --sub-selected: var(--av4-selected);
+  --sub-text: var(--av4-ink);
+  --sub-muted: var(--av4-muted);
+  --sub-card: var(--av4-card);
   color: var(--sub-text);
 }
 .subscription-page > .acct-card {
-  padding: clamp(16px, 2.2cqi, 26px);
-  border-radius: var(--radius-tile);
-  border-color: var(--sub-line);
-  background: var(--el-bg-color);
+  padding: clamp(16px, 1.7cqi, 22px);
+  border: 1px solid var(--sub-line);
+  border-radius: 15px;
+  background: var(--sub-card);
   box-shadow: none;
 }
-.subscription-page > .acct-card + .acct-card { margin-top: 16px; }
+.subscription-page > .acct-card + .acct-card { margin-top: 18px; }
 .subscription-page :is(#subscription-plans, #subscription-benefits, #subscription-billing-rules, #subscription-bills) { scroll-margin-top: 82px; }
 .subscription-page :is(button, a, summary, .subscription-table-wrap):focus-visible { outline: 2px solid rgb(var(--c-primary)); outline-offset: 3px; }
-.subscription-muted { color: var(--sub-muted); font-size: 12px; line-height: 1.5; }
-.subscription-overview__strip { display: flex; align-items: stretch; gap: 14px; }
-.subscription-overview__identity { display: flex; align-items: center; flex: 1.38; gap: 12px; min-width: 0; }
+.subscription-page :is(.link-act, .obtn) { font-size: 11px; }
+.subscription-page .obtn { border-color: var(--sub-card-line); }
+.subscription-muted { color: var(--sub-muted); font-size: 11px; line-height: 1.6; }
+.subscription-page .subscription-overview { background: linear-gradient(95deg, color-mix(in srgb,var(--sub-tint) 45%,var(--sub-card)), var(--sub-card) 54%); padding-block: 21px; }
+.subscription-overview__strip { display: flex; align-items: stretch; gap: 0; min-height: 76px; }
+.subscription-overview__identity { display: flex; align-items: center; flex: 1.45; gap: 14px; min-width: 0; padding-inline-end: 16px; }
 .subscription-mark {
-  display: grid; place-items: center; flex: none; width: 42px; height: 42px;
-  border: 1px solid rgb(var(--c-primary) / .12); border-radius: 12px; background: var(--sub-tint); color: var(--sub-accent);
+  display: grid; place-items: center; flex: none; width: 46px; height: 46px;
+  border: 1px solid var(--sub-card-line); border-radius: 13px; background: var(--sub-tint); color: var(--sub-accent);
 }
 .subscription-mark svg { width: 24px; height: 24px; }
 .subscription-mark--small { width: 30px; height: 30px; border-radius: 8px; }
 .subscription-mark--small svg { width: 17px; height: 17px; }
 .subscription-overview__eyebrow, .subscription-overview__actions, .subscription-links { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .subscription-overview__eyebrow h2, .subscription-overview__metric > p:first-child { color: var(--sub-muted); font-size: 12px; font-weight: 500; }
-.subscription-overview__name { margin: 3px 0; font-size: 19px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.subscription-overview__name { margin: 3px 0; font-size: 20px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
 .subscription-overview__name small, .subscription-overview__metric small { font-size: 12px; color: var(--sub-muted); font-weight: 400; }
-.subscription-overview__metric { flex: 1; min-width: 0; padding-left: 16px; border-left: 1px solid var(--sub-line); }
-.subscription-overview__metric strong { font-size: 25px; line-height: 1.45; font-weight: 700; font-variant-numeric: tabular-nums; }
-.subscription-overview__actions { justify-content: flex-end; flex: none; }
+.subscription-overview__metric { flex: 1; min-width: 0; padding-inline: clamp(12px,1.6cqi,22px); border-left: 1px solid var(--sub-line); }
+.subscription-overview__metric strong { font-size: 28px; line-height: 1.42; font-weight: 750; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.subscription-overview__actions { flex: none; justify-content: flex-end; align-content: center; gap: 9px; }
 .subscription-overview__manage { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
-.subscription-overview__manage svg { width: 13px; height: 13px; }
-.subscription-overview__manage[aria-expanded="true"] svg { transform: rotate(180deg); }
 .subscription-status, .subscription-pill {
   display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 5px; white-space: nowrap;
-  background: var(--sub-tint); color: var(--sub-accent); font-size: 11px; line-height: 1.5;
+  background: var(--sub-selected); color: var(--sub-accent); font-size: 10px; line-height: 1.5;
 }
 .subscription-status--active { background: var(--el-color-success-light-9); color: var(--el-color-success-dark-2); }
-.subscription-pill--current { background: rgb(var(--c-primary)); color: var(--el-color-white); }
 .subscription-current-details, .subscription-rules, .subscription-recharge { border-top: 1px solid var(--sub-line); margin-top: 14px; padding-top: 12px; }
+.subscription-rules, .subscription-recharge { margin-top: 18px; padding-top: 14px; }
 .subscription-current-details dl { display: flex; flex-wrap: wrap; gap: 10px 24px; }
 .subscription-current-details dt { color: var(--sub-muted); font-size: 12px; }
 .subscription-current-details dd { margin: 3px 0 0; font-size: 13px; }
+.subscription-current-details > button { margin-top: 12px; }
 .subscription-section__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.subscription-section__head h2 { font-size: 16px; line-height: 1.4; }
 .subscription-section__head p { margin-top: 5px; }
 .subscription-section__head .link-act { display: inline-flex; align-items: center; gap: 4px; }
 .subscription-section__head svg, .subscription-button svg { width: 15px; height: 15px; }
+.subscription-shared { display: inline-flex; align-items: center; gap: 4px; color: var(--sub-muted); font-size: 10px; }
+.subscription-shared svg { width: 12px; height: 12px; }
 .subscription-notice { display: grid; gap: 5px; margin-top: 12px; padding: 10px 13px; border-radius: 8px; background: var(--sub-tint); font-size: 13px; }
-.subscription-selectors { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; margin-top: 15px; }
+.subscription-selectors { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; margin-top: 19px; }
 .subscription-switch--series { grid-column: 2; }
 .subscription-cycle { justify-self: end; display: flex; align-items: center; gap: 6px; }
 .subscription-switch {
   --el-radio-button-checked-bg-color: rgb(var(--c-primary));
   --el-radio-button-checked-border-color: rgb(var(--c-primary));
-  padding: 3px; gap: 2px; border-radius: 8px; background: var(--sub-tint);
+  padding: 4px; gap: 2px; border-radius: 8px; background: color-mix(in srgb,var(--sub-selected) 65%,var(--sub-card)); white-space: nowrap;
 }
-.subscription-switch :deep(.el-radio-button__inner) { border: 0; border-radius: 5px; padding: 7px 13px; background: transparent; box-shadow: none !important; transition: none; }
-.subscription-switch :deep(.el-radio-button.is-active .el-radio-button__inner) { background: rgb(var(--c-primary)); color: var(--el-color-white); }
-.subscription-switch--series :deep(.el-radio-button.is-active .el-radio-button__inner) { background: var(--el-bg-color); color: var(--sub-text); font-weight: 600; }
+.subscription-switch :deep(.el-radio-button__inner) { border: 0; border-radius: 5px; min-width: 52px; padding: 7px 11px; background: transparent; color: var(--sub-muted); font-size: 11px; box-shadow: none !important; transition: none; }
+.subscription-switch :deep(.el-radio-button.is-active .el-radio-button__inner) { background: var(--sub-cta); color: var(--el-color-white); }
+.subscription-switch--series :deep(.el-radio-button__inner) { min-width: 102px; padding-block: 9px; font-size: 12px; }
+.subscription-switch--series :deep(.el-radio-button.is-active .el-radio-button__inner) { background: var(--sub-card); color: var(--sub-text); font-weight: 600; }
 .subscription-switch :deep(.el-radio-button__original-radio:focus-visible + .el-radio-button__inner) { outline: 2px solid var(--sub-accent); }
-.subscription-catalog-hint { margin: 8px 0 19px; }
+.subscription-catalog-hint { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; margin: 10px 0 31px; }
+.subscription-catalog-hint__recommend { color: var(--sub-accent); }
 .subscription-catalog { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .subscription-catalog--team { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .subscription-plan {
-  position:relative;display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: clamp(12px, 1.4cqi, 18px);
-  border: 1px solid var(--sub-line); border-radius: 12px; background: var(--el-bg-color);
+  box-sizing: border-box; position: relative; display: flex; flex-direction: column; min-width: 0;
+  min-height: 600px; padding: 20px clamp(12px,1.35cqi,17px) 13px;
+  border: 1px solid var(--sub-card-line); border-radius: 12px; background: var(--sub-card);
 }
-.subscription-plan--current,.subscription-plan--recommended { border-color: rgb(var(--c-primary) / .78); background: linear-gradient(var(--sub-tint),var(--el-bg-color)); }
-.subscription-plan__ribbon { position:absolute;inset-block-start:-10px;inset-inline-start:12px;background:var(--sub-accent);color:var(--el-color-white);border-radius:5px;padding:2px 6px;font-size:10px;font-weight:600;line-height:1.4; }
+.subscription-plan--highlight { border-color: var(--sub-accent); background: linear-gradient(180deg,var(--sub-tint),var(--sub-card)); }
+.subscription-plan__ribbon { position:absolute;inset-block-start:-10px;inset-inline-start:14px;background:var(--sub-accent);color:var(--el-color-white);border-radius:5px;padding:2px 9px;font-size:10px;font-weight:600;line-height:1.5; }
 .subscription-plan__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px; }
-.subscription-plan__head h3 { font-size: 16px; font-weight: 700; }
-.subscription-plan__note { margin-top: 4px; }
-.subscription-plan__price strong { font-size: clamp(18px, 2.35cqi, 28px); font-weight: 750; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
-.subscription-plan__price small, .subscription-plan__points small, .subscription-plan__limits small { color: var(--sub-muted); font-size: 12px; font-weight: 400; white-space: nowrap; }
-.subscription-plan__price + .subscription-plan__action { margin-top: auto; }
+.subscription-plan__head h3 { margin: 0; font-size: 17px; font-weight: 700; }
+.subscription-plan__series { padding: 1px 4px; border-radius: 3px; color: var(--sub-muted); background: var(--sub-tint); font-size: 9px; white-space: nowrap; }
+.subscription-plan__note { margin-top: 6px; min-height: 1.65em; }
+.subscription-plan__price { margin-top: 28px; }
+.subscription-plan__price-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 4px; line-height: 1.12; }
+.subscription-plan__price strong { font-size: clamp(25px, 2.7cqi, 32px); font-weight: 750; letter-spacing: -.045em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.subscription-plan__price small, .subscription-plan__points small, .subscription-plan__limits small { color: var(--sub-muted); font-size: 10px; font-weight: 400; white-space: nowrap; }
+.subscription-plan__renewal { min-height: 18px; margin-top: 5px; }
+.subscription-plan__payment { margin: 18px 0 9px; }
 .subscription-button {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px; text-align: center;
   min-height: 34px; padding: 6px 11px; border: 1px solid var(--sub-line); border-radius: 7px;
   background: var(--el-bg-color); color: var(--sub-text); font-size: 13px; font-weight: 600;
 }
 .subscription-button:not(:disabled):hover { border-color: rgb(var(--c-primary)); color: var(--sub-accent); }
-.subscription-button--primary { border-color: rgb(var(--c-primary)); background: rgb(var(--c-primary)); color: var(--el-color-white); }
+.subscription-button--primary { border-color: var(--sub-cta); background: var(--sub-cta); color: var(--el-color-white); }
 .subscription-button--primary:not(:disabled):hover { background: rgb(var(--c-primary-hover)); color: var(--el-color-white); }
 .subscription-button:disabled { opacity: .55; cursor: not-allowed; }
-.subscription-plan__benefits { padding-top: 12px; border-top: 1px solid var(--sub-line); }
-.subscription-plan__points strong { font-size: 21px; font-weight: 700; letter-spacing: -.02em; }
-.subscription-plan__points { display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 5px; }
-.subscription-plan__points .subscription-pill{margin-inline-start:auto;}
-.subscription-plan__scenario{margin-top:auto;padding:9px 10px;background:var(--sub-tint);color:var(--sub-muted);font-size:12px;border-radius:7px}
-.subscription-plan__limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 12px 0 0; }
-.subscription-plan__limits > div + div { padding-left: 10px; border-left: 1px solid var(--sub-line); }
-.subscription-plan__limits dt { font-size: 11px; color: var(--sub-muted); }
-.subscription-plan__limits dd { margin: 2px 0 0; font-size: 16px; font-weight: 700; }
-.subscription-plan__features { display: grid; gap: 5px; color: var(--sub-muted); font-size: 12px; line-height: 1.5; }
+.subscription-plan__action { width: 100%; min-height: 34px; font-size: 11px; }
+.subscription-plan__benefits { margin-top: 14px; padding-top: 13px; border-top: 1px solid var(--sub-line); }
+.subscription-plan__points strong { font-size: 23px; font-weight: 750; line-height: 1.2; letter-spacing: -.035em; }
+.subscription-plan__points { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:3px 5px; }
+.subscription-pill--ratio { gap: 3px; padding: 2px 6px; font-size: 9px; }
+.subscription-pill--ratio b { font-size: 15px; letter-spacing: -.045em; }
+.subscription-plan__points-tag { font-size: 9px; color: var(--sub-muted); }
+.subscription-plan__points-note { margin-top: 5px; font-size: 10px; }
+.subscription-plan__scenario { margin-top:auto; min-height: 70px; padding: 11px 10px; border-radius: 7px; background:var(--sub-tint); color:var(--sub-muted); font-size: 10px; line-height: 1.6; }
+.subscription-plan__scenario strong { color: var(--sub-accent); font-size: 11px; font-weight: 600; }
+.subscription-plan__scenario p { margin-top: 4px; }
+.subscription-plan--highlight .subscription-plan__scenario { background: var(--sub-selected); }
+.subscription-plan__fineprint { margin-top: 10px; color: var(--sub-muted); font-size: 9px; }
+.subscription-plan__limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 24px 0 0; }
+.subscription-plan__limits > div { display: flex; flex-direction: column-reverse; }
+.subscription-plan__limits > div + div { padding-left: 12px; border-left: 1px solid var(--sub-line); }
+.subscription-plan__limits dt { font-size: 10px; color: var(--sub-muted); }
+.subscription-plan__limits dd { margin: 0; font-size: 19px; font-weight: 700; color: color-mix(in srgb,var(--sub-accent) 53%,var(--sub-text)); }
+.subscription-plan__features { display: grid; gap: 4px; margin: 16px 0 14px; color: var(--sub-muted); font-size: 11px; line-height: 1.5; }
 .subscription-plan__features li { display: flex; align-items: center; gap: 5px; }
 .subscription-plan__features svg { width: 14px; height: 14px; flex: none; color: var(--sub-accent); }
-.subscription-recharge { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.subscription-plan__feature--muted span { display: inline-block; flex: 0 0 14px; text-align: center; }
+.subscription-rules p { margin-top: 7px; }
+.subscription-rules__checks, .subscription-rules__checks span { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; }
+.subscription-rules__checks svg { width: 12px; height: 12px; color: var(--sub-accent); }
+.subscription-rules__checks span { gap: 3px; }
+.subscription-recharge { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; }
 .subscription-recharge > div { flex: 1; }
-.subscription-table-wrap { margin-top: 12px; overflow-x: auto; border: 1px solid var(--sub-line); border-radius: 8px; }
-.subscription-table { width: 100%; min-width: 470px; border-collapse: collapse; font-size: 13px; }
-.subscription-table :is(th, td) { padding: 9px 12px; text-align: center; }
+.subscription-table-wrap { margin-top: 16px; overflow-x: auto; }
+.subscription-table { width: 100%; min-width: 470px; border-collapse: collapse; table-layout: fixed; font-size: 11px; color: var(--sub-muted); }
+.subscription-table :is(th, td) { height: 39px; padding: 7px 10px; text-align: center; }
 .subscription-table thead { background: var(--sub-tint); }
-.subscription-table tbody tr { border-top: 1px solid var(--sub-line); }
-.subscription-table th:first-child { text-align: left; }
+.subscription-table tbody tr { border-bottom: 1px solid var(--sub-line); }
+.subscription-table th:first-child { width: 28%; text-align: left; }
 .subscription-table tbody th { font-weight: 500; }
-.subscription-table__current { background: var(--sub-tint); color: var(--sub-accent); }
-.subscription-footnote { margin-top: 10px; }
-.subscription-faq { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; align-items: start; margin-top: 10px; }
+.subscription-table__current { background: color-mix(in srgb,var(--sub-tint) 78%,var(--sub-card)); color: var(--sub-accent); }
+.subscription-footnote { margin-top: 11px; }
+.subscription-faq { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; align-items: start; margin-top: 21px; }
 .subscription-faq details { border-top: 1px solid var(--sub-line); }
-.subscription-faq summary { display: flex; justify-content: space-between; align-items: center; gap: 9px; padding: 10px 0; cursor: pointer; font-size: 13px; }
+.subscription-faq summary { display: flex; justify-content: space-between; align-items: center; gap: 9px; min-height: 38px; padding: 9px 0; cursor: pointer; font-size: 11px; color: var(--sub-muted); }
 .subscription-faq summary::-webkit-details-marker { display: none; }
 .subscription-faq svg { flex: none; width: 14px; height: 14px; color: var(--sub-accent); }
 .subscription-faq details[open] svg { transform: rotate(45deg); }
 .subscription-faq p { padding-bottom: 10px; color: var(--sub-muted); font-size: 13px; line-height: 1.6; }
-.subscription-plan__price del { margin-inline-start: 5px; color: var(--sub-muted); font-size: 11px; white-space: nowrap; }
+.subscription-plan__price del { color: var(--sub-muted); font-size: 9px; white-space: nowrap; }
 .billing-rules { display:grid; gap:12px; }.billing-rules dt{font-weight:600}.billing-rules dd{margin:4px 0 0;color:var(--av4-muted);font-size:13px}
 @container (max-width: 850px) {
   .subscription-overview__strip { flex-wrap: wrap; }
   .subscription-overview__identity { flex-basis: 31%; }
-  .subscription-overview__actions { flex: 0 0 100%; justify-content: flex-start; }
+  .subscription-overview__actions { flex: 0 0 100%; justify-content: flex-start; margin-top: 12px; }
   .subscription-catalog { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .subscription-catalog--team { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .subscription-plan { min-height: 0; }
 }
 @container (max-width: 580px) {
   .subscription-selectors { display: flex; justify-content: space-between; flex-wrap: wrap; }
   .subscription-overview__identity { flex-basis: 100%; }
+  .subscription-overview__strip { gap: 8px; }
   .subscription-overview__metric { flex-basis: 45%; border-left: 0; border-top: 1px solid var(--sub-line); padding: 9px 0 0; }
   .subscription-catalog--team { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .subscription-faq { grid-template-columns: minmax(0, 1fr); }
-  .subscription-table th:first-child { position: sticky; left: 0; background: var(--el-bg-color); }
+  .subscription-table th:first-child { position: sticky; left: 0; background: var(--sub-card); }
   .subscription-table thead th:first-child { background: var(--sub-tint); }
 }
 @container (max-width: 365px) {

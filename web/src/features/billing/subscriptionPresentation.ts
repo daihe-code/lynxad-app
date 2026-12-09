@@ -23,6 +23,20 @@ export function planPrice(sku: ContractSku, term: ContractTerm) {
     : { headline: formatPlanPrice(sku.monthFen), unit: '/月', payment: '按月支付' };
 }
 
+const headlinePrices = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
+export function catalogCardPrice(sku: ContractSku, term: ContractTerm) {
+  const annual = term === 'YEAR';
+  const monthlyEquivalent = annual ? sku.yearFen / 12 : sku.monthFen;
+  const comparison = annual ? sku.monthFen : sku.standardMonthFen;
+  return {
+    headline: annual ? formatPlanPrice(monthlyEquivalent) : `¥${headlinePrices.format(monthlyEquivalent / 100)}`,
+    comparison: comparison != null && comparison > monthlyEquivalent ? formatPlanPrice(comparison) : '',
+    contract: annual ? `首年 ${formatPlanPrice(sku.yearFen)}` : `首月 ${formatPlanPrice(sku.monthFen)}`,
+    renewal: annual ? '次年按续订报价' : '次月按续订报价',
+    payment: annual ? '按年一次支付 · 以上为折合月价' : '按月支付 · 以上为每月实付',
+  };
+}
+
 export function annualSavings(plans: readonly ContractSku[]) {
   if (!plans.length) return undefined;
   const rates = plans.map(sku => sku.monthFen > 0 ? 100 * (1 - sku.yearFen / (12 * sku.monthFen)) : 0);
@@ -50,10 +64,15 @@ export function planAction(state: ContractState, sku: ContractSku, term: Contrac
 export function benefitRows(series: ContractSeries, plans: readonly ContractSku[]) {
   const rows = [
     { label: '每服务月积分', values: plans.map(sku => formatCount(sku.monthlyPoints)) },
-    { label: '广告账户名额', values: plans.map(sku => `${formatCount(sku.accounts)} 个`) },
+    { label: '可接入广告账户', values: plans.map(sku => `${formatCount(sku.accounts)} 个`) },
     { label: '成员名额（含所有者）', values: plans.map(sku => `${formatCount(sku.members)} 人`) },
   ];
   if (series === 'TEAM') rows.push({ label: '客户空间', values: plans.map(sku => `${formatCount(sku.spaces)} 个`) });
-  rows.push({ label: '盯盘和优化', values: plans.map(sku => sku.monitoring ? '包含' : '不包含') });
+  else rows.push({ label: '成员权限与账户隔离', values: plans.map(() => '单人独立使用') });
+  rows.push(
+    { label: '智能生成与爆款复刻', values: plans.map(sku => sku.monthlyPoints > 0 ? '按积分使用' : '—') },
+    { label: '广告计划创建与发布', values: plans.map(sku => sku.accounts > 0 ? '可用' : '—') },
+    { label: '持续盯盘与自动优化', values: plans.map(sku => sku.monitoring ? '包含' : '不包含') },
+  );
   return rows;
 }

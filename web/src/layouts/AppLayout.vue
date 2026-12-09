@@ -18,7 +18,7 @@
         <button v-if="usesReferenceHeader" class="nav-toggle" type="button" :aria-label="navOpen ? '收起导航' : '展开导航'" aria-controls="app-navigation" :aria-expanded="navOpen" @click="navOpen = !navOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg></button>
         <WorkspacePicker v-if="!isAccount" />
         <AdvertisingAccountPicker v-if="showAdvertisingAccount" />
-        <AccountHeaderBalance v-if="isAccount" />
+        <AccountHeaderBalance v-if="isAccount && route.path !== '/subscription'" />
         <NotificationCenter v-if="businessWriteRole" />
         <UserMenu v-if="usesReferenceHeader" />
         <template v-else><span class="who">{{ user.me?.nickname || user.me?.phone || "用户" }}</span><el-button text @click="onLogout">退出</el-button></template>

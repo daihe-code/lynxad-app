@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  annualSavings, benefitRows, currentTier, formatCount, parseTerm, planAction, planPrice, seriesPlans,
+  annualSavings, benefitRows, catalogCardPrice, currentTier, formatCount, parseTerm, planAction, planPrice, seriesPlans,
 } from '../src/features/billing/subscriptionPresentation.ts';
 
 const sku = (code, series, rank, name, monthFen, monthlyPoints, accounts, members, spaces, monitoring = true) => ({
@@ -56,6 +56,19 @@ test('权益表不造示例额度，团队显示客户空间，不添加智能�
   assert.equal(formatCount(undefined), '—');
 });
 
+test('四种卡片状态使用目录实付、折合月价和真实比较价，不借用参考图的金额', () => {
+  const discounted = {...p1,standardMonthFen:99900};
+  assert.deepEqual(catalogCardPrice(discounted,'MONTH'),{
+    headline:'¥899',comparison:'¥999.00',contract:'首月 ¥899.00',renewal:'次月按续订报价',payment:'按月支付 · 以上为每月实付',
+  });
+  assert.equal(catalogCardPrice(discounted,'YEAR').headline,'¥854.05');
+  assert.equal(catalogCardPrice(discounted,'YEAR').contract,'首年 ¥10,248.60');
+  assert.equal(catalogCardPrice(e2,'MONTH').headline,'¥6,499');
+  assert.equal(catalogCardPrice(e2,'YEAR').headline,'¥6,174.05');
+  assert.equal(catalogCardPrice(e2,'YEAR').comparison,'¥6,499.00');
+  assert.equal(catalogCardPrice(e2,'YEAR').contract,'首年 ¥74,088.60');
+});
+
 test('当前档位独立于预览周期，并区分续订、包年切换、升档、降档和独立团队', () => {
   for (const [current, higher, lower] of [[p2, p3, p1], [e2, e3, e1]]) {
     const state = { workspaceSeries: current.series, current: { sku: current, term: 'MONTH' } };
@@ -78,7 +91,8 @@ test('页面将周期传到报价链接，并继续使用原订单及原有权�
   assert.equal(parseTerm(['MONTH', 'YEAR']), undefined);
   assert.equal(parseTerm('year'), undefined);
   const source = readFileSync(new URL('../src/pages/subscription/SubscriptionBilling.vue', import.meta.url), 'utf8');
-  assert.match(source, /plan:p\.code,term:term\.value/);
+  assert.match(source, /plan:p\.code,term:cycle/);
+  assert.match(source, /onPlan\(agreement\.current\.sku,currentTerm\)/);
   assert.match(source, /q\.term!==checkoutTerm\.value/);
   assert.match(source, /if\(pendingOrder\.value\)\{openPending\(false\);return;\}/);
   assert.match(source, /<PaymentBills v-if="canManage"/);

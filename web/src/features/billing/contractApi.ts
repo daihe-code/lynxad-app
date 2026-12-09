@@ -4,6 +4,7 @@ export type ContractTerm = 'MONTH' | 'YEAR';
 export type ContractSeries = 'PERSONAL' | 'TEAM';
 export interface ContractSku {
   code: string; name: string; series: ContractSeries; rank: number; monthFen: number; yearFen: number;
+  standardMonthFen?: number;
   monthlyPoints: number; accounts: number; members: number; spaces: number; monitoring: boolean;
   version: string; termsVersion: string;
 }
