@@ -22,7 +22,6 @@
         <img src="/shigexiang-logo.svg" alt="" width="32" height="32">
         <span>拾个向</span>
       </router-link>
-      <span class="login-header__tagline">AI 广告投放助手</span>
     </header>
 
     <main class="login-main">
@@ -240,6 +239,7 @@ const slides = [
   { title: "专业盯盘优化，", line: "投放更有依据。", description: "持续分析消耗与效果，及时识别风险、发现调整机会。" },
   { title: "投放持续有人盯，", line: "关键决策你做主。", description: "智能助手持续跟进，调整按你的确认与授权范围执行。" },
 ] as const;
+const carouselIntervalMs = 3000;
 const activeSlide = ref(0);
 const slide = computed(() => slides[activeSlide.value]!);
 const formTitle = computed(() => resetting.value ? "找回密码" : invitation ? "激活子账户" : tab.value === "sms" ? "登录 / 注册" : "密码登录");
@@ -261,7 +261,7 @@ function syncCarousel() {
   if (!carouselStopped && !document.hidden && !reducedMotion?.matches) {
     carouselTimer = window.setInterval(() => {
       if (!document.hidden) activeSlide.value = (activeSlide.value + 1) % slides.length;
-    }, 6000);
+    }, carouselIntervalMs);
   }
 }
 function stopCarousel() {
