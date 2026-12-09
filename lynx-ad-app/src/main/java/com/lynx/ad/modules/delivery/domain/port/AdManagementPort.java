@@ -19,10 +19,13 @@ public interface AdManagementPort {
     }
     List<JsonNode> report(Credential credential, LocalDate date);
     List<JsonNode> report(Credential credential, LocalDate startDate, LocalDate endDate);
+    /** Maps every requested supported metric (including payment metrics) to its platform field. */
     record MetricReport(List<JsonNode> rows, Map<String,String> metricFields) {}
     default MetricReport netReport(Credential credential,LocalDate start,LocalDate end) {
         // Older data sources must not present payment figures as net figures.
-        return new MetricReport(report(credential,start,end),Map.of());
+        return new MetricReport(report(credential,start,end),Map.of(
+                "cost","stat_cost","orders","total_pay_order_count_for_roi2",
+                "gmv","total_pay_order_gmv_include_coupon_for_roi2","roi","total_prepay_and_pay_order_roi2"));
     }
     record TrendReport(List<JsonNode> rows,Map<String,String> metricFields,String timeDimension,String warning) {}
     default TrendReport planTrendReport(Credential credential,LocalDate start,LocalDate end,boolean net,boolean daily) {

@@ -27,7 +27,11 @@ public class PlanStatisticsService {
         public Snapshot(Map<String,Metrics> plans,Instant fetchedAt,Set<String> fields){this(plans,fetchedAt,fields,false,null);}
         public Snapshot(Map<String,Metrics> plans,Instant fetchedAt) {this(plans,fetchedAt,knownFields(plans.values()));}
         /** A complete successful report omits plans with no activity; a present row may still lack a metric. */
-        public Metrics forPlan(String id) {return scoped?plans.get(id):plans.getOrDefault(id,noActivity(metricFields));}
+        public Metrics forPlan(String id) {
+            var value=plans.get(id);
+            if(value!=null || metricFields.isEmpty() || scoped&&warning!=null)return value;
+            return noActivity(metricFields);
+        }
     }
     public record TrendPoint(String planId,String time,Metrics metrics) {}
     public record TrendSnapshot(List<TrendPoint> points,String timeDimension,Instant fetchedAt,String warning,Set<String> metricFields,boolean scoped) {
@@ -98,8 +102,8 @@ public class PlanStatisticsService {
             if(values.putIfAbsent(ad,metrics(row.path("metrics"),fields))!=null)
                 throw new BizException(1406,"千川区间报表包含重复计划，请重试");
         }
-        var availableFields=new HashSet<>(PAYMENT_FIELDS);availableFields.addAll(fields.keySet());
-        Snapshot result=new Snapshot(Map.copyOf(values),Instant.now(),Set.copyOf(availableFields));
+        var availableFields=report==null?PAYMENT_FIELDS:Set.copyOf(fields.keySet());
+        Snapshot result=new Snapshot(Map.copyOf(values),Instant.now(),availableFields);
         if(cache.size()>=256)cache.remove(cache.keySet().iterator().next());
         cache.put(key,result);return result;
     }
@@ -152,16 +156,19 @@ public class PlanStatisticsService {
         var complete=window.completeDays(range);
         var pieces=new LinkedHashMap<String,List<Metrics>>();
         Instant time=null;
+        Set<String> completeFields=Set.of();
         String warning=!range.equals(complete)?BindingUsageStore.UNAVAILABLE:null;
         if(window.live()&&window.known())try {
             var cred=credential(tenant,window.bindingId());
             if(complete!=null) {
                 var base=liveReport(tenant,window.bindingId(),complete,refresh,template,cred);
-                base.plans.forEach((id,value)->pieces.computeIfAbsent(id,k->new ArrayList<>()).add(value));
-                time=base.fetchedAt;
+                // Only a complete live report for exactly the requested range can prove zero for omitted plans.
+                if(warning==null)completeFields=base.metricFields;
                 if(template==PlanMetricTemplate.PAYMENT&&complete.startDate().equals(complete.endDate())
                         &&complete.endDate().isBefore(LocalDate.now(BindingUsageStore.ZONE)))
                     remember(tenant,window,complete.startDate(),base);
+                base.plans.forEach((id,value)->pieces.computeIfAbsent(id,k->new ArrayList<>()).add(value));
+                time=base.fetchedAt;
             }
             for(var day:edges(window,range)) {
                 TrendSnapshot hours;
@@ -172,8 +179,8 @@ public class PlanStatisticsService {
                 if(template==PlanMetricTemplate.PAYMENT)rememberHours(tenant,window,hours);
                 time=hours.fetchedAt;
             }
-            if(same(tenant,window))return new Snapshot(totals(pieces),time,Set.of(),true,warning);
-        } catch(BizException unavailable) {warning=BindingUsageStore.UNAVAILABLE;}
+            if(same(tenant,window))return new Snapshot(totals(pieces),time,completeFields,true,warning);
+        } catch(BizException unavailable) { /* Fall back to verified archived activity, not synthetic zero. */ }
         var archive=archived(tenant,window,range);
         var local=new LinkedHashMap<String,List<Metrics>>();
         archive.points.forEach(p->local.computeIfAbsent(p.planId,k->new ArrayList<>()).add(p.metrics));

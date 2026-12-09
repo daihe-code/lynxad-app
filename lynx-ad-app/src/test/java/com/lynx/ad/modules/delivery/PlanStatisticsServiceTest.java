@@ -9,6 +9,7 @@ import com.lynx.ad.modules.delivery.application.PlanStatisticsService;
 import com.lynx.ad.modules.delivery.domain.model.PlanStatisticsRange;
 import com.lynx.ad.modules.delivery.domain.model.PlanMetricTemplate;
 import com.lynx.ad.modules.delivery.domain.port.AdManagementPort;
+import com.lynx.ad.modules.delivery.infrastructure.persistence.BindingUsageStore;
 import com.lynx.ad.modules.identity.application.QianchuanCredentialFacade;
 import com.lynx.ad.modules.identity.domain.model.*;
 import com.lynx.ad.modules.identity.domain.port.OauthAccountRepository;
@@ -16,6 +17,7 @@ import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class PlanStatisticsServiceTest {
     final ObjectMapper json=new ObjectMapper();final TenantId tenant=new TenantId("tenant-a");final AccountId account=new AccountId("account-a");
@@ -60,6 +62,24 @@ class PlanStatisticsServiceTest {
         var paid=service.report(tenant,account.value(),range,false).forPlan("123");assertEquals(BigDecimal.ZERO,paid.cost());assertEquals(BigDecimal.ZERO,paid.roi());assertNull(paid.netGmv());
         when(port.netReport(credential,range.startDate(),range.endDate())).thenReturn(new AdManagementPort.MetricReport(List.of(),Map.of("netGmv","net_amount")));
         var net=service.report(tenant,account.value(),range,false,PlanMetricTemplate.NET).forPlan("123");assertEquals(BigDecimal.ZERO,net.netGmv());assertNull(net.netRoi());assertNull(net.refundRate());
+    }
+    @Test void completeBoundNetReportDoesNotInventZeroForUnsupportedFields() {
+        var usage=mock(BindingUsageStore.class);
+        ReflectionTestUtils.setField(service,"usage",usage);
+        when(usage.window(tenant,account.value())).thenReturn(new BindingUsageStore.Window(account.value(),
+                BindingUsageStore.at(range.startDate()),null,true,true));
+        when(port.netReport(credential,range.startDate(),range.endDate())).thenReturn(
+                new AdManagementPort.MetricReport(List.of(),Map.of("netGmv","net_amount")));
+
+        var report=service.report(tenant,account.value(),range,false,PlanMetricTemplate.NET);
+        assertTrue(report.scoped());
+        assertNull(report.warning());
+        var noSpend=report.forPlan("123");
+        assertNotNull(noSpend);
+        assertEquals(BigDecimal.ZERO,noSpend.netGmv());
+        assertNull(noSpend.cost());
+        assertNull(noSpend.gmv());
+        assertNull(noSpend.orders());
     }
     @Test void tenantCannotReadAnotherTenantsCachedReports() {
         service.report(tenant,account.value(),range,false);

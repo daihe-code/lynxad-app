@@ -168,6 +168,40 @@ class BindingUsageAttributionIT extends AbstractContainerIT {
         verify(provider,never()).report(eq(cred),any(LocalDate.class),any(LocalDate.class));
     }
 
+    @Test void completedSparseReportShowsZeroForAnOmittedPausedPlanButNotForMissingMetrics() throws Exception {
+        var f=team("13900009841");var grant=grant(f,Instant.now().minusSeconds(1));var id=uuid();
+        accounts.save(account(f,id,grant.id,"ACTIVE","701230005"));
+        var day=LocalDate.now(BindingUsageStore.ZONE);
+        jdbc.update("UPDATE ad_account_binding SET usage_started_at=? WHERE id=?",ts(at(day.minusDays(2),0,0)),id);
+        plan(f,id,PLAN);
+        var paused=plan(f,id,ZERO);
+        jdbc.update("UPDATE ad_plan SET status='PAUSED' WHERE id=?",paused);
+        plan(f,id,UNSYNCED);
+        var cred=new Credential("test-only",new AdvertiserId("701230005"),id);
+        when(credentials.getUsableCredential(f.tenant,new AccountId(id))).thenReturn(cred);
+        var missing=json.createObjectNode();missing.putObject("dimensions").put("ad_id",UNSYNCED);
+        missing.putObject("metrics").put("total_pay_order_count_for_roi2",0);
+        when(provider.report(cred,day,day)).thenReturn(List.of(row(PLAN,null,52),missing));
+        when(provider.report(cred,day.minusDays(1),day.minusDays(1))).thenReturn(List.of(row(ZERO,null,10)));
+
+        var result=list(f,day,day,id);
+        assertEquals(52,entry(result,PLAN).path("costYuan").intValue());
+        var inactive=entry(result,ZERO);
+        assertEquals("PAUSED",inactive.path("status").asText());
+        assertTrue(inactive.hasNonNull("costYuan"));
+        assertEquals(0,inactive.path("costYuan").decimalValue().signum());
+        assertEquals(0,inactive.path("convert").asInt(-1));
+        assertEquals(10,inactive.at("/comparison/previous/cost").asInt());
+        assertFalse(entry(result,UNSYNCED).hasNonNull("costYuan"));
+        assertTrue(result.path("incompleteBindings").isEmpty());
+        assertEquals(52,result.at("/summary/cost").asInt());
+
+        when(provider.report(cred,day,day)).thenThrow(new BizException(1406,"报表暂不可用"));
+        var failed=list(f,day,day,id,true);
+        assertEquals(id,failed.path("incompleteBindings").get(0).asText());
+        assertFalse(entry(failed,ZERO).hasNonNull("costYuan"));
+    }
+
     @Test void releaseBetweenFetchAndResponseDoesNotReuseTheLiveResult() throws Exception {
         var f=team("13900009821");var grant=grant(f,Instant.now().minusSeconds(1));var id=uuid();
         accounts.save(account(f,id,grant.id,"ACTIVE","701230003"));
@@ -260,7 +294,11 @@ class BindingUsageAttributionIT extends AbstractContainerIT {
         return id;
     }
     private JsonNode list(Team f,LocalDate start,LocalDate end,String binding)throws Exception {
-        var request=get(LIST).param("startDate",start.toString()).param("endDate",end.toString()).param("pageSize","100");
+        return list(f,start,end,binding,false);
+    }
+    private JsonNode list(Team f,LocalDate start,LocalDate end,String binding,boolean refresh)throws Exception {
+        var request=get(LIST).param("startDate",start.toString()).param("endDate",end.toString()).param("pageSize","100")
+                .param("refreshStatistics",Boolean.toString(refresh));
         if(binding!=null)request.param("accountId",binding);
         var result=json.readTree(mvc.perform(request.header("Authorization","Bearer "+f.token)).andReturn().getResponse().getContentAsString());
         assertEquals(0,result.path("code").asInt(),result.path("message").asText());

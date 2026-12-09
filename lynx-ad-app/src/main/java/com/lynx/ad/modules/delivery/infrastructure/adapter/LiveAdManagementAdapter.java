@@ -177,10 +177,10 @@ public class LiveAdManagementAdapter implements AdManagementPort {
         new com.lynx.ad.modules.delivery.domain.model.PlanStatisticsRange(start,end);
         String reportUrl=properties.getQianchuan().getReport().getCustomUrl();
         var fields=planReportFields(planReportTopic(c,reportUrl),true,List.of("ad_id"));
+        if(fields.isEmpty())throw new BizException(1406,"平台未提供可用的计划报表指标");
         var rows=paged(c,reportUrl,Map.of("data_topic","SITE_PROMOTION_PRODUCT_AD","dimensions",List.of("ad_id"),
                 "metrics",new LinkedHashSet<>(fields.values()),"filters",List.of(),"order_by",List.of(Map.of("type",1,"field","ad_id")),
                 "start_time",start+" 00:00:00","end_time",end+" 23:59:59"),"rows");
-        fields.keySet().removeAll(List.of("cost","orders","gmv","roi"));
         return new MetricReport(rows,Map.copyOf(fields));
     }
     private JsonNode planReportTopic(Credential c,String reportUrl) {

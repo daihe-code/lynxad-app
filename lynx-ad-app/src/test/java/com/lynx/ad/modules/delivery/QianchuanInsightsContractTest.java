@@ -81,7 +81,9 @@ class QianchuanInsightsContractTest {
     @Test void guaranteeMustMatchSelectedId() { guaranteeId="123";assertThrows(BizException.class,()->adapter().guaranteeDetail(credential,"9007199254740995")); }
     @Test void netListReportDiscoversPlatformFieldsAndQueriesAllPlansInOneReport() throws Exception {
         var result=adapter().netReport(credential,today.minusDays(6),today);
-        assertEquals(Map.of("netRoi","actual_net_roi","netGmv","actual_net_amount","refundRate","actual_refund_rate"),result.metricFields());
+        assertEquals(Map.of("netRoi","actual_net_roi","netGmv","actual_net_amount","refundRate","actual_refund_rate",
+                "cost","stat_cost","orders","total_pay_order_count_for_roi2",
+                "gmv","total_pay_order_gmv_include_coupon_for_roi2","roi","total_prepay_and_pay_order_roi2"),result.metricFields());
         var request=queries.getLast();var metrics=json.readTree(request.get("metrics"));
         assertTrue(metrics.toString().contains("actual_net_roi"));assertTrue(metrics.toString().contains("actual_net_amount"));assertTrue(metrics.toString().contains("actual_refund_rate"));
         assertFalse(metrics.toString().contains("unrelated_field"));assertEquals("[\"ad_id\"]",request.get("dimensions"));assertEquals("[]",request.get("filters"));
