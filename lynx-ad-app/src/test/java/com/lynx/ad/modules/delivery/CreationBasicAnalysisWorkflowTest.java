@@ -402,13 +402,35 @@ class CreationBasicAnalysisWorkflowTest {
     }
 
     private String plannedReceipt() {
+        return plannedReceipt(42,4);
+    }
+
+    private String plannedReceipt(int firstSeconds,int secondSeconds) {
         return """
           {"job_id":"job","store_id":"tenant","ai_plan_task_id":"task","status":"awaiting_render_budget",
            "render_budget":{"plan_id":"%s","state":"pending","groups":[
              {"group_id":"group-1","titles":0,"slots":[
-               {"slot_id":"video-01","type":"video","seconds":42},
-               {"slot_id":"video-02","type":"video","seconds":4}]}]}}
-          """.formatted(FILM_PLAN);
+               {"slot_id":"video-01","type":"video","seconds":%d},
+               {"slot_id":"video-02","type":"video","seconds":%d}]}]}}
+          """.formatted(FILM_PLAN,firstSeconds,secondSeconds);
+    }
+
+    @Test void templateDurationsReplaceTheFifteenSecondEstimateBeforeApproval() throws Exception {
+        var charges=queuePlannedBatch(); // Two videos admitted at 15 seconds each, no hold yet.
+        String chargeKey="planned:"+id+":job";
+        String admission=saved.get().generationAdmissionKey;
+        var quote=Map.of(WorkspacePricing.VIDEO_SECOND,37);
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree(plannedReceipt(22,15)));
+        when(charges.holdAdmittedPlanned("tenant",chargeKey,"account","user",quote,admission)).thenReturn(true);
+        when(engine.post(eq(BUDGET_ROUTE),any())).thenReturn(json.createObjectNode().put("decision","approved"));
+
+        service.process(copy(saved.get()));
+
+        var order=org.mockito.Mockito.inOrder(charges,engine);
+        order.verify(charges).holdAdmittedPlanned("tenant",chargeKey,"account","user",quote,admission);
+        order.verify(engine).post(BUDGET_ROUTE,Map.of(
+                "store_id","tenant","ai_plan_task_id","task","plan_id",FILM_PLAN,"decision","approve"));
+        assertEquals(Map.of("group-1/video-01",22,"group-1/video-02",15),saved.get().generationBudgetVideoSeconds);
     }
 
     @ParameterizedTest @ValueSource(booleans={false,true})
