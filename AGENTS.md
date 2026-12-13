@@ -6,8 +6,8 @@
 
 # 提交与发布偏好
 
-- 应用代码（`lynxad-app`）唯一使用的仓库为 `https://github.com/daihe-code/lynxad-app`。提交、推送及生产发布均使用该 GitHub 仓库，不再使用 Gitee。
+- `lynxad-app` 的提交、推送和生产发布只使用 GitHub 仓库 `https://github.com/daihe-code/lynxad-app`。
 - 完成修改和必要验证后，先提交并推送到代码仓库。
-- 生产发布前从 GitHub 的 `origin/main` 更新并核对提交，使用已经推送的提交构建发布包；不得从 Gitee 拉取代码或作为发布来源。
+- 生产发布前从 GitHub 更新并核对 `origin/main`，使用已推送的提交构建发布包。
 - 不自动发布上线。只有用户单独明确要求上线时，才执行生产部署；此前的上线授权不延续到后续修改。
 - 发版前参考本机生产发布目录的 `production-image-inventory.md`，逐台核对发布范围内的节点、Compose 服务、镜像仓库、标签、摘要和提交。对共用镜像仓库的服务分别核对标签。上线后检查每个目标实例实际运行的镜像、版本与健康状态，更新本机清单和发布记录。
