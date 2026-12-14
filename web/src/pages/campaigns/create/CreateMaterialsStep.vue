@@ -125,6 +125,7 @@
 </template>
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useQueryClient } from '@tanstack/vue-query';
 import { getGenerationAccess, pointsBalanceWarning, type GenerationAccess } from '@/features/billing/billingApi';
 import CreationFrame from '../reference/CreationFrame.vue';
 import CreationFooter from './CreationFooter.vue';
@@ -264,6 +265,7 @@ const visibilityLocked = computed(() => props.readOnly || (props.visibilityDisab
 function selectVisibility(hideInAweme: boolean) {
   if (!visibilityLocked.value && visibilityValue.value !== hideInAweme) emit('visibility', hideInAweme);
 }
+const queries = useQueryClient();
 const generationAccess = ref<GenerationAccess>();
 const canGenerate = computed(() => generationAccess.value?.enabled === true && generationAccess.value.balanceStatus !== 'EMPTY');
 const pointsWarning = computed(() => pointsBalanceWarning(generationAccess.value));
@@ -278,7 +280,12 @@ async function refreshGenerationAccess() {
   accessRequest = request;
   try {
     const result = await getGenerationAccess(request.signal);
-    if (!request.signal.aborted) generationAccess.value = result;
+    if (!request.signal.aborted) {
+      if (generationAccess.value?.availablePoints !== result.availablePoints) {
+        void queries.invalidateQueries({queryKey:['account-header-balance']});
+      }
+      generationAccess.value = result;
+    }
   } catch {
     // Refresh on the next generation status change or window focus.
   }

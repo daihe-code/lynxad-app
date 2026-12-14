@@ -16,7 +16,7 @@
           </div>
         </div>
         <div v-if="canSeeBalance" class="subscription-overview__metric">
-          <p>可用积分</p>
+          <p>{{ (workspace?.wallet?.available ?? 0) < 0 ? '积分余额（欠分）' : '可用积分' }}</p>
           <strong>{{ formatCount(workspace?.wallet?.available) }}</strong><small v-if="workspace?.wallet"> 积分</small>
           <p class="subscription-muted"><span v-if="agreement.current?.nextGrantAt">下次发放 {{ date(agreement.current.nextGrantAt) }} · </span><button type="button" class="link-act" @click="pointsOpen=true">查看积分明细</button></p>
         </div>

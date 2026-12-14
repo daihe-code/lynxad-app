@@ -43,8 +43,6 @@ public class CreationWorkflowService {
     private int directorVideoCeiling=30;
     @org.springframework.beans.factory.annotation.Value("${lynx.delivery.plan-first-video-ceiling:599}")
     private int planFirstVideoCeiling=PlannedGenerationBudget.MAX_SECONDS;
-    @org.springframework.beans.factory.annotation.Value("${lynx.delivery.planned-generation-overage-enabled:true}")
-    private boolean plannedGenerationOverageEnabled;
     private com.lynx.ad.modules.billing.application.GenerationCharges charges;
     @org.springframework.beans.factory.annotation.Autowired
     private com.lynx.ad.modules.tenant.application.WorkspaceFoundation workspaceLifecycle;
@@ -53,14 +51,14 @@ public class CreationWorkflowService {
 
     private void holdGeneration(CreationState s, String key, Map<String,Integer> counts, java.util.Collection<String> reportTypes) {
         var submitted=key.startsWith("initial:")&&s.generationReportSubmittedAt!=null?s.generationReportSubmittedAt:java.time.Instant.now();
-        if (charges == null || !charges.hold(s.tenantId,key,s.accountId,s.userId,counts)) return;
+        if (charges == null || !charges.beginDelivery(s.tenantId,key,s.accountId,s.userId,counts)) return;
         charges.describeTask(s.tenantId,key,submitted,reportTypes);
         s.generationChargeKey=key;
         s.generationChargeBaseline=s.materials.stream().map(m->m.id).toList();
     }
     private void releasePlanningAdmission(CreationState s) {
         if(charges==null||s.generationAdmissionKey==null)return;
-        // A booked estimate has no ledger entry. This is a no-op after exact reservation converted it.
+        // The admission is consumed when we register the approved storyboard.
         charges.releasePlanningAdmission(s.tenantId,s.generationAdmissionKey);
         s.generationAdmissionKey=null;
     }
@@ -119,14 +117,14 @@ public class CreationWorkflowService {
                             : charges.holdAdmittedPlanned(s.tenantId,chargeKey,s.accountId,s.generationPlanningActor,
                                     frozen.requested(),s.generationAdmissionKey);
                     if(!held)
-                        throw new BizException(1904,"未能完成生成积分预占");
+                        throw new BizException(1904,"未能登记生成任务");
                     charges.describeTask(s.tenantId,chargeKey,s.generationReportSubmittedAt,s.generationReportTypes);
                     s.generationChargeKey=chargeKey;
                     s.generationChargeBaseline=s.materials.stream().map(m->m.id).toList();
                     s.generationBudgetId=frozen.id();
                     s.generationBudgetVideoSeconds=new LinkedHashMap<>(frozen.videoSeconds());
                 } else if(!chargeKey.equals(s.generationChargeKey)||!frozen.id().equals(s.generationBudgetId)) {
-                    throw new BizException(8002,"生成任务积分预占不匹配");
+                    throw new BizException(8002,"生成任务计费记录不匹配");
                 }
             });
         } catch(BizException denied) {
@@ -634,15 +632,11 @@ public class CreationWorkflowService {
             s.generationReportTypes=new ArrayList<>();
             media.forEach((type,count)->{if(count>0)s.generationReportTypes.add(type);});
             if(titleReservation>0)s.generationReportTypes.add("TITLE");
-            if(s.generationPlanFirst&&plannedGenerationOverageEnabled) {
-                // Use the same non-video units as the final hold, and estimate a typical video until Muse plans it.
-                requested.put(WorkspacePricing.VIDEO_SECOND,
-                        MaterialPointUsage.estimatedVideoSeconds(counts.videos()*products));
-                String admission="plan-first:"+id+":"+s.revision;
-                charges.admitPlanning(s.tenantId,admission,s.accountId,s.generationPlanningActor,requested);
+            if(s.generationPlanFirst) {
+                String admission="postpaid:plan:"+id+":"+s.revision;
+                charges.admitPlanning(s.tenantId,admission,s.accountId,s.generationPlanningActor);
                 s.generationAdmissionKey=admission;
-            } else if(s.generationPlanFirst)charges.requirePlanningAccess(s.tenantId,s.accountId,s.generationPlanningActor);
-            else holdGeneration(s,"initial:"+id+":"+s.revision,requested,s.generationReportTypes);
+            } else holdGeneration(s,"initial:"+id+":"+s.revision,requested,s.generationReportTypes);
             s.generationGroupProducts.clear();for(int n=0;n<s.products.size();n++)s.generationGroupProducts.put("group-"+(n+1),s.products.get(n).qcProductId());
             s.generationRetry=null;s.regeneration=null;s.generationProductIds=new ArrayList<>(new LinkedHashSet<>(g.productIds));s.generationStatus="QUEUED";s.generationMessage="等待 AI 引擎生成";s.previousEngineJobId=s.engineJobId;s.engineJobId=null;s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.pendingRegenerationId=null;s.progress=0;s.changed();
             s.directGenerationOriginCharge=null;s.directGenerationOriginJob=null;
@@ -1257,7 +1251,7 @@ public class CreationWorkflowService {
                     MaterialPointUsage.readVideoDuration(m, item);
                     if(plannedBatch(current)) {
                         if(current.generationBudgetId==null||current.generationChargeKey==null||current.generationBudgetDeniedReason!=null)
-                            throw new BizException(8002,"素材缺少已确认的生成积分预占");
+                            throw new BizException(8002,"素材缺少已确认的生成计费记录");
                         if("VIDEO".equals(m.type)) {
                             var seconds=current.generationBudgetVideoSeconds.get(PlannedGenerationBudget.slotKey(groupId,item.path("detail").path("set_id").asText()));
                             if(seconds==null)

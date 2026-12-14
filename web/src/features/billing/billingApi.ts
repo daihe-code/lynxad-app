@@ -158,11 +158,16 @@ export function listBills() {
 export interface GenerationAccess {
   enabled: boolean;
   balanceStatus: 'SUFFICIENT' | 'LOW' | 'EMPTY' | null;
+  availablePoints?: number | null;
 }
 export function pointsBalanceWarning(access?: GenerationAccess) {
   if (!access?.enabled) return '';
-  if (access.balanceStatus === 'LOW') return '可用积分即将用完。余额不足时，智能生成将暂停。';
-  return access.balanceStatus === 'EMPTY' ? '可用积分已用完，智能生成已暂停。' : '';
+  if (access.availablePoints != null && access.availablePoints < 0) {
+    const debt = Math.abs(access.availablePoints).toLocaleString('zh-CN', { maximumFractionDigits: 4 });
+    return `积分不足，当前欠 ${debt} 积分。充值将先抵扣所欠积分，余额大于 0 后可发起新任务。`;
+  }
+  if (access.balanceStatus === 'LOW') return '积分余额较低，本次按实际生成量扣分，超出余额的部分将在充值时抵扣。';
+  return access.balanceStatus === 'EMPTY' ? '积分不足，请充值后再发起生成任务。' : '';
 }
 export const getGenerationAccess = (signal?: AbortSignal) =>
   apiGet<GenerationAccess>('/api/v1/billing/points/generation-access', { signal, headers: { 'X-Quiet-Request': 'true' } });

@@ -238,7 +238,48 @@ public class PointWalletService {
         return new Adjustment(readLocked(tenant).view(), true);
     }
 
-    /** Admission is a preflight commitment, not a charge or a provisional wallet hold. */
+    static final String POSTPAID = "postpaid:";
+
+    private BigDecimal requirePositive(String tenant,Position locked) {
+        var available=expireLocked(tenant,locked,Instant.now()).net();
+        if(available.signum()>0)return available;
+        reportShortfall(tenant,null);
+        String debt=available.signum()<0?"，当前欠 "+display(available.negate())+" 积分":"";
+        throw new BizException(1903,"积分不足"+debt+"，请充值后再发起生成任务");
+    }
+
+    /** The admission row proves this batch started with a positive balance. Its amount
+     * is a snapshot, not a commitment. Other batches do not spend against it. */
+    @Transactional
+    public void admitDelivery(String tenant,String admissionKey) {
+        key(admissionKey,128);
+        if(!admissionKey.startsWith(POSTPAID))throw new IllegalArgumentException("Invalid delivery admission");
+        var locked=lock(tenant);
+        if(!jdbc.queryForList("SELECT admission_key FROM workspace_generation_admission WHERE tenant_id=? AND admission_key=? FOR UPDATE",
+                String.class,tenant,admissionKey).isEmpty())return;
+        var available=requirePositive(tenant,locked);
+        jdbc.update("INSERT INTO workspace_generation_admission(tenant_id,admission_key,amount) VALUES(?,?,?)",
+                tenant,admissionKey,available);
+    }
+
+    /** Reuse the durable task/settlement state machine with funded_amount=0.
+     * A planned batch already passed admission; direct tasks check at registration. */
+    @Transactional
+    public Reservation registerDelivery(String tenant,String task,String binding,String actor,BigDecimal quoted,String admission) {
+        key(task,128);quoted=amount(quoted,false);
+        String marker=admission==null?POSTPAID+"direct":admission;
+        if(!marker.startsWith(POSTPAID))throw new IllegalArgumentException("Invalid delivery admission");
+        var locked=lock(tenant);
+        var old=reservationForUpdate(tenant,task);
+        if(old.isPresent())return matchingReservation(old.get(),marker,binding,actor,quoted);
+        validateBinding(tenant,binding,actor);
+        if(admission==null)requirePositive(tenant,locked);
+        else if(jdbc.update("DELETE FROM workspace_generation_admission WHERE tenant_id=? AND admission_key=?",tenant,admission)!=1)
+            throw new BizException(1903,"没有本次生成任务的提交记录");
+        return createReservation(tenant,task,binding,actor,quoted,ZERO,marker,Instant.now());
+    }
+
+    /** Legacy preflight for the original reservation contract only. */
     @Transactional
     public void admitPlanned(String tenant,String admissionKey,BigDecimal estimate) {
         key(admissionKey,128);estimate=amount(estimate,false);
@@ -252,7 +293,7 @@ public class PointWalletService {
                 if(estimate.compareTo(entry.amount())!=0)throw new BizException(1902,"生成任务的预估积分已变化");
                 return;
             }
-            committed=committed.add(entry.amount());
+            if(!entry.key().startsWith(POSTPAID))committed=committed.add(entry.amount());
         }
         var available=before.net().signum()<0?before.net():before.net().subtract(committed).max(ZERO);
         if(available.compareTo(estimate)<0) {
@@ -360,6 +401,8 @@ public class PointWalletService {
     }
 
     private PointBatchBook.Settlement finishHold(String tenant,Reservation r,BigDecimal actual,BigDecimal spendable,String event,Instant now) {
+        if(r.admissionKey()!=null&&r.admissionKey().startsWith(POSTPAID)&&r.funded().signum()==0)
+            return batches.chargeDelivered(tenant,r.id(),actual,spendable,now);
         if(r.lotAccounted()) return batches.settle(tenant,r.id(),actual,spendable,now);
         // Old holds had no split and no expiry. Never reconstruct (or expire) their historical funding.
         var restored=r.funded().subtract(actual).max(ZERO);

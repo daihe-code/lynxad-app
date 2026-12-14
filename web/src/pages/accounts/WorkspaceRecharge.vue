@@ -3,6 +3,7 @@
     <section v-if="balance != null" class="acct-card recharge-balance" aria-label="工作空间积分余额">
       <span>可用积分</span>
       <strong>{{ number(balance) }}</strong>
+      <span v-if="balance < 0" class="amount-error">欠 {{ number(-balance) }} 积分，充值将优先抵扣</span>
     </section>
     <section v-if="loadError" class="acct-card recharge-state">
       <p class="amount-error" role="alert">{{ loadError }}</p>
@@ -62,12 +63,14 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { requestFailure } from '@/api/apiErrors';
 import PointLedgerTable from '@/components/PointLedgerTable.vue';
 import { workspaceOverview, workspacePointHistory } from '@/features/tenant/workspaceApi';
+import { useQueryClient } from '@tanstack/vue-query';
 import { createRecharge, getRechargeCatalog, type OrderView, type RechargeCatalog, type RechargeOption } from '@/features/billing/billingApi';
 import type { CheckoutPurchase } from '@/features/billing/checkoutApi';
 import UnifiedCheckout from '@/pages/subscription/UnifiedCheckout.vue';
 
 const options=ref<RechargeOption[]>([]),order=ref<OrderView>(),selected=ref('');
 const emit=defineEmits<{terminal:[order:OrderView]}>();
+const queries=useQueryClient();
 const availability=ref<RechargeCatalog['availability']>(),balance=ref<number>();
 const loading=ref(true),loadError=ref(''),ledgerRefresh=ref(0);
 const checkoutMode=ref<'new'|'resume'|'cancel'>(),checkoutId=ref<string>(),purchase=ref<CheckoutPurchase>();
@@ -94,7 +97,11 @@ function rememberOrder(updated:OrderView){if(updated.status==='PENDING_PAY')orde
 function orderTerminal(updated:OrderView){
   if(order.value?.orderId===updated.orderId)order.value=undefined;
   requestKey=undefined;requestCode=undefined;
-  if(updated.status==='PAID'){ledgerRefresh.value++;void refreshBalance();}
+  if(updated.status==='PAID'){
+    ledgerRefresh.value++;
+    void refreshBalance();
+    void queries.invalidateQueries({queryKey:['account-header-balance']});
+  }
   emit('terminal',updated);
 }
 async function refreshBalance(){

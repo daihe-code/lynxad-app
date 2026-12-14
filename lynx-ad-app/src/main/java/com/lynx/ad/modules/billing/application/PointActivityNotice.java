@@ -17,19 +17,24 @@ public class PointActivityNotice {
     }
 
     void insufficient(String tenant, PointWalletService.Wallet wallet, BigDecimal required) {
-        String balance = "当前可用 " + points(wallet.available()) + "。";
+        String balance = balanceText(wallet.available(),"当前可用 ");
         String body = required == null ? balance : "本次需 " + points(required) + "，" + balance;
         enqueue(tenant, "points:shortfall:" + wallet.version(), "POINTS_INSUFFICIENT", "可用积分不足", body);
     }
 
     void consumed(String tenant, String reservation, BigDecimal amount, BigDecimal available) {
         enqueue(tenant, "points:consumed:" + reservation, "POINTS_CONSUMED", "积分消耗",
-                "本次消耗 " + points(amount) + "，剩余 " + points(available) + "。");
+                "本次消耗 " + points(amount) + "，" + balanceText(available,"剩余 "));
     }
 
     void recharged(String tenant, String entry, BigDecimal amount, BigDecimal available) {
         enqueue(tenant, "points:recharged:" + entry, "POINTS_RECHARGED", "积分充值到账",
-                "已到账 " + points(amount) + "，当前可用 " + points(available) + "。");
+                "已到账 " + points(amount) + "，" + balanceText(available,"当前可用 "));
+    }
+
+    private static String balanceText(BigDecimal available,String prefix) {
+        return available.signum()<0 ? "当前欠 " + points(available.negate()) + "，充值时优先抵扣。"
+                : prefix + points(available) + "。";
     }
 
     private void enqueue(String tenant, String key, String type, String title, String body) {

@@ -62,7 +62,7 @@ const availableSources = computed<Partial<Record<Source, string>>>(() => props.g
 const type = ref<Format>(props.initialType), source = ref<Source>(props.generationAllowed === false ? 'LIBRARY' : props.generationBusy ? 'UPLOAD' : 'AI');
 const generationUnit = computed(() => ({ VIDEO: '1 条视频', IMAGE: '1 张商品卡图片', CAROUSEL: '1 套图文' })[type.value]);
 const generationCharge = computed(() => type.value === 'VIDEO'
-  ? '每秒 65 积分，最多预占 1,950 积分，结算后退回差额。'
+  ? '每秒 65 积分，生成完成后按实际成片时长扣除。'
   : '按实际生成张数结算，常规图 15 积分/张，高清图 30 积分/张。');
 const generationButton = computed(() => ({ VIDEO: '生成 1 条视频', IMAGE: '生成 1 张图片', CAROUSEL: '生成 1 套图文' })[type.value]);
 const awaiting = ref(false), submitError = ref(''), requestId = ref(''), uploadBlocked = ref(false), uploadMounted = ref(!!props.generationBusy);

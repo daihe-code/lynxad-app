@@ -284,7 +284,7 @@ class CreationBasicAnalysisWorkflowTest {
         var queued=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
                 CreationState.VideoStyle.CREAM,counts));
         assertEquals(counts,CreationView.of(copy(queued)).generationRequestedCounts());
-        verify(charges).hold(eq("tenant"),anyString(),eq("account"),eq("user"),
+        verify(charges).beginDelivery(eq("tenant"),anyString(),eq("account"),eq("user"),
                 eq(Map.of(WorkspacePricing.VIDEO_SECOND,150,WorkspacePricing.IMAGE_UNIT,140,"title",10)));
         when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenAnswer(call->{
@@ -345,13 +345,12 @@ class CreationBasicAnalysisWorkflowTest {
         var charges=mock(GenerationCharges.class);
         service.generationCharges(charges);
         when(engine.plannedGenerationEnabled()).thenReturn(true);
-        org.springframework.test.util.ReflectionTestUtils.setField(service,"plannedGenerationOverageEnabled",true);
         var counts=new CreationState.BatchGenerationCounts(2,0,0,0);
         var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),CreationState.VideoStyle.AUTO,counts));
         assertTrue(initial.generationPlanFirst);
-        assertEquals("plan-first:"+id+":1",initial.generationAdmissionKey);
+        assertEquals("postpaid:plan:"+id+":1",initial.generationAdmissionKey);
         assertNull(initial.generationChargeKey);
-        verify(charges).admitPlanning("tenant",initial.generationAdmissionKey,"account","user",Map.of(WorkspacePricing.VIDEO_SECOND,30));
+        verify(charges).admitPlanning("tenant",initial.generationAdmissionKey,"account","user");
         verify(charges,never()).hold(anyString(),anyString(),anyString(),anyString(),anyMap());
         verify(charges,never()).holdPlanned(anyString(),anyString(),anyString(),anyString(),anyMap());
         verify(charges,never()).holdAdmittedPlanned(anyString(),anyString(),anyString(),anyString(),anyMap(),anyString());
@@ -371,18 +370,16 @@ class CreationBasicAnalysisWorkflowTest {
         return charges;
     }
 
-    @Test void insufficientEstimateRejectsInitialBatchBeforeQueueingOrCallingEngine() {
+    @Test void nonPositiveBalanceRejectsInitialBatchBeforeQueueingOrCallingEngine() {
         var charges=mock(GenerationCharges.class);
         service.generationCharges(charges);
         when(engine.plannedGenerationEnabled()).thenReturn(true);
-        org.springframework.test.util.ReflectionTestUtils.setField(service,"plannedGenerationOverageEnabled",true);
-        var estimated=Map.of(WorkspacePricing.VIDEO_SECOND,30,WorkspacePricing.IMAGE_UNIT,16,"title",3);
-        doThrow(new BizException(1903,"本次预计需要 2193 积分，当前可用 1800 积分，差 393 积分"))
-                .when(charges).admitPlanning("tenant","plan-first:"+id+":1","account","user",estimated);
+        doThrow(new BizException(1903,"积分不足，当前欠 7 积分，请充值后再发起生成任务"))
+                .when(charges).admitPlanning("tenant","postpaid:plan:"+id+":1","account","user");
         var error=assertThrows(BizException.class,()->service.generate(tenant,id,new CreationWorkflowService.Generate(
                 1,List.of("123"),CreationState.VideoStyle.AUTO,new CreationState.BatchGenerationCounts(2,2,1,3))));
         assertEquals(1903,error.code());
-        assertTrue(error.getMessage().contains("差 393 积分"));
+        assertTrue(error.getMessage().contains("欠 7 积分"));
         assertNull(saved.get().generationAdmissionKey);
         assertNull(saved.get().generationChargeKey);
         assertNotEquals("QUEUED",saved.get().generationStatus);
@@ -390,15 +387,16 @@ class CreationBasicAnalysisWorkflowTest {
         verify(charges,never()).holdAdmittedPlanned(anyString(),anyString(),anyString(),anyString(),anyMap(),anyString());
     }
 
-    @Test void rolloutSwitchOffUsesTheExistingPlanFirstFlowWithoutAdmission() {
+    @Test void fourVideosAndFourCarouselsUseASingleAdmissionWithoutAnEstimate() {
         var charges=mock(GenerationCharges.class);
         service.generationCharges(charges);
         when(engine.plannedGenerationEnabled()).thenReturn(true);
-        var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),CreationState.VideoStyle.AUTO));
+        var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),CreationState.VideoStyle.AUTO,
+                new CreationState.BatchGenerationCounts(4,0,4,0)));
         assertTrue(initial.generationPlanFirst);
-        assertNull(initial.generationAdmissionKey);
-        verify(charges).requirePlanningAccess("tenant","account","user");
-        verify(charges,never()).admitPlanning(anyString(),anyString(),anyString(),anyString(),anyMap());
+        assertEquals("QUEUED",initial.generationStatus);
+        verify(charges).admitPlanning("tenant",initial.generationAdmissionKey,"account","user");
+        verify(charges,never()).beginDelivery(anyString(),anyString(),anyString(),anyString(),anyMap());
     }
 
     private String plannedReceipt() {
@@ -550,7 +548,7 @@ class CreationBasicAnalysisWorkflowTest {
         var counts=new CreationState.BatchGenerationCounts(0,0,0,1);
         var charges=mock(GenerationCharges.class);
         service.generationCharges(charges);
-        when(charges.hold(eq("tenant"),anyString(),eq("account"),eq("user"),eq(Map.of("title",1)))).thenReturn(true);
+        when(charges.beginDelivery(eq("tenant"),anyString(),eq("account"),eq("user"),eq(Map.of("title",1)))).thenReturn(true);
         when(charges.quote(eq("tenant"),anyString())).thenReturn(new GenerationCharges.Quote(null,Map.of("title",1),Map.of("title",BigDecimal.ONE)));
         var pool=new CreationState.TitlePool();
         pool.customTitles.add("已有的有效投放标题");
@@ -587,12 +585,12 @@ class CreationBasicAnalysisWorkflowTest {
         var charges=mock(GenerationCharges.class);
         service.generationCharges(charges);
         var reserve=Map.of(WorkspacePricing.IMAGE_UNIT,2,"title",30);
-        when(charges.hold(eq("tenant"),anyString(),eq("account"),eq("user"),eq(reserve))).thenReturn(true);
+        when(charges.beginDelivery(eq("tenant"),anyString(),eq("account"),eq("user"),eq(reserve))).thenReturn(true);
         when(charges.quote(eq("tenant"),anyString())).thenReturn(new GenerationCharges.Quote(null,reserve,Map.of("title",BigDecimal.ONE)));
         var queued=service.generate(tenant,id,request);
         assertTrue(CreationView.of(copy(queued)).generationRequestedCounts().automaticTitles());
         assertTrue(queued.generationCounts.stream().noneMatch(c->"TITLE".equals(c.type())));
-        verify(charges).hold(eq("tenant"),anyString(),eq("account"),eq("user"),eq(reserve));
+        verify(charges).beginDelivery(eq("tenant"),anyString(),eq("account"),eq("user"),eq(reserve));
         when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq(JOB_ROUTE),any())).thenAnswer(call->{
             var constraints=json.valueToTree(call.getArgument(1)).path("constraints");

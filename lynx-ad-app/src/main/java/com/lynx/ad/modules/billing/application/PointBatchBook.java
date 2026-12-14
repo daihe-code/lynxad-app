@@ -73,6 +73,17 @@ final class PointBatchBook {
 
     /** First expiry first; for a tie, spend monthly benefits before a recharge. Legacy has no new expiry. */
     void take(String tenant, BigDecimal value, Instant now, String reservation) {
+        take(tenant,value,now,reservation,false);
+    }
+
+    /** Debit only at delivery. No held allocation is created, even for a fully funded task. */
+    Settlement chargeDelivered(String tenant,String reservation,BigDecimal actual,BigDecimal spendable,Instant now) {
+        var paid=actual.min(spendable);
+        take(tenant,paid,now,reservation,true);
+        return new Settlement(paid.negate(),actual.subtract(paid));
+    }
+
+    private void take(String tenant,BigDecimal value,Instant now,String reservation,boolean delivered) {
         if (value.signum()==0) return;
         var batches = jdbc.query("""
                 SELECT id,available FROM point_batch WHERE tenant_id=? AND available>0 AND (expires_at IS NULL OR expires_at>?)
@@ -86,9 +97,9 @@ final class PointBatchBook {
             var part = remaining.min(batch.available);
             jdbc.update("UPDATE point_batch SET available=available-? WHERE id=?",part,batch.id);
             if (reservation!=null) jdbc.update("""
-                    INSERT INTO point_batch_allocation(reservation_id,batch_id,spend_order,held)
-                    VALUES(?,?,?,?)
-                    """,reservation,batch.id,++position,part);
+                    INSERT INTO point_batch_allocation(reservation_id,batch_id,spend_order,held,charged)
+                    VALUES(?,?,?,?,?)
+                    """,reservation,batch.id,++position,delivered?ZERO:part,delivered?part:ZERO);
             remaining = remaining.subtract(part);
         }
         if (remaining.signum()!=0) throw new IllegalStateException("Wallet balance and available point batches disagree");

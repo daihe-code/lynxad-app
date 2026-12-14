@@ -1,5 +1,5 @@
 <template>
-  <router-link v-if="showBalance && balance != null" class="account-header-balance" to="/accounts?tab=benefits"><span aria-hidden="true">✦</span>{{ formatted }} 积分</router-link>
+  <router-link v-if="showBalance && balance != null" class="account-header-balance" :class="{ 'is-debt': balance < 0 }" to="/accounts?tab=benefits"><span aria-hidden="true">✦</span>{{ formatted }} 积分{{ balance < 0 ? '（欠分）' : '' }}</router-link>
   <span v-else-if="user.me?.teamWorkspace && !showBalance" class="account-header-team">{{ user.me.tenantName }}</span>
 </template>
 <script setup lang="ts">
@@ -17,6 +17,7 @@ const formatted=computed(()=>Number(balance.value).toLocaleString('zh-CN',{maxim
 </script>
 <style scoped>
 .account-header-balance { display:inline-flex;align-items:center;gap:6px;white-space:nowrap;padding:4px 9px;border-radius:99px;background:var(--color-primary-soft);color:var(--color-text);font-size:12px; }
+.account-header-balance.is-debt { color:var(--el-color-danger);background:var(--el-color-danger-light-9); }
 .account-header-team { color:var(--color-muted);white-space:nowrap;font-size:12px;max-width:11em;overflow:hidden;text-overflow:ellipsis; }
 @media(max-width:640px){.account-header-balance,.account-header-team{display:none}}
 </style>

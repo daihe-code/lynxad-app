@@ -101,12 +101,10 @@ public class GenerationCharges {
     }
 
     @Transactional
-    public void admitPlanning(String tenant,String admission,String binding,String actor,Map<String,Integer> estimated) {
+    public void admitPlanning(String tenant,String admission,String binding,String actor) {
         validatePlanningScope(tenant,binding,actor);
         credits.ensureCurrentGrant(tenant);
-        wallet.admitPlanned(tenant,admission,estimated.entrySet().stream()
-                .map(item->pricing.rate(item.getKey()).multiply(BigDecimal.valueOf(item.getValue())))
-                .reduce(BigDecimal.ZERO,BigDecimal::add));
+        wallet.admitDelivery(tenant,admission);
     }
 
     public void releasePlanningAdmission(String tenant,String admission) {
@@ -115,23 +113,36 @@ public class GenerationCharges {
 
     @Transactional
     public boolean hold(String tenant,String task,String binding,String fallbackActor,Map<String,Integer> requested) {
+        return registerCurrentActor(tenant,task,binding,fallbackActor,requested,false);
+    }
+
+    /** Ordinary user-initiated material generation is metered on delivery. */
+    @Transactional
+    public boolean beginDelivery(String tenant,String task,String binding,String fallbackActor,Map<String,Integer> requested) {
+        return registerCurrentActor(tenant,task,binding,fallbackActor,requested,true);
+    }
+
+    private boolean registerCurrentActor(String tenant,String task,String binding,String fallbackActor,
+                                         Map<String,Integer> requested,boolean postpaid) {
         String actor = TenantContext.tenantId().filter(t -> t.value().equals(tenant))
                 .map(t -> TenantContext.userId().value()).orElse(fallbackActor);
-        return holdForActor(tenant,task,binding,actor,requested,null);
+        return register(tenant,task,binding,actor,requested,null,postpaid);
     }
 
     @Transactional
     public boolean holdPlanned(String tenant,String task,String binding,String planningActor,Map<String,Integer> requested) {
-        return holdForActor(tenant,task,binding,planningActor,requested,null);
+        return register(tenant,task,binding,planningActor,requested,null,false);
     }
 
     @Transactional
     public boolean holdAdmittedPlanned(String tenant,String task,String binding,String planningActor,
                                        Map<String,Integer> requested,String admission) {
-        return holdForActor(tenant,task,binding,planningActor,requested,java.util.Objects.requireNonNull(admission));
+        return register(tenant,task,binding,planningActor,requested,java.util.Objects.requireNonNull(admission),
+                admission.startsWith(PointWalletService.POSTPAID));
     }
 
-    private boolean holdForActor(String tenant,String task,String binding,String actor,Map<String,Integer> requested,String admission) {
+    private boolean register(String tenant,String task,String binding,String actor,Map<String,Integer> requested,
+                             String admission,boolean postpaid) {
         foundation.ensure(tenant);
         requireAccess(tenant);
         var scope = bindings.executionScope(tenant,binding,actor);
@@ -139,7 +150,7 @@ public class GenerationCharges {
         var previous = quote(tenant,task);
         if (previous != null) {
             if (!previous.scope().equals(scope) || !previous.requested().equals(requested))
-                throw new BizException(1902,"生成任务的积分预占信息已变化");
+                throw new BizException(1902,"生成任务的计费信息已变化");
             return true;
         }
         var rates = new TreeMap<String,BigDecimal>();
@@ -150,7 +161,8 @@ public class GenerationCharges {
         var quote = new Quote(scope,new TreeMap<>(requested),rates);
         BigDecimal value = quote.total();
         credits.ensureCurrentGrant(tenant);
-        if(admission==null)wallet.reserve(tenant,task,binding,scope.actorUserId(),value);
+        if(postpaid)wallet.registerDelivery(tenant,task,binding,scope.actorUserId(),value,admission);
+        else if(admission==null)wallet.reserve(tenant,task,binding,scope.actorUserId(),value);
         else wallet.reserveAdmittedPlanned(tenant,admission,task,binding,scope.actorUserId(),value);
         try { jdbc.update("INSERT INTO workspace_generation_charge(tenant_id,task_key,rates_json) VALUES(?,?,?)",tenant,task,json.writeValueAsString(quote)); }
         catch (java.io.IOException ex) { throw new IllegalStateException(ex); }
@@ -161,7 +173,7 @@ public class GenerationCharges {
         requireAccess(tenant);
         var q = task == null ? null : quote(tenant,task);
         if (q == null || wallet.reservation(tenant,task).filter(r -> "HELD".equals(r.status())).isEmpty())
-            throw new BizException(1903, "生成任务尚未预占积分，请重新提交");
+            throw new BizException(1903, "生成任务缺少有效计费记录，请重新提交");
         bindings.validatePaid(q.scope());
     }
 

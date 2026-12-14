@@ -485,6 +485,95 @@ public class AccountSystemPersistenceTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void simultaneousDeliveriesUseEachPointOnceAndOnlyLeaveTheShortfall(String mode) throws Exception {
+        var f=fixture(mode);
+        f.tx.executeWithoutResult(s->{
+            f.points.credit("a","opening",BigDecimal.valueOf(100));
+            for(var task:List.of("one","two"))f.points.registerDelivery("a",task,null,"a",BigDecimal.valueOf(90),null);
+        });
+        assertEquals(new BigDecimal("100.0000"),f.points.balance("a").available());
+        assertEquals(0,f.points.balance("a").frozen().signum());
+        var start=new CountDownLatch(1);
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var results=new ArrayList<Future<?>>();
+            for(var task:List.of("one","two"))results.add(pool.submit(()->{
+                start.await();
+                return f.tx.execute(s->f.points.settle("a",task,BigDecimal.valueOf(70)));
+            }));
+            start.countDown();
+            for(var result:results)result.get(15,TimeUnit.SECONDS);
+        }
+        assertEquals(new BigDecimal("-40.0000"),f.points.balance("a").available());
+        assertEquals(new BigDecimal("140.0000"),f.points.balance("a").consumed());
+        assertEquals(0,f.points.balance("a").frozen().signum());
+        assertEquals(0,f.jdbc.queryForObject("SELECT SUM(held) FROM point_batch_allocation",BigDecimal.class).signum());
+        assertEquals(new BigDecimal("100.0000"),f.jdbc.queryForObject("SELECT SUM(charged) FROM point_batch_allocation",BigDecimal.class));
+        f.tx.executeWithoutResult(s->f.points.creditRecharge("a","recharge:payoff",BigDecimal.valueOf(50),"a",null));
+        assertEquals(new BigDecimal("10.0000"),f.points.balance("a").available());
+        assertEquals(0,f.jdbc.queryForObject("SELECT SUM(open_debt) FROM point_reservation WHERE tenant_id='a'",BigDecimal.class).signum());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void positiveBalanceAdmitsWholeBatchAndDebitsOnlyAtDelivery(String mode) throws Exception {
+        var f=fixture(mode);
+        bind(f,"a","x","1001","ACTIVE","a",null);
+        var pricing=new WorkspacePricing();
+        pricing.setEnabled(true);
+        pricing.getGenerationPoints().put(WorkspacePricing.VIDEO_SECOND,2L);
+        pricing.getGenerationPoints().put(WorkspacePricing.IMAGE_UNIT,1L);
+        var subscriptions=mock(SubscriptionSupport.class);
+        var tenant=new TenantId("a");
+        when(subscriptions.effective(eq(tenant),any())).thenReturn(Optional.of(activeSubscription(tenant,9900)));
+        var charges=new GenerationCharges(pricing,mock(WorkspacePointOrders.class),new WorkspaceFoundation(f.jdbc),
+                f.points,f.bindings,f.jdbc,new com.fasterxml.jackson.databind.ObjectMapper(),subscriptions);
+        var scope=Map.of(WorkspacePricing.VIDEO_SECOND,4*22,WorkspacePricing.IMAGE_UNIT,4*12);
+        f.tx.executeWithoutResult(s->f.points.credit("a","first-credit",BigDecimal.ONE));
+        var opening=f.points.balance("a");
+        f.tx.executeWithoutResult(s->{
+            charges.admitPlanning("a","postpaid:first","x","a");
+            charges.admitPlanning("a","postpaid:queued","x","a");
+            assertTrue(charges.holdAdmittedPlanned("a","batch","x","a",scope,"postpaid:first"));
+            charges.validate("a","batch");
+            assertTrue(charges.beginDelivery("a","failed","x","a",Map.of("title",1)));
+            charges.finish("a","failed",Map.of());
+        });
+        assertEquals(opening,f.points.balance("a"));
+        assertEquals(1,f.points.ledger("a",1,10).size());
+        var delivered=new GenerationCharges.MeasuredUsage(
+                Map.of(WorkspacePricing.VIDEO_SECOND,4*22,WorkspacePricing.IMAGE_UNIT,4*5),List.of());
+        f.tx.executeWithoutResult(s->{
+            charges.finishMeasured("a","batch",delivered);
+            charges.finishMeasured("a","batch",delivered);
+        });
+        assertEquals(new BigDecimal("-195.0000"),f.points.balance("a").available());
+        assertEquals(new BigDecimal("196.0000"),f.points.balance("a").consumed());
+        assertEquals(0,f.points.balance("a").frozen().signum());
+        assertEquals(2,f.points.ledger("a",1,10).size());
+        var blocked=assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->
+                charges.admitPlanning("a","postpaid:new","x","a")));
+        assertEquals(1903,blocked.code());
+        assertTrue(blocked.getMessage().contains("欠 195 积分"));
+        assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->
+                charges.beginDelivery("a","addition","x","a",scope)));
+        f.tx.executeWithoutResult(s->{
+            assertTrue(charges.holdAdmittedPlanned("a","queued","x","a",scope,"postpaid:queued"));
+            charges.validate("a","queued");
+            charges.finishMeasured("a","queued",new GenerationCharges.MeasuredUsage(Map.of(WorkspacePricing.IMAGE_UNIT,5),List.of()));
+            for(int retry=0;retry<2;retry++)f.points.creditRecharge("a","recharge:partial",BigDecimal.valueOf(80),"a",null);
+        });
+        assertEquals(new BigDecimal("-120.0000"),f.points.balance("a").available());
+        f.tx.executeWithoutResult(s->f.points.creditRecharge("a","recharge:even",BigDecimal.valueOf(120),"a",null));
+        assertEquals(0,f.points.balance("a").available().signum());
+        assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->charges.admitPlanning("a","postpaid:zero","x","a")));
+        f.tx.executeWithoutResult(s->{
+            f.points.creditRecharge("a","recharge:extra",BigDecimal.ONE,"a",null);
+            assertTrue(charges.beginDelivery("a","addition","x","a",scope));
+            charges.finishMeasured("a","addition",new GenerationCharges.MeasuredUsage(Map.of(WorkspacePricing.IMAGE_UNIT,2),List.of()));
+        });
+        assertEquals(new BigDecimal("-1.0000"),f.points.balance("a").available());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void museDeliveryCanExceedEstimateAndChargeTheActualSecondsOnce(String mode) throws Exception {
         var f=fixture(mode);
         bind(f,"a","x","1001","ACTIVE","a",null);

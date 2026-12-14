@@ -10,7 +10,6 @@ import java.util.Map;
 
 public final class MaterialPointUsage {
     private static final int MAX_VIDEO_SECONDS = 30;
-    private static final int DEFAULT_VIDEO_SECONDS = 15;
     private static final int MAX_CAROUSEL_IMAGES = 6;
     private static final long STANDARD_IMAGE_PIXELS = 2_610_000L;
 
@@ -21,9 +20,6 @@ public final class MaterialPointUsage {
     }
 
     static int videoCeiling(int configured) { return Math.clamp(configured,MAX_VIDEO_SECONDS,60); }
-
-    /** The usual short ad is a pre-submit estimate, neither a forced length nor a rendering cap. */
-    static int estimatedVideoSeconds(int quantity) { return DEFAULT_VIDEO_SECONDS * quantity; }
 
     public static Map<String, Integer> reserve(String type, int quantity,int perVideoCeiling) {
         return switch (GenerationCharges.kind(type)) {

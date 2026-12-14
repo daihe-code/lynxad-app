@@ -112,6 +112,7 @@ const seatsLeft=computed(()=>directory.value?Math.max(0,directory.value.limit-di
 const n=(v?:number)=>v==null?'—':Number(v).toLocaleString('zh-CN',{maximumFractionDigits:4});
 interface Metric {label:string;value:string;suffix?:string;to?:string;cta?:string;accent?:boolean}
 const metrics=computed<Metric[]>(()=>{
+  const available=overview.value?.wallet?.available??overview.value?.availablePoints;
   if(personalMember.value)return [
     {label:'本人绑定账户',value:bindError.value?'—':n(ownAccounts.value.length),suffix:'个',cta:'管理我的账户',to:'/accounts?tab=oauth'},
     {label:'本人进行中任务',value:n(running.value?.totals.count),suffix:'项',cta:'任务归属当前团队'},
@@ -122,7 +123,7 @@ const metrics=computed<Metric[]>(()=>{
     {label:'当前套餐',value:user.me?.displayPlanName||'—',cta:commercial.value?'管理订阅':'查看权益',to:commercial.value?'/subscription':'/accounts?tab=benefits'},
     {label:'广告账户名额',value:n(overview.value?.accountsUsed),suffix:overview.value?'/ '+n(overview.value.accountLimit)+' 个':undefined,cta:role.value==='FINANCE'?'':'管理账户',to:role.value==='FINANCE'?undefined:'/accounts?tab=oauth'},
     ...(teamManager.value ? [{label:'团队成员',value:directory.value?n(directory.value.used+1):'—',suffix:directory.value?'/ '+n(directory.value.limit+1)+' 人':undefined,cta:'管理成员',to:accountTeamPath}] : []),
-    {label:'可用积分',value:n(overview.value?.wallet?.available??overview.value?.availablePoints),suffix:'积分',cta:'查看用量',to:'/accounts?tab=benefits',accent:true},
+    {label:available!=null&&available<0?'积分余额（欠分）':'可用积分',value:n(available),suffix:'积分',cta:'查看用量',to:'/accounts?tab=benefits',accent:true},
   ];
 });
 async function load() {
