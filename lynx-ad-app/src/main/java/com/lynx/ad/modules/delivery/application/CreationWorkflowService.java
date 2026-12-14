@@ -1235,6 +1235,8 @@ public class CreationWorkflowService {
             boolean generationEnded=Set.of("succeeded","partial_failed","failed","cancelled").contains(status);
             Iterable<JsonNode> importableGroups=current.awaitingBatchDelivery()&&!generationEnded?List.of():job.path("groups");
             var ready=new ArrayList<CreationState.Material>();
+            var recoveredSlots=new HashSet<String>();
+            int recoveredUnits=0;
             for(var group:importableGroups) {
                 String groupId=group.path("group_id").asText();int index;
                 try{index=Integer.parseInt(groupId.substring("group-".length()))-1;}catch(Exception ignored){continue;}
@@ -1250,8 +1252,10 @@ public class CreationWorkflowService {
                     m.separateBatchTitles=current.generationRequestedCounts!=null&&current.regeneration==null;
                     MaterialPointUsage.readVideoDuration(m, item);
                     if(plannedBatch(current)) {
-                        if(current.generationBudgetId==null||current.generationChargeKey==null||current.generationBudgetDeniedReason!=null)
+                        if(current.generationBudgetId==null||current.generationBudgetDeniedReason!=null)
                             throw new BizException(8002,"素材缺少已确认的生成计费记录");
+                        if(current.generationChargeKey==null)
+                            recoveredUnits+=PlannedGenerationBudget.recoveredImageUnits(current,job,m,item.path("detail"),recoveredSlots);
                         if("VIDEO".equals(m.type)) {
                             var seconds=current.generationBudgetVideoSeconds.get(PlannedGenerationBudget.slotKey(groupId,item.path("detail").path("set_id").asText()));
                             if(seconds==null)
@@ -1272,6 +1276,9 @@ public class CreationWorkflowService {
                     ready.add(m);
                 }
             }
+            if(recoveredUnits>0 && (charges==null || !charges.settledImagePlan(current.tenantId,
+                    "planned:"+current.planId+":"+polledJobId,current.accountId,current.generationPlanningActor,recoveredUnits)))
+                throw new BizException(8002,"无法核对原任务的图片结算记录");
             var titleContext=current;
             if(current.generationRequestedCounts!=null&&current.generationRequestedCounts.automaticTitles()
                     &&!ready.isEmpty()&&generationEnded) {
@@ -1281,7 +1288,11 @@ public class CreationWorkflowService {
             }
             var titleImports=generationEnded
                     ? prepareBatchTitles(titleContext,job) : List.<BatchTitles>of();
+            var polledDraft=current;
             store.mutate(current.tenantId,id,null,s->{
+                if(!recoveredSlots.isEmpty() && (s.revision!=polledDraft.revision || !s.hasFailedGenerationSummary()
+                        || s.generationChargeKey!=null || !Objects.equals(polledDraft.generationBudgetId,s.generationBudgetId)
+                        || !Objects.equals(polledDraft.accountId,s.accountId)))return;
                 if(!Objects.equals(s.engineJobId,polledJobId)||!Objects.equals(polledClosedRedos,s.closedSupportRedos)
                         ||activeSupportWait(s)||isClosedSupportWait(s)||!Set.of("RUNNING","IMPORTING","FAILED").contains(s.generationStatus))return;
                 for(var batch:titleImports)applyBatchTitles(s,batch);

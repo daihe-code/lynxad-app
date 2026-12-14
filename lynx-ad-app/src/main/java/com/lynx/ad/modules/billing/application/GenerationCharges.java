@@ -331,6 +331,19 @@ public class GenerationCharges {
                 WorkspacePricing.REMAKE_720P_SECOND,WorkspacePricing.REMAKE_1080P_SECOND).contains(unit);
     }
 
+    /** Read-only proof for late image receipts. Never re-open or increase an existing settlement. */
+    public boolean settledImagePlan(String tenant,String task,String binding,String actor,int imageUnits) {
+        if (binding==null || actor==null || imageUnits<=0) return false;
+        var original=quote(tenant,task);
+        return original!=null && original.requested().getOrDefault(WorkspacePricing.IMAGE_UNIT,0)>=imageUnits
+                && Integer.valueOf(1).equals(jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM workspace_generation_charge g
+                    JOIN point_reservation r ON r.tenant_id=g.tenant_id AND r.task_key=g.task_key
+                    WHERE g.tenant_id=? AND g.task_key=? AND r.binding_id=? AND r.actor_user_id=?
+                    AND r.status='SETTLED' AND g.settlement_json IS NOT NULL AND g.usage_pending_json IS NULL
+                    """,Integer.class,tenant,task,binding,actor));
+    }
+
     public Quote quote(String tenant,String task) {
         return jdbc.query("SELECT rates_json FROM workspace_generation_charge WHERE tenant_id=? AND task_key=?",(r,i) -> {
             try { return json.readValue(r.getString(1),Quote.class); }

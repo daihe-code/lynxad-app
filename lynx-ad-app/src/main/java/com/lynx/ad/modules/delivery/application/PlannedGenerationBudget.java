@@ -8,6 +8,8 @@ import com.lynx.ad.modules.delivery.domain.service.ProductTitlePool;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 /** A frozen engine manifest is bound to the current plan, selected groups and requested slots. */
 record PlannedGenerationBudget(String id, Map<String,Integer> requested, Map<String,Integer> videoSeconds) {
@@ -69,6 +71,39 @@ record PlannedGenerationBudget(String id, Map<String,Integer> requested, Map<Str
         }
         if(requested.isEmpty())throw invalid();
         return new PlannedGenerationBudget(id,Map.copyOf(requested),Map.copyOf(videos));
+    }
+
+    /** Only a previously failed, still requested image slot may be filled from its original receipt. */
+    static int recoveredImageUnits(CreationState state,JsonNode job,CreationState.Material material,
+                                   JsonNode detail,Set<String> seen) {
+        var trace=detail.path("generation_trace");
+        var slot=detail.path("set_id").asText("");
+        var counts=state.generationRequestedCounts;
+        if(counts==null || !state.hasFailedGenerationSummary() || state.generationBudgetId==null
+                || !state.generationBudgetId.matches("[a-f0-9]{64}") || state.pendingRegenerationId!=null
+                || state.generationBudgetDeniedReason!=null || state.generationAdmissionKey!=null
+                || !state.engineJobId.equals(state.engineTerminalJobId)
+                || !state.engineJobId.equals(job.path("job_id").asText())
+                || !state.tenantId.equals(job.path("store_id").asText())
+                || state.enginePlanId==null || !state.enginePlanId.equals(job.path("ai_plan_task_id").asText())
+                || !("succeeded".equals(job.path("status").asText()) || "partial_failed".equals(job.path("status").asText()))
+                || !"original_image_receipt_v1".equals(trace.path("recovery").asText())
+                || !state.generationBudgetId.equals(trace.path("render_plan_id").asText())
+                || !state.engineJobId.equals(trace.path("job_id").asText())
+                || !material.id.equals(trace.path("material_id").asText())
+                || !material.groupId.equals(trace.path("group_id").asText())
+                || !material.productId.equals(state.generationGroupProducts.get(material.groupId))
+                || !slot.equals(trace.path("set_id").asText()) || detail.hasNonNull("parent_material_id"))throw invalid();
+        boolean card="IMAGE".equals(material.type);
+        if(!card && !"CAROUSEL".equals(material.type))throw invalid();
+        if(!slot.matches((card?"product_card":"image_text")+"-[0-9]{2}"))throw invalid();
+        int index=Integer.parseInt(slot.substring(slot.length()-2));
+        if(index<1 || index>(card?counts.productCards():counts.carousels())
+                || !seen.add(slotKey(material.groupId,slot))
+                || state.generationIssues.stream().noneMatch(issue->Objects.equals(issue.productId(),material.productId)
+                    && material.type.equals(issue.type()) && slot.equals(issue.slotId()) && !issue.previewOnly()
+                    && !state.generationIssueDismissed(issue)))throw invalid();
+        return MaterialPointUsage.reserve(material.type,1).get(WorkspacePricing.IMAGE_UNIT);
     }
 
     static String slotKey(String group,String slot) { return group+"/"+slot; }

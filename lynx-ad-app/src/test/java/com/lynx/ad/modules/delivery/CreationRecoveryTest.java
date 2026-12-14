@@ -3,6 +3,8 @@ package com.lynx.ad.modules.delivery;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lynx.ad.common.exception.BizException;
+import com.lynx.ad.modules.billing.application.GenerationCharges;
 import com.lynx.ad.modules.delivery.application.*;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
 import com.lynx.ad.modules.delivery.infrastructure.adapter.CreationQianchuanGateway;
@@ -17,6 +19,69 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.transaction.PlatformTransactionManager;
 
 class CreationRecoveryTest {
+    @ParameterizedTest @ValueSource(strings={"ok","wrongPlan","wrongJob","wrongSlot","missingTrace","unsettled","dismissed","duplicate"})
+    void onlyOriginalReceiptsCanRepairAnAlreadySettledDraft(String scenario) {
+        var store=mock(CreationStore.class);var engine=mock(CreationEngineClient.class);
+        var charges=mock(GenerationCharges.class);var importer=mock(CreationAssetImporter.class);
+        var assets=mock(AssetUploadService.class);var carousel=mock(CarouselService.class,RETURNS_DEEP_STUBS);
+        var json=new ObjectMapper();
+        var s=new CreationState();s.tenantId="tenant";s.userId="user";s.planId="plan";s.accountId="account";
+        s.engineJobId="job";s.engineTerminalJobId="job";s.enginePlanId="apt";s.engineTerminalStatus="partial_failed";
+        s.generationStatus="FAILED";s.generationPlanFirst=true;s.generationPlanningActor="user";s.generationBudgetId="a".repeat(64);
+        s.generationProductIds=List.of("123");s.generationGroupProducts.put("group-1","123");
+        s.generationRequestedCounts=new CreationState.BatchGenerationCounts(1,2,2,0);
+        s.products.add(new CreationState.Product("123","123","商品",null,null,null,null,null,List.of(),List.of()));
+        when(store.get("tenant","plan")).thenReturn(s);
+        when(store.mutate(any(),any(),isNull(),any())).thenAnswer(call->{Consumer<CreationState> edit=call.getArgument(3);edit.accept(s);return s;});
+        var job=json.createObjectNode().put("job_id","job").put("store_id","tenant").put("ai_plan_task_id","apt").put("status","partial_failed");
+        var group=job.putArray("groups").addObject().put("group_id","group-1").put("status","partial_failed");
+        var results=group.putArray("materials");
+        for(String slot:List.of("product_card-01","image_text-01","image_text-02")) {
+            boolean card=slot.startsWith("product_card");
+            s.generationIssues.add(new CreationState.GenerationIssue("123","商品","生成失败",card?"IMAGE":"CAROUSEL",null,null,slot));
+            var item=results.addObject().put("material_id",slot).put("version","v1").put("status","succeeded")
+                    .put("material_type",card?"product_card":"image_text");
+            var frames=item.putObject("urls").putArray("image_urls");
+            for(int i=0;i<(card?1:4);i++)frames.add("https://example.test/"+slot+"-"+i+".jpg");
+            item.putObject("content").put("title","商品").put("text","商品配文");
+            var detail=item.putObject("detail").put("set_id",slot).put("carousel_audio_policy","muse_optional_v1");
+            var trace=detail.putObject("generation_trace").put("recovery","original_image_receipt_v1")
+                    .put("job_id","job").put("group_id","group-1").put("material_id",slot)
+                    .put("set_id",slot).put("render_plan_id",s.generationBudgetId);
+            if(card)switch(scenario) {
+                case "wrongPlan" -> trace.put("render_plan_id","b".repeat(64));
+                case "wrongJob" -> trace.put("job_id","old");
+                case "wrongSlot" -> trace.put("set_id","product_card-02");
+                case "missingTrace" -> detail.remove("generation_trace");
+                case "dismissed" -> s.dismissedGenerationIssues.add(new CreationState.GenerationIssueDismissal("job","123","IMAGE",slot));
+                case "duplicate" -> results.add(item.deepCopy());
+            }
+        }
+        when(engine.get(anyString())).thenReturn(job);
+        when(charges.settledImagePlan("tenant","planned:plan:job","account","user",26)).thenReturn(!scenario.equals("unsettled"));
+        when(assets.detail(any(),anyString())).thenAnswer(call->CreationPayloadTest.asset(call.getArgument(1),"IMAGE","APPROVED",null,null,null));
+        when(importer.reference(any(),any(),anyString(),anyString(),anyString(),anyString(),anyString(),any(),anyBoolean()))
+                .thenAnswer(call->call.getArgument(2));
+        when(carousel.createGenerated(any(),any(),any()).id()).thenReturn("album1","album2");
+        var service=new CreationWorkflowService(store,null,null,null,engine,json,importer,assets,carousel,
+                mock(CreationPayloadBuilder.class),null,mock(PlatformTransactionManager.class));
+        service.generationCharges(charges);
+        if(scenario.equals("ok")) {
+            service.process(s);
+            service.process(s);
+            assertEquals(3,s.materials.size());
+            assertEquals(9,s.materials.stream().mapToInt(m->m.imageAssetIds.size()).sum());
+            assertTrue(s.materials.stream().allMatch(m->"READY".equals(m.status)));
+            verify(charges).settledImagePlan("tenant","planned:plan:job","account","user",26);
+            verifyNoMoreInteractions(charges);
+        } else {
+            assertThrows(BizException.class,()->service.process(s));
+            assertTrue(s.materials.isEmpty());verifyNoInteractions(importer);
+        }
+        verify(engine,never()).post(any(),any());
+        verify(charges,never()).finishMeasured(any(),any(),any());
+    }
+
     @Test void originalAndAiVersionsDoNotInflateCompletionOrReplaceExistingFiles() throws Exception {
         var store=mock(CreationStore.class);var engine=mock(CreationEngineClient.class);
         var s=new CreationState();s.tenantId="tenant";s.planId="plan";s.engineJobId="job";s.generationStatus="RUNNING";

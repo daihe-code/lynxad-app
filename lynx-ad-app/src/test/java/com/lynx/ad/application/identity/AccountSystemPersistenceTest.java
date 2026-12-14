@@ -583,10 +583,16 @@ public class AccountSystemPersistenceTest {
         assertEquals(1,f.points.ledger("a",1,10).size());
         var delivered=new GenerationCharges.MeasuredUsage(
                 Map.of(WorkspacePricing.VIDEO_SECOND,4*22,WorkspacePricing.IMAGE_UNIT,4*5),List.of());
+        assertFalse(charges.settledImagePlan("a","batch","x","a",26));
         f.tx.executeWithoutResult(s->{
             charges.finishMeasured("a","batch",delivered);
             charges.finishMeasured("a","batch",delivered);
         });
+        assertTrue(charges.settledImagePlan("a","batch","x","a",26));
+        assertFalse(charges.settledImagePlan("a","batch","x","a",49));
+        assertFalse(charges.settledImagePlan("a","batch","other","a",26));
+        assertFalse(charges.settledImagePlan("a","batch","x","other",26));
+        assertFalse(charges.settledImagePlan("a","failed","x","a",1));
         assertEquals(new BigDecimal("-195.0000"),f.points.balance("a").available());
         assertEquals(new BigDecimal("196.0000"),f.points.balance("a").consumed());
         assertEquals(0,f.points.balance("a").frozen().signum());
