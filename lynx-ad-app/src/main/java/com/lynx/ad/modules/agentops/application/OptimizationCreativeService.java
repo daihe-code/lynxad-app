@@ -72,7 +72,11 @@ public class OptimizationCreativeService {
             if(product.price()!=null&&(product.priceInfo()==null||product.priceInfo().minPrice().compareTo(product.priceInfo().maxPrice())==0))productBody.put("price",product.price());
             var request=json.createObjectNode().put("request_id",event.id()).put("store_id",event.tenant()).put("account_id",context.accountId).put("aweme_id",context.awemeId).put("plan_id",facts.path("qcId").asText());request.set("product",productBody);request.set("strategy",strategy.deepCopy());
             var body=json.createObjectNode();body.set("request",request);body.set("strategy",strategy.deepCopy());body.set("context",json.valueToTree(context));
-            jobs.reserve(event,gateway.tactics().logicalRoot(p),state.policy(),body,owner);
+            body.put("chargeOnDelivery", true);
+            jobs.reserve(event,gateway.tactics().logicalRoot(p),state.policy(),body,owner,()->{
+                if(charges!=null) charges.beginDelivery(event.tenant(),"optimization:"+event.id(),context.accountId,
+                        state.policy().creativeGeneration().authorizedBy(),MaterialPointUsage.reserve(strategy.path("target").asText(),1));
+            });
         }catch(RuntimeException ex){journal.finish(event,"SKIPPED",ex instanceof BizException?ex.getMessage():"生成条件检查失败",null);}
         finally{journal.releaseAccount(event.tenant(),event.accountId(),owner);}
     }
@@ -83,14 +87,15 @@ public class OptimizationCreativeService {
     public List<Job> history(String tenant,String plan){var p=gateway.plan(tenant,plan);return jobs.sharedHistory(tenant,gateway.tactics().logicalRoot(p));}
     public void approve(String tenant,String plan,String id,boolean approved){
         var job=jobs.get(tenant,id).orElseThrow(()->new BizException(1405,"生成记录不存在"));var current=gateway.plan(tenant,plan);if(!job.logicalPlanId().equals(gateway.tactics().logicalRoot(current)))throw new BizException(1405,"生成记录不属于该计划");
-        if(approved)active(gateway.plan(tenant,job.planId()),job.version());jobs.approve(tenant,id,approved);
+        if(approved)active(gateway.plan(tenant,job.planId()),job.version());
+        jobs.approve(tenant,id,approved,queued->settle(queued,"optimization:"+id,null));
     }
     private void advance(Job job){
         var body=(ObjectNode)job.body().deepCopy();body.remove("error");
         String chargeKey="optimization:"+job.id();
         // First reconcile an already submitted publication, even if a user has since revoked authorization.
         if(Set.of("PUBLISHING","REMOVING").contains(job.status())){reconcile(job,body);return;}
-        if(stopping(job.tenant())) {drainStoppingJob(job,chargeKey,body);return;}
+        if("SETTLING".equals(job.status()) || stopping(job.tenant())) {drainStoppingJob(job,chargeKey,body);return;}
         AdPlan p;OptimizationStore.State state;
         try{p=gateway.plan(job.tenant(),job.planId());state=active(p,job.version());}
         catch(BizException ex){
@@ -125,8 +130,13 @@ public class OptimizationCreativeService {
                     var request=body.path("request");
                     var actor=state.policy().creativeGeneration().authorizedBy();
                     if(charges!=null){
-                        charges.hold(job.tenant(),chargeKey,request.path("account_id").asText(),actor,
-                                MaterialPointUsage.reserve(body.path("strategy").path("target").asText(),1));
+                        // Only queues created before transactional admission may lack a billing record.
+                        if ("QUEUED".equals(job.status()) && !body.path("chargeOnDelivery").asBoolean()
+                                && charges.quote(job.tenant(),chargeKey)==null) {
+                            charges.beginDelivery(job.tenant(),chargeKey,request.path("account_id").asText(),actor,
+                                    MaterialPointUsage.reserve(body.path("strategy").path("target").asText(),1));
+                            body.put("chargeOnDelivery",true);
+                        }
                         charges.validate(job.tenant(),chargeKey);
                     }
                     var ticketBody=(ObjectNode)request.deepCopy();
@@ -142,6 +152,7 @@ public class OptimizationCreativeService {
                     return;
                 }
                 jobs.update(job,"GENERATING",body);job=jobs.get(job.tenant(),job.id()).orElseThrow();
+                if (!"GENERATING".equals(job.status())) return;
                 try{receipt=ticket==null?monitoring.creative(job.tenant(),"",body.path("request")):monitoring.creative(job.tenant(),"",body.path("request"),ticket);}
                 catch(BizException ex){
                     if(ex.code()==8002)settle(job,chargeKey,null);
@@ -158,7 +169,9 @@ public class OptimizationCreativeService {
             if(!terminal(result)){if("UNCERTAIN".equals(receipt.path("status").asText())||job.createdAt().plusSeconds(7200).isBefore(Instant.now())){body.put("error","原生成任务尚未完成或投递不明确，请核查引擎任务 "+engineId+"；不会创建重复任务，可停止本批后续发布");jobs.update(job,"UNKNOWN",body);}else jobs.update(job,"GENERATING",body);return;}
             var material=parse(result,job.productId(),body.path("strategy").path("target").asText(),engineId);
             if(material==null){settle(job,chargeKey,null,"succeeded".equals(result.path("status").asText()));String reason=body.path("directionPlan").path("failure_reason").asText();body.put("error",reason.isBlank()?"未生成符合当前策略的完整素材，请查看引擎任务":"素材方向规划未通过，任务已停止："+reason);jobs.update(job,"FAILED",body);return;}
-            if(!state.policy().creativeGeneration().autoPublish())settle(job,chargeKey,material);
+            // Publication, moderation and trial are downstream of a delivered creative.
+            if(body.path("chargeOnDelivery").asBoolean() || !state.policy().creativeGeneration().autoPublish())
+                settle(job,chargeKey,material);
             body.set("material",json.valueToTree(material));jobs.update(job,state.policy().creativeGeneration().autoPublish()?"SYNCING":"REVIEW",body);
             journal.notice(job.tenant(),job.planId(),"OPTIMIZATION_EXECUTION","自动生成素材已完成",state.policy().creativeGeneration().autoPublish()?"正在同步所选账户，等待发布检查":"请到自动盯盘页面审核素材并确认发布");return;
         }
@@ -170,7 +183,7 @@ public class OptimizationCreativeService {
             if("FAILED".equals(material.status)){settle(job,chargeKey,null,material.processing!=null
                     &&"UNCERTAIN".equals(material.processing.syncStatus()));body.put("error",material.error);jobs.update(job,"FAILED",body);return;}
             if(!"READY".equals(material.status)){jobs.update(job,"SYNCING",body);return;}
-            settle(job,chargeKey,material);
+            if(!body.path("chargeOnDelivery").asBoolean())settle(job,chargeKey,material);
             if(creativeContexts!=null&&!body.path("approved").asBoolean()){
                 creativeContexts.hydrate(context,material);body.set("material",json.valueToTree(material));
                 if("FAILED".equals(material.creativeProfileStatus)){body.put("error","实际素材场景尚未确认，已转为人工审核，不自动发布");jobs.update(job,"REVIEW",body);return;}
@@ -193,7 +206,7 @@ public class OptimizationCreativeService {
                 body.put("error",com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.STOPPED);
                 jobs.update(job,"CANCELLED",body);
             }
-            case "GENERATING","UNKNOWN" -> {
+            case "GENERATING","UNKNOWN","SETTLING" -> {
                 var receipt=monitoring.creative(job.tenant(),"/"+CreationEngineClient.query(job.id()),null);
                 if(receipt==null||!job.id().equals(receipt.path("request_id").asText()))return;
                 String engineId=receipt.path("job_id").asText();
@@ -204,6 +217,11 @@ public class OptimizationCreativeService {
                 settle(job,chargeKey,delivered);
                 body.put("engine_job_id",engineId);
                 if(delivered!=null)body.set("material",json.valueToTree(delivered));
+                if("SETTLING".equals(job.status())) {
+                    body.put("error","已停止后续发布和试投，原请求已按实际交付处理");
+                    jobs.update(job,"CANCELLED",body);
+                    return;
+                }
                 body.put("error","已核对原生成任务，团队已停止，不再自动发布");
                 jobs.update(job,delivered==null?"FAILED":"REVIEW",body);
             }

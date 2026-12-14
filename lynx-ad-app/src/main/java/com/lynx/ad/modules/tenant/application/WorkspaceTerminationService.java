@@ -223,7 +223,7 @@ public class WorkspaceTerminationService {
                 AND (status IN ('QUEUED','SENDING','UNCERTAIN') OR (status='CREATED' AND applied=0))
                 """,tenant),count("""
                 SELECT COUNT(*) FROM optimization_creative_job WHERE tenant_id=?
-                AND status IN ('QUEUED','GENERATING','UNKNOWN','SYNCING','PUBLISHING','PLATFORM_REVIEW','TRIAL','REMOVING')
+                AND status IN ('QUEUED','GENERATING','UNKNOWN','SETTLING','SYNCING','PUBLISHING','PLATFORM_REVIEW','TRIAL','REMOVING')
                 """,tenant),count("SELECT COUNT(*) FROM point_reservation WHERE tenant_id=? AND status='HELD'",tenant),
                 count("SELECT COUNT(*) FROM workspace_generation_admission WHERE tenant_id=?",tenant));
     }

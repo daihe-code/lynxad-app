@@ -78,9 +78,9 @@ class VideoRemakeServiceTest {
         assertEquals(10, service.continuationPreview("tenant", "actor", ID).retainedSeconds());
         assertThrows(BizException.class, () -> service.continueCheckpoint("tenant", "actor", ID,
                 new VideoRemakeService.ContinueCheckpoint(hash, BigDecimal.valueOf(2775))));
-        verify(charges, never()).holdRemakeContinuation(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyInt(), any());
+        verify(charges, never()).beginRemakeContinuation(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyInt(), any());
         service.continueCheckpoint("tenant", "actor", ID, new VideoRemakeService.ContinueCheckpoint(hash, points));
-        verify(charges).holdRemakeContinuation("tenant", "remake:" + ID, "remake-continuation:" + ID, "binding", "actor", 60, 50, 5, points);
+        verify(charges).beginRemakeContinuation("tenant", "remake:" + ID, "remake-continuation:" + ID, "binding", "actor", 60, 50, 5, points);
         var saved = ArgumentCaptor.forClass(String.class);
         verify(store).queueConfirmation(eq(original), saved.capture());
         assertTrue(saved.getValue().contains("_resume_checkpoint"));
@@ -107,7 +107,7 @@ class VideoRemakeServiceTest {
                 new VideoRemakeService.ContinueCheckpoint(hash, points)));
         verify(store, never()).queueConfirmation(any(), any());
         service.continueCheckpoint("tenant", "actor", ID, new VideoRemakeService.ContinueCheckpoint(hash, points));
-        verify(charges).holdRemakeContinuation("tenant", "remake:" + ID, "remake-reference-repair:" + ID, "binding", "actor", 60, 50, 5, points);
+        verify(charges).beginRemakeContinuation("tenant", "remake:" + ID, "remake-reference-repair:" + ID, "binding", "actor", 60, 50, 5, points);
         var saved = ArgumentCaptor.forClass(String.class);
         verify(store).queueConfirmation(eq(prior), saved.capture());
         assertTrue(saved.getValue().contains("_previous_resume"));
@@ -183,14 +183,13 @@ class VideoRemakeServiceTest {
         assertEquals(List.of("请按说明存放"), view.adNotices());
         assertEquals(1920, view.outputSpec().path("width").asInt());
         assertEquals(RATE, view.quote().points());
-        verify(charges).access("tenant", RATE);
-        verifyNoMoreInteractions(charges);
+        verifyNoInteractions(charges);
         var confirmation = new VideoRemakeService.Confirm("新标题",
                 List.of(new VideoRemakeService.ShotEdit("镜头缓慢从杯口移到杯身的把手", "这是新台词", "新字幕")), true, RATE);
         assertEquals("CONFIRMING", service.confirm("tenant", "actor", ID, confirmation).phase());
         assertEquals("CONFIRMING", service.confirm("tenant", "actor", ID, confirmation).phase());
 
-        verify(charges).hold("tenant", "remake:" + ID, "binding", "actor", Map.of("video", 1));
+        verify(charges).beginDelivery("tenant", "remake:" + ID, "binding", "actor", Map.of("video", 1));
         verify(store).queueConfirmation(eq(review), contains("这是新台词"));
         verify(charges, never()).finish(any(), any(), any());
     }
@@ -214,7 +213,7 @@ class VideoRemakeServiceTest {
         service.advance();
         service.advance();
 
-        verify(charges, times(1)).hold("tenant", "remake:" + ID, "binding", "actor", Map.of("video", 1));
+        verify(charges, times(1)).beginDelivery("tenant", "remake:" + ID, "binding", "actor", Map.of("video", 1));
         var payload = ArgumentCaptor.forClass(String.class);
         verify(store, times(1)).queueConfirmation(argThat(task -> phase.equals(task.phase())), payload.capture());
         assertEquals(awaitingConfirmation().path("plan"), json.readTree(payload.getValue()).path("plan"));
@@ -232,7 +231,7 @@ class VideoRemakeServiceTest {
         });
         when(store.find("tenant", ID, true)).thenAnswer(call -> Optional.of(leased(waiting, lease.get())));
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(awaitingConfirmation());
-        when(charges.hold("tenant", "remake:" + ID, "binding", "actor", Map.of("video", 1)))
+        when(charges.beginDelivery("tenant", "remake:" + ID, "binding", "actor", Map.of("video", 1)))
                 .thenThrow(new BizException(1903, "可用积分不足"));
 
         service.advance();
@@ -330,11 +329,10 @@ class VideoRemakeServiceTest {
                 new VideoRemakeService.ShotEdit("镜头转向桌面的水杯并拉近", "水杯细节", "水杯"));
         assertThrows(BizException.class, () -> service.confirm("tenant", "actor", ID,
                 new VideoRemakeService.Confirm("成片", shots, true, RATE)));
-        verify(charges).access("tenant", expected);
-        verifyNoMoreInteractions(charges);
+        verifyNoInteractions(charges);
         var result = service.confirm("tenant", "actor", ID, new VideoRemakeService.Confirm("成片", shots, true, expected));
         assertEquals("CONFIRMING", result.phase());
-        verify(charges).hold("tenant", "remake:" + ID, "binding", "actor", units);
+        verify(charges).beginDelivery("tenant", "remake:" + ID, "binding", "actor", units);
     }
 
     @ParameterizedTest
@@ -366,7 +364,7 @@ class VideoRemakeServiceTest {
                 new VideoRemakeService.ShotEdit("镜头定格在桌面的水杯上", "新台词四", "新字幕四"));
         var result = service.confirm("tenant", "actor", ID, new VideoRemakeService.Confirm("成片", shots, true, expected));
         assertEquals("CONFIRMING", result.phase());
-        verify(charges).hold("tenant", "remake:" + ID, "binding", "actor", units);
+        verify(charges).beginDelivery("tenant", "remake:" + ID, "binding", "actor", units);
     }
 
     @Test
@@ -420,7 +418,7 @@ class VideoRemakeServiceTest {
         when(charges.quote("tenant", "remake:" + ID)).thenReturn(new GenerationCharges.Quote(null,
                 units, Map.of(WorkspacePricing.REMAKE_720P_SECOND, BigDecimal.valueOf(40))));
         service.confirm("tenant", "actor", ID, new VideoRemakeService.Confirm(null, null, true, points));
-        verify(charges).hold("tenant", "remake:" + ID, "binding", "actor", units);
+        verify(charges).beginDelivery("tenant", "remake:" + ID, "binding", "actor", units);
         var confirmation = ArgumentCaptor.forClass(String.class);
         verify(store).queueConfirmation(eq(review), confirmation.capture());
         assertEquals("a".repeat(64), json.readTree(confirmation.getValue()).path("quote_token").asText());
@@ -428,8 +426,8 @@ class VideoRemakeServiceTest {
     }
 
     @Test
-    void newTemplateAutomaticallyHoldsAndQueuesOnceWithoutWaitingForUser() throws Exception {
-        var waiting = row("PLANNING", AUTO_TEMPLATE_REQUEST);
+    void admittedTemplateQueuesOnceWithoutCheckingTheBalanceAgain() throws Exception {
+        var waiting = row("PLANNING", admittedTemplate());
         var lease = new java.util.concurrent.atomic.AtomicReference<String>();
         when(store.due()).thenReturn(List.of(waiting));
         when(store.claim(eq(waiting), anyString())).thenAnswer(call -> {
@@ -451,7 +449,8 @@ class VideoRemakeServiceTest {
 
         var confirmation = ArgumentCaptor.forClass(String.class);
         var order = inOrder(charges, store, engine);
-        order.verify(charges).hold("tenant", "remake:" + ID, "binding", "actor", units);
+        order.verify(charges).holdAdmittedPlanned("tenant", "remake:" + ID, "binding", "actor", units, "postpaid:remake:" + ID);
+        verify(charges, never()).beginDelivery(any(), any(), any(), any(), any());
         order.verify(charges).quote("tenant", "remake:" + ID);
         order.verify(store).queueConfirmation(argThat(task -> "PLANNING".equals(task.phase())), confirmation.capture());
         verify(store, times(1)).queueConfirmation(any(), anyString());
@@ -493,7 +492,7 @@ class VideoRemakeServiceTest {
         when(store.find("tenant", ID, true)).thenAnswer(call -> Optional.of(leased(waiting, lease.get())));
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null))
                 .thenReturn(awaitingTemplateQuote("a".repeat(64), 45, 720));
-        when(charges.hold("tenant", "remake:" + ID, "binding", "actor", Map.of(WorkspacePricing.REMAKE_720P_SECOND, 45)))
+        when(charges.beginDelivery("tenant", "remake:" + ID, "binding", "actor", Map.of(WorkspacePricing.REMAKE_720P_SECOND, 45)))
                 .thenThrow(new BizException(1901, "积分不足"));
 
         service.advance();
@@ -601,11 +600,18 @@ class VideoRemakeServiceTest {
         verify(store, never()).create(anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
 
         when(store.ownsAsset("tenant", "actor", "binding", portrait, "image")).thenReturn(true);
+        doThrow(new BizException(1903, "积分不足")).doNothing().when(charges)
+                .admitPlanning("tenant", "postpaid:remake:" + ID, "binding", "actor");
+        assertEquals(1903, assertThrows(BizException.class, () -> service.create("tenant", "actor", request)).code());
+        verify(store, never()).create(any(), any(), any(), any(), any(), any());
         when(store.find("tenant", ID, false)).thenReturn(Optional.empty(), Optional.empty(), Optional.of(row("CREATING")));
         service.create("tenant", "actor", request);
+        service.create("tenant", "actor", request);
+        verify(charges, times(2)).admitPlanning("tenant", "postpaid:remake:" + ID, "binding", "actor");
         var payload = ArgumentCaptor.forClass(String.class);
         verify(store).create(eq("tenant"), eq(ID), eq("actor"), eq("binding"), eq("水杯"), payload.capture());
         var engineInput = json.readTree(payload.getValue());
+        assertTrue(engineInput.path("_delivery_admitted").asBoolean());
         assertEquals(portrait, engineInput.at("/kling_portrait/image_asset_id").asText());
         assertTrue(engineInput.at("/kling_portrait/rights_confirmed").asBoolean());
         assertTrue(engineInput.at("/kling_portrait/adult_confirmed").asBoolean());
@@ -727,9 +733,27 @@ class VideoRemakeServiceTest {
         verify(store, never()).ownsAsset(anyString(), anyString(), anyString(), anyString(), eq("image"));
     }
 
+    private String admittedTemplate() throws Exception {
+        return json.readValue(AUTO_TEMPLATE_REQUEST, com.fasterxml.jackson.databind.node.ObjectNode.class)
+                .put("_delivery_admitted", true).toString();
+    }
+
+    @Test
+    void failedPlanningClosesAdmissionWithoutDebitingPoints() throws Exception {
+        var task = row("PLANNING", admittedTemplate());
+        when(store.due()).thenReturn(List.of(task));
+        when(store.claim(eq(task), anyString())).thenReturn(true);
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null))
+                .thenReturn(json.createObjectNode().put("id", ENGINE).put("store_id", "tenant").put("status","failed"));
+        when(store.update(eq(task), anyString(), eq("FAILED"), eq(ENGINE), anyString(), eq(0L))).thenReturn(true);
+        service.advance();
+        verify(charges).releasePlanningAdmission("tenant","postpaid:remake:" + ID);
+        verifyNoMoreInteractions(charges);
+    }
+
     @Test
     void engineCreateReceivesTemplateModeButNotAppOnlyAutoConfirmMarker() throws Exception {
-        var task = row("CREATING", AUTO_TEMPLATE_REQUEST);
+        var task = row("CREATING", admittedTemplate());
         when(store.due()).thenReturn(List.of(task));
         when(store.claim(eq(task), anyString())).thenReturn(true);
         when(engine.remake(eq("POST"), eq("/tasks"), any())).thenReturn(
@@ -741,6 +765,7 @@ class VideoRemakeServiceTest {
         verify(engine).remake(eq("POST"), eq("/tasks"), payload.capture());
         assertTrue(payload.getValue().path("template_driven").booleanValue());
         assertFalse(payload.getValue().has("_template_auto_confirm"));
+        assertFalse(payload.getValue().has("_delivery_admitted"));
         verify(store).update(eq(task), anyString(), eq("PLANNING"), eq(ENGINE), isNull(), eq(3L));
     }
 

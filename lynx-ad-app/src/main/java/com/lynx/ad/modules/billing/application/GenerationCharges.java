@@ -116,7 +116,7 @@ public class GenerationCharges {
         return registerCurrentActor(tenant,task,binding,fallbackActor,requested,false);
     }
 
-    /** Ordinary user-initiated material generation is metered on delivery. */
+    /** Start a metered generation job without freezing the quoted amount. */
     @Transactional
     public boolean beginDelivery(String tenant,String task,String binding,String fallbackActor,Map<String,Integer> requested) {
         return registerCurrentActor(tenant,task,binding,fallbackActor,requested,true);
@@ -187,7 +187,7 @@ public class GenerationCharges {
 
     public void requireRemakeReleased(String tenant, String chargeKey) {
         if (wallet.reservation(tenant, chargeKey).filter(r -> "RELEASED".equals(r.status())).isEmpty())
-            throw new BizException(1903, "上一笔复刻预占未释放或已结算，不能重复预占");
+            throw new BizException(1903, "上一笔复刻尚未结束或已结算，不能重复续跑");
     }
 
     static Quote remainingRemake(Quote prior, int totalSeconds, int remainingSeconds, int remainingImages) {
@@ -211,7 +211,7 @@ public class GenerationCharges {
     }
 
     @Transactional
-    public void holdRemakeContinuation(String tenant, String original, String continuation, String binding, String actor,
+    public void beginRemakeContinuation(String tenant, String original, String continuation, String binding, String actor,
             int totalSeconds, int remainingSeconds, int remainingImages, BigDecimal acceptedPoints) {
         foundation.ensure(tenant);
         requireAccess(tenant);
@@ -222,13 +222,13 @@ public class GenerationCharges {
             throw new BizException(1902, "续跑授权或积分已变化，请重新确认");
         var previous = quote(tenant, continuation);
         if (previous != null) {
-            if (!previous.equals(remaining)) throw new BizException(1902, "续跑积分预占不一致");
+            if (!previous.equals(remaining)) throw new BizException(1902, "续跑积分报价不一致");
             validate(tenant, continuation);
             return;
         }
         credits.ensureCurrentGrant(tenant);
-        var reserved = wallet.reserve(tenant, continuation, binding, actor, remaining.total());
-        if (!"HELD".equals(reserved.status())) throw new BizException(1903, "续跑积分预占未生效");
+        var record = wallet.registerDelivery(tenant, continuation, binding, actor, remaining.total(), null);
+        if (!"HELD".equals(record.status())) throw new BizException(1903, "续跑计费记录已失效");
         try {
             jdbc.update("INSERT INTO workspace_generation_charge(tenant_id,task_key,rates_json) VALUES(?,?,?)",
                     tenant, continuation, json.writeValueAsString(remaining));

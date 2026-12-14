@@ -47,6 +47,7 @@ public class VideoRemakeService {
     private com.lynx.ad.modules.tenant.application.WorkspaceFoundation teamLifecycle;
     private static final Logger LOG = LoggerFactory.getLogger(VideoRemakeService.class);
     private static final String TEMPLATE_AUTO_CONFIRM = "_template_auto_confirm";
+    private static final String DELIVERY_ADMITTED = "_delivery_admitted";
     private static final Pattern INTERNAL_MODEL_NAME = Pattern.compile(
             "(?i)(?<![a-z])(?:muse|useapi|kling|seedance|happy[ _-]?horse)(?![a-z])|可灵");
     private static final String GENERATION_FAILED = "生成失败";
@@ -329,6 +330,9 @@ public class VideoRemakeService {
             var previous = store.find(tenant, id, false);
             if (previous.isPresent()) return summary(owned(tenant, actor, id));
             if (store.recent(tenant, actor) >= 10) throw input("近 24 小时的复刻分析次数已用完");
+            // The user starts one job here. Its final specification is not known until analysis returns.
+            charges.admitPlanning(tenant, admissionKey(id), request.bindingId(), actor);
+            payload.put(DELIVERY_ADMITTED, true);
             store.create(tenant, id, actor, request.bindingId(), productName, payload.toString());
             return summary(owned(tenant, actor, id));
         });
@@ -354,7 +358,6 @@ public class VideoRemakeService {
             var charge = remakeCharge(task, data);
             if (charge != null) {
                 quote = charge.quote();
-                charges.access(tenant, quote.points());
             }
         } else if (task.confirmation() != null && (finished || "GENERATING".equals(task.phase()))) {
             var reserved = charges.quote(tenant, chargeKey(task));
@@ -408,13 +411,25 @@ public class VideoRemakeService {
             store.lockWorkspace(task.tenant());
             var locked = store.find(task.tenant(), task.id(), true).orElseThrow();
             if (!"REVIEW".equals(locked.phase())) return summary(locked);
-            charges.hold(task.tenant(), chargeKey(locked), locked.binding(), task.actor(), charge.units());
+            registerCharge(locked, charge);
             var quote = charges.quote(task.tenant(), chargeKey(locked));
             if (quote == null || !quote.requested().equals(charge.units()) || quote.total().compareTo(accepted) != 0)
                 throw input("生成积分已变化，请刷新后再确认");
             store.queueConfirmation(locked, payload.toString());
             return summary(store.find(task.tenant(), task.id(), false).orElseThrow());
         });
+    }
+
+    private static String admissionKey(String id) { return "postpaid:remake:" + id; }
+
+    private void registerCharge(Task task, RemakeCharge charge) {
+        if (parse(task.request()).path(DELIVERY_ADMITTED).asBoolean()) {
+            charges.holdAdmittedPlanned(task.tenant(), chargeKey(task), task.binding(), task.actor(),
+                    charge.units(), admissionKey(task.id()));
+        } else {
+            // Unquoted jobs created before admission tracking have no proof of a positive opening balance.
+            charges.beginDelivery(task.tenant(), chargeKey(task), task.binding(), task.actor(), charge.units());
+        }
     }
 
     private RemakeCharge remakeCharge(Task task, JsonNode data) {
@@ -583,7 +598,7 @@ public class VideoRemakeService {
                 throw input("任务状态已变化，请刷新后再试");
             if (quote.referenceRepair()) charges.requireRemakeReleased(tenant, continuationChargeKey(locked));
             var charge = quote.referenceRepair() ? referenceRepairChargeKey(locked) : continuationChargeKey(locked);
-            charges.holdRemakeContinuation(tenant, originalChargeKey(locked), charge, locked.binding(), actor,
+            charges.beginRemakeContinuation(tenant, originalChargeKey(locked), charge, locked.binding(), actor,
                     quote.totalSeconds(), quote.remainingSeconds(), quote.remainingImages(), quote.points());
             var confirmation = (ObjectNode) parse(locked.confirmation());
             if (quote.referenceRepair()) {
@@ -627,7 +642,7 @@ public class VideoRemakeService {
                 advance(task, token);
             } catch (RemakeEngineError ex) {
                 if ("CREATING".equals(task.phase()) && ex.inputRejected() && ex.status() != 404) {
-                    store.update(task, token, "FAILED", task.engine(), ex.getMessage(), 0);
+                    fail(task, token, ex.getMessage(), false);
                 } else {
                     store.update(task, token, task.phase(), task.engine(), ex.getMessage(), 30);
                 }
@@ -662,6 +677,7 @@ public class VideoRemakeService {
             var payload = (ObjectNode) parse(task.request());
             payload.remove("_charge_by_second");
             payload.remove(TEMPLATE_AUTO_CONFIRM);
+            payload.remove(DELIVERY_ADMITTED);
             var reply = engine.remake("POST", "/tasks", payload);
             if (!task.tenant().equals(reply.path("store_id").asText())) throw input("复刻任务归属不匹配");
             store.update(task, token, "PLANNING", identifier(reply.path("id").asText(), "rpt_"), null, 3);
@@ -695,7 +711,7 @@ public class VideoRemakeService {
         switch (remote) {
             case "awaiting_confirmation" -> {
                 if (!"PLANNING".equals(task.phase()) && !"REVIEW".equals(task.phase())) throw input("引擎确认记录待核对");
-                // Only template tasks started with the one-step flow authorize a background hold.
+                // Only template tasks started with the one-step flow authorize background confirmation.
                 if (templateDriven(task) && !templateAutoConfirm(task)) {
                     if (remakeCharge(task, current) == null) throw input("模板复刻的预算尚未核对");
                     store.update(task, token, "REVIEW", task.engine(), null, 30);
@@ -743,7 +759,7 @@ public class VideoRemakeService {
                 store.lockWorkspace(task.tenant());
                 var locked = store.find(task.tenant(), task.id(), true).orElseThrow();
                 if (!token.equals(locked.lease()) || !Set.of("PLANNING", "REVIEW").contains(locked.phase())) return null;
-                charges.hold(locked.tenant(), chargeKey(locked), locked.binding(), locked.actor(), charge.units());
+                registerCharge(locked, charge);
                 var quote = charges.quote(locked.tenant(), chargeKey(locked));
                 if (quote == null || !quote.requested().equals(charge.units())
                         || quote.total().compareTo(charge.quote().points()) != 0)
@@ -782,8 +798,10 @@ public class VideoRemakeService {
 
     private void fail(Task task, String token, String error, boolean paid) {
         tx.executeWithoutResult(status -> {
-            if (store.update(task, token, "FAILED", task.engine(), error, 0) && paid)
-                charges.finish(task.tenant(), chargeKey(task), Map.of());
+            if (!store.update(task, token, "FAILED", task.engine(), error, 0)) return;
+            if (paid) charges.finish(task.tenant(), chargeKey(task), Map.of());
+            else if (parse(task.request()).path(DELIVERY_ADMITTED).asBoolean())
+                charges.releasePlanningAdmission(task.tenant(), admissionKey(task.id()));
         });
     }
 

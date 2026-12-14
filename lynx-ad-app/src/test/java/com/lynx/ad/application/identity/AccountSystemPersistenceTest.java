@@ -514,6 +514,48 @@ public class AccountSystemPersistenceTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void remakeAndMonitoringShareDebtButNotAnAdmissionOrACharge(String mode) throws Exception {
+        var f=fixture(mode);
+        bind(f,"a","x","1001","ACTIVE","a",null);
+        var pricing=new WorkspacePricing();
+        pricing.setEnabled(true);
+        String remake=WorkspacePricing.REMAKE_720P_SECOND, video=WorkspacePricing.VIDEO_SECOND;
+        pricing.getGenerationPoints().put(remake,2L);
+        pricing.getGenerationPoints().put(video,3L);
+        var subscriptions=mock(SubscriptionSupport.class);
+        var tenant=new TenantId("a");
+        when(subscriptions.effective(eq(tenant),any())).thenReturn(Optional.of(activeSubscription(tenant,9900)));
+        var charges=new GenerationCharges(pricing,mock(WorkspacePointOrders.class),new WorkspaceFoundation(f.jdbc),
+                f.points,f.bindings,f.jdbc,new com.fasterxml.jackson.databind.ObjectMapper(),subscriptions);
+        String admission="postpaid:remake:first", monitor="optimization:one";
+        f.tx.executeWithoutResult(s->{
+            f.points.credit("a","start",BigDecimal.ONE);
+            charges.admitPlanning("a",admission,"x","a");
+            charges.beginDelivery("a",monitor,"x","a",Map.of(video,30));
+            charges.beginDelivery("a","remake:failed","x","a",Map.of(remake,60));
+            charges.finish("a","remake:failed",Map.of());
+            charges.beginRemakeContinuation("a","remake:failed","remake-continuation:r","x","a",60,15,0,BigDecimal.valueOf(30));
+        });
+        assertEquals(0,f.points.balance("a").frozen().signum());
+        assertEquals(1,f.points.ledger("a",1,10).size());
+        for(int retry=0;retry<2;retry++) f.tx.executeWithoutResult(s->
+                charges.finishMeasured("a",monitor,new GenerationCharges.MeasuredUsage(Map.of(video,20),List.of())));
+        assertEquals(new BigDecimal("-59.0000"),f.points.balance("a").available());
+        assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->charges.admitPlanning("a","postpaid:remake:new","x","a")));
+        assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->charges.beginDelivery("a","optimization:two","x","a",Map.of(video,30))));
+        f.tx.executeWithoutResult(s->{
+            charges.holdAdmittedPlanned("a","remake:first","x","a",Map.of(remake,45),admission);
+            charges.validate("a","remake:first");
+            charges.finishMeasured("a","remake:first",new GenerationCharges.MeasuredUsage(Map.of(remake,21),List.of()));
+            charges.finishMeasured("a","remake-continuation:r",new GenerationCharges.MeasuredUsage(Map.of(remake,10),List.of()));
+        });
+        assertEquals(new BigDecimal("-121.0000"),f.points.balance("a").available());
+        f.tx.executeWithoutResult(s->f.points.creditRecharge("a","recharge:clear",BigDecimal.valueOf(122),"a",null));
+        assertEquals(new BigDecimal("1.0000"),f.points.balance("a").available());
+        assertEquals(0,f.points.balance("a").frozen().signum());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void positiveBalanceAdmitsWholeBatchAndDebitsOnlyAtDelivery(String mode) throws Exception {
         var f=fixture(mode);
         bind(f,"a","x","1001","ACTIVE","a",null);

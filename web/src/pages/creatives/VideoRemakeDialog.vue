@@ -14,7 +14,7 @@
         </div>
         <router-link v-if="capability?.availablePoints != null && !busy" class="remake-balance" :to="pointsRoute" @click="emit('close')">
           <AssetIcon name="sparkle" />
-          剩余 {{ formatPoints(capability.availablePoints) }} 积分
+          {{ capability.availablePoints < 0 ? '欠' : '剩余' }} {{ formatPoints(Math.abs(capability.availablePoints)) }} 积分
         </router-link>
       </div>
 
@@ -217,8 +217,8 @@
               <div><dt>分辨率</dt><dd>{{ expectedOutput ? resolutionLabel(expectedOutput) : capability?.sourceMatchingHd === false ? '720p' : '匹配原视频' }}</dd></div>
               <div v-if="selectedProduct"><dt>目标商品</dt><dd>{{ selectedProduct.name }}</dd></div>
             </dl>
-            <p v-if="estimatedShortfall" class="remake-error" role="status">{{ estimatedShortfall }}</p>
-            <p v-if="sourceMatchingReady" class="remake-muted">分析后自动生成，按成片规格预占积分。</p>
+            <p v-if="balanceWarning" class="remake-error" role="status">{{ balanceWarning }}</p>
+            <p v-else-if="sourceMatchingReady" class="remake-muted">分析后自动生成，交付后按实际成片扣分。</p>
           </section>
         </aside>
       </div>
@@ -319,8 +319,8 @@
             <span v-else class="remake-task-icon"><AssetIcon name="info-line" /></span>
             <div class="remake-progress-content">
               <h3 aria-live="polite">{{ taskProgress }}</h3>
-              <p v-if="templateQuote" class="remake-muted">最多 {{ task.outputSpec?.duration_seconds }} 秒，预占 {{ formatPoints(templateQuote.points) }} 积分，验收后按实际时长结算。</p>
-              <p v-else-if="task.quote" class="remake-muted">本次生成 {{ formatPoints(task.quote.points) }} 积分</p>
+              <p v-if="templateQuote" class="remake-muted">最多 {{ task.outputSpec?.duration_seconds }} 秒，预计 {{ formatPoints(templateQuote.points) }} 积分，交付后按实际时长结算。</p>
+              <p v-else-if="task.quote" class="remake-muted">预计 {{ formatPoints(task.quote.points) }} 积分，交付后按实际用量结算。</p>
               <p v-if="progressStage" class="remake-muted">可关闭弹窗，稍后从任务记录查看进度。</p>
               <p v-if="taskError" class="remake-error" role="alert">{{ taskError }}</p>
               <div class="remake-progress-actions">
@@ -376,6 +376,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ElMessageBox } from 'element-plus';
+import { useQueryClient } from '@tanstack/vue-query';
+import { pointsBalanceWarning } from '@/features/billing/billingApi';
 import { storeToRefs } from 'pinia';
 import { useAdvertisingAccountsStore } from '@/stores/advertisingAccounts';
 import { creationProducts, type CreationProduct } from '@/features/delivery/creationApi';
@@ -476,19 +478,12 @@ const expectedOutput = computed<RemakeVideoSpec | undefined>(() => {
   return { width: portrait ? shortEdge : longEdge, height: portrait ? longEdge : shortEdge,
     duration_seconds: Math.min(120, Math.max(4, Math.round(media.duration))) };
 });
-const estimatedPoints = computed(() => {
-  const spec = expectedOutput.value;
-  if (!spec) return;
-  const resolution = Math.min(spec.width, spec.height) === 1080 ? '1080p' : '720p';
-  const rate = capability.value?.pointsPerSecond?.[resolution];
-  if (rate != null) return rate * spec.duration_seconds;
+const queries = useQueryClient();
+const balanceWarning = computed(() => {
+  const data = capability.value;
+  if (!data?.subscribed || data.availablePoints == null || data.availablePoints > 0) return '';
+  return pointsBalanceWarning({ enabled: true, balanceStatus: 'EMPTY', availablePoints: data.availablePoints });
 });
-function pointShortfall(points: number | undefined, estimated = false) {
-  const available = capability.value?.availablePoints;
-  if (points == null || available == null || available >= points) return '';
-  return `本次${estimated ? '至少' : '生成'}需 ${formatPoints(points)} 积分，还差 ${formatPoints(points - available)} 积分。`;
-}
-const estimatedShortfall = computed(() => pointShortfall(estimatedPoints.value, true));
 const orientationLabel = (spec: RemakeVideoSpec) => spec.height > spec.width ? '竖屏 9:16' : '横屏 16:9';
 const resolutionLabel = (spec: RemakeVideoSpec) => `${spec.width} × ${spec.height}`;
 const pointsRoute = { path: '/accounts', query: { tab: 'workspace' } };
@@ -563,7 +558,12 @@ async function loadCapability() {
   capabilityError.value = '';
   try {
     const value = await getRemakeCapability();
-    if (alive && revision === capabilityRequest) capability.value = value;
+    if (alive && revision === capabilityRequest) {
+      if (value.availablePoints !== capability.value?.availablePoints) {
+        void queries.invalidateQueries({ queryKey: ['account-header-balance'] });
+      }
+      capability.value = value;
+    }
   } catch (cause) {
     if (alive && revision === capabilityRequest) {
       capability.value = undefined;
@@ -887,7 +887,7 @@ async function resumeCheckpoint() {
     const quote = await getRemakeResumeQuote(id);
     if (!alive || revision !== taskRequest) return;
     const repair = quote.referenceRepair ? '先重新导入报错的参考图，只补交失败的分镜。' : '';
-    await ElMessageBox.confirm(`${repair}保留已审核的 ${quote.retainedSeconds} 秒，只生成剩余 ${quote.remainingSeconds} 秒。预占 ${formatPoints(quote.points)} 积分，成片交付后结算。`,
+    await ElMessageBox.confirm(`${repair}保留已审核的 ${quote.retainedSeconds} 秒，只生成剩余 ${quote.remainingSeconds} 秒。预计 ${formatPoints(quote.points)} 积分，成片交付后按实际用量结算。`,
       '从审核断点继续', { confirmButtonText: '确认续跑', cancelButtonText: '取消', type: 'info' });
     if (!alive || revision !== taskRequest) return;
     const result = await resumeRemake(id, quote);

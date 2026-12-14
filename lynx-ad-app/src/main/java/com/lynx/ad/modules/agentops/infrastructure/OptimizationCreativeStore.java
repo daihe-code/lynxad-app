@@ -41,7 +41,7 @@ public class OptimizationCreativeStore {
             if(Set.of("QUALIFIED","REMOVED","LOSS_RETAINED","UNTESTED").contains(job.status())){var outcome=outcomes.addObject().put("product_id",job.productId()).put("status",job.status());outcome.set("strategy",job.body().path("strategy"));outcome.set("summary",job.body().path("trial_summary"));}
         }while(outcomes.size()>20)outcomes.remove(0);result.put("reserved_today",reserved.toPlainString());return result;
     }
-    public Job reserve(Event event,String root,OptimizationPolicy policy,JsonNode body,String owner){return tx.execute(s->{
+    public Job reserve(Event event,String root,OptimizationPolicy policy,JsonNode body,String owner,Runnable admit){return tx.execute(s->{
         if(jdbc.queryForList("SELECT account_id FROM optimization_account_guard WHERE tenant_id=? AND account_id=? AND lease_owner=? AND lease_until>? FOR UPDATE",event.tenant(),event.accountId(),owner,Timestamp.from(Instant.now())).isEmpty())throw new BizException(1803,"账户生成授权租约已变化");
         if(jdbc.queryForList("SELECT plan_id FROM optimization_policy WHERE tenant_id=? AND plan_id=? AND policy_version=? AND enabled=TRUE AND hold_reason IS NULL FOR UPDATE",event.tenant(),event.planId(),event.version()).isEmpty())throw new BizException(1803,"生成授权已变化");
         var existing=get(event.tenant(),event.id());if(existing.isPresent())return existing.get();
@@ -50,12 +50,29 @@ public class OptimizationCreativeStore {
         var last=ctx.path("last_generation").path(product);if(last.isTextual()&&Instant.parse(last.asText()).plusSeconds(86400).isAfter(Instant.now()))throw new BizException(1803,"该商品24小时内已有生成批次");
         BigDecimal cost=new BigDecimal(event.proposal().path("strategy").path("reserved_cost").asText());
         if(cost.signum()<=0||cost.compareTo(g.perAssetCostLimit())>0||cost.add(new BigDecimal(ctx.path("reserved_today").asText())).compareTo(g.dailyCostLimit())>0||ctx.path("pending").path(product).asInt()>=g.maxPending())throw new BizException(1803,"生成预算预留或待验证数量达到上限");
+        // The policy cost limit is separate from the point wallet. Refusal must not consume a daily slot.
+        admit.run();
         var now=Timestamp.from(Instant.now());jdbc.update("INSERT INTO optimization_creative_job(id,tenant_id,plan_id,logical_plan_id,account_id,product_id,policy_version,status,reserved_cost,body_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'QUEUED',?,?,?,?)",event.id(),event.tenant(),event.planId(),root,event.accountId(),product,event.version(),cost,encode(body),now,now);
         jdbc.update("UPDATE optimization_event SET status='GENERATING' WHERE tenant_id=? AND id=? AND status='READY'",event.tenant(),event.id());return get(event.tenant(),event.id()).orElseThrow();
     });}
     public void update(Job job,String status,JsonNode body){tx.executeWithoutResult(s->{int changed=jdbc.update("UPDATE optimization_creative_job SET status=?,body_json=?,updated_at=? WHERE tenant_id=? AND id=? AND status=?",status,encode(body),Timestamp.from(Instant.now()),job.tenant(),job.id(),job.status());if(changed==1){jdbc.update("UPDATE optimization_event SET status=?,actual_json=?,error_message=?,finished_at=? WHERE tenant_id=? AND id=? AND kind='MATERIAL_GENERATE'",status,encode(body),error(body),TERMINAL.contains(status)?Timestamp.from(Instant.now()):null,job.tenant(),job.id());if(!status.equals(job.status())&&Set.of("FAILED","CANCELLED","LOSS_RETAINED","UNTESTED","REMOVED","UNKNOWN").contains(status))jdbc.update("INSERT INTO notification(id,tenant_id,channel,title,body,biz_type,biz_id,sent_at) VALUES(?,?,'INBOX','素材生成与试投状态更新',?,'OPTIMIZATION_EXECUTION',?,?)",UUID.randomUUID().toString(),job.tenant(),error(body)==null?"请到自动盯盘页面查看素材任务处理结果":error(body),job.planId(),Timestamp.from(Instant.now()));}});}
     public void published(Job job,JsonNode body){jdbc.update("UPDATE optimization_creative_job SET published_at=? WHERE tenant_id=? AND id=? AND published_at IS NULL",Timestamp.from(Instant.now()),job.tenant(),job.id());update(job,"PLATFORM_REVIEW",body);}
-    public void approve(String tenant,String id,boolean approve){tx.executeWithoutResult(s->{var job=get(tenant,id).orElseThrow(()->new BizException(1405,"素材生成记录不存在"));if(approve?!"REVIEW".equals(job.status()):TERMINAL.contains(job.status())||Set.of("PUBLISHING","REMOVING").contains(job.status()))throw new BizException(1802,"当前状态不能确认或停止，请先核查原平台执行记录");var body=(ObjectNode)job.body().deepCopy();body.put("approved",approve);if(!approve)body.put("error","用户已停止后续发布和试投管理；已生成文件和已发布绑定保留，已发出的生成请求可能仍需计费");update(job,approve?"SYNCING":"CANCELLED",body);});}
+    public void approve(String tenant,String id,boolean approve,java.util.function.Consumer<Job> cancelQueued) {
+        tx.executeWithoutResult(s->{
+            var job=jdbc.query("SELECT * FROM optimization_creative_job WHERE tenant_id=? AND id=? FOR UPDATE",
+                    this::row,tenant,id).stream().findFirst().orElseThrow(()->new BizException(1405,"素材生成记录不存在"));
+            if(approve ? !"REVIEW".equals(job.status()) : TERMINAL.contains(job.status())
+                    || Set.of("PUBLISHING","REMOVING","SETTLING").contains(job.status()))
+                throw new BizException(1802,"当前状态不能确认或停止，请先核查原平台执行记录");
+            var body=(ObjectNode)job.body().deepCopy();
+            body.put("approved",approve);
+            if(approve) { update(job,"SYNCING",body); return; }
+            if("QUEUED".equals(job.status())) cancelQueued.accept(job);
+            boolean submitted=Set.of("GENERATING","UNKNOWN").contains(job.status());
+            body.put("error",submitted ? "已停止后续发布和试投，原请求按实际交付结算" : "用户已停止后续发布和试投管理；已生成文件和已发布绑定保留");
+            update(job,submitted ? "SETTLING" : "CANCELLED",body);
+        });
+    }
     public Job publication(String tenant,String id,String plan,long version){var job=get(tenant,id).orElseThrow(()->new BizException(1802,"生成来源记录不存在"));if(!job.planId().equals(plan)||job.version()!=version||!"PUBLISHING".equals(job.status()))throw new BizException(1803,"生成来源、授权或状态不匹配");return job;}
     public String enqueue(Job job,JsonNode action,JsonNode report){return tx.execute(s->{
         if(jdbc.queryForList("SELECT id FROM optimization_creative_job WHERE tenant_id=? AND id=? AND status=? FOR UPDATE",job.tenant(),job.id(),job.status()).isEmpty()||jdbc.queryForList("SELECT plan_id FROM optimization_policy WHERE tenant_id=? AND plan_id=? AND policy_version=? AND enabled=TRUE AND hold_reason IS NULL FOR UPDATE",job.tenant(),job.planId(),job.version()).isEmpty())throw new BizException(1803,"生成或发布授权状态已变化");
