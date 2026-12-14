@@ -358,7 +358,7 @@ class CreationBasicAnalysisWorkflowTest {
         when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq(JOB_ROUTE+"/plan-first"),any())).thenAnswer(call->{
             var constraints=json.valueToTree(call.getArgument(1)).path("constraints");
-            assertEquals(60,constraints.path("planned_video_ceiling").intValue());
+            assertEquals(599,constraints.path("planned_video_ceiling").intValue());
             assertFalse(constraints.has("reserved_video_seconds_per_item"));
             return json.createObjectNode().put("job_id","job");
         });
@@ -413,6 +413,27 @@ class CreationBasicAnalysisWorkflowTest {
                {"slot_id":"video-01","type":"video","seconds":%d},
                {"slot_id":"video-02","type":"video","seconds":%d}]}]}}
           """.formatted(FILM_PLAN,firstSeconds,secondSeconds);
+    }
+
+    @ParameterizedTest @ValueSource(ints={15,16,31,599,600})
+    void storyboardHoldsOnlyApprovedWholeSeconds(int duration) throws Exception {
+        var charges=queuePlannedBatch();
+        var job=json.readTree(plannedReceipt(duration,16).replace("\"type\":\"video\"",
+                "\"type\":\"video\",\"duration_policy\":\"storyboard_timeline_v2\""));
+        when(engine.get(JOB_POLL)).thenReturn(job);
+        if(duration==15||duration==600) {
+            assertThrows(BizException.class,()->service.process(copy(saved.get())));
+            verify(charges,never()).holdAdmittedPlanned(anyString(),anyString(),anyString(),anyString(),anyMap(),anyString());
+            verify(engine,never()).post(eq(BUDGET_ROUTE),any());
+            return;
+        }
+        var quote=Map.of(WorkspacePricing.VIDEO_SECOND,duration+16);
+        var admission=saved.get().generationAdmissionKey;
+        when(charges.holdAdmittedPlanned("tenant","planned:"+id+":job","account","user",quote,admission)).thenReturn(true);
+        when(engine.post(eq(BUDGET_ROUTE),any())).thenReturn(json.createObjectNode().put("decision","approved"));
+        service.process(copy(saved.get()));
+        verify(charges).holdAdmittedPlanned("tenant","planned:"+id+":job","account","user",quote,admission);
+        assertEquals(Map.of("group-1/video-01",duration,"group-1/video-02",16),saved.get().generationBudgetVideoSeconds);
     }
 
     @Test void templateDurationsReplaceTheFifteenSecondEstimateBeforeApproval() throws Exception {

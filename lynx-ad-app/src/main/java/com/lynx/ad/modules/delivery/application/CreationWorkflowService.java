@@ -41,8 +41,8 @@ public class CreationWorkflowService {
     private static final String TITLE_RECHECK="TITLE_RECHECK";
     @org.springframework.beans.factory.annotation.Value("${lynx.delivery.muse-director-video-ceiling:30}")
     private int directorVideoCeiling=30;
-    @org.springframework.beans.factory.annotation.Value("${lynx.delivery.plan-first-video-ceiling:60}")
-    private int planFirstVideoCeiling=60;
+    @org.springframework.beans.factory.annotation.Value("${lynx.delivery.plan-first-video-ceiling:599}")
+    private int planFirstVideoCeiling=PlannedGenerationBudget.MAX_SECONDS;
     @org.springframework.beans.factory.annotation.Value("${lynx.delivery.planned-generation-overage-enabled:true}")
     private boolean plannedGenerationOverageEnabled;
     private com.lynx.ad.modules.billing.application.GenerationCharges charges;
@@ -616,8 +616,9 @@ public class CreationWorkflowService {
             // The queued dispatcher has no browser session; retain the actual submitting user for any asset mix.
             s.generationPlanningActor=TenantContext.current().map(p->p.userId().value()).orElse(s.userId);
             s.generationBudgetId=null;s.generationBudgetDeniedReason=null;s.generationBudgetVideoSeconds.clear();
-            s.generationVideoCeilingSeconds=counts.videos()>0?MaterialPointUsage.videoCeiling(
-                    s.generationPlanFirst?planFirstVideoCeiling:directorVideoCeiling):null;
+            s.generationVideoCeilingSeconds=counts.videos()==0?null:
+                    s.generationPlanFirst?PlannedGenerationBudget.videoCeiling(planFirstVideoCeiling):
+                    MaterialPointUsage.videoCeiling(directorVideoCeiling);
             int products=selected.size();
             var requested = new HashMap<String,Integer>();
             var media=Map.of("VIDEO",counts.videos(),"IMAGE",counts.productCards(),"CAROUSEL",counts.carousels());

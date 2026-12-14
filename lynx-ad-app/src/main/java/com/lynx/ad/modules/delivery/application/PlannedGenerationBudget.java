@@ -11,6 +11,13 @@ import java.util.Map;
 
 /** A frozen engine manifest is bound to the current plan, selected groups and requested slots. */
 record PlannedGenerationBudget(String id, Map<String,Integer> requested, Map<String,Integer> videoSeconds) {
+    static final int MAX_SECONDS=599;
+    private static final int MIN_SECONDS=16;
+    static int videoCeiling(int configured) {
+        if(configured<MIN_SECONDS)throw invalid();
+        return Math.min(configured,MAX_SECONDS);
+    }
+
     static PlannedGenerationBudget read(CreationState state, JsonNode receipt) {
         var id=receipt.path("plan_id").asText("");
         var groups=receipt.path("groups");
@@ -45,7 +52,11 @@ record PlannedGenerationBudget(String id, Map<String,Integer> requested, Map<Str
                 if(index<1||index>limit)throw invalid();
                 if("video".equals(type)) {
                     var seconds=slot.path("seconds");
-                    if(!seconds.isIntegralNumber()||!seconds.canConvertToInt()||seconds.intValue()<1||seconds.intValue()>ceiling)throw invalid();
+                    // Only new, versioned storyboards can request the extended hold.
+                    boolean extended="storyboard_timeline_v2".equals(slot.path("duration_policy").asText());
+                    if((slot.has("duration_policy")&&!extended)||!seconds.isIntegralNumber()||!seconds.canConvertToInt()
+                            ||seconds.intValue()<(extended?MIN_SECONDS:1)
+                            ||seconds.intValue()>Math.min(ceiling,extended?MAX_SECONDS:60))throw invalid();
                     videos.put(slotKey(groupId,slotId),seconds.intValue());
                     requested.merge(WorkspacePricing.VIDEO_SECOND,seconds.intValue(),Integer::sum);
                 } else {
