@@ -30,8 +30,10 @@ export function materialFailed(material: CreationMaterial): boolean {
 
 export function materialFailureReason(material: CreationMaterial, state: CreationState): string {
   if (systemSyncIssue(material)) return '';
-  const issue = state.generationIssues?.find(i => i.materialId === material.id);
-  return material.error || issue?.message || material.processing?.message || (materialFailed(material) ? '素材处理未完成，暂未返回具体原因，可核查处理记录。' : '');
+  const processing = material.processing;
+  if (processing?.stage === 'GENERATION' || processing?.generationStatus === 'FAILED'
+    || state.generationIssues?.some(i => i.materialId === material.id && !i.previewOnly)) return '生成失败';
+  return material.error || processing?.message || (materialFailed(material) ? '素材处理未完成，暂未返回具体原因，可核查处理记录。' : '');
 }
 
 export function productHasFailure(state: CreationState, productId: string, type?: string): boolean {

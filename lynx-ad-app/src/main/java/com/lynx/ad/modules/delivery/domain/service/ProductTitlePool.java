@@ -6,6 +6,7 @@ import java.util.*;
 
 /** Explicit pools are authoritative, including provenance after manual edits. */
 public final class ProductTitlePool {
+    public static final int MAX_BATCH_TITLES=30;
     private ProductTitlePool() {}
     public static CreationState.TitlePool of(CreationState s,String product) {
         var saved=s.titlePools.get(product);
@@ -30,13 +31,13 @@ public final class ProductTitlePool {
     /** Remaining delivery capacity; never use it as a prompt or a required result count. */
     public static int availableCustomSlots(CreationState.TitlePool pool) {
         var unique=new HashSet<>(pool.customTitles);unique.addAll(pool.cardTitles);
-        return Math.max(0,Math.min(30-unique.size(),DeliveryInputPolicy.RULES.customTitleMaximum()-pool.customTitles.size()));
+        return Math.max(0,Math.min(MAX_BATCH_TITLES-unique.size(),DeliveryInputPolicy.RULES.customTitleMaximum()-pool.customTitles.size()));
     }
     /** Automatic batches use the shared delivery capacity for both title types. */
     public static int availableBatchSlots(CreationState.TitlePool pool) {
         var unique=new HashSet<>(pool.customTitles);
         if(pool.cardTextAssetId!=null)unique.addAll(pool.cardTitles);
-        return Math.max(0,30-unique.size());
+        return Math.max(0,MAX_BATCH_TITLES-unique.size());
     }
     public static void validate(List<String> titles,boolean card) {
         DeliveryInputPolicy.titles(titles,true);

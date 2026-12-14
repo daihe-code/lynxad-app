@@ -29,7 +29,7 @@ function accept(generation?:TitleGeneration) {
   if(!generation){emit('close');return;}
   pending.value=generation;
   if(generation.status==='SUCCEEDED')emit('close');
-  else if(generation.status==='FAILED')error.value=generation.message||'标题生成失败，请重试';
+  else if(generation.status==='FAILED')error.value='生成失败';
 }
 function close(){if(!locked.value)emit('close');}
 function submit(){

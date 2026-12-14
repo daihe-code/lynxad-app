@@ -19,7 +19,7 @@ export function generationProgress(task: TaskVo | null, productCount: number) {
   const stage = !task ? '请确认需要智能生成素材的商品'
     : task.status === 'PENDING' ? '任务已提交，等待开始'
     : task.status === 'CANCELLED' ? '生成已取消'
-    : failed ? task.errorMsg || '素材生成失败，可重新生成'
+    : failed ? '生成失败'
     : ready ? '素材生成完成'
     : `当前阶段：${pipeline.find(([name]) => !completed.has(name))?.[1] || '素材入库'}`;
   const items = task?.items || [];

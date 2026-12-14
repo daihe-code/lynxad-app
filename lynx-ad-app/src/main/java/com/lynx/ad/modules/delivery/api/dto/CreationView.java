@@ -50,7 +50,9 @@ public record CreationView(
                 com.lynx.ad.modules.delivery.domain.service.CreationProductSelection.locked(s),
                 s.materials.stream().filter(CreationState.Material::pendingVersion).map(m->new MaterialVersionView(m.reviewSourceId,MaterialView.of(m,names.get(m.id),s),m.versionDecision)).toList(),
                 s.regeneration==null?null:new RevisionView(s.regeneration.requestId,s.regeneration.sourceId,s.regeneration.resultMaterialId,s.regeneration.status),
-                s.titleGeneration==null?null:new TitleGenerationView(s.titleGeneration.status,s.titleGeneration.message,s.titleGeneration.requestId,s.titleGeneration.productId,s.titleGeneration.kind,s.titleGeneration.addition,s.titleGeneration.addition?null:s.titleGeneration.original),outcome(s),s.publishedMaterialsCurrent,s.generationVideoStyle,s.generationRequestedCounts,
+                s.titleGeneration==null?null:new TitleGenerationView(s.titleGeneration.status,
+                        "FAILED".equals(s.titleGeneration.status)?GENERATION_FAILED:s.titleGeneration.message,
+                        s.titleGeneration.requestId,s.titleGeneration.productId,s.titleGeneration.kind,s.titleGeneration.addition,s.titleGeneration.addition?null:s.titleGeneration.original),outcome(s),s.publishedMaterialsCurrent,s.generationVideoStyle,s.generationRequestedCounts,
                 s.generationRetry!=null&&s.generationRetry.supportCaseId!=null
                         &&java.util.Set.of("SUPPORT_QUEUED","SENDING","ACCEPTED").contains(s.generationRetry.status));
     }
@@ -59,9 +61,10 @@ public record CreationView(
         return "waiting_muse_account".equals(stage)||"waiting_muse_receipt".equals(stage)||"video_slot_resume".equals(stage);
     }
     private static String customerMessage(CreationState s) {
+        if("FAILED".equals(s.generationStatus))return GENERATION_FAILED;
         if("RUNNING".equals(s.generationStatus)&&internalVideoStage(s.generationStage))return "正在生成投放素材";
         if(s.materials.stream().anyMatch(CreationSyncRecovery::systemIssue))return s.needsMaterialRecovery()?"素材处理中":"部分素材暂未完成";
-        return "FAILED".equals(s.generationStatus)&&s.generationBudgetDeniedReason==null?GENERATION_FAILED:s.generationMessage;
+        return s.generationMessage;
     }
     private static CreationState.GenerationIssue customerIssue(CreationState.GenerationIssue issue) {
         return new CreationState.GenerationIssue(issue.productId(),issue.productName(),issue.previewOnly()?"音轨待复核":GENERATION_FAILED,
@@ -109,9 +112,10 @@ public record CreationView(
             boolean currentGeneration=state.engineJobId!=null&&state.engineJobId.equals(m.engineJobId)
                     && state.enginePlanId!=null&&state.enginePlanId.equals(m.enginePlanId);
             boolean preview=currentGeneration&&m.enginePreviewAvailable&&!m.excludedFromDelivery&&!m.pendingVersion()&&!state.removedMaterialIds.contains(m.id);
-            boolean failed=!systemIssue&&"FAILED".equals(m.status)&&(m.engineJobId!=null||m.engineMaterialId!=null)
-                    &&(m.failureStage==null||"GENERATION".equals(m.failureStage));
             var processing=CreationSyncRecovery.customerProgress(m);
+            boolean failed=!systemIssue&&"FAILED".equals(m.status)&&("GENERATION".equals(m.failureStage)
+                    ||"GENERATION".equals(processing.stage())
+                    ||m.failureStage==null&&(m.engineJobId!=null||m.engineMaterialId!=null));
             if(failed)processing=new MaterialProcessing(processing.generationStatus(),processing.storageStatus(),processing.reviewStatus(),
                     processing.syncStatus(),processing.stage(),GENERATION_FAILED,processing.canRetrySync(),processing.components()==null?List.of():processing.components().stream().map(component->
                     new MaterialProcessing.Component(component.component(),component.storageStatus(),component.reviewStatus(),component.syncStatus(),null)).toList());

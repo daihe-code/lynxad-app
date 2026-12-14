@@ -23,7 +23,7 @@ test('消息进入素材步骤并携带唯一消息标识，修改中的素材�
 test('任务入口定位新版本及失败商品，旧任务不冒充当前任务',()=>{
   const state={planId:'plan',engineJobId:'job',products:[],materials:[{id:'new',engineJobId:'job',type:'VIDEO',productId:'product'}],generationIssues:[{productId:'failed-product',type:'IMAGE',message:'服务返回失败'}]};
   const current={...legacy(1),result:{outcome:'NEW_VERSION',planName:'计划',creationPlanId:'plan',jobId:'job',operationId:'batch',materialId:'new',produced:1}};
-  const target=generationNoticeTarget(state,current);assert.equal(target.materialId,'new');assert.equal(target.productId,'product');assert.equal(target.type,'VIDEO');assert.deepEqual(target.reasons,['服务返回失败']);
+  const target=generationNoticeTarget(state,current);assert.equal(target.materialId,'new');assert.equal(target.productId,'product');assert.equal(target.type,'VIDEO');assert.deepEqual(target.reasons,['生成失败']);
   const past=generationNoticeTarget(state,{...current,result:{...current.result,jobId:'old-job',materialId:'removed'}});assert.match(past.note,/较早的生成任务/);assert.deepEqual(past.reasons,[]);assert.equal(past.materialId,undefined);
   assert.equal(generationNoticeTarget(state,{...current,result:{...current.result,creationPlanId:'other'}}),null);
   assert.match(generationNoticeTarget(state,legacy(4)).note,/历史消息未记录具体任务/);

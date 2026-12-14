@@ -80,7 +80,10 @@ class CreationMaterialProcessingTest {
         assertFalse(wire.toString().contains("private.test"));assertFalse(wire.toString().contains("videoAssetId"));
         assertFalse(wire.path("materials").get(0).path("processing").toString().contains("real-platform-id"));
     }
-    @Test void generationFailureDoesNotExposeStoredProviderMessages() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void generationFailureDoesNotExposeStoredProviderMessages(boolean missingReceipt) {
+        if(missingReceipt){material.engineMaterialId=null;material.engineJobId=null;}
         String upstream="Muse useapi 429 account@example.test receipt-private";
         state.generationMessage=upstream;
         state.engineTerminalStatus="partial_failed";
@@ -98,6 +101,19 @@ class CreationMaterialProcessingTest {
         assertFalse(wire.toString().contains("Muse"));
         assertFalse(wire.toString().contains("receipt-private"));
         assertEquals(upstream,state.generationIssues.getFirst().message());
+    }
+    @Test void onlyInternalStateContainsBudgetAndTitleGenerationFailureDetails() {
+        state.generationStatus="FAILED";
+        state.generationBudgetDeniedReason=state.generationMessage="internal-budget-detail";
+        state.titleGeneration=new CreationState.TitleGeneration();
+        state.titleGeneration.status="FAILED";
+        state.titleGeneration.message="internal-title-detail";
+        var wire=new ObjectMapper().valueToTree(CreationView.of(state));
+        assertEquals("生成失败",wire.path("generationMessage").asText());
+        assertEquals("生成失败",wire.path("titleGeneration").path("message").asText());
+        assertFalse(wire.toString().contains("internal-"));
+        assertEquals("internal-title-detail",state.titleGeneration.message);
+        assertEquals("internal-budget-detail",state.generationBudgetDeniedReason);
     }
     @Test void textValidationFailureIsSeparateFromSuccessfulFileUploads() {
         when(assets.detail(tenant,"cover")).thenReturn(asset("cover","IMAGE","APPROVED","UPLOADED"));

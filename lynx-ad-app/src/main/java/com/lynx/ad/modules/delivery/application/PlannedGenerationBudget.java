@@ -31,7 +31,10 @@ record PlannedGenerationBudget(String id, Map<String,Integer> requested, Map<Str
             String groupId=group.path("group_id").asText("");
             if(!state.generationProductIds.contains(state.generationGroupProducts.get(groupId))||!seenGroups.add(groupId))throw invalid();
             var titles=group.path("titles");
-            if(!titles.isIntegralNumber()||!titles.canConvertToInt()||titles.intValue()<0||titles.intValue()>counts.fixedTitles())throw invalid();
+            // Automatic requests send zero as a placeholder. Validate the returned count
+            // independently of the space left for importing new, distinct titles.
+            int titleLimit=counts.automaticTitles()?ProductTitlePool.MAX_BATCH_TITLES:counts.fixedTitles();
+            if(!titles.isIntegralNumber()||!titles.canConvertToInt()||titles.intValue()<0||titles.intValue()>titleLimit)throw invalid();
             int titleReservation=counts.automaticTitles()?ProductTitlePool.availableBatchSlots(
                     ProductTitlePool.of(state,state.generationGroupProducts.get(groupId))):titles.intValue();
             if(titleReservation>0)requested.merge("title",titleReservation,Integer::sum);

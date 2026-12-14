@@ -342,10 +342,13 @@ class CreationBasicAnalysisWorkflowTest {
     private static final String FILM_PLAN="a".repeat(64);
 
     private GenerationCharges queuePlannedBatch() throws Exception {
+        return queuePlannedBatch(new CreationState.BatchGenerationCounts(2,0,0,0));
+    }
+
+    private GenerationCharges queuePlannedBatch(CreationState.BatchGenerationCounts counts) throws Exception {
         var charges=mock(GenerationCharges.class);
         service.generationCharges(charges);
         when(engine.plannedGenerationEnabled()).thenReturn(true);
-        var counts=new CreationState.BatchGenerationCounts(2,0,0,0);
         var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),CreationState.VideoStyle.AUTO,counts));
         assertTrue(initial.generationPlanFirst);
         assertEquals("postpaid:plan:"+id+":1",initial.generationAdmissionKey);
@@ -397,6 +400,43 @@ class CreationBasicAnalysisWorkflowTest {
         assertEquals("QUEUED",initial.generationStatus);
         verify(charges).admitPlanning("tenant",initial.generationAdmissionKey,"account","user");
         verify(charges,never()).beginDelivery(anyString(),anyString(),anyString(),anyString(),anyMap());
+    }
+
+    @ParameterizedTest @ValueSource(ints={0,8,30})
+    void automaticTitlesApproveRemainingSlotsWhenSecondCardFailsPlanning(int titles) throws Exception {
+        var charges=queuePlannedBatch(new CreationState.BatchGenerationCounts(1,2,2,null));
+        var quote=Map.of(WorkspacePricing.VIDEO_SECOND,20,WorkspacePricing.IMAGE_UNIT,26,"title",30);
+        String key="planned:"+id+":job";
+        when(charges.holdAdmittedPlanned("tenant",key,"account","user",quote,saved.get().generationAdmissionKey)).thenReturn(true);
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree("""
+            {"job_id":"job","store_id":"tenant","ai_plan_task_id":"task","status":"awaiting_render_budget",
+             "render_budget":{"plan_id":"%s","state":"pending","groups":[
+               {"group_id":"group-1","titles":%d,"slots":[
+                 {"slot_id":"video-01","type":"video","seconds":20,"duration_policy":"storyboard_timeline_v2"},
+                 {"slot_id":"product_card-01","type":"product_card"},
+                 {"slot_id":"image_text-01","type":"image_text"},
+                 {"slot_id":"image_text-02","type":"image_text"}]}]}}
+            """.formatted(FILM_PLAN,titles)));
+        when(engine.post(eq(BUDGET_ROUTE),any())).thenReturn(json.createObjectNode().put("decision","approved"));
+        service.process(copy(saved.get()));
+        verify(engine).post(BUDGET_ROUTE,Map.of("store_id","tenant","ai_plan_task_id","task","plan_id",FILM_PLAN,"decision","approve"));
+        assertEquals(Map.of("group-1/video-01",20),saved.get().generationBudgetVideoSeconds);
+    }
+
+    @ParameterizedTest @ValueSource(strings={"-1","1.5","31","null","\"8\""})
+    void automaticTitlesRejectInvalidManifestCounts(String titles) throws Exception {
+        var charges=queuePlannedBatch(new CreationState.BatchGenerationCounts(2,0,0,null));
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree(plannedReceipt().replace("\"titles\":0","\"titles\":"+titles)));
+        assertThrows(BizException.class,()->service.process(copy(saved.get())));
+        verify(charges,never()).holdAdmittedPlanned(anyString(),anyString(),anyString(),anyString(),anyMap(),anyString());
+        verify(engine,never()).post(eq(BUDGET_ROUTE),any());
+    }
+
+    @Test void fixedZeroTitlesStillDisallowsUnexpectedTitles() throws Exception {
+        queuePlannedBatch();
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree(plannedReceipt().replace("\"titles\":0","\"titles\":1")));
+        assertThrows(BizException.class,()->service.process(copy(saved.get())));
+        verify(engine,never()).post(eq(BUDGET_ROUTE),any());
     }
 
     private String plannedReceipt() {

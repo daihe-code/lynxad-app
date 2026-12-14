@@ -1564,7 +1564,7 @@ public class CreationWorkflowService {
                                               List<String> other,int requested,boolean card,boolean replaceDerived) {
         if(!candidates.isArray())return null;
         var existing=new HashSet<>(previous);existing.addAll(other);
-        int remaining=Math.min(requested,Math.min(30-existing.size(),DeliveryInputPolicy.RULES.customTitleMaximum()-previous.size()));
+        int remaining=Math.min(requested,Math.min(ProductTitlePool.MAX_BATCH_TITLES-existing.size(),DeliveryInputPolicy.RULES.customTitleMaximum()-previous.size()));
         var added=new ArrayList<String>();
         for(var title:candidates) {
             if(added.size()>=remaining)break;

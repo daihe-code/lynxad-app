@@ -16,6 +16,15 @@ test('失败只标记对应商品和素材类型，未产出文件也有失败�
   assert.equal(generationFailureRows(s,'p2','VIDEO')[0].message,'视频服务超时');
   assert.deepEqual(generationFailureRows(s,'p1','VIDEO'),[]);
 });
+test('旧回执中的生成错误也只展示生成失败，其他校验保留操作提示',()=>{
+  const s=state();
+  const m={id:'v2',status:'FAILED',error:'internal error 429',processing:{stage:'GENERATION'}};
+  assert.equal(materialFailureReason(m,s),'生成失败');
+  delete m.processing;
+  s.generationIssues[0].materialId=m.id;
+  assert.equal(materialFailureReason(m,s),'生成失败');
+  assert.equal(materialFailureReason({id:'other',error:'素材标题过短',processing:{stage:'VALIDATION'}},s),'素材标题过短');
+});
 test('同步异常交给后台恢复，不暴露技术原因及错误徽标',()=>{
   const m={id:'v2',productId:'p2',type:'VIDEO',status:'FAILED',error:'千川上传被拒绝',processing:{stage:'SYNC',generationStatus:'SUCCEEDED',storageStatus:'SUCCEEDED',reviewStatus:'SUCCEEDED',syncStatus:'FAILED'}};
   const s=state();s.generationIssues[0].materialId='v2';s.materials=[m];
