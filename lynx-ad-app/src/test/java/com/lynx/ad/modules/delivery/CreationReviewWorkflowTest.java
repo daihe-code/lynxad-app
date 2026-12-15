@@ -94,6 +94,18 @@ class CreationReviewWorkflowTest {
         assertEquals(List.of("https://storage.example/one.png?signature=fixture"),preview.imageUrls());
         assertEquals("https://storage.example/one.mp3",preview.audioUrl());assertEquals(List.of(List.of("卖点")),preview.frameTexts());
         var item=(com.fasterxml.jackson.databind.node.ObjectNode)reply.path("groups").get(0).path("materials").get(0);
+        for(int i=2;i<=9;i++){
+            item.withArray("/urls/image_urls").add("https://storage.example/"+i+".png");
+            item.withArray("/detail/image_text_frames").addObject().put("text_in_image",false)
+                .putArray("texts").add("卖点"+i);
+        }
+        var expanded=service.generationPreview(tenant,"plan","carousel");
+        assertEquals(8,expanded.imageUrls().size());
+        assertEquals(8,expanded.frameTexts().size());
+        for(int i=7;i<=8;i++){
+            assertEquals("https://storage.example/"+i+".png",expanded.imageUrls().get(i-1));
+            assertEquals(List.of("卖点"+i),expanded.frameTexts().get(i-1));
+        }
         item.put("store_id","outside");assertThrows(BizException.class,()->service.generationPreview(tenant,"plan","carousel"));
         item.put("store_id","tenant").put("status","partial_failed");
         assertThrows(BizException.class,()->service.generationPreview(tenant,"plan","carousel"));

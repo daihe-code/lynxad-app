@@ -1524,7 +1524,7 @@ public class CreationWorkflowService {
                 var frames=item.path("detail").path("image_text_frames");
                 int index=0;
                 for(var url:urls.path("image_urls")){
-                    if(index>=6)break;
+                    if(index>=8)break;
                     var frame=frames.path(index++);String image=previewHttps(url);
                     if(image==null)continue;
                     images.add(image);var lines=new ArrayList<String>();

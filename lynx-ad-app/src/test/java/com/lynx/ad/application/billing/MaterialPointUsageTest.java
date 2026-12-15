@@ -6,9 +6,12 @@ import com.lynx.ad.modules.billing.application.WorkspacePricing;
 import com.lynx.ad.modules.delivery.application.MaterialPointUsage;
 import com.lynx.ad.modules.delivery.domain.model.CreationState.Material;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class MaterialPointUsageTest {
@@ -39,6 +42,24 @@ class MaterialPointUsageTest {
         video.durationSec = 17.0;
         var quote = new GenerationCharges.Quote(null, Map.of("video", 1), Map.of("video", BigDecimal.valueOf(240)));
         assertEquals(Map.of("video", 1), MaterialPointUsage.delivered(quote, List.of(video)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints={5,6,7,8})
+    void probesOnlyTheDeliveredCarouselFrames(int count) {
+        var carousel = new Material();
+        carousel.type = "CAROUSEL";
+        var quote = new GenerationCharges.Quote(null, MaterialPointUsage.reserve("CAROUSEL",1),
+                Map.of(WorkspacePricing.IMAGE_UNIT,BigDecimal.ONE));
+        var expected = new ArrayList<GenerationCharges.UsageProbe>();
+        for(int i=0;i<count;i++) {
+            carousel.sourceUrls.put("IMAGE_"+i,"https://storage.example/"+i+".png");
+            carousel.importedAssets.put("IMAGE_"+i,"asset-"+i);
+            expected.add(new GenerationCharges.UsageProbe(WorkspacePricing.IMAGE_UNIT,"asset-"+i));
+        }
+        var usage = MaterialPointUsage.meter(quote,List.of(carousel));
+        assertEquals(expected, usage.missing());
+        assertEquals(Map.of(), usage.verified());
     }
 
     @Test
