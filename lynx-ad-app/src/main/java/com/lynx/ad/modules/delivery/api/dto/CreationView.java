@@ -27,7 +27,20 @@ public record CreationView(
         List<String> generationSelection,int reachedStep,List<String> generationPendingProductIds,CreationState.SelectionChange selectionChange,
         ContentEditView contentEdit,String contentEditDraftId,boolean productSelectionLocked,
         List<MaterialVersionView> materialVersions,RevisionView materialRevision,TitleGenerationView titleGeneration,MaterialOutcome materialOutcome,Boolean publishedMaterialsCurrent,
-        CreationState.VideoStyle generationVideoStyle,CreationState.BatchGenerationCounts generationRequestedCounts,boolean supportRedoActive) {
+        CreationState.VideoStyle generationVideoStyle,CreationState.BatchGenerationCounts generationRequestedCounts,boolean supportRedoActive,
+        List<ProductProgress> productProgress) {
+
+    public record ProductProgress(String productId,String status,int progress,List<String> readyIds){}
+    private static List<ProductProgress> progressForProducts(CreationState s){
+        if(!s.productRunsActive)return List.of();
+        return s.productRuns.entrySet().stream().map(entry->{
+            var run=entry.getValue();
+            var ids=s.activeMaterials().stream().filter(m->entry.getKey().equals(m.productId)
+                    &&run.job!=null&&run.job.equals(m.engineJobId)&&"READY".equals(m.status))
+                    .map(m->m.id).toList();
+            return new ProductProgress(entry.getKey(),run.status,run.progress,ids);
+        }).toList();
+    }
 
     private static final String GENERATION_FAILED="生成失败";
 
@@ -54,13 +67,14 @@ public record CreationView(
                         "FAILED".equals(s.titleGeneration.status)?GENERATION_FAILED:s.titleGeneration.message,
                         s.titleGeneration.requestId,s.titleGeneration.productId,s.titleGeneration.kind,s.titleGeneration.addition,s.titleGeneration.addition?null:s.titleGeneration.original),outcome(s),s.publishedMaterialsCurrent,s.generationVideoStyle,s.generationRequestedCounts,
                 s.generationRetry!=null&&s.generationRetry.supportCaseId!=null
-                        &&java.util.Set.of("SUPPORT_QUEUED","SENDING","ACCEPTED").contains(s.generationRetry.status));
+                        &&java.util.Set.of("SUPPORT_QUEUED","SENDING","ACCEPTED").contains(s.generationRetry.status),progressForProducts(s));
     }
     private static boolean systemIssue(CreationState s,String id){return id!=null&&s.materials.stream().anyMatch(m->id.equals(m.id)&&CreationSyncRecovery.systemIssue(m));}
     private static boolean internalVideoStage(String stage) {
         return "waiting_muse_account".equals(stage)||"waiting_muse_receipt".equals(stage)||"video_slot_resume".equals(stage);
     }
     private static String customerMessage(CreationState s) {
+        if(!s.productRuns.isEmpty()&&"partial_failed".equals(s.engineTerminalStatus))return "部分素材生成失败，已完成的素材可继续使用";
         if("FAILED".equals(s.generationStatus))return GENERATION_FAILED;
         if("RUNNING".equals(s.generationStatus)&&internalVideoStage(s.generationStage))return "正在生成投放素材";
         if(s.materials.stream().anyMatch(CreationSyncRecovery::systemIssue))return s.needsMaterialRecovery()?"素材处理中":"部分素材暂未完成";
@@ -109,8 +123,10 @@ public record CreationView(
             Integer width,Integer height,Double durationSec,String source,String addedVia,boolean enginePreviewAvailable) {
         static MaterialView of(CreationState.Material m,String displayName,CreationState state) {
             boolean systemIssue=CreationSyncRecovery.systemIssue(m);
-            boolean currentGeneration=state.engineJobId!=null&&state.engineJobId.equals(m.engineJobId)
-                    && state.enginePlanId!=null&&state.enginePlanId.equals(m.enginePlanId);
+            var run=state.productRuns.get(m.productId);
+            String job=run==null?state.engineJobId:run.job;
+            String plan=run==null?state.enginePlanId:run.plan;
+            boolean currentGeneration=job!=null&&job.equals(m.engineJobId)&&plan!=null&&plan.equals(m.enginePlanId);
             boolean preview=currentGeneration&&m.enginePreviewAvailable&&!m.excludedFromDelivery&&!m.pendingVersion()&&!state.removedMaterialIds.contains(m.id);
             var processing=CreationSyncRecovery.customerProgress(m);
             boolean failed=!systemIssue&&"FAILED".equals(m.status)&&("GENERATION".equals(m.failureStage)

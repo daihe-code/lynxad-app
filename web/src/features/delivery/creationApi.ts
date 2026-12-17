@@ -115,6 +115,7 @@ export interface CreationState {
   regenerationRetryAt?: number;
   materialEdit?: { status: string; message: string } | null;
   generationStage?: string;
+  productProgress?: { productId: string; status: string; progress: number; readyIds: string[] }[];
   generationResultStatus?: string;
   generationCounts?: { type: 'VIDEO' | 'IMAGE' | 'CAROUSEL' | 'TITLE'; completed: number; total: number | null; failed?: number }[];
   generationIssues?: { productId: string; productName: string; message: string; type?: 'VIDEO' | 'IMAGE' | 'CAROUSEL' | 'TITLE' | null; materialId?: string | null; title?: string | null; slotId?: string | null; previewOnly?: boolean }[];

@@ -72,6 +72,7 @@ public class CreationWorkflowService {
         var delivered = new ArrayList<CreationState.Material>();
         if (!rejected) for (var m:s.materials) {
             if(s.generationChargeBaseline.contains(m.id))continue;
+            if(s.runProduct!=null&&!Objects.equals(s.engineJobId,m.engineJobId))continue;
             if (s.regeneration!=null && !Objects.equals(s.regeneration.resultMaterialId,m.id)) continue;
             if (s.generationRetry==null && s.regeneration==null && !Objects.equals(s.engineJobId,m.engineJobId)) continue;
             if("READY".equals(m.status)&&!m.excludedFromDelivery)delivered.add(m);
@@ -106,7 +107,7 @@ public class CreationWorkflowService {
         var chargeKey="planned:"+current.planId+":"+current.engineJobId;
         CreationState saved;
         try {
-            saved=store.mutate(current.tenantId,current.planId,null,s->{
+            saved=changeRun(current,s->{
                 if(!samePlannedBatch(s,current))return;
                 if(s.generationBudgetId!=null&&!s.generationBudgetId.equals(frozen.id()))
                     throw new BizException(8002,"任务已绑定其他分镜预算");
@@ -132,7 +133,7 @@ public class CreationWorkflowService {
             if(!Set.of(1903,1904,403).contains(denied.code()))throw denied;
             // The attempted hold transaction has rolled back. Persist a single
             // decision before sending it, so a lost engine reply is safe to repeat.
-            saved=store.mutate(current.tenantId,current.planId,null,s->{
+            saved=changeRun(current,s->{
                 if(samePlannedBatch(s,current)&&s.generationChargeKey==null) {
                     releasePlanningAdmission(s);
                     s.generationBudgetId=frozen.id();
@@ -618,34 +619,55 @@ public class CreationWorkflowService {
             s.generationVideoCeilingSeconds=counts.videos()==0?null:
                     s.generationPlanFirst?PlannedGenerationBudget.videoCeiling(planFirstVideoCeiling):
                     MaterialPointUsage.videoCeiling(directorVideoCeiling);
-            int products=selected.size();
-            var requested = new HashMap<String,Integer>();
-            var media=Map.of("VIDEO",counts.videos(),"IMAGE",counts.productCards(),"CAROUSEL",counts.carousels());
-            media.forEach((type,count)->{
-                if(count>0)MaterialPointUsage.reserve(type,count*products,Objects.requireNonNullElse(s.generationVideoCeilingSeconds,30))
-                        .forEach((kind,quantity)->requested.merge(kind,quantity,Integer::sum));
-            });
-            int titleReservation=counts.automaticTitles()?selected.stream()
-                    .mapToInt(product->ProductTitlePool.availableBatchSlots(ProductTitlePool.of(s,product))).sum()
-                    :counts.fixedTitles()*products;
-            if(titleReservation>0)requested.put("title",titleReservation);
-            s.generationReportSubmittedAt=java.time.Instant.now();
-            s.generationReportTypes=new ArrayList<>();
-            media.forEach((type,count)->{if(count>0)s.generationReportTypes.add(type);});
-            if(titleReservation>0)s.generationReportTypes.add("TITLE");
-            if(s.generationPlanFirst) {
-                String admission="postpaid:plan:"+id+":"+s.revision;
-                charges.admitPlanning(s.tenantId,admission,s.accountId,s.generationPlanningActor);
-                s.generationAdmissionKey=admission;
-            } else holdGeneration(s,"initial:"+id+":"+s.revision,requested,s.generationReportTypes);
+            s.generationReportSubmittedAt=Instant.now();
+            s.productRuns.clear();s.productBatchKey=null;s.productRunsActive=false;
+            s.pendingAdditionId=null;
             s.generationGroupProducts.clear();for(int n=0;n<s.products.size();n++)s.generationGroupProducts.put("group-"+(n+1),s.products.get(n).qcProductId());
             s.generationRetry=null;s.regeneration=null;s.generationProductIds=new ArrayList<>(new LinkedHashSet<>(g.productIds));s.generationStatus="QUEUED";s.generationMessage="等待 AI 引擎生成";s.previousEngineJobId=s.engineJobId;s.engineJobId=null;s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.pendingRegenerationId=null;s.progress=0;s.changed();
             s.directGenerationOriginCharge=null;s.directGenerationOriginJob=null;
             s.generationStage="queued";s.generationCounts.clear();s.generationIssues.clear();s.generationImportedTitles.clear();s.resetGenerationReconciliation();
-            media.forEach((type,count)->s.generationCounts.add(new CreationState.GenerationCount(type,0,count*products)));
-            if(!counts.automaticTitles())s.generationCounts.add(new CreationState.GenerationCount("TITLE",0,counts.fixedTitles()*products));
+            String batch=id+":"+(s.revision-1);
+            if(selected.size()==1){
+                admitProduct(s,batch);
+                return;
+            }
+            // All admissions are made in this one draft transaction, before any
+            // child can settle. Each child gets its own engine plan for recovery.
+            s.productBatchKey=UUID.randomUUID().toString();s.enginePlanId=null;s.previousEngineJobId=null;
+            for(var entry:s.generationGroupProducts.entrySet()){
+                String product=entry.getValue();
+                if(!selected.contains(product))continue;
+                var run=new ProductGeneration();run.groupId=entry.getKey();
+                var child=run.view(s,product);
+                admitProduct(child,batch+":"+run.groupId);
+                run.save(s,child);s.productRuns.put(product,run);
+            }
+            s.generationReportTypes=s.productRuns.values().stream().flatMap(run->run.reportTypes.stream()).distinct().toList();
+            ProductGeneration.summarize(s);
         });
     }
+
+    private void admitProduct(CreationState s,String key){
+        var counts=s.generationRequestedCounts;
+        var requested=new HashMap<String,Integer>();
+        var media=Map.of("VIDEO",counts.videos(),"IMAGE",counts.productCards(),"CAROUSEL",counts.carousels());
+        s.generationReportTypes=new ArrayList<>();
+        media.forEach((type,count)->{
+            s.generationCounts.add(new CreationState.GenerationCount(type,0,count));
+            if(count<=0)return;
+            s.generationReportTypes.add(type);
+            MaterialPointUsage.reserve(type,count,Objects.requireNonNullElse(s.generationVideoCeilingSeconds,30))
+                    .forEach((kind,quantity)->requested.merge(kind,quantity,Integer::sum));
+        });
+        int titles=counts.automaticTitles()?ProductTitlePool.availableBatchSlots(ProductTitlePool.of(s,s.generationProductIds.getFirst())):counts.fixedTitles();
+        if(titles>0){requested.put("title",titles);s.generationReportTypes.add("TITLE");}
+        if(!counts.automaticTitles())s.generationCounts.add(new CreationState.GenerationCount("TITLE",0,titles));
+        if(s.generationPlanFirst){
+            s.generationAdmissionKey="postpaid:plan:"+key;
+            charges.admitPlanning(s.tenantId,s.generationAdmissionKey,s.accountId,s.generationPlanningActor);
+        }else holdGeneration(s,"initial:"+key,requested,s.generationReportTypes);
+    }
+
     private static void validateBatchCounts(CreationState state,Set<String> products,CreationState.BatchGenerationCounts counts) {
         if(counts.videos()<0||counts.videos()>5
                 ||List.of(counts.productCards(),counts.carousels(),counts.fixedTitles()).stream().anyMatch(n->n<0||n>10)
@@ -691,6 +713,7 @@ public class CreationWorkflowService {
             for(int n=s.materials.size()-1;n>=0;n--){var m=s.materials.get(n);if(request.productId.equals(m.productId)&&m.engineJobId!=null&&m.groupId!=null){body.put("job_id",m.engineJobId);body.put("group_id",m.groupId);if(m.enginePlanId!=null){body.put("ai_plan_task_id",m.enginePlanId);s.enginePlanId=m.enginePlanId;}break;}}
             var r=new CreationState.GenerationAddition();r.id=request.requestId;r.productId=request.productId;r.type=request.type;r.description=description;r.status="QUEUED";r.createdAt=Instant.now().toString();r.engineRequest=json.valueToTree(body);
             s.regeneration=null;s.generationAdditions.add(r);s.pendingAdditionId=r.id;s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.generationProductIds=new ArrayList<>(List.of(r.productId));s.generationStatus="QUEUED";s.generationMessage="等待生成新增素材";s.generationStage="queued";s.progress=0;
+            s.productRuns.clear();s.productBatchKey=null;
             s.generationCounts=new ArrayList<>(List.of(new CreationState.GenerationCount(r.type,0,1)));s.generationIssues.clear();s.resetGenerationReconciliation();s.revision++;
         });
     }
@@ -707,58 +730,88 @@ public class CreationWorkflowService {
     }
     public CreationState deleteGenerationFailure(TenantId tenant,String requestedId,DeleteGenerationFailure request) {
         String id=sharedId(tenant,requestedId,true);writable(tenant,WriteAction.SAVE_PLAN);
-        return store.mutate(tenant.value(),id,request.revision,s->{
-            editable(s);
+        return store.mutate(tenant.value(),id,request.revision,root->{
+            editable(root);
+            var run=root.productRuns.get(request.productId);
+            var s=run==null?root:run.view(root,request.productId);
             var issue=failure(s,request.productId,request.type,request.slotId);
             s.dismissedGenerationIssues.add(new CreationState.GenerationIssueDismissal(s.engineJobId,issue.productId(),issue.type(),issue.slotId()));
             s.generationIssues.remove(issue);
             s.generationCounts.replaceAll(c->c.type().equals(issue.type())?new CreationState.GenerationCount(c.type(),c.completed(),
                     c.total()==null?null:Math.max(c.completed(),c.total()-1),Math.max(0,c.failed()-1)):c);
             s.changed();
+            if(run!=null){run.save(root,s);ProductGeneration.summarize(root);}
         });
     }
     public CreationState retryGeneration(TenantId tenant,String requestedId,RetryGeneration request) {
         String id=sharedId(tenant,requestedId,true);writable(tenant,WriteAction.GENERATE_CREATIVE);
         if(!Set.of("VIDEO","IMAGE","CAROUSEL").contains(Objects.toString(request.type,"")))throw new BizException(1503,"请选择重试的素材类型");
         if(authorizationCapabilities!=null)authorizationCapabilities.requireMaterials(tenant,store.get(tenant.value(),id).accountId);
-        var reserved=store.mutate(tenant.value(),id,request.revision,s->{
-            editable(s);
-            if(s.engineJobId==null||s.enginePlanId==null||s.generationCounts.stream().noneMatch(c->c.type().equals(request.type)&&c.failed()>0))throw new BizException(1503,"当前类型没有已确认的失败生成项");
-            var retry=new CreationState.GenerationRetry();retry.requestId=UUID.randomUUID().toString();retry.type=request.type;retry.status="SENDING";
-            var issues=request.productId!=null||request.slotId!=null?List.of(failure(s,request.productId,request.type,request.slotId)):
-                    s.generationIssues.stream().filter(i->request.type.equals(i.type())&&!s.generationIssueDismissed(i)&&i.slotId()!=null).toList();
-            var eligible=issues.stream().filter(i->!SupportRedoIsolation.blocksRetry(s,i)).toList();
-            if((request.slotId!=null||request.productId!=null)&&eligible.size()!=issues.size())
-                throw new BizException(1503,"该失败位置已结束补做等待，请从原订单查看核对结果");
-            var failed=eligible.stream().filter(i->!i.previewOnly()).toList();
-            if(failed.isEmpty()&&issues.stream().anyMatch(CreationState.GenerationIssue::previewOnly))
-                throw new BizException(1503,"素材已生成，音轨待复核，不应重新生成画面");
-            retry.targets=failed.stream().map(i->new CreationState.GenerationRetryTarget(i.productId(),i.slotId())).distinct().toList();
-            if(retry.targets.isEmpty()&&SupportRedoIsolation.hasClosedSlot(s,retry.type))
-                throw new BizException(1503,"此类型没有可单独核实的其他失败项，不会重试已结束等待的素材");
-            if(retry.targets.isEmpty()&&s.dismissedGenerationIssues.stream().anyMatch(d->Objects.equals(s.engineJobId,d.jobId())))throw new BizException(1503,"当前没有可重试的失败项，请刷新后重试");
-            int count=retry.targets.isEmpty()?s.generationCounts.stream().filter(c->c.type().equals(request.type)).mapToInt(CreationState.GenerationCount::failed).sum():retry.targets.size();
-            holdGeneration(s,"retry:"+id+":"+retry.requestId,MaterialPointUsage.reserve(request.type,count),List.of(request.type));
-            s.generationRetry=retry;
-            s.generationStatus="UNCERTAIN";s.generationMessage="正在提交失败项重试，成功素材已保留";s.changed();
+        var reserved=store.mutate(tenant.value(),id,request.revision,root->{
+            editable(root);
+            if(root.productRuns.isEmpty()){
+                reserveRetry(root,id,request);
+                return;
+            }
+            int selected=0;
+            for(var entry:root.productRuns.entrySet()){
+                String product=entry.getKey();
+                var run=entry.getValue();
+                if(request.productId!=null&&!product.equals(request.productId))continue;
+                if(run.job==null||run.counts.stream().noneMatch(c->request.type.equals(c.type())&&c.failed()>0))continue;
+                var child=run.view(root,product);
+                if(request.productId==null&&run.issues.stream().noneMatch(i->request.type.equals(i.type())
+                        &&i.slotId()!=null&&!i.previewOnly()&&!child.generationIssueDismissed(i)
+                        &&!SupportRedoIsolation.blocksRetry(child,i)))continue;
+                reserveRetry(child,id,request);
+                child.generationRetry.status="QUEUED";child.generationStatus="QUEUED";child.progress=0;
+                run.save(root,child);
+                selected++;
+            }
+            if(selected==0)throw new BizException(1503,"当前类型没有已确认的失败生成项");
+            root.productBatchKey=UUID.randomUUID().toString();
+            ProductGeneration.summarize(root);
         });
+        if(reserved.productRuns.isEmpty())sendRetry(reserved);
+        return get(tenant,id);
+    }
+    private void reserveRetry(CreationState s,String id,RetryGeneration request){
+        if(s.engineJobId==null||s.enginePlanId==null||s.generationCounts.stream().noneMatch(c->c.type().equals(request.type)&&c.failed()>0))throw new BizException(1503,"当前类型没有已确认的失败生成项");
+        var retry=new CreationState.GenerationRetry();retry.requestId=UUID.randomUUID().toString();retry.type=request.type;retry.status="SENDING";
+        var issues=request.productId!=null||request.slotId!=null?List.of(failure(s,request.productId,request.type,request.slotId)):
+                s.generationIssues.stream().filter(i->request.type.equals(i.type())&&!s.generationIssueDismissed(i)&&i.slotId()!=null).toList();
+        var eligible=issues.stream().filter(i->!SupportRedoIsolation.blocksRetry(s,i)).toList();
+        if((request.slotId!=null||request.productId!=null)&&eligible.size()!=issues.size())
+            throw new BizException(1503,"该失败位置已结束补做等待，请从原订单查看核对结果");
+        var failed=eligible.stream().filter(i->!i.previewOnly()).toList();
+        if(failed.isEmpty()&&issues.stream().anyMatch(CreationState.GenerationIssue::previewOnly))
+            throw new BizException(1503,"素材已生成，音轨待复核，不应重新生成画面");
+        retry.targets=failed.stream().map(i->new CreationState.GenerationRetryTarget(i.productId(),i.slotId())).distinct().toList();
+        if(retry.targets.isEmpty()&&SupportRedoIsolation.hasClosedSlot(s,retry.type))
+            throw new BizException(1503,"此类型没有可单独核实的其他失败项，不会重试已结束等待的素材");
+        if(retry.targets.isEmpty()&&s.dismissedGenerationIssues.stream().anyMatch(d->Objects.equals(s.engineJobId,d.jobId())))throw new BizException(1503,"当前没有可重试的失败项，请刷新后重试");
+        int count=retry.targets.isEmpty()?s.generationCounts.stream().filter(c->c.type().equals(request.type)).mapToInt(CreationState.GenerationCount::failed).sum():retry.targets.size();
+        holdGeneration(s,"retry:"+id+":"+retry.requestId,MaterialPointUsage.reserve(request.type,count),List.of(request.type));
+        s.generationRetry=retry;
+        s.generationStatus="UNCERTAIN";s.generationMessage="正在提交失败项重试，成功素材已保留";s.changed();
+    }
+    private void sendRetry(CreationState reserved){
         try {
             if (charges!=null) charges.validate(reserved.tenantId,reserved.generationChargeKey);
-            var body=new LinkedHashMap<String,Object>();body.put("store_id",reserved.tenantId);body.put("ai_plan_task_id",reserved.enginePlanId);body.put("type",request.type);body.put("request_id",reserved.generationRetry.requestId);
+            var body=new LinkedHashMap<String,Object>();body.put("store_id",reserved.tenantId);body.put("ai_plan_task_id",reserved.enginePlanId);body.put("type",reserved.generationRetry.type);body.put("request_id",reserved.generationRetry.requestId);
             if(!reserved.generationRetry.targets.isEmpty())body.put("targets",reserved.generationRetry.targets);
             var response=engine.post("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(reserved.engineJobId)+"/retry-failed",body);
             acceptGenerationRetry(reserved,response);
         }catch(BizException error){
-            if(error.code()!=8003)store.mutate(reserved.tenantId,id,null,s->{finishGeneration(s,true);s.generationRetry.status="FAILED";s.generationStatus="FAILED";s.generationMessage=error.getMessage();});
+            if(error.code()!=8003)changeRun(reserved,s->{finishGeneration(s,true);s.generationRetry.status="FAILED";s.generationStatus="FAILED";s.generationMessage=error.getMessage();});
         }
-        return get(tenant,id);
     }
     private void acceptGenerationRetry(CreationState snapshot,JsonNode receipt) {
         var retry=snapshot.generationRetry;
         if(receipt==null||!snapshot.engineJobId.equals(receipt.path("job_id").asText())||!snapshot.tenantId.equals(receipt.path("store_id").asText())||!retry.type.equals(receipt.path("type").asText())||!retry.requestId.equals(receipt.path("request_id").asText()))return;
         if(!retry.targets.isEmpty()&&!json.valueToTree(retry.targets).equals(receipt.path("targets")))return;
         String status=receipt.path("status").asText();
-        store.mutate(snapshot.tenantId,snapshot.planId,null,s->{
+        changeRun(snapshot,s->{
             if(s.generationRetry==null||!retry.requestId.equals(s.generationRetry.requestId))return;
             if("ACCEPTED".equals(status)){s.generationRetry.status="ACCEPTED";s.regeneration=null;s.pendingRegenerationId=null;s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.generationStatus="RUNNING";s.generationMessage="失败项重试已提交，成功素材已保留";s.resetGenerationReconciliation();}
             else if("FAILED".equals(status)){finishGeneration(s,true);s.generationRetry.status="FAILED";s.generationStatus="FAILED";s.generationMessage="失败项未能提交，请核对原任务与失败原因";}
@@ -982,6 +1035,7 @@ public class CreationWorkflowService {
             next.imageAssetIds=new ArrayList<>();next.sourceUrls.put("IMAGE_0",artwork);
         }
         return store.mutate(tenant.value(),id,v.revision,state->{
+            state.productRuns.clear();state.productBatchKey=null;
             editable(state);find(state,material);next.enginePlanId=materialPlan;state.materials.add(next);state.engineJobId=original.engineJobId;state.enginePlanId=materialPlan;state.generationGroupProducts.clear();state.generationGroupProducts.put(original.groupId,original.productId);
             state.regeneration=null;state.engineTerminalStatus="succeeded";state.pendingRegenerationId=original.id;state.resetGenerationReconciliation();
             state.generationProductIds=new ArrayList<>(List.of(original.productId));state.generationStatus="IMPORTING";
@@ -1006,6 +1060,7 @@ public class CreationWorkflowService {
             recordFeedback(state,material,"regenerate",feedback);
             var r=new CreationState.Regeneration();r.requestId=UUID.randomUUID().toString();r.sourceId=m.id;r.parentId=m.engineMaterialId;r.jobId=m.engineJobId;r.planTaskId=materialPlan;r.groupId=m.groupId;r.target=additionTarget(m.type);r.instruction=instruction;
             state.enginePlanId=materialPlan;state.generationGroupProducts.clear();state.generationGroupProducts.put(m.groupId,m.productId);
+            state.productRuns.clear();state.productBatchKey=null;
             state.regeneration=r;state.engineJobId=m.engineJobId;state.engineTerminalStatus=null;state.engineTerminalJobId=null;state.pendingRegenerationId=m.id;
             state.generationProductIds=new ArrayList<>(List.of(m.productId));state.generationStatus="REVISING";state.generationMessage="正在提交本次素材修订，原素材已保留";state.progress=0;state.generationStage="queued";
             state.generationCounts=new ArrayList<>(List.of(new CreationState.GenerationCount(m.type,0,1)));state.generationIssues.clear();state.resetGenerationReconciliation();state.changed();
@@ -1078,7 +1133,7 @@ public class CreationWorkflowService {
     public void discard(TenantId tenant,String requestedId) {
         String id=sharedId(tenant,requestedId,true);
         var s=store.get(tenant.value(),id);if(s.publishedEdit!=null){compositions.discard(tenant,id);return;}if(!Set.of("NONE","FAILED").contains(s.publishStatus))throw new BizException(1403,"已提交发布的计划不能丢弃");
-        store.mutate(tenant.value(),id,null,state->{if(!Set.of("NONE","FAILED").contains(state.publishStatus))throw new BizException(1403,"计划已提交");if(TITLE_RECHECK.equals(state.generationStatus)||state.generationChargeKey!=null||(plannedBatch(state)||isSupportRedo(state))&&Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","UNCERTAIN").contains(state.generationStatus))throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");releasePlanningAdmission(state);releaseRetiredAnalysis(state);state.analysisStatus="CANCELLED";state.generationStatus="CANCELLED";});
+        store.mutate(tenant.value(),id,null,state->{if(!Set.of("NONE","FAILED").contains(state.publishStatus))throw new BizException(1403,"计划已提交");if(state.productRunsActive||TITLE_RECHECK.equals(state.generationStatus)||state.generationChargeKey!=null||(plannedBatch(state)||isSupportRedo(state))&&Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","UNCERTAIN").contains(state.generationStatus))throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");releasePlanningAdmission(state);releaseRetiredAnalysis(state);state.analysisStatus="CANCELLED";state.generationStatus="CANCELLED";});
         if(s.engineJobId!=null)try{engine.post("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(s.engineJobId)+"/control",Map.of("store_id",s.tenantId,"action","cancel"));}catch(BizException ignored){}
         tx.executeWithoutResult(status->{
             // Recheck under the creation lock: a new admission may have raced the earlier engine cancel.
@@ -1087,16 +1142,46 @@ public class CreationWorkflowService {
             if(!plans.discardDraft(tenant,new PlanId(id)))throw new BizException(1403,"仅可丢弃未发布草稿");bindings.upsert(new PlanId(id),List.of());store.delete(tenant.value(),id);
         });
     }
+    private CreationState readRun(CreationState expected){
+        var root=store.get(expected.tenantId,expected.planId);
+        return expected.runProduct==null?root:productView(root,expected);
+    }
+    private static CreationState productView(CreationState root,CreationState expected){
+        var run=root.productRuns.get(expected.runProduct);
+        if(run==null||!Objects.equals(root.productBatchKey,expected.productBatchKey))
+            throw new BizException(1404,"生成批次已变更");
+        return run.view(root,expected.runProduct);
+    }
+    private CreationState changeRun(CreationState expected,java.util.function.Consumer<CreationState> change){
+        if(expected.runProduct==null)return store.mutate(expected.tenantId,expected.planId,null,change);
+        var saved=store.mutate(expected.tenantId,expected.planId,null,root->{
+            var child=productView(root,expected);
+            var run=root.productRuns.get(expected.runProduct);
+            if(!root.productRunsActive||!run.pending())return;
+            change.accept(child);
+            run.save(root,child);
+            ProductGeneration.summarize(root);
+        });
+        return productView(saved,expected);
+    }
+
+    void processProduct(CreationState batch,String product){
+        var root=store.get(batch.tenantId,batch.planId);
+        var run=root.productRuns.get(product);
+        if(root.productRunsActive&&Objects.equals(root.productBatchKey,batch.productBatchKey)&&run!=null&&run.pending())
+            process(run.view(root,product));
+    }
+
     private boolean sameQueuedBatch(CreationState current,CreationState expected) {
         return "QUEUED".equals(current.generationStatus)&&current.engineJobId==null
-                &&current.revision==expected.revision
+                &&(expected.runProduct!=null||current.revision==expected.revision)
                 &&Objects.equals(current.enginePlanId,expected.enginePlanId)
                 &&Objects.equals(current.generationReportSubmittedAt,expected.generationReportSubmittedAt);
     }
 
     private boolean claimGenerationSubmission(CreationState dispatch) {
         var claimed=new AtomicBoolean();
-        store.mutate(dispatch.tenantId,dispatch.planId,null,s->{
+        changeRun(dispatch,s->{
             if(!sameQueuedBatch(s,dispatch))return;
             if(workspaceLifecycle!=null&&!workspaceLifecycle.lockForDispatch(s.tenantId)){
                 cancelUnsentGeneration(s);return;
@@ -1110,12 +1195,16 @@ public class CreationWorkflowService {
     }
 
     public void process(CreationState snapshot) {
+        if(snapshot.productRunsActive){
+            for(String product:ProductGeneration.runnable(snapshot))processProduct(snapshot,product);
+            return;
+        }
         if(isSupportRedo(snapshot)&&Set.of("SUPPORT_QUEUED","SENDING","ACCEPTED").contains(snapshot.generationRetry.status)) {
             if(TenantContext.current().isEmpty())processSupportRedo(snapshot);
             return;
         }
         if ("QUEUED".equals(snapshot.generationStatus)&&snapshot.pendingAdditionId==null&&teamStopping(snapshot.tenantId)) {
-            store.mutate(snapshot.tenantId,snapshot.planId,null,s->{
+            changeRun(snapshot,s->{
                 if("QUEUED".equals(s.generationStatus))cancelUnsentGeneration(s);
             });
             return;
@@ -1126,16 +1215,26 @@ public class CreationWorkflowService {
                 &&(!"GENERATING".equals(snapshot.materialEdit.status)||Set.of("SUCCEEDED","FAILED").contains(snapshot.generationStatus))) {
             publishedMaterials.process(snapshot);return;
         }
+        if(snapshot.generationRetry!=null&&"QUEUED".equals(snapshot.generationRetry.status)){
+            var claimed=new AtomicBoolean();
+            var reserved=changeRun(snapshot,s->{
+                if(s.generationRetry==null||!snapshot.generationRetry.requestId.equals(s.generationRetry.requestId)
+                        ||!"QUEUED".equals(s.generationRetry.status))return;
+                s.generationRetry.status="SENDING";s.generationStatus="SUBMITTING";claimed.set(true);
+            });
+            if(claimed.get())sendRetry(reserved);
+            return;
+        }
         if(snapshot.generationRetry!=null&&"SENDING".equals(snapshot.generationRetry.status)) {
             var receipt=engine.find("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(snapshot.engineJobId)+"/retry-failed/"+CreationEngineClient.query(snapshot.generationRetry.requestId)+"?store_id="+CreationEngineClient.query(snapshot.tenantId));
             acceptGenerationRetry(snapshot,receipt);return;
         }
         if("REVISING".equals(snapshot.generationStatus)) {
             if(snapshot.regeneration==null) {
-                store.mutate(snapshot.tenantId,snapshot.planId,null,s->{if("REVISING".equals(s.generationStatus)&&s.regeneration==null){s.generationStatus="UNCERTAIN";s.generationMessage="历史重新生成缺少修订回执，请核查原任务；原素材已保留，不会重复提交";}});return;
+                changeRun(snapshot,s->{if("REVISING".equals(s.generationStatus)&&s.regeneration==null){s.generationStatus="UNCERTAIN";s.generationMessage="历史重新生成缺少修订回执，请核查原任务；原素材已保留，不会重复提交";}});return;
             }
             if(!regeneration.refresh(snapshot))return;
-            process(store.get(snapshot.tenantId,snapshot.planId));return;
+            process(readRun(snapshot));return;
         }
         if(snapshot.pendingAdditionId!=null) {
             var request=additionRecord(snapshot,snapshot.pendingAdditionId);
@@ -1143,20 +1242,20 @@ public class CreationWorkflowService {
         }
         var tenant=new TenantId(snapshot.tenantId);String id=snapshot.planId;
         if(Set.of("SUBMITTING","UNCERTAIN").contains(snapshot.generationStatus)) {
-            if(snapshot.pendingRegenerationId!=null){store.mutate(snapshot.tenantId,id,null,s->{if("UNCERTAIN".equals(s.generationStatus))s.generationMessage="本次重新生成尚无可核验回执，原素材已保留，不会以旧任务代替新结果";});return;}
-            if(snapshot.engineJobId!=null){store.mutate(snapshot.tenantId,id,null,s->s.generationStatus="RUNNING");return;}
+            if(snapshot.pendingRegenerationId!=null){changeRun(snapshot,s->{if("UNCERTAIN".equals(s.generationStatus))s.generationMessage="本次重新生成尚无可核验回执，原素材已保留，不会以旧任务代替新结果";});return;}
+            if(snapshot.engineJobId!=null){changeRun(snapshot,s->s.generationStatus="RUNNING");return;}
             if(snapshot.enginePlanId==null)return;
             var remote=engine.get("/api/v1/plan-tasks/"+CreationEngineClient.query(snapshot.enginePlanId));
             if(!snapshot.tenantId.equals(remote.path("store_id").asText()))throw new BizException(8002,"引擎任务归属不匹配");
             String job=remote.path("context").path("current_generation_job_id").asText("");
             if(!job.isBlank()&&(snapshot.engineJobId!=null||!job.equals(snapshot.previousEngineJobId)))
-                store.mutate(snapshot.tenantId,id,null,s->{s.engineJobId=job;s.generationStatus="RUNNING";s.generationMessage="已恢复引擎任务，继续查询结果";});
-            else store.mutate(snapshot.tenantId,id,null,s->{s.generationStatus="UNCERTAIN";s.generationMessage="引擎任务提交结果待确认，不会自动重复生成";});
+                changeRun(snapshot,s->{s.engineJobId=job;s.generationStatus="RUNNING";s.generationMessage="已恢复引擎任务，继续查询结果";});
+            else changeRun(snapshot,s->{s.generationStatus="UNCERTAIN";s.generationMessage="引擎任务提交结果待确认，不会自动重复生成";});
             return;
         }
         // Retire any outstanding request from the old UI and release its existing reservation.
         if(Set.of("QUEUED","RUNNING").contains(snapshot.analysisStatus)) {
-            store.mutate(snapshot.tenantId,id,null,s->{
+            changeRun(snapshot,s->{
                 if (!Set.of("QUEUED","RUNNING").contains(s.analysisStatus)) return;
                 releaseRetiredAnalysis(s);
                 s.analysisStatus="CANCELLED";s.skipProductAnalysis=true;s.analysisError=null;s.analysisRefreshRequested=false;
@@ -1172,7 +1271,7 @@ public class CreationWorkflowService {
                 else charges.validate(snapshot.tenantId,snapshot.generationChargeKey);
             }
             catch (BizException denied) {
-                store.mutate(snapshot.tenantId,id,null,s->{
+                changeRun(snapshot,s->{
                     if(!sameQueuedBatch(s,snapshot))return;
                     finishGeneration(s,true);s.generationStatus="FAILED";s.generationMessage=denied.getMessage();
                 });
@@ -1182,7 +1281,7 @@ public class CreationWorkflowService {
                 CreationState registered;
                 try { registered=registerEnginePlan(snapshot); }
                 catch(BizException unavailable) {
-                    store.mutate(snapshot.tenantId,id,null,s->{if("QUEUED".equals(s.generationStatus)){finishGeneration(s,true);s.generationStatus="FAILED";s.generationMessage="引擎任务初始化失败，尚未提交素材生成，可稍后重试";s.generationIssues=new ArrayList<>(GenerationIssueMapper.requested(s,s.generationMessage));}});
+                    changeRun(snapshot,s->{if("QUEUED".equals(s.generationStatus)){finishGeneration(s,true);s.generationStatus="FAILED";s.generationMessage="引擎任务初始化失败，尚未提交素材生成，可稍后重试";s.generationIssues=new ArrayList<>(GenerationIssueMapper.requested(s,s.generationMessage));}});
                     return;
                 }
                 process(registered);
@@ -1235,11 +1334,11 @@ public class CreationWorkflowService {
                 var job=engine.post("/api/v1/capabilities/generation/jobs"+(plannedBatch(snapshot)?"/plan-first":""),body);
                 String jobId=job==null?"":job.path("job_id").asText(job.path("id").asText(""));
                 if(jobId.isBlank())throw new BizException(8003,"引擎未返回生成任务 ID，提交结果待确认");
-                store.mutate(snapshot.tenantId,id,null,s->{if("SUBMITTING".equals(s.generationStatus)){s.engineJobId=jobId;s.generationStatus="RUNNING";s.generationStage="generation";s.generationMessage="AI 引擎生成中";}});
+                changeRun(snapshot,s->{if("SUBMITTING".equals(s.generationStatus)){s.engineJobId=jobId;s.generationStatus="RUNNING";s.generationStage="generation";s.generationMessage="AI 引擎生成中";}});
             }catch(BizException e){
                 boolean uncertain=submitted&&e.code()==8003;
                 boolean sent=submitted;
-                store.mutate(snapshot.tenantId,id,null,s->{
+                changeRun(snapshot,s->{
                     if(sent?!"SUBMITTING".equals(s.generationStatus):!sameQueuedBatch(s,snapshot))return;
                     s.generationStatus=uncertain?"UNCERTAIN":"FAILED";
                     s.generationMessage=e.getMessage();
@@ -1251,13 +1350,13 @@ public class CreationWorkflowService {
             }
             return;
         }
-        var current=store.get(snapshot.tenantId,id);
+        var current=readRun(snapshot);
         boolean recoveringSummary=!isClosedSupportWait(current)&&"FAILED".equals(current.generationStatus)
                 &&(current.needsGenerationReconciliation()||current.materials.stream().anyMatch(m->"PROCESSING".equals(m.status)));
         if(current.engineJobId!=null && (Set.of("RUNNING","IMPORTING").contains(current.generationStatus)||recoveringSummary)) {
             String polledJobId=current.engineJobId;
             var polledClosedRedos=List.copyOf(current.closedSupportRedos);
-            if(current.needsGenerationReconciliation())store.mutate(current.tenantId,id,null,s->{
+            if(current.needsGenerationReconciliation())changeRun(current,s->{
                 if(Objects.equals(s.engineJobId,polledJobId)&&s.needsGenerationReconciliation()) {
                     s.generationReconciliationAttempts++;s.generationReconciledAt=System.currentTimeMillis();
                 }
@@ -1271,7 +1370,7 @@ public class CreationWorkflowService {
             if(dispatchPlannedBudget(current,job))return;
             if(!CreationRegeneration.outputMatches(current,job)) {
                 String request=current.regeneration.requestId;
-                store.mutate(current.tenantId,id,null,s->{if(s.regeneration!=null&&request.equals(s.regeneration.requestId))s.generationMessage="正在等待本次修订的新素材记录，原素材已保留，不采用旧任务结果";});return;
+                changeRun(current,s->{if(s.regeneration!=null&&request.equals(s.regeneration.requestId))s.generationMessage="正在等待本次修订的新素材记录，原素材已保留，不采用旧任务结果";});return;
             }
             String status=job.path("status").asText();
             boolean generationEnded=Set.of("succeeded","partial_failed","failed","cancelled").contains(status);
@@ -1331,7 +1430,7 @@ public class CreationWorkflowService {
             var titleImports=generationEnded
                     ? prepareBatchTitles(titleContext,job) : List.<BatchTitles>of();
             var polledDraft=current;
-            store.mutate(current.tenantId,id,null,s->{
+            changeRun(current,s->{
                 if(!recoveredSlots.isEmpty() && (s.revision!=polledDraft.revision || !s.hasFailedGenerationSummary()
                         || s.generationChargeKey!=null || !Objects.equals(polledDraft.generationBudgetId,s.generationBudgetId)
                         || !Objects.equals(polledDraft.accountId,s.accountId)))return;
@@ -1353,27 +1452,29 @@ public class CreationWorkflowService {
                 }
             });
         }
-        current=store.get(snapshot.tenantId,id);
-        for(var material:current.materials)if(!(current.awaitingBatchDelivery()&&current.engineJobId.equals(material.engineJobId))
+        current=readRun(snapshot);
+        for(var material:current.materials)if((current.runProduct==null||Objects.equals(current.engineJobId,material.engineJobId))
+                &&!(current.awaitingBatchDelivery()&&current.engineJobId.equals(material.engineJobId))
                 &&!"READY".equals(material.status)&&CreationSyncRecovery.due(material,System.currentTimeMillis()))processMaterial(current,material);
-        store.mutate(snapshot.tenantId,id,null,s->{
+        changeRun(snapshot,s->{
             if(!isSupportRedo(s))s.retireReferenceAlternatives();
             if(activeSupportWait(s)||isClosedSupportWait(s))return;
             if(!Set.of("IMPORTING","FAILED").contains(s.generationStatus)||s.engineTerminalStatus==null)return;
-            long finished=s.materials.stream().filter(m->Set.of("READY","FAILED").contains(m.status)).count();
-            if(finished<s.materials.size()){s.progress=Math.max(s.progress,80+(int)(19*finished/s.materials.size()));return;}
+            var media=s.runProduct==null?s.materials:s.materials.stream().filter(m->Objects.equals(m.engineJobId,s.engineJobId)).toList();
+            long finished=media.stream().filter(m->Set.of("READY","FAILED").contains(m.status)).count();
+            if(finished<media.size()){s.progress=Math.max(s.progress,80+(int)(19*finished/media.size()));return;}
             finishGeneration(s,false);
             boolean titlesOnly=s.generationRequestedCounts!=null&&s.generationRequestedCounts.media()==0
                     &&s.regeneration==null&&s.generationRetry==null;
-            boolean all=titlesOnly||s.generationProductIds.stream().allMatch(p->s.materials.stream().anyMatch(m->m.productId.equals(p)&&"READY".equals(m.status)));
-            boolean replacement=s.pendingRegenerationId==null||s.materials.stream().anyMatch(m->(s.pendingRegenerationId.equals(m.replacesId)||s.pendingRegenerationId.equals(m.reviewSourceId))&&"READY".equals(m.status));
+            boolean all=titlesOnly||s.generationProductIds.stream().allMatch(p->media.stream().anyMatch(m->m.productId.equals(p)&&"READY".equals(m.status)));
+            boolean replacement=s.pendingRegenerationId==null||media.stream().anyMatch(m->(s.pendingRegenerationId.equals(m.replacesId)||s.pendingRegenerationId.equals(m.reviewSourceId))&&"READY".equals(m.status));
             boolean completeCounts=s.generationCounts.stream().allMatch(c->c.total()==null||c.completed()>=c.total());
-            boolean succeeded=all&&replacement&&completeCounts&&(titlesOnly||!s.materials.isEmpty()&&s.materials.stream().allMatch(m->"READY".equals(m.status)))&&"succeeded".equals(s.engineTerminalStatus);
+            boolean succeeded=all&&replacement&&completeCounts&&(titlesOnly||!media.isEmpty()&&media.stream().allMatch(m->"READY".equals(m.status)))&&"succeeded".equals(s.engineTerminalStatus);
             s.generationStatus=succeeded?"SUCCEEDED":"FAILED";s.progress=succeeded?100:Math.max(s.progress,80);
             boolean audioPending=!s.generationIssues.isEmpty()&&s.generationIssues.stream().allMatch(CreationState.GenerationIssue::previewOnly)
-                    &&s.materials.stream().noneMatch(m->"FAILED".equals(m.status));
+                    &&media.stream().noneMatch(m->"FAILED".equals(m.status));
             s.generationMessage=succeeded?(titlesOnly?"标题已生成":"素材已就绪"):audioPending?
-                "素材已生成，部分音轨待复核，可先预览":!titlesOnly&&s.materials.stream().anyMatch(m->"FAILED".equals(m.status))?
+                "素材已生成，部分音轨待复核，可先预览":!titlesOnly&&media.stream().anyMatch(m->"FAILED".equals(m.status))?
                 "部分素材暂不可用，可继续使用已就绪素材":"部分 AI 创意未完成，已有可用素材已保留，可从下方选用";
             if(plannedBatch(s)&&s.generationBudgetDeniedReason!=null) {
                 s.generationMessage=s.generationBudgetDeniedReason;
@@ -1536,7 +1637,12 @@ public class CreationWorkflowService {
 
     /** Read source previews without waiting for or mutating the independent import/sync pipeline. */
     public GenerationPreview generationPreview(TenantId tenant,String id,String materialId){
-        var state=store.get(tenant.value(),sharedId(tenant,id,false));
+        var root=store.get(tenant.value(),sharedId(tenant,id,false));
+        var product=root.materials.stream().filter(m->materialId.equals(m.id)).map(m->m.productId).findFirst()
+                .orElseGet(()->root.generationIssues.stream().filter(i->materialId.equals(i.materialId()))
+                        .map(CreationState.GenerationIssue::productId).filter(Objects::nonNull).findFirst().orElse(null));
+        var run=product==null?null:root.productRuns.get(product);
+        var state=run==null?root:run.view(root,product);
         if(state.awaitingBatchDelivery())throw new BizException(1503,"请在本次素材生成结束后预览");
         if(state.engineJobId==null||state.enginePlanId==null||state.removedMaterialIds.contains(materialId))
             throw new BizException(1503,"此素材不在当前计划的预览范围内");
@@ -1925,7 +2031,13 @@ public class CreationWorkflowService {
         if("READY".equals(m.status)&&creativeContexts!=null)try{creativeContexts.record(s,m);}catch(RuntimeException ex){org.slf4j.LoggerFactory.getLogger(getClass()).warn("Material creative context registration pending: {}",m.id);}
         if(!automatic)store.mutate(s.tenantId,s.planId,null,state->{
             // A title edit or another user change may occur while an asset is being inspected.
-            if (state.revision != s.revision) return;
+            if(s.runProduct==null){
+                if(state.revision!=s.revision)return;
+            }else{
+                var run=state.productRuns.get(s.runProduct);
+                if(!state.productRunsActive||!Objects.equals(state.productBatchKey,s.productBatchKey)||run==null
+                        ||!run.pending()||!Objects.equals(run.job,m.engineJobId)||!s.runProduct.equals(m.productId))return;
+            }
             int i=-1;for(int n=0;n<state.materials.size();n++)if(state.materials.get(n).id.equals(m.id))i=n;
             if(i<0)return;
             boolean excluded=state.materials.get(i).excludedFromDelivery;
@@ -2030,7 +2142,7 @@ public class CreationWorkflowService {
         if(response==null||!response.isObject())throw new BizException(8002,"引擎未返回有效任务信息");
         String registered=response.path("ai_plan_task_id").asText(response.path("id").asText());
         if(registered.isBlank())throw new BizException(8002,"引擎未返回计划任务 ID");
-        var current=store.mutate(snapshot.tenantId,snapshot.planId,null,s->{
+        var current=changeRun(snapshot,s->{
             if(fingerprint.equals(ProductBasicAnalysisService.fingerprint(s.products))&&Set.of("NONE","FAILED").contains(s.publishStatus)
                     &&s.enginePlanId==null)s.enginePlanId=registered;
         });

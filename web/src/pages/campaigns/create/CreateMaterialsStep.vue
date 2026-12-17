@@ -5,6 +5,14 @@
       <h2 class="panel__title">{{ batchRunning ? '生成投放素材' : published ? '已投放素材' : '确定投放素材' }}</h2><p class="panel__sub">{{ batchRunning ? `我正在为你选中的 ${state.generationProductIds.length || state.products.length} 款商品准备素材，生成后由你预览确认` : published ? '当前计划使用的素材，点击素材或标题可查看投放效果预览' : '我已整理好素材，请预览并确认用于本次投放的内容' }}</p>
       <template v-if="batchRunning">
       <MaterialGenerationProgress ref="generationProgress" :state="state" :reconnecting="reconnecting" :busy="busy || running" :can-retry="canGenerate" @retry="type => emit('retryGeneration', type)" />
+      <section v-if="productRows.length" class="product-progress" aria-label="各商品生成进度">
+        <article v-for="row in productRows" :key="row.productId">
+          <strong>{{ row.name }}</strong>
+          <span>{{ row.label }}</span>
+          <button v-for="(item, index) in row.ready" :key="item.id" type="button"
+            @click="earlyPreviewId = item.id">预览{{ tabs[item.type] }} {{ index + 1 }}</button>
+        </article>
+      </section>
       </template>
       <template v-else>
       <div v-if="showStatusNotice" class="tip" role="status"><ReferenceIcon class="tip__icon" name="tipmark" /><p class="tip__text">{{ statusMessage }}<span v-if="typographyPendingCount"> 有 {{ typographyPendingCount }} 条素材的文字待完善，现有画面已保留。</span></p></div>
@@ -106,6 +114,10 @@
       <p class="generation-help">未勾选的商品仍保留在投放计划中，需从素材库补充素材。<br />所有商品配齐素材后，才能{{ contentEditing ? '保存修改' : '发布投放' }}。</p>
       <template #footer><span class="generation-count" aria-live="polite">已选 <b>{{ generationIds.length }}</b> 款商品</span><button class="btn-brand" type="button" :disabled="busy || generationSubmitting || running || !!generationCountError" @click="submitGeneration">{{ busy || generationSubmitting ? '正在提交…' : generationIds.length ? '为所选商品生成素材' : '不智能生成，继续编辑' }}</button></template>
     </ReferenceModal>
+    <ReferenceModal v-if="earlyPreview" title="已生成素材" :width="430" @close="earlyPreviewId = ''">
+      <MaterialPreview :key="earlyPreview.id" :material="earlyPreview"
+        :product="state.products.find(p => p.qcProductId === earlyPreview?.productId)" :account="account" />
+    </ReferenceModal>
     <ReferenceModal v-if="sourcePreview" :title="sourcePreview.message ? '素材预览 · 音轨待复核' : audioPreview?.title || '素材预览'" :width="630" @close="closeAudioPreview">
       <p v-if="sourcePreview.message">{{ sourcePreview.message }}</p>
       <p v-if="audioPreviewError" role="alert">{{ audioPreviewError }}</p>
@@ -161,6 +173,15 @@ onUnmounted(() => clearInterval(timer));
 watch(() => props.state.regenerationRetryAt, () => { now.value = Date.now(); }, { flush: 'sync' });
 const regenerationWaitSeconds = computed(() => regenerationWait(props.state.regenerationRetryAt, now.value));
 const tabs = { VIDEO: '视频', IMAGE: '图片', CAROUSEL: '图文', TITLE: '标题' };
+const earlyPreviewId = ref('');
+const earlyPreview = computed(() => props.state.materials.find(m => m.id === earlyPreviewId.value && materialHasPreview(m)));
+const runLabels: Record<string,string> = { QUEUED: '排队中', SUBMITTING: '提交中', IMPORTING: '正在入库',
+  SUCCEEDED: '已完成', FAILED: '生成失败', CANCELLED: '已取消', UNCERTAIN: '正在查询原任务' };
+const productRows = computed(() => (props.state.productProgress ?? []).map(run => {
+  const ready = props.state.materials.filter(m => m.productId === run.productId && run.readyIds.includes(m.id) && materialHasPreview(m));
+  return { ...run, ready, name: props.state.products.find(p => p.qcProductId === run.productId)?.name ?? run.productId,
+    label: run.status === 'FAILED' && ready.length ? '部分生成失败' : runLabels[run.status] ?? `生成中 ${run.progress}%` };
+}));
 const titleOnlyBatch = computed(() => {
   const counts = props.state.generationRequestedCounts;
   return !!counts && (counts.titles ?? 0) > 0 && counts.videos + counts.productCards + counts.carousels === 0;
@@ -414,6 +435,11 @@ watch(() => props.state.materials, (next, previous) => {
 watch(productId, () => { selectedId.value = ''; const first = materials.value[0]; if (first && tab.value !== 'TITLE' && !visible.value.length && !failureRows.value.length) tab.value = first.type; });
 </script>
 <style scoped>
+.product-progress { max-width: 960px; margin: 0 auto 32px; }
+.product-progress article { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:16px 0; border-top:1px solid var(--el-border-color-lighter); }
+.product-progress strong { flex:1 1 220px; overflow-wrap:anywhere; }
+.product-progress span { color:var(--el-text-color-secondary); font-size:13px; }
+.product-progress button { cursor:pointer; color:var(--el-color-primary); border:1px solid var(--el-border-color); background:var(--el-bg-color); padding:6px 10px; border-radius:6px; }
 .material-preview-hold .material-failure-status{color:var(--el-text-color-secondary)}.audio-review-media video,.audio-review-media audio{display:block;width:100%;max-height:55vh}.audio-review-frames{display:flex;overflow-x:auto;gap:12px;margin-block:12px}.audio-review-frames figure{margin:0;flex:0 0 min(160px,60%)}.audio-review-frames img{display:block;width:100%;height:180px;object-fit:contain}.audio-review-frames figcaption{margin-top:6px;line-height:1.5}
 .live-materials .work--titles{display:block}.work--titles .work__main{width:100%;max-width:none}
 

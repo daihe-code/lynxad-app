@@ -59,6 +59,11 @@ public class CreationState {
     /** Read-model flag; never persisted into the shared creation/audit snapshot. */
     @com.fasterxml.jackson.annotation.JsonIgnore public Boolean publishedMaterialsCurrent;
     public String generationStatus = "NONE", generationMessage, engineTerminalStatus, engineTerminalJobId, pendingRegenerationId;
+    /** Empty for legacy and single-product jobs. Only receipts, not copies of the draft. */
+    public Map<String,ProductGeneration> productRuns=new LinkedHashMap<>();
+    public String productBatchKey;
+    public boolean productRunsActive;
+    @com.fasterxml.jackson.annotation.JsonIgnore public String runProduct;
     public String generationChargeKey;
     /** Write-on-completion link for direct batches whose charge key does not contain an engine job ID. */
     public String directGenerationOriginCharge, directGenerationOriginJob;
@@ -86,7 +91,7 @@ public class CreationState {
     public long generationReconciledAt;
     /** Terminal engine summaries can precede the last resumed component. Reads only; never resubmit. */
     public boolean hasFailedGenerationSummary() {
-        return "FAILED".equals(generationStatus) && engineJobId!=null && !engineJobId.isBlank()
+        return !productRunsActive && "FAILED".equals(generationStatus) && engineJobId!=null && !engineJobId.isBlank()
                 && Set.of("partial_failed","failed").contains(Objects.toString(engineTerminalStatus,""))
                 && Set.of("NONE","FAILED").contains(publishStatus) && pendingAdditionId==null;
     }
@@ -120,7 +125,7 @@ public class CreationState {
     public BatchGenerationCounts generationRequestedCounts;
 
     public boolean awaitingBatchDelivery() {
-        return "RUNNING".equals(generationStatus)&&engineJobId!=null
+        return !productRunsActive&&"RUNNING".equals(generationStatus)&&engineJobId!=null
                 &&(generationPlanFirst||generationRequestedCounts!=null)
                 &&generationRetry==null&&regeneration==null&&pendingRegenerationId==null&&pendingAdditionId==null;
     }

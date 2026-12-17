@@ -61,7 +61,8 @@ class CreationBasicAnalysisWorkflowTest {
             Consumer<CreationState> change=call.getArgument(3);change.accept(current);saved.set(current);return copy(current);
         });
         when(qc.refreshPrices(eq(tenant),eq("account"),eq("aweme"),anyList())).thenAnswer(call->call.getArgument(3));
-        service=new CreationWorkflowService(store,plans,mock(AdPlanCreativeBindingStore.class),qc,engine,json,importer,null,null,null,
+        service=new CreationWorkflowService(store,plans,mock(AdPlanCreativeBindingStore.class),qc,engine,json,importer,
+                mock(com.lynx.ad.modules.creative.application.AssetUploadService.class),null,null,
                 mock(BillingTrialService.class),mock(PlatformTransactionManager.class));
     }
     CreationState copy(CreationState state) { return json.convertValue(state,CreationState.class); }
@@ -368,14 +369,17 @@ class CreationBasicAnalysisWorkflowTest {
         saved.get().products.add(ProductBasicAnalysisTest.valid("456"));
         var selected=both?List.of("456","123"):List.of("456");
         var snapshot=service.generate(tenant,id,new CreationWorkflowService.Generate(1,selected));
+        var tasks=new ArrayList<>(List.of("task-1","task-2"));
+        when(engine.post(eq("/api/v1/plan-tasks"),any())).thenAnswer(call->
+                json.createObjectNode().put("ai_plan_task_id",tasks.removeFirst()));
         when(engine.post(eq(JOB_ROUTE),any())).thenAnswer(call->{
             var body=json.valueToTree(call.getArgument(1));
-            assertEquals("task",body.path("ai_plan_task_id").asText());
+            assertEquals(both?"task-"+(2-tasks.size()):"task",body.path("ai_plan_task_id").asText());
             assertEquals("tenant",body.path("store_id").asText());
             assertEquals("123",body.at("/products/0/id").asText());
             assertEquals("456",body.at("/products/1/id").asText());
             var slots=body.path("product_groups");
-            assertEquals(selected.size(),slots.size());
+            assertEquals(1,slots.size());
             for(var slot:slots){
                 var product=slot.at("/products/0/id").asText();
                 assertTrue(selected.contains(product));
@@ -386,7 +390,96 @@ class CreationBasicAnalysisWorkflowTest {
         service.process(snapshot);
         assertEquals("RUNNING",saved.get().generationStatus);
         verify(engine,never()).post(eq(GROUP_ROUTE),any());
-        verify(engine).post(eq(JOB_ROUTE),any());
+        verify(engine,times(selected.size())).post(eq(JOB_ROUTE),any());
+    }
+
+    private GenerationCharges startTwoProducts(boolean videos) {
+        var charges=mock(GenerationCharges.class);
+        service.generationCharges(charges);
+        when(engine.plannedGenerationEnabled()).thenReturn(videos);
+        when(charges.beginDelivery(anyString(),anyString(),anyString(),anyString(),anyMap())).thenReturn(true);
+        saved.get().products.add(ProductBasicAnalysisTest.valid("456"));
+        var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123","456"),CreationState.VideoStyle.AUTO,
+                new CreationState.BatchGenerationCounts(videos?1:0,videos?0:1,0,0)));
+        assertTrue(initial.productRunsActive);
+        when(engine.post(eq("/api/v1/plan-tasks"),any())).thenReturn(
+                json.createObjectNode().put("ai_plan_task_id","task"),json.createObjectNode().put("ai_plan_task_id","other"));
+        when(engine.post(eq(JOB_ROUTE+(videos?"/plan-first":"")),any())).thenReturn(
+                json.createObjectNode().put("job_id","job"),json.createObjectNode().put("job_id","otherjob"));
+        service.process(initial);
+        assertEquals("job",saved.get().productRuns.get("123").job);
+        assertEquals("otherjob",saved.get().productRuns.get("456").job);
+        return charges;
+    }
+
+    @Test void splitPlanningReleasesFirstRenderBeforeSecondStoryboard() throws Exception {
+        var charges=startTwoProducts(true);
+        var key="postpaid:plan:"+id+":1:";
+        for(int n=1;n<=2;n++)verify(charges).admitPlanning("tenant",key+"group-"+n,"account","user");
+        when(charges.holdAdmittedPlanned("tenant","planned:"+id+":job","account","user",
+                Map.of(WorkspacePricing.VIDEO_SECOND,22),key+"group-1")).thenReturn(true);
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree("""
+            {"job_id":"job","store_id":"tenant","ai_plan_task_id":"task","status":"awaiting_render_budget",
+             "render_budget":{"plan_id":"%s","state":"pending","groups":[{"group_id":"group-1","titles":0,
+             "slots":[{"slot_id":"video-01","type":"video","seconds":22,"duration_policy":"storyboard_timeline_v2"}]}]}}
+            """.formatted(FILM_PLAN)));
+        when(engine.get(JOB_ROUTE+"/otherjob?store_id=tenant")).thenReturn(json.readTree("""
+            {"job_id":"otherjob","status":"running","groups":[]}
+            """));
+        when(engine.post(eq(BUDGET_ROUTE),any())).thenReturn(json.createObjectNode().put("decision","approved"));
+        service.process(copy(saved.get()));
+        verify(engine).post(BUDGET_ROUTE,Map.of("store_id","tenant","ai_plan_task_id","task","plan_id",FILM_PLAN,"decision","approve"));
+        verify(engine,never()).post(eq(JOB_ROUTE+"/otherjob/render-budget"),any());
+        assertEquals(Map.of("group-1/video-01",22),saved.get().productRuns.get("123").seconds);
+        assertNull(saved.get().productRuns.get("456").charge);
+        assertTrue(saved.get().productRunsActive);
+    }
+
+    @Test void firstProductSettlesAndPreviewsBeforeSecondFailsThenOnlySecondRetries() throws Exception {
+        var charges=startTwoProducts(false);
+        var ready=new CreationState.Material();ready.id="card";ready.productId="123";ready.type="IMAGE";
+        ready.status="READY";ready.engineJobId="job";ready.imageAssetIds.add("asset");
+        saved.get().materials.add(ready);
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree("""
+                {"job_id":"job","status":"succeeded","groups":[{"group_id":"group-1",
+                 "expected":{"product_cards":1},"materials":[
+                 {"material_id":"card","version":"v1","status":"succeeded","material_type":"product_card"}]}]}
+                """));
+        when(engine.get(JOB_ROUTE+"/otherjob?store_id=tenant")).thenReturn(
+                json.readTree("{\"job_id\":\"otherjob\",\"status\":\"running\",\"groups\":[]}"),json.readTree("""
+                {"job_id":"otherjob","status":"failed","groups":[{"group_id":"group-2",
+                 "expected":{"product_cards":1},"materials":[{"material_id":"card2","version":"v1","status":"failed",
+                 "material_type":"product_card","detail":{"set_id":"product_card-01"}}]}]}
+                """));
+        service.process(copy(saved.get()));
+        var early=CreationView.of(copy(saved.get())).productProgress();
+        assertEquals(List.of("card"),early.getFirst().readyIds());
+        assertTrue(early.getLast().readyIds().isEmpty());
+        assertEquals("SUCCEEDED",early.getFirst().status());
+        assertEquals("RUNNING",early.getLast().status());
+        verify(charges).finishMeasured(eq("tenant"),eq("initial:"+id+":1:group-1"),any());
+        verify(charges,never()).finishMeasured(eq("tenant"),eq("initial:"+id+":1:group-2"),any());
+        service.process(copy(saved.get()));
+        assertFalse(saved.get().productRunsActive);
+        assertEquals("partial_failed",saved.get().engineTerminalStatus);
+        assertEquals("PARTIAL_FAILED",CreationView.of(copy(saved.get())).generationResultStatus());
+        var retry=service.retryGeneration(tenant,id,new CreationWorkflowService.RetryGeneration(
+                saved.get().revision,"IMAGE","456","product_card-01"));
+        assertTrue(retry.productRunsActive);
+        when(engine.post(eq(JOB_ROUTE+"/otherjob/retry-failed"),any())).thenAnswer(call->{
+            var body=json.valueToTree(call.getArgument(1));
+            assertEquals("other",body.path("ai_plan_task_id").asText());
+            assertEquals(1,body.path("targets").size());
+            return json.createObjectNode().put("job_id","otherjob").put("status","ACCEPTED")
+                    .put("store_id","tenant").put("type","IMAGE").put("request_id",body.path("request_id").asText())
+                    .set("targets",body.path("targets"));
+        });
+        service.process(retry);
+        verify(engine).post(eq(JOB_ROUTE+"/otherjob/retry-failed"),any());
+        verify(engine,never()).post(eq(JOB_ROUTE+"/job/retry-failed"),any());
+        verify(engine).get(JOB_POLL);
+        verify(charges).finishMeasured(eq("tenant"),eq("initial:"+id+":1:group-1"),any());
+        assertEquals("ACCEPTED",saved.get().productRuns.get("456").retry.status);
     }
 
     @Test void staleBatchCannotDispatchAfterSelectionChanged(){
@@ -394,6 +487,28 @@ class CreationBasicAnalysisWorkflowTest {
         saved.get().revision++;
         service.process(initial);
         verify(engine,never()).post(anyString(),any());
+    }
+
+    @Test void lostProductReceiptRecoversOnlyFromItsOwnEnginePlan() throws Exception {
+        saved.get().products.add(ProductBasicAnalysisTest.valid("456"));
+        var batch=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123","456")));
+        when(engine.post(eq("/api/v1/plan-tasks"),any())).thenReturn(
+                json.createObjectNode().put("ai_plan_task_id","first"),json.createObjectNode().put("ai_plan_task_id","second"));
+        when(engine.post(eq(JOB_ROUTE),any())).thenThrow(new BizException(8003,"timeout"))
+                .thenReturn(json.createObjectNode().put("job_id","otherjob"));
+        service.process(batch);
+        assertEquals("UNCERTAIN",saved.get().productRuns.get("123").status);
+        assertEquals("otherjob",saved.get().productRuns.get("456").job);
+        when(engine.get("/api/v1/plan-tasks/first")).thenReturn(json.readTree("""
+                {"store_id":"tenant","context":{"current_generation_job_id":"recovered"}}
+                """));
+        when(engine.get(JOB_ROUTE+"/otherjob?store_id=tenant")).thenReturn(
+                json.readTree("{\"job_id\":\"otherjob\",\"status\":\"running\",\"groups\":[]}"));
+        service.process(copy(saved.get()));
+        assertEquals("recovered",saved.get().productRuns.get("123").job);
+        assertEquals("otherjob",saved.get().productRuns.get("456").job);
+        verify(engine,times(2)).post(eq(JOB_ROUTE),any());
+        verify(engine,never()).get("/api/v1/plan-tasks/second");
     }
 
     @Test void uncertainJobUsesOnlyOriginalReceiptWithoutResubmitting(){

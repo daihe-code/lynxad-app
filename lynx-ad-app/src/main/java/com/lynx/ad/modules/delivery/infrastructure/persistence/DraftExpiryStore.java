@@ -46,12 +46,14 @@ public class DraftExpiryStore {
         return state != null && !state.path("generationAdmissionKey").asText("").isBlank();
     }
     private static boolean admittedGenerationPending(JsonNode state) {
+        if(state!=null&&state.path("productRunsActive").asBoolean(false))return true;
         return hasGenerationAdmission(state)
                 && Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","UNCERTAIN").contains(state.path("generationStatus").asText());
     }
     private static boolean admittedRenderPending(JsonNode state) {
         // Once a render is authorized, keep the draft available to the worker until it can account for delivery.
-        return admittedGenerationPending(state) && !state.path("generationChargeKey").asText("").isBlank();
+        return admittedGenerationPending(state) && (state.path("productRunsActive").asBoolean(false)
+                ||!state.path("generationChargeKey").asText("").isBlank());
     }
     private List<Draft> drafts(Key key, boolean lock) {
         return jdbc.query("SELECT status,qc_plan_id,source,created_at FROM ad_plan WHERE tenant_id=? AND id=?" + (lock ? " FOR UPDATE SKIP LOCKED" : ""),

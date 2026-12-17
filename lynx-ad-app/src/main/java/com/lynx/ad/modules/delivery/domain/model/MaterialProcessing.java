@@ -19,7 +19,7 @@ public record MaterialProcessing(String generationStatus,String storageStatus,St
         if(Set.of("QUEUED","SUBMITTING","RUNNING","REVISING","UNCERTAIN").contains(state.generationStatus))return state.generationStatus;
         if("SUCCEEDED".equals(state.generationStatus))return "SUCCEEDED";
         if(state.regeneration!=null&&"FAILED".equals(state.regeneration.status))return "FAILED";
-        if("FAILED".equals(state.generationStatus)&&state.engineJobId==null)return "FAILED";
+        if("FAILED".equals(state.generationStatus)&&state.engineJobId==null&&state.productRuns.isEmpty())return "FAILED";
         if(state.pendingAdditionId!=null&&state.generationAdditions.stream().anyMatch(r->r.id.equals(state.pendingAdditionId)&&"FAILED".equals(r.status)&&r.engineJobId==null&&r.materialId==null))return "FAILED";
         // Old addition rows may still contain the preceding batch's terminal summary.
         if(state.pendingAdditionId!=null&&!Objects.equals(state.engineJobId,state.engineTerminalJobId))return "UNKNOWN";

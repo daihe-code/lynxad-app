@@ -42,6 +42,7 @@ public final class CreationProductSelection {
         s.analysisError=null;s.analysisStartedAt=0;s.reachedStep=reached;
         s.recommendations=null;
         s.enginePlanId=null;s.engineJobId=null;s.groups=null;
+        s.productRuns.clear();s.productBatchKey=null;s.productRunsActive=false;
         s.generationStatus="NONE";s.generationMessage=null;s.generationProductIds.clear();s.generationGroupProducts.clear();
         s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.resetGenerationReconciliation();
         s.progress=0;s.generationStage=null;s.generationCounts.clear();s.generationIssues.clear();

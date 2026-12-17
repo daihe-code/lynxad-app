@@ -35,14 +35,18 @@ test('用户进度页统一显示生成中，不展示后台同步', () => {
   assert.doesNotMatch(page, /千川|同步中|正在登记|waiting_muse|账号|限流/);
 });
 
-test('批量生成进行中只显示进度，结束后打开结果预览', () => {
+test('批量生成期间仅多商品显示已就绪的只读预览，结束后开放编辑和发布', () => {
   const page = readFileSync(new URL('../src/pages/campaigns/create/CreateMaterialsStep.vue', import.meta.url), 'utf8');
   const branches = page.match(/<template v-if="batchRunning">([\s\S]*?)<\/template>\s*<template v-else>([\s\S]*?)<\/main>/);
   assert.ok(branches, '应分别保留批量生成进度和素材结果分支');
   const [, running, results] = branches;
   assert.doesNotMatch(page, /waiting_muse|video_slot_resume|showCompletedVideos/);
   assert.match(running, /<MaterialGenerationProgress\b/);
-  assert.doesNotMatch(running, /<button\b|预览/);
+  assert.match(running, /v-if="productRows.length"/);
+  assert.match(page, /m.productId === run.productId && run.readyIds.includes\(m.id\) && materialHasPreview\(m\)/);
+  assert.deepEqual([...running.matchAll(/@click="([^"]+)"/g)].map(m => m[1]), ['earlyPreviewId = item.id']);
+  assert.doesNotMatch(running, /发布投放|编辑素材|删除素材/);
+  assert.match(page, /<button v-if="!batchRunning" class="btn-next-primary"/);
   assert.match(results, /<MaterialPreview\b/);
   assert.match(results, /@click="openSyncPreview\(m\)">预览素材<\/button>/);
   assert.match(results, /@click="openAudioPreview\(issue\)">预览素材<\/button>/);
