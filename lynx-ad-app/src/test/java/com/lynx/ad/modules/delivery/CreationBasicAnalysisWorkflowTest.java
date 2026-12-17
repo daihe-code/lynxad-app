@@ -250,7 +250,6 @@ class CreationBasicAnalysisWorkflowTest {
         saved.get().skipProductAnalysis="NONE".equals(analysisStatus);
         service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123")));
         when(engine.post(eq("/api/v1/plan-tasks"),any())).thenReturn(json.readTree("{\"ai_plan_task_id\":\"generation-task\"}"));
-        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.readTree("{}"));
         when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenReturn(json.readTree("{\"job_id\":\"job\"}"));
         service.process(copy(saved.get()));
         assertEquals("generation-task",saved.get().enginePlanId);assertEquals("RUNNING",saved.get().generationStatus);
@@ -265,7 +264,6 @@ class CreationBasicAnalysisWorkflowTest {
         var queued=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
                 CreationState.VideoStyle.PRODUCT_SHOWCASE));
         assertEquals(CreationState.VideoStyle.PRODUCT_SHOWCASE,CreationView.of(copy(queued)).generationVideoStyle());
-        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenAnswer(call->{
             var payload=json.valueToTree(call.getArgument(1));
             assertEquals("product_showcase",payload.path("constraints").path("video_strategy").asText());
@@ -286,7 +284,6 @@ class CreationBasicAnalysisWorkflowTest {
         assertEquals(counts,CreationView.of(copy(queued)).generationRequestedCounts());
         verify(charges).beginDelivery(eq("tenant"),anyString(),eq("account"),eq("user"),
                 eq(Map.of(WorkspacePricing.VIDEO_SECOND,150,WorkspacePricing.IMAGE_UNIT,140,"title",10)));
-        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenAnswer(call->{
             var payload=json.valueToTree(call.getArgument(1));
             assertEquals("user",payload.path("generation_actor").path("user_id").asText());
@@ -307,7 +304,6 @@ class CreationBasicAnalysisWorkflowTest {
         var queued=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
                 CreationState.VideoStyle.RETRO,new CreationState.BatchGenerationCounts(0,1,0,1)));
         TenantContext.clear();
-        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenAnswer(call->{
             var payload=json.valueToTree(call.getArgument(1));
             assertEquals("editor",payload.path("generation_actor").path("user_id").asText());
@@ -340,30 +336,12 @@ class CreationBasicAnalysisWorkflowTest {
     private static final String GROUP_ROUTE="/api/v1/capabilities/perception/products/recommend-groups";
     private static final String PLAN_ROUTE="/api/v1/plan-tasks/task";
 
-    private GenerationCharges startDelayedGrouping(){
+    @Test void directBatchDispatchesSevenAssetsOnceWithoutGrouping(){
         var charges=mock(GenerationCharges.class);
         service.generationCharges(charges);
         when(engine.plannedGenerationEnabled()).thenReturn(true);
-        var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
+        var snapshot=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
                 CreationState.VideoStyle.AUTO,new CreationState.BatchGenerationCounts(2,2,3,null)));
-        when(engine.post(eq(GROUP_ROUTE),any())).thenThrow(new BizException(8003,"timeout"));
-        service.process(initial);
-        assertEquals("QUEUED",saved.get().generationStatus);
-        assertEquals("grouping",saved.get().generationStage);
-        assertTrue(saved.get().generationGroupingStartedAt>0);
-        verify(engine,never()).post(startsWith(JOB_ROUTE),any());
-        return charges;
-    }
-
-    @Test void delayedGroupingResumesSevenAssetsOnlyOnceFromOriginalPlan(){
-        var charges=startDelayedGrouping();
-        var snapshot=copy(saved.get());
-        var remote=json.createObjectNode().put("store_id","tenant").put("ai_plan_task_id","task");
-        var groups=remote.putObject("context").putArray("product_groups");
-        when(engine.findForCheck(PLAN_ROUTE)).thenReturn(remote);
-        service.process(snapshot);
-        verify(engine,never()).post(startsWith(JOB_ROUTE),any());
-        groups.addObject().put("group_id","group-1").putArray("products").addObject().put("id","123");
         when(engine.post(eq(JOB_ROUTE+"/plan-first"),any())).thenAnswer(call->{
             var constraints=json.valueToTree(call.getArgument(1)).path("constraints");
             var counts=constraints.path("generation_counts");
@@ -378,45 +356,48 @@ class CreationBasicAnalysisWorkflowTest {
         service.process(snapshot);
         assertEquals("RUNNING",saved.get().generationStatus);
         assertEquals("job",saved.get().engineJobId);
-        assertEquals(0,saved.get().generationGroupingStartedAt);
-        verify(engine).post(eq(GROUP_ROUTE),any());
+        verify(engine,never()).post(eq(GROUP_ROUTE),any());
+        verify(engine,never()).findForCheck(PLAN_ROUTE);
         verify(engine).post(eq(JOB_ROUTE+"/plan-first"),any());
         verify(charges).admitPlanning("tenant",snapshot.generationAdmissionKey,"account","user");
         verify(charges,never()).releasePlanningAdmission(anyString(),anyString());
     }
 
-    @ParameterizedTest @ValueSource(strings={"wrongProduct","wrongTenant","missing","outage","priorJob"})
-    void invalidOrUnavailableGroupingNeverDispatchesOrLeavesAnAdmission(String mode){
-        var charges=startDelayedGrouping();
-        saved.get().generationGroupingStartedAt-=7*60_000L;
-        var snapshot=copy(saved.get());
-        var remote=json.createObjectNode().put("store_id",mode.equals("wrongTenant")?"other":"tenant")
-                .put("ai_plan_task_id","task");
-        var context=remote.putObject("context");
-        if(mode.equals("priorJob"))context.put("current_generation_job_id","other-job");
-        context.putArray("product_groups").addObject().put("group_id","group-1")
-                .putArray("products").addObject().put("id",mode.equals("wrongProduct")?"456":"123");
-        if(mode.equals("outage"))when(engine.findForCheck(PLAN_ROUTE)).thenThrow(new BizException(8002,"timeout"));
-        else if(!mode.equals("missing"))when(engine.findForCheck(PLAN_ROUTE)).thenReturn(remote);
+    @ParameterizedTest @ValueSource(booleans={false,true})
+    void directBatchPreservesDraftPositionsForSelectedProducts(boolean both){
+        saved.get().products.add(ProductBasicAnalysisTest.valid("456"));
+        var selected=both?List.of("456","123"):List.of("456");
+        var snapshot=service.generate(tenant,id,new CreationWorkflowService.Generate(1,selected));
+        when(engine.post(eq(JOB_ROUTE),any())).thenAnswer(call->{
+            var body=json.valueToTree(call.getArgument(1));
+            assertEquals("task",body.path("ai_plan_task_id").asText());
+            assertEquals("tenant",body.path("store_id").asText());
+            assertEquals("123",body.at("/products/0/id").asText());
+            assertEquals("456",body.at("/products/1/id").asText());
+            var slots=body.path("product_groups");
+            assertEquals(selected.size(),slots.size());
+            for(var slot:slots){
+                var product=slot.at("/products/0/id").asText();
+                assertTrue(selected.contains(product));
+                assertEquals("123".equals(product)?"group-1":"group-2",slot.path("group_id").asText());
+            }
+            return json.createObjectNode().put("job_id","job");
+        });
         service.process(snapshot);
-        service.process(snapshot);
-        assertEquals("FAILED",saved.get().generationStatus);
-        assertNull(saved.get().generationAdmissionKey);
-        verify(charges).releasePlanningAdmission("tenant",snapshot.generationAdmissionKey);
-        verify(engine,never()).post(startsWith(JOB_ROUTE),any());
+        assertEquals("RUNNING",saved.get().generationStatus);
+        verify(engine,never()).post(eq(GROUP_ROUTE),any());
+        verify(engine).post(eq(JOB_ROUTE),any());
     }
 
-    @Test void wrongPlanGroupingReceiptCannotStartAJob(){
+    @Test void staleBatchCannotDispatchAfterSelectionChanged(){
         var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123")));
-        when(engine.post(eq(GROUP_ROUTE),any())).thenReturn(json.createObjectNode().put("ai_plan_task_id","other"));
+        saved.get().revision++;
         service.process(initial);
-        assertEquals("grouping",saved.get().generationStage);
-        verify(engine,never()).post(startsWith(JOB_ROUTE),any());
+        verify(engine,never()).post(anyString(),any());
     }
 
-    @Test void uncertainJobUsesOnlyOriginalReceiptEvenIfGroupingSucceeded(){
+    @Test void uncertainJobUsesOnlyOriginalReceiptWithoutResubmitting(){
         var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123")));
-        when(engine.post(eq(GROUP_ROUTE),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq(JOB_ROUTE),any())).thenThrow(new BizException(8003,"timeout"));
         service.process(initial);
         assertEquals("UNCERTAIN",saved.get().generationStatus);
@@ -429,7 +410,7 @@ class CreationBasicAnalysisWorkflowTest {
         service.process(copy(saved.get()));
         assertEquals("RUNNING",saved.get().generationStatus);
         assertEquals("original",saved.get().engineJobId);
-        verify(engine).post(eq(GROUP_ROUTE),any());
+        verify(engine,never()).post(eq(GROUP_ROUTE),any());
         verify(engine).post(eq(JOB_ROUTE),any());
     }
 
@@ -453,7 +434,6 @@ class CreationBasicAnalysisWorkflowTest {
         verify(charges,never()).hold(anyString(),anyString(),anyString(),anyString(),anyMap());
         verify(charges,never()).holdPlanned(anyString(),anyString(),anyString(),anyString(),anyMap());
         verify(charges,never()).holdAdmittedPlanned(anyString(),anyString(),anyString(),anyString(),anyMap(),anyString());
-        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq(JOB_ROUTE+"/plan-first"),any())).thenAnswer(call->{
             var constraints=json.valueToTree(call.getArgument(1)).path("constraints");
             assertEquals(599,constraints.path("planned_video_ceiling").intValue());
@@ -691,7 +671,6 @@ class CreationBasicAnalysisWorkflowTest {
         saved.get().titlePools.put("123",pool);
         var queued=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
                 CreationState.VideoStyle.AUTO,counts));
-        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenReturn(json.createObjectNode().put("job_id","job"));
         service.process(copy(queued));
         when(engine.get("/api/v1/capabilities/generation/jobs/job?store_id=tenant")).thenReturn(json.readTree("""
@@ -727,7 +706,6 @@ class CreationBasicAnalysisWorkflowTest {
         assertTrue(CreationView.of(copy(queued)).generationRequestedCounts().automaticTitles());
         assertTrue(queued.generationCounts.stream().noneMatch(c->"TITLE".equals(c.type())));
         verify(charges).beginDelivery(eq("tenant"),anyString(),eq("account"),eq("user"),eq(reserve));
-        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq(JOB_ROUTE),any())).thenAnswer(call->{
             var constraints=json.valueToTree(call.getArgument(1)).path("constraints");
             assertTrue(constraints.path("automatic_product_titles").asBoolean());
@@ -767,7 +745,6 @@ class CreationBasicAnalysisWorkflowTest {
         }
         var queued=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),CreationState.VideoStyle.AUTO,
                 new CreationState.BatchGenerationCounts(0,1,0,null)));
-        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq(JOB_ROUTE),any())).thenReturn(json.createObjectNode().put("job_id","job"));
         service.process(queued);
         var card=new CreationState.Material();card.id="card";card.productId="123";card.engineJobId="job";card.type="IMAGE";
@@ -799,7 +776,6 @@ class CreationBasicAnalysisWorkflowTest {
     @Test void pureNewTitleBatchUsesScopedGeneratedTitleReviewAndNeverTheUploadedTextPath() throws Exception {
         var queued=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
                 CreationState.VideoStyle.AUTO,new CreationState.BatchGenerationCounts(0,0,0,2)));
-        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.createObjectNode());
         when(engine.post(eq(JOB_ROUTE),any())).thenReturn(json.createObjectNode().put("job_id","title-job"));
         when(engine.get(JOB_ROUTE+"/title-job?store_id=tenant")).thenReturn(json.readTree("""
                 {"job_id":"title-job","status":"succeeded","groups":[{"group_id":"group-1",
@@ -826,7 +802,6 @@ class CreationBasicAnalysisWorkflowTest {
     @Test void explicitGenerationContinuesWithoutResubmittingRetiredAnalysis() throws Exception {
         saved.get().analysisStatus="QUEUED";
         service.generate(tenant,id,new CreationWorkflowService.Generate(saved.get().revision,List.of("123")));
-        when(engine.post(eq("/api/v1/capabilities/perception/products/recommend-groups"),any())).thenReturn(json.readTree("{}"));
         when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenReturn(json.readTree("{\"job_id\":\"job\"}"));
         service.process(copy(saved.get()));
         service.process(copy(saved.get()));

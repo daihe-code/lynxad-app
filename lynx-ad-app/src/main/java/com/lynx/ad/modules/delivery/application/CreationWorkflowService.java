@@ -40,7 +40,6 @@ public class CreationWorkflowService {
     private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(CreationWorkflowService.class);
     private static final CreationState.BatchGenerationCounts DEFAULT_BATCH_COUNTS = new CreationState.BatchGenerationCounts(1, 1, 1, 1);
     private static final String TITLE_RECHECK="TITLE_RECHECK";
-    private static final long GROUPING_WAIT_MS = Duration.ofMinutes(6).toMillis();
     @org.springframework.beans.factory.annotation.Value("${lynx.delivery.muse-director-video-ceiling:30}")
     private int directorVideoCeiling=30;
     @org.springframework.beans.factory.annotation.Value("${lynx.delivery.plan-first-video-ceiling:599}")
@@ -68,7 +67,6 @@ public class CreationWorkflowService {
         finishGeneration(s,rejected,false);
     }
     private void finishGeneration(CreationState s, boolean rejected,boolean deliveryUnknown) {
-        s.generationGroupingStartedAt=0;
         releasePlanningAdmission(s);
         if (charges==null || s.generationChargeKey==null) return;
         var delivered = new ArrayList<CreationState.Material>();
@@ -643,7 +641,6 @@ public class CreationWorkflowService {
             s.generationGroupProducts.clear();for(int n=0;n<s.products.size();n++)s.generationGroupProducts.put("group-"+(n+1),s.products.get(n).qcProductId());
             s.generationRetry=null;s.regeneration=null;s.generationProductIds=new ArrayList<>(new LinkedHashSet<>(g.productIds));s.generationStatus="QUEUED";s.generationMessage="等待 AI 引擎生成";s.previousEngineJobId=s.engineJobId;s.engineJobId=null;s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.pendingRegenerationId=null;s.progress=0;s.changed();
             s.directGenerationOriginCharge=null;s.directGenerationOriginJob=null;
-            s.generationGroupingStartedAt=0;
             s.generationStage="queued";s.generationCounts.clear();s.generationIssues.clear();s.generationImportedTitles.clear();s.resetGenerationReconciliation();
             media.forEach((type,count)->s.generationCounts.add(new CreationState.GenerationCount(type,0,count*products)));
             if(!counts.automaticTitles())s.generationCounts.add(new CreationState.GenerationCount("TITLE",0,counts.fixedTitles()*products));
@@ -1090,81 +1087,21 @@ public class CreationWorkflowService {
             if(!plans.discardDraft(tenant,new PlanId(id)))throw new BizException(1403,"仅可丢弃未发布草稿");bindings.upsert(new PlanId(id),List.of());store.delete(tenant.value(),id);
         });
     }
-    // Persist the non-billable phase separately. A later worker reads the original
-    // plan instead of repeating either POST after a timeout or process restart.
-    private CreationState prepareGrouping(CreationState snapshot) {
-        if(snapshot.generationGroupingStartedAt!=0)return snapshot;
-        var claimed=new AtomicBoolean();
-        var dispatch=store.mutate(snapshot.tenantId,snapshot.planId,snapshot.revision,s->{
-            if(!sameGrouping(s,snapshot))return;
-            if(workspaceLifecycle!=null&&!workspaceLifecycle.lockForDispatch(s.tenantId)){
-                cancelUnsentGeneration(s);return;
-            }
-            s.generationGroupingStartedAt=System.currentTimeMillis();
-            s.generationStage="grouping";
-            s.generationMessage="正在准备商品分组";
-            claimed.set(true);
-        });
-        return claimed.get()?dispatch:null;
-    }
-
-    private boolean sameGrouping(CreationState current,CreationState expected) {
+    private boolean sameQueuedBatch(CreationState current,CreationState expected) {
         return "QUEUED".equals(current.generationStatus)&&current.engineJobId==null
+                &&current.revision==expected.revision
                 &&Objects.equals(current.enginePlanId,expected.enginePlanId)
-                &&Objects.equals(current.generationReportSubmittedAt,expected.generationReportSubmittedAt)
-                &&current.generationGroupingStartedAt==expected.generationGroupingStartedAt;
+                &&Objects.equals(current.generationReportSubmittedAt,expected.generationReportSubmittedAt);
     }
 
-    private JsonNode readGrouping(CreationState s) {
-        JsonNode plan;
-        try { plan=engine.findForCheck("/api/v1/plan-tasks/"+CreationEngineClient.query(s.enginePlanId)); }
-        catch(BizException unavailable) { return null; }
-        if(plan==null)return null;
-        if(!s.tenantId.equals(plan.path("store_id").asText())||!s.enginePlanId.equals(plan.path("ai_plan_task_id").asText()))
-            throw new BizException(8002,"引擎计划归属不匹配");
-        var context=plan.path("context");
-        String job=context.path("current_generation_job_id").asText("");
-        if(!job.isBlank()&&!job.equals(s.previousEngineJobId))
-            throw new BizException(8002,"计划已有其他生成任务");
-        var groups=context.path("product_groups");
-        if(!matchesGroupSlots(s,groups))return null;
-        return json.createObjectNode().set("delivery_groups",groups);
-    }
-
-    private boolean matchesGroupSlots(CreationState s,JsonNode groups) {
-        if(!groups.isArray()||groups.size()!=s.products.size())return false;
-        for(int i=0;i<groups.size();i++){
-            var group=groups.get(i);
-            var products=group.path("products");
-            if(!("group-"+(i+1)).equals(group.path("group_id").asText())
-                    ||!products.isArray()||products.size()!=1
-                    ||!s.products.get(i).qcProductId().equals(products.get(0).path("id").asText()))return false;
-        }
-        return true;
-    }
-
-    private void awaitGrouping(CreationState dispatch) {
-        if(System.currentTimeMillis()-dispatch.generationGroupingStartedAt>=GROUPING_WAIT_MS)failGrouping(dispatch);
-    }
-
-    private void failGrouping(CreationState dispatch) {
-        store.mutate(dispatch.tenantId,dispatch.planId,null,s->{
-            if(!sameGrouping(s,dispatch))return;
-            finishGeneration(s,true);
-            s.generationStatus="FAILED";s.generationStage="finished";
-            s.generationMessage="商品分组未完成，未提交素材生成，请重试";
-            s.generationIssues=new ArrayList<>(GenerationIssueMapper.requested(s,s.generationMessage));
-        });
-    }
-
-    private boolean claimGenerationSubmission(CreationState dispatch,JsonNode groups) {
+    private boolean claimGenerationSubmission(CreationState dispatch) {
         var claimed=new AtomicBoolean();
         store.mutate(dispatch.tenantId,dispatch.planId,null,s->{
-            if(!sameGrouping(s,dispatch))return;
+            if(!sameQueuedBatch(s,dispatch))return;
             if(workspaceLifecycle!=null&&!workspaceLifecycle.lockForDispatch(s.tenantId)){
                 cancelUnsentGeneration(s);return;
             }
-            s.generationGroupingStartedAt=0;s.groups=groups;
+            s.groups=null;
             s.generationStatus="SUBMITTING";s.generationStage="submitting";
             s.generationMessage="正在提交引擎任务";
             claimed.set(true);
@@ -1236,7 +1173,7 @@ public class CreationWorkflowService {
             }
             catch (BizException denied) {
                 store.mutate(snapshot.tenantId,id,null,s->{
-                    if(!sameGrouping(s,snapshot))return;
+                    if(!sameQueuedBatch(s,snapshot))return;
                     finishGeneration(s,true);s.generationStatus="FAILED";s.generationMessage=denied.getMessage();
                 });
                 return;
@@ -1251,29 +1188,6 @@ public class CreationWorkflowService {
                 process(registered);
                 return;
             }
-            // Grouping has no media side effects. Only the jobs POST below can create a billable task.
-            var groupBody=new LinkedHashMap<String,Object>();groupBody.put("ai_plan_task_id",snapshot.enginePlanId);groupBody.put("store_id",snapshot.tenantId);groupBody.put("products",engineProducts(snapshot));groupBody.put("budget",snapshot.budget);if(snapshot.roi2Goal!=null)groupBody.put("roi",snapshot.roi2Goal);
-            boolean starting=snapshot.generationGroupingStartedAt==0;
-            var dispatch=prepareGrouping(snapshot);
-            if(dispatch==null)return;
-            JsonNode groups;
-            try {
-                if(starting) {
-                    groups=engine.post("/api/v1/capabilities/perception/products/recommend-groups",groupBody);
-                } else {
-                    groups=readGrouping(dispatch);
-                }
-                if(groups==null||!groups.isObject()
-                        ||(groups.has("ai_plan_task_id")&&!dispatch.enginePlanId.equals(groups.path("ai_plan_task_id").asText()))
-                        ||(groups.has("delivery_groups")&&!matchesGroupSlots(dispatch,groups.path("delivery_groups")))) {
-                    awaitGrouping(dispatch);
-                    return;
-                }
-            } catch(BizException error) {
-                if(error.code()==8003)awaitGrouping(dispatch);
-                else failGrouping(dispatch);
-                return;
-            }
             boolean submitted=false;
             try {
                 var selected=new ArrayList<Map<String,Object>>();
@@ -1281,7 +1195,12 @@ public class CreationWorkflowService {
                     var product=snapshot.products.get(i);if(product.imageUrl()==null||product.imageUrl().isBlank())throw new BizException(1503,"商品主图缺失，无法生成素材："+product.name());
                     var p=engineProduct(product);p.put("image_urls",generationImages(product));selected.add(Map.of("group_id","group-"+(i+1),"products",List.of(p)));
                 }
-                var body=new LinkedHashMap<String,Object>(groupBody);body.put("product_groups",selected);body.put("platform","douyin");
+                // Send all draft products in order, plus only the slots selected for this batch.
+                var body=new LinkedHashMap<String,Object>();
+                body.put("ai_plan_task_id",snapshot.enginePlanId);body.put("store_id",snapshot.tenantId);
+                body.put("products",engineProducts(snapshot));body.put("product_groups",selected);
+                body.put("platform","douyin");body.put("budget",snapshot.budget);
+                if(snapshot.roi2Goal!=null)body.put("roi",snapshot.roi2Goal);
                 String actor=snapshot.generationPlanningActor!=null?snapshot.generationPlanningActor:snapshot.userId;
                 if(actor!=null&&!actor.isBlank())body.put("generation_actor",Map.of("user_id",actor,"delivery_plan_id",id));
                 var constraints=new LinkedHashMap<String,Object>();constraints.put("source","lynxad-app");
@@ -1311,7 +1230,7 @@ public class CreationWorkflowService {
                     constraints.put("video_strategy","product_showcase");
                 if(explicitStyle)constraints.put("video_visual_style",style.name().toLowerCase(Locale.ROOT));
                 body.put("constraints",constraints);
-                if(!claimGenerationSubmission(dispatch,groups))return;
+                if(!claimGenerationSubmission(snapshot))return;
                 submitted=true;
                 var job=engine.post("/api/v1/capabilities/generation/jobs"+(plannedBatch(snapshot)?"/plan-first":""),body);
                 String jobId=job==null?"":job.path("job_id").asText(job.path("id").asText(""));
@@ -1321,7 +1240,7 @@ public class CreationWorkflowService {
                 boolean uncertain=submitted&&e.code()==8003;
                 boolean sent=submitted;
                 store.mutate(snapshot.tenantId,id,null,s->{
-                    if(sent?!"SUBMITTING".equals(s.generationStatus):!sameGrouping(s,dispatch))return;
+                    if(sent?!"SUBMITTING".equals(s.generationStatus):!sameQueuedBatch(s,snapshot))return;
                     s.generationStatus=uncertain?"UNCERTAIN":"FAILED";
                     s.generationMessage=e.getMessage();
                     if(!uncertain){
