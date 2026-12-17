@@ -220,7 +220,8 @@ public class PublishedCompositionService {
     }
     private static ArrayNode localTitleRows(CreationState state,String product,boolean commodity) {
         var pool=ProductTitlePool.of(state,product);
-        var titles=new LinkedHashSet<>(pool.customTitles);titles.addAll(pool.cardTitles);
+        var titles=new LinkedHashSet<>(pool.customTitles);
+        if(commodity&&!pool.cardTitles.isEmpty())titles.add(pool.cardTitles.getFirst());
         var rows=new ObjectMapper().createArrayNode();
         String card=commodity&&!titles.isEmpty()?(pool.cardTitles.isEmpty()?titles.iterator().next():pool.cardTitles.getFirst()):null;
         if(card!=null)rows.addObject().put("title",card).put("title_type","COMMODITY_CARD");

@@ -61,6 +61,27 @@ class PublishedCompositionServiceTest {
     ArrayNode creatives(CreationState s){var groups=json.createArrayNode();for(var p:s.products){var g=groups.addObject().put("product_id",Long.parseLong(p.qcProductId())).put("hide_in_aweme",true);g.putArray("title_material").addObject().put("title","标题").put("title_type","CUSTOM");g.putObject("creative_card").put("promotion_card_image_id","cover");for(var m:s.materials)if(m.productId.equals(p.qcProductId()))g.withArray("video_material").addObject().put("video_id",m.videoAssetId).put("video_cover_id","cover").put("image_mode","VIDEO_VERTICAL");}return groups;}
     ObjectNode wrap(String id,JsonNode groups){var d=json.createObjectNode().put("ad_id",id);d.set("multi_product_creative_list",groups.deepCopy());return d;}
     CreationState read(String id){return store.get("tenant",id);}
+    @Test void changingThePreferredCardDoesNotTurnThePreviousChoiceIntoACustomTitle() {
+        String old="轻便青绿户外运动登山包", selected="户外骑行轻便双肩登山包";
+        var keep=store.mutate("tenant","plan",null,s->{
+            var pool=new CreationState.TitlePool();
+            pool.cardTitles.addAll(List.of(old,selected,"户外用品青绿双肩背包"));
+            s.titlePools.put("123",pool);
+        });
+        var published=creatives(keep);
+        var titles=((ObjectNode)published.get(0)).putArray("title_material");
+        titles.addObject().put("title",old).put("title_type","COMMODITY_CARD");
+        titles.addObject().put("title","平台保留的户外故事标题").put("title_type","CUSTOM");
+        remote.put("1001",wrap("1001",published));
+        var draft=service.begin(tenant,"plan");
+        draft=store.mutate("tenant",draft.planId,draft.revision,s->Collections.swap(s.titlePools.get("123").cardTitles,0,1));
+        assertEquals("SUCCEEDED",service.save(tenant,draft.planId,draft.revision).publishedEdit.status);
+        var result=remote.get("1001").path("multi_product_creative_list").get(0).path("title_material");
+        assertEquals(2,result.size());
+        assertEquals(selected,result.get(0).path("title").asText());
+        assertEquals("COMMODITY_CARD",result.get(0).path("title_type").asText());
+        assertEquals(titles.get(1),result.get(1));
+    }
     @Test void titleOnlySaveKeepsLegacyAndPlatformCopyAndDoesNotInspectExistingMedia() {
         String old="温感变色润唇膏，原来的标题",latest="温感变色润唇膏，三十多块的随身润色选择";
         var keep=store.mutate("tenant","plan",null,s->{var pool=new CreationState.TitlePool();pool.customTitles.addAll(List.of("旧",old,"本地未投放的历史标题"));pool.customTextAssetId="pending-review";s.titlePools.put("123",pool);});

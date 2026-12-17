@@ -118,6 +118,22 @@ class CreationPayloadTest {
         s.materials.getFirst().titles=List.of("这是完整的商品展示标题不应被截断成卖点");
         assertEquals("查看商品详细信息",builder.build(s).path("multi_product_creative_list").get(0).path("creative_card").path("promotion_card_selling_points").get(0).asText());
     }
+    @Test void onlyThePreferredCardTitleGoesLiveAndOtherCandidatesNeverBecomeCustom() {
+        var pool=new CreationState.TitlePool();
+        pool.customTitles=List.of("走出家门才懂得这趟旅行","一场雨之后的周末计划");
+        pool.cardTitles=List.of("轻便青绿户外运动登山包","青绿双肩背包户外出行","户外运动双肩登山背包");
+        s.titlePools.put(s.products.getFirst().qcProductId(),pool);
+        when(gateway.commodityCardTitle(any(),any(),any())).thenReturn(true);
+        var rows=builder.build(s).path("multi_product_creative_list").get(0).path("title_material");
+        assertEquals(3,rows.size());
+        assertEquals("COMMODITY_CARD",rows.get(0).path("title_type").asText());
+        assertEquals(pool.cardTitles.getFirst(),rows.get(0).path("title").asText());
+        when(gateway.commodityCardTitle(any(),any(),any())).thenReturn(false);
+        rows=builder.build(s).path("multi_product_creative_list").get(0).path("title_material");
+        assertEquals(2,rows.size());
+        for(int i=0;i<2;i++)assertEquals(pool.customTitles.get(i),rows.get(i).path("title").asText());
+        assertEquals(3,pool.cardTitles.size());
+    }
     @Test void productImagesRequireCommodityTitleEvenForNonSelfAwemeAndEachImageGetsItsOwnMaterial() {
         var m=new CreationState.Material();m.productId=s.products.getFirst().qcProductId();m.type="IMAGE";m.textAssetId="text";m.imageMode="SQUARE";
         m.imageAssetIds=List.of("image-one","image-two");m.titles=List.of("商品卡展示标题");s.materials.add(m);

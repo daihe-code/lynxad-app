@@ -120,7 +120,7 @@ public class CreationPayloadBuilder {
             var creative=list.addObject();creative.put("product_id",CreationQianchuanGateway.numericId(product.qcProductId()));creative.put("hide_in_aweme",s.hideInAweme);
             var titles=new LinkedHashSet<String>();String cardImageId=null,cardTitle=null;
             var pool=s.titlePools.get(product.qcProductId());
-            if(pool!=null){titles.addAll(pool.customTitles);titles.addAll(pool.cardTitles);if(!pool.cardTitles.isEmpty())cardTitle=pool.cardTitles.getFirst();}
+            if(pool!=null){titles.addAll(pool.customTitles);if(!pool.cardTitles.isEmpty())cardTitle=pool.cardTitles.getFirst();}
             for(var m:materials) {
                 boolean retained=edit&&retainedMedia.contains(m.id);
                 if(!edit)materialReady(s,m);
@@ -144,6 +144,7 @@ public class CreationPayloadBuilder {
             }
             // Product-card images require their own title regardless of the aweme relationship type.
             boolean commodityTitle=creative.has("image_material")||gateway.commodityCardTitle(tenant,s.accountId,s.awemeId);
+            if(commodityTitle && cardTitle!=null)titles.add(cardTitle);
             if(titles.isEmpty()||(!edit&&titles.size()>30))throw new BizException(1503,"每个商品最多使用 30 条不同的标题（包含商品卡标题）");
             var titleList=creative.putArray("title_material");
             String commodityCopy=commodityTitle?(cardTitle==null?titles.iterator().next():cardTitle):null;
