@@ -76,6 +76,8 @@ public class PlanCommandService {
     private final AuditRecorder auditRecorder;
     private final AdPlanCreativeBindingStore bindingStore;
     private com.lynx.ad.modules.delivery.infrastructure.persistence.CreationStore creations;
+    private CreationWorkflowService workflow;
+    @org.springframework.beans.factory.annotation.Autowired public void workflow(CreationWorkflowService value) { workflow=value; }
     private com.lynx.ad.modules.delivery.infrastructure.persistence.DraftExpiryStore draftExpiry;
     @org.springframework.beans.factory.annotation.Autowired public void draftExpiry(com.lynx.ad.modules.delivery.infrastructure.persistence.DraftExpiryStore value){draftExpiry=value;}
     @org.springframework.beans.factory.annotation.Autowired public void creationStore(com.lynx.ad.modules.delivery.infrastructure.persistence.CreationStore value) { creations=value; }
@@ -207,6 +209,13 @@ public class PlanCommandService {
         AdPlan plan = require(tenantId, id);
         if (plan.status() != com.lynx.ad.modules.delivery.domain.model.PlanStatus.DRAFT || plan.qcPlanId().isPresent())
             throw new BizException(1403, "仅可丢弃尚未投放的草稿");
+        if (workflow!=null && creations!=null) {
+            // Plain drafts may predate the creation wizard. Check before taking the deletion lock.
+            com.lynx.ad.modules.delivery.domain.model.CreationState saved=null;
+            try { saved=creations.get(tenantId.value(),id.value()); }
+            catch(BizException missing){ if(missing.code()!=1403)throw missing; }
+            if(saved!=null)workflow.reconcileBeforeDiscard(saved);
+        }
         if (draftExpiry != null) draftExpiry.assertNoAdmittedGenerationForDiscard(tenantId.value(),id.value());
         if (!planRepository.discardDraft(tenantId, id)) throw new BizException(1404, "计划状态已变化，请刷新后操作");
         bindingStore.upsert(id, List.of());

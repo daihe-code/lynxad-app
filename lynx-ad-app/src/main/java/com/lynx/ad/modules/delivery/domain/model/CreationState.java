@@ -134,6 +134,8 @@ public class CreationState {
     public boolean generationPlanFirst;
     public String generationPlanningActor;
     public String generationAdmissionKey;
+    /** Plan-first request identity; older submissions did not have one. */
+    public String generationSubmissionId;
     public String generationBudgetId;
     public String generationBudgetDeniedReason;
     public Map<String,Integer> generationBudgetVideoSeconds = new LinkedHashMap<>();

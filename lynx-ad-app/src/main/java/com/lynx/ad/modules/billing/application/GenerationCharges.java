@@ -111,6 +111,10 @@ public class GenerationCharges {
         wallet.releasePlannedAdmission(tenant,admission);
     }
 
+    public boolean releaseUnsubmittedAdmission(String tenant,String admission) {
+        return wallet.releaseUnsubmittedAdmission(tenant,admission);
+    }
+
     @Transactional
     public boolean hold(String tenant,String task,String binding,String fallbackActor,Map<String,Integer> requested) {
         return registerCurrentActor(tenant,task,binding,fallbackActor,requested,false);

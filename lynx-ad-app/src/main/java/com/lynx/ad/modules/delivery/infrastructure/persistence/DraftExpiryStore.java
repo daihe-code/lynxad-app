@@ -75,7 +75,8 @@ public class DraftExpiryStore {
         // Called inside the removal transaction. Keep the creation -> ad_plan lock order.
         var saved=jdbc.query("SELECT state_json FROM delivery_creation WHERE tenant_id=? AND plan_id=? FOR UPDATE",
                 (r,n)->state(r.getString(1)),tenant,id);
-        if(!saved.isEmpty()&&admittedGenerationPending(saved.getFirst()))
+        if(!saved.isEmpty()&&(admittedGenerationPending(saved.getFirst())
+                ||!saved.getFirst().path("generationChargeKey").asText("").isBlank()))
             throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");
     }
     public int expireDue(String tenant, Instant now, int limit) {

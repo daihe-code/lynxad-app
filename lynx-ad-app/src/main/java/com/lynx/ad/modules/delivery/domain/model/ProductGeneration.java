@@ -6,7 +6,7 @@ import static com.lynx.ad.modules.delivery.domain.model.CreationState.*;
 /** One durable engine and billing lifecycle. The draft owns shared products, titles and media. */
 public final class ProductGeneration {
     public String groupId,plan,job,status="QUEUED",stage="queued",message,terminal,terminalJob;
-    public String admission,charge,budget,denied,originCharge,originJob;
+    public String admission,submissionId,charge,budget,denied,originCharge,originJob;
     public int progress;
     public Map<String,Integer> seconds=new LinkedHashMap<>(),titles=new LinkedHashMap<>();
     public List<String> baseline=new ArrayList<>();
@@ -54,6 +54,7 @@ public final class ProductGeneration {
         s.enginePlanId=plan;s.engineJobId=job;s.engineTerminalStatus=terminal;s.engineTerminalJobId=terminalJob;
         s.progress=progress;s.generationStatus=status;s.generationMessage=message;s.generationStage=stage;
         s.generationAdmissionKey=admission;s.generationChargeKey=charge;s.generationChargeBaseline=baseline;
+        s.generationSubmissionId=submissionId;
         s.generationBudgetId=budget;s.generationBudgetDeniedReason=denied;s.generationBudgetVideoSeconds=seconds;
         s.directGenerationOriginCharge=originCharge;s.directGenerationOriginJob=originJob;
         s.generationImportedTitles=titles;s.generationIssues=issues;s.generationCounts=counts;s.generationRetry=retry;
@@ -72,6 +73,7 @@ public final class ProductGeneration {
         plan=s.enginePlanId;job=s.engineJobId;terminal=s.engineTerminalStatus;terminalJob=s.engineTerminalJobId;
         status=s.generationStatus;message=s.generationMessage;progress=s.progress;stage=s.generationStage;
         admission=s.generationAdmissionKey;charge=s.generationChargeKey;baseline=s.generationChargeBaseline;
+        submissionId=s.generationSubmissionId;
         reportTypes=s.generationReportTypes;
         budget=s.generationBudgetId;denied=s.generationBudgetDeniedReason;seconds=s.generationBudgetVideoSeconds;
         originCharge=s.directGenerationOriginCharge;originJob=s.directGenerationOriginJob;

@@ -307,6 +307,17 @@ public class PointWalletService {
     private static String display(BigDecimal value) { return value.stripTrailingZeros().toPlainString(); }
 
     @Transactional
+    public boolean releaseUnsubmittedAdmission(String tenant,String admissionKey) {
+        key(admissionKey,128);
+        lockForExistingWork(tenant);
+        // The approval path consumes this exact admission under the same wallet lock.
+        return jdbc.update("""
+                DELETE FROM workspace_generation_admission WHERE tenant_id=? AND admission_key=?
+                  AND NOT EXISTS (SELECT 1 FROM point_reservation WHERE tenant_id=? AND admission_key=?)
+                """,tenant,admissionKey,tenant,admissionKey)==1;
+    }
+
+    @Transactional
     public void releasePlannedAdmission(String tenant,String admissionKey) {
         key(admissionKey,128);lockForExistingWork(tenant);
         jdbc.update("DELETE FROM workspace_generation_admission WHERE tenant_id=? AND admission_key=?",tenant,admissionKey);

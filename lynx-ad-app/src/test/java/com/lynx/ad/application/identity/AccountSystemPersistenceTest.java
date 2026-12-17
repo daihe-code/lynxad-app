@@ -192,6 +192,23 @@ public class AccountSystemPersistenceTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void unsubmittedAdmissionNeverClearsAReservationOrChangesPoints(String mode) throws Exception {
+        var f=fixture(mode);
+        f.tx.executeWithoutResult(s->{
+            f.points.credit("a","recharge:opening",new BigDecimal("100"));
+            f.points.admitDelivery("a","postpaid:plan:missing");
+            assertTrue(f.points.releaseUnsubmittedAdmission("a","postpaid:plan:missing"));
+            assertFalse(f.points.releaseUnsubmittedAdmission("a","postpaid:plan:missing"));
+            f.points.admitPlanned("a","used",new BigDecimal("10"));
+            f.points.reserveAdmittedPlanned("a","used","job-one",null,"a",new BigDecimal("10"));
+            f.points.admitPlanned("a","used",new BigDecimal("10"));
+            assertFalse(f.points.releaseUnsubmittedAdmission("a","used"));
+        });
+        assertEquals(1,f.jdbc.queryForObject("SELECT COUNT(*) FROM workspace_generation_admission WHERE tenant_id='a' AND admission_key='used'",Integer.class));
+        assertEquals(new BigDecimal("10.0000"),f.points.balance("a").frozen());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void admittedStoryboardSettlesOnlyDeliveryAsDebtAndRechargeRepaysWithoutDuplication(String mode) throws Exception {
         var f=fixture(mode);
         f.jdbc.execute("ALTER TABLE sys_user ADD phone VARCHAR(20)");

@@ -412,6 +412,24 @@ class CreationBasicAnalysisWorkflowTest {
         return charges;
     }
 
+    @Test void closingOneLostProductDoesNotReleaseOrDeleteItsRunningSibling() {
+        var charges=startTwoProducts(true);
+        var root=saved.get();
+        root.generationReportSubmittedAt=java.time.Instant.now().minusSeconds(900);
+        var first=root.productRuns.get("123");
+        var second=root.productRuns.get("456");
+        assertNotEquals(first.submissionId,second.submissionId);
+        first.job=null;first.status="UNCERTAIN";
+        when(engine.reconcileSubmission(anyMap())).thenReturn(receipt(first.view(root,"123"),"not_submitted"));
+        when(charges.releaseUnsubmittedAdmission("tenant",first.admission)).thenReturn(true);
+        service.process(first.view(root,"123"));
+        assertEquals("FAILED",saved.get().productRuns.get("123").status);
+        assertTrue(saved.get().productRunsActive);
+        assertEquals("otherjob",saved.get().productRuns.get("456").job);
+        assertThrows(BizException.class,()->service.discard(tenant,id));
+        verify(charges,never()).releaseUnsubmittedAdmission("tenant",second.admission);
+    }
+
     @Test void splitPlanningReleasesFirstRenderBeforeSecondStoryboard() throws Exception {
         var charges=startTwoProducts(true);
         var key="postpaid:plan:"+id+":1:";
@@ -527,6 +545,121 @@ class CreationBasicAnalysisWorkflowTest {
         assertEquals("original",saved.get().engineJobId);
         verify(engine,never()).post(eq(GROUP_ROUTE),any());
         verify(engine).post(eq(JOB_ROUTE),any());
+    }
+
+    private GenerationCharges missingReceipt() {
+        var charges=mock(GenerationCharges.class);
+        service.generationCharges(charges);
+        when(engine.plannedGenerationEnabled()).thenReturn(true);
+        var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123")));
+        when(engine.post(eq(JOB_ROUTE+"/plan-first"),any())).thenAnswer(call->{
+            assertEquals(initial.generationSubmissionId,json.valueToTree(call.getArgument(1)).path("submission_id").asText());
+            throw new BizException(8003,"timeout");
+        });
+        service.process(initial);
+        assertEquals("UNCERTAIN",saved.get().generationStatus);
+        saved.get().generationReportSubmittedAt=java.time.Instant.now().minusSeconds(900);
+        return charges;
+    }
+
+    private com.fasterxml.jackson.databind.node.ObjectNode receipt(CreationState s,String status) {
+        return json.createObjectNode().put("status",status).put("store_id","tenant").put("delivery_plan_id",id)
+                .put("ai_plan_task_id",s.enginePlanId).put("submission_id",Objects.requireNonNullElse(s.generationSubmissionId,"legacy"));
+    }
+
+    @ParameterizedTest @ValueSource(booleans={false,true})
+    void releaseOnlyOnConfirmedNonSubmission(boolean legacy) {
+        var charges=missingReceipt();
+        if(legacy){
+            saved.get().generationSubmissionId=null;
+            saved.get().generationStage="queued";
+            when(engine.get(PLAN_ROUTE)).thenReturn(json.createObjectNode().put("store_id","tenant"));
+        }
+        var prior=copy(saved.get());
+        when(engine.reconcileSubmission(anyMap())).thenReturn(receipt(prior,"not_submitted"));
+        when(charges.releaseUnsubmittedAdmission("tenant",prior.generationAdmissionKey)).thenReturn(true);
+        service.process(prior);
+        assertEquals("FAILED",saved.get().generationStatus);
+        assertEquals("finished",saved.get().generationStage);
+        assertNull(saved.get().generationAdmissionKey);
+        assertFalse(saved.get().needsGenerationReconciliation());
+        assertEquals("123",saved.get().generationIssues.getFirst().productId());
+        service.process(prior); // stale poll must not resurrect or release a second time
+        assertEquals("FAILED",saved.get().generationStatus);
+        verify(charges).releaseUnsubmittedAdmission("tenant",prior.generationAdmissionKey);
+        verify(engine).post(eq(JOB_ROUTE+"/plan-first"),any());
+    }
+
+    @Test void findOriginalReceiptWithoutPollingLatestJobOrSubmittingAgain(){
+        var charges=missingReceipt();
+        when(engine.reconcileSubmission(anyMap())).thenReturn(receipt(saved.get(),"accepted").put("job_id","original"));
+        service.process(copy(saved.get()));
+        assertEquals("original",saved.get().engineJobId);
+        assertEquals("RUNNING",saved.get().generationStatus);
+        verify(engine,never()).get(PLAN_ROUTE);
+        verify(charges,never()).releaseUnsubmittedAdmission(anyString(),anyString());
+        verify(engine).post(eq(JOB_ROUTE+"/plan-first"),any());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"unknown","wrong_tenant","wrong_request","wrong_plan","inconsistent","fresh","busy","charge","race","timeout"})
+    void ambiguousOrChangedSubmissionStaysProtected(String reason) {
+        var charges=missingReceipt();
+        var s=saved.get();
+        var result=receipt(s,"not_submitted");
+        switch(reason){
+            case "unknown" -> result.put("status","unknown");
+            case "wrong_tenant" -> result.put("store_id","different");
+            case "wrong_request" -> result.put("submission_id","other");
+            case "wrong_plan" -> result.put("delivery_plan_id","other");
+            case "inconsistent" -> result.put("job_id","already-running");
+            case "fresh" -> s.generationReportSubmittedAt=java.time.Instant.now();
+            case "charge" -> s.generationChargeKey="billing";
+        }
+        when(charges.releaseUnsubmittedAdmission(anyString(),anyString())).thenReturn(!"busy".equals(reason));
+        when(engine.reconcileSubmission(anyMap())).thenAnswer(call->{
+            if("timeout".equals(reason))throw new BizException(8003,"timeout");
+            if("race".equals(reason))saved.get().generationSubmissionId="changed";
+            return result;
+        });
+        if(!"charge".equals(reason))service.process(copy(s));
+        assertEquals("UNCERTAIN",saved.get().generationStatus);
+        assertThrows(BizException.class,()->service.discard(tenant,id));
+        assertNotNull(saved.get().generationAdmissionKey);
+        verify(plans,never()).discardDraft(any(),any());
+        if(!"busy".equals(reason))verify(charges,never()).releaseUnsubmittedAdmission(anyString(),anyString());
+    }
+
+    @Test void planListChecksOriginalSubmissionBeforeTakingDraftDeleteLock() {
+        var charges=missingReceipt();
+        saved.get().generationSubmissionId=null;
+        var admission=saved.get().generationAdmissionKey;
+        when(engine.reconcileSubmission(anyMap())).thenReturn(receipt(saved.get(),"not_submitted"));
+        when(charges.releaseUnsubmittedAdmission("tenant",admission)).thenReturn(true);
+        var expiry=mock(DraftExpiryStore.class);
+        var list=new com.lynx.ad.modules.delivery.application.PlanCommandService(plans,null,null,null,null,
+                null,null,null,null,null,json,mock(com.lynx.ad.modules.audit.application.AuditRecorder.class),
+                mock(AdPlanCreativeBindingStore.class));
+        list.workflow(service);
+        list.creationStore(store);
+        list.draftExpiry(expiry);
+        when(plans.discardDraft(tenant,new PlanId(id))).thenReturn(true);
+        list.discardDraft(tenant,new PlanId(id));
+        var order=inOrder(charges,expiry,plans);
+        order.verify(charges).releaseUnsubmittedAdmission("tenant",admission);
+        order.verify(expiry).assertNoAdmittedGenerationForDiscard("tenant",id);
+        order.verify(plans).discardDraft(tenant,new PlanId(id));
+        assertEquals("FAILED",saved.get().generationStatus);
+    }
+
+    @Test void discardChecksLegacySubmissionBeforeRemovingDraft(){
+        var charges=missingReceipt();
+        saved.get().generationSubmissionId=null;
+        when(engine.reconcileSubmission(anyMap())).thenReturn(receipt(saved.get(),"not_submitted"));
+        when(charges.releaseUnsubmittedAdmission(anyString(),anyString())).thenReturn(true);
+        when(plans.discardDraft(tenant,new PlanId(id))).thenReturn(true);
+        service.discard(tenant,id);
+        verify(store).delete("tenant",id);
+        verify(engine).post(anyString(),any());
     }
 
     private static final String JOB_POLL=JOB_ROUTE+"/job?store_id=tenant";

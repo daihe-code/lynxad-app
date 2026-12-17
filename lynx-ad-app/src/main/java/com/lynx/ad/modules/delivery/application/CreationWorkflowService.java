@@ -620,6 +620,7 @@ public class CreationWorkflowService {
                     s.generationPlanFirst?PlannedGenerationBudget.videoCeiling(planFirstVideoCeiling):
                     MaterialPointUsage.videoCeiling(directorVideoCeiling);
             s.generationReportSubmittedAt=Instant.now();
+            s.generationSubmissionId=null;
             s.productRuns.clear();s.productBatchKey=null;s.productRunsActive=false;
             s.pendingAdditionId=null;
             s.generationGroupProducts.clear();for(int n=0;n<s.products.size();n++)s.generationGroupProducts.put("group-"+(n+1),s.products.get(n).qcProductId());
@@ -663,6 +664,7 @@ public class CreationWorkflowService {
         if(titles>0){requested.put("title",titles);s.generationReportTypes.add("TITLE");}
         if(!counts.automaticTitles())s.generationCounts.add(new CreationState.GenerationCount("TITLE",0,titles));
         if(s.generationPlanFirst){
+            s.generationSubmissionId=UUID.randomUUID().toString();
             s.generationAdmissionKey="postpaid:plan:"+key;
             charges.admitPlanning(s.tenantId,s.generationAdmissionKey,s.accountId,s.generationPlanningActor);
         }else holdGeneration(s,"initial:"+key,requested,s.generationReportTypes);
@@ -1130,9 +1132,16 @@ public class CreationWorkflowService {
             var p=plan(state);p.apply(PlanStatus.SUBMITTING);plans.save(p);
         });
     }
+    // The list and wizard share the same check. Only inspect an unresolved initial
+    // submission, never dispatch normal generation from a delete request.
+    void reconcileBeforeDiscard(CreationState s) {
+        if(pendingSubmission(s)&&canCloseSubmission(s))reconcileSubmission(s);
+    }
+
     public void discard(TenantId tenant,String requestedId) {
         String id=sharedId(tenant,requestedId,true);
         var s=store.get(tenant.value(),id);if(s.publishedEdit!=null){compositions.discard(tenant,id);return;}if(!Set.of("NONE","FAILED").contains(s.publishStatus))throw new BizException(1403,"已提交发布的计划不能丢弃");
+        reconcileBeforeDiscard(s);
         store.mutate(tenant.value(),id,null,state->{if(!Set.of("NONE","FAILED").contains(state.publishStatus))throw new BizException(1403,"计划已提交");if(state.productRunsActive||TITLE_RECHECK.equals(state.generationStatus)||state.generationChargeKey!=null||(plannedBatch(state)||isSupportRedo(state))&&Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","UNCERTAIN").contains(state.generationStatus))throw new BizException(1403,"素材任务仍在处理中，请完成后再删除草稿");releasePlanningAdmission(state);releaseRetiredAnalysis(state);state.analysisStatus="CANCELLED";state.generationStatus="CANCELLED";});
         if(s.engineJobId!=null)try{engine.post("/api/v1/capabilities/generation/jobs/"+CreationEngineClient.query(s.engineJobId)+"/control",Map.of("store_id",s.tenantId,"action","cancel"));}catch(BizException ignored){}
         tx.executeWithoutResult(status->{
@@ -1194,6 +1203,63 @@ public class CreationWorkflowService {
         return claimed.get();
     }
 
+    private static boolean pendingSubmission(CreationState s) {
+        return plannedBatch(s) && s.enginePlanId!=null && s.engineJobId==null
+                && s.generationAdmissionKey!=null && s.generationAdmissionKey.startsWith("postpaid:plan:"+s.planId+":")
+                && s.generationChargeKey==null && s.generationBudgetId==null && s.pendingRegenerationId==null
+                && s.publishedEdit==null && s.qcPlanId==null && Set.of("NONE","FAILED").contains(s.publishStatus)
+                && Set.of("SUBMITTING","UNCERTAIN").contains(s.generationStatus);
+    }
+
+    private static boolean sameSubmission(CreationState current,CreationState expected) {
+        return Objects.equals(current.enginePlanId,expected.enginePlanId)
+                && Objects.equals(current.engineJobId,expected.engineJobId)
+                && Objects.equals(current.generationSubmissionId,expected.generationSubmissionId)
+                && Objects.equals(current.generationAdmissionKey,expected.generationAdmissionKey)
+                && Objects.equals(current.generationReportSubmittedAt,expected.generationReportSubmittedAt)
+                && Set.of("SUBMITTING","UNCERTAIN").contains(current.generationStatus);
+    }
+
+    private static boolean canCloseSubmission(CreationState s) {
+        // A grace period only allows an authoritative check, never a local timeout decision.
+        return "UNCERTAIN".equals(s.generationStatus) && s.generationReportSubmittedAt!=null
+                && s.generationReportSubmittedAt.isBefore(Instant.now().minusSeconds(600));
+    }
+
+    private void reconcileSubmission(CreationState snapshot) {
+        boolean close=canCloseSubmission(snapshot);
+        String submission=Objects.requireNonNullElse(snapshot.generationSubmissionId,"legacy");
+        var request=Map.<String,Object>of("store_id",snapshot.tenantId,"delivery_plan_id",snapshot.planId,
+                "ai_plan_task_id",snapshot.enginePlanId,"submission_id",submission,"close_if_missing",close);
+        JsonNode result;
+        try { result=engine.reconcileSubmission(request); }
+        catch(BizException unavailable) {
+            // The original receipt remains authoritative. A failed check is not a refusal.
+            return;
+        }
+        if(result==null||!snapshot.tenantId.equals(result.path("store_id").textValue())
+                ||!snapshot.planId.equals(result.path("delivery_plan_id").textValue())
+                ||!snapshot.enginePlanId.equals(result.path("ai_plan_task_id").textValue())
+                ||!submission.equals(result.path("submission_id").textValue()))return;
+        String status=result.path("status").asText("");
+        String job=result.path("job_id").textValue();
+        changeRun(snapshot,s->{
+            if(!pendingSubmission(s)||!sameSubmission(s,snapshot))return;
+            if("accepted".equals(status)&&job!=null&&!job.isBlank()&&!job.equals(s.previousEngineJobId)){
+                s.engineJobId=job;s.generationStatus="RUNNING";s.generationStage="generation";
+                s.generationMessage="已恢复引擎任务，继续查询结果";
+            }else if(close&&canCloseSubmission(s)&&"not_submitted".equals(status)&&!result.has("job_id")
+                    &&charges!=null&&charges.releaseUnsubmittedAdmission(s.tenantId,s.generationAdmissionKey)){
+                s.generationAdmissionKey=null;
+                s.generationStatus="FAILED";s.generationStage="finished";s.generationMessage="生成失败";s.progress=100;
+                s.generationIssues=new ArrayList<>(GenerationIssueMapper.requested(s,s.generationMessage));
+                s.changed();
+            }else if("SUBMITTING".equals(s.generationStatus)){
+                s.generationStatus="UNCERTAIN";s.generationMessage="引擎任务提交结果待确认，不会自动重复生成";
+            }
+        });
+    }
+
     public void process(CreationState snapshot) {
         if(snapshot.productRunsActive){
             for(String product:ProductGeneration.runnable(snapshot))processProduct(snapshot,product);
@@ -1245,12 +1311,17 @@ public class CreationWorkflowService {
             if(snapshot.pendingRegenerationId!=null){changeRun(snapshot,s->{if("UNCERTAIN".equals(s.generationStatus))s.generationMessage="本次重新生成尚无可核验回执，原素材已保留，不会以旧任务代替新结果";});return;}
             if(snapshot.engineJobId!=null){changeRun(snapshot,s->s.generationStatus="RUNNING");return;}
             if(snapshot.enginePlanId==null)return;
+            if(pendingSubmission(snapshot)&&snapshot.generationSubmissionId!=null){
+                reconcileSubmission(snapshot);
+                return;
+            }
             var remote=engine.get("/api/v1/plan-tasks/"+CreationEngineClient.query(snapshot.enginePlanId));
             if(!snapshot.tenantId.equals(remote.path("store_id").asText()))throw new BizException(8002,"引擎任务归属不匹配");
             String job=remote.path("context").path("current_generation_job_id").asText("");
             if(!job.isBlank()&&(snapshot.engineJobId!=null||!job.equals(snapshot.previousEngineJobId)))
-                changeRun(snapshot,s->{s.engineJobId=job;s.generationStatus="RUNNING";s.generationMessage="已恢复引擎任务，继续查询结果";});
-            else changeRun(snapshot,s->{s.generationStatus="UNCERTAIN";s.generationMessage="引擎任务提交结果待确认，不会自动重复生成";});
+                changeRun(snapshot,s->{if(sameSubmission(s,snapshot)){s.engineJobId=job;s.generationStatus="RUNNING";s.generationMessage="已恢复引擎任务，继续查询结果";}});
+            else if(pendingSubmission(snapshot)&&canCloseSubmission(snapshot))reconcileSubmission(snapshot);
+            else changeRun(snapshot,s->{if(sameSubmission(s,snapshot)){s.generationStatus="UNCERTAIN";s.generationMessage="引擎任务提交结果待确认，不会自动重复生成";}});
             return;
         }
         // Retire any outstanding request from the old UI and release its existing reservation.
@@ -1297,6 +1368,8 @@ public class CreationWorkflowService {
                 // Send all draft products in order, plus only the slots selected for this batch.
                 var body=new LinkedHashMap<String,Object>();
                 body.put("ai_plan_task_id",snapshot.enginePlanId);body.put("store_id",snapshot.tenantId);
+                if(plannedBatch(snapshot)&&snapshot.generationSubmissionId!=null)
+                    body.put("submission_id",snapshot.generationSubmissionId);
                 body.put("products",engineProducts(snapshot));body.put("product_groups",selected);
                 body.put("platform","douyin");body.put("budget",snapshot.budget);
                 if(snapshot.roi2Goal!=null)body.put("roi",snapshot.roi2Goal);
