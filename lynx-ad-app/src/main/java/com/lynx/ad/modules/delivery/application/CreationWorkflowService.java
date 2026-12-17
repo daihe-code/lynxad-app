@@ -30,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -39,6 +40,7 @@ public class CreationWorkflowService {
     private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(CreationWorkflowService.class);
     private static final CreationState.BatchGenerationCounts DEFAULT_BATCH_COUNTS = new CreationState.BatchGenerationCounts(1, 1, 1, 1);
     private static final String TITLE_RECHECK="TITLE_RECHECK";
+    private static final long GROUPING_WAIT_MS = Duration.ofMinutes(6).toMillis();
     @org.springframework.beans.factory.annotation.Value("${lynx.delivery.muse-director-video-ceiling:30}")
     private int directorVideoCeiling=30;
     @org.springframework.beans.factory.annotation.Value("${lynx.delivery.plan-first-video-ceiling:599}")
@@ -66,6 +68,7 @@ public class CreationWorkflowService {
         finishGeneration(s,rejected,false);
     }
     private void finishGeneration(CreationState s, boolean rejected,boolean deliveryUnknown) {
+        s.generationGroupingStartedAt=0;
         releasePlanningAdmission(s);
         if (charges==null || s.generationChargeKey==null) return;
         var delivered = new ArrayList<CreationState.Material>();
@@ -640,6 +643,7 @@ public class CreationWorkflowService {
             s.generationGroupProducts.clear();for(int n=0;n<s.products.size();n++)s.generationGroupProducts.put("group-"+(n+1),s.products.get(n).qcProductId());
             s.generationRetry=null;s.regeneration=null;s.generationProductIds=new ArrayList<>(new LinkedHashSet<>(g.productIds));s.generationStatus="QUEUED";s.generationMessage="等待 AI 引擎生成";s.previousEngineJobId=s.engineJobId;s.engineJobId=null;s.engineTerminalStatus=null;s.engineTerminalJobId=null;s.pendingRegenerationId=null;s.progress=0;s.changed();
             s.directGenerationOriginCharge=null;s.directGenerationOriginJob=null;
+            s.generationGroupingStartedAt=0;
             s.generationStage="queued";s.generationCounts.clear();s.generationIssues.clear();s.generationImportedTitles.clear();s.resetGenerationReconciliation();
             media.forEach((type,count)->s.generationCounts.add(new CreationState.GenerationCount(type,0,count*products)));
             if(!counts.automaticTitles())s.generationCounts.add(new CreationState.GenerationCount("TITLE",0,counts.fixedTitles()*products));
@@ -1086,6 +1090,88 @@ public class CreationWorkflowService {
             if(!plans.discardDraft(tenant,new PlanId(id)))throw new BizException(1403,"仅可丢弃未发布草稿");bindings.upsert(new PlanId(id),List.of());store.delete(tenant.value(),id);
         });
     }
+    // Persist the non-billable phase separately. A later worker reads the original
+    // plan instead of repeating either POST after a timeout or process restart.
+    private CreationState prepareGrouping(CreationState snapshot) {
+        if(snapshot.generationGroupingStartedAt!=0)return snapshot;
+        var claimed=new AtomicBoolean();
+        var dispatch=store.mutate(snapshot.tenantId,snapshot.planId,snapshot.revision,s->{
+            if(!sameGrouping(s,snapshot))return;
+            if(workspaceLifecycle!=null&&!workspaceLifecycle.lockForDispatch(s.tenantId)){
+                cancelUnsentGeneration(s);return;
+            }
+            s.generationGroupingStartedAt=System.currentTimeMillis();
+            s.generationStage="grouping";
+            s.generationMessage="正在准备商品分组";
+            claimed.set(true);
+        });
+        return claimed.get()?dispatch:null;
+    }
+
+    private boolean sameGrouping(CreationState current,CreationState expected) {
+        return "QUEUED".equals(current.generationStatus)&&current.engineJobId==null
+                &&Objects.equals(current.enginePlanId,expected.enginePlanId)
+                &&Objects.equals(current.generationReportSubmittedAt,expected.generationReportSubmittedAt)
+                &&current.generationGroupingStartedAt==expected.generationGroupingStartedAt;
+    }
+
+    private JsonNode readGrouping(CreationState s) {
+        JsonNode plan;
+        try { plan=engine.findForCheck("/api/v1/plan-tasks/"+CreationEngineClient.query(s.enginePlanId)); }
+        catch(BizException unavailable) { return null; }
+        if(plan==null)return null;
+        if(!s.tenantId.equals(plan.path("store_id").asText())||!s.enginePlanId.equals(plan.path("ai_plan_task_id").asText()))
+            throw new BizException(8002,"引擎计划归属不匹配");
+        var context=plan.path("context");
+        String job=context.path("current_generation_job_id").asText("");
+        if(!job.isBlank()&&!job.equals(s.previousEngineJobId))
+            throw new BizException(8002,"计划已有其他生成任务");
+        var groups=context.path("product_groups");
+        if(!matchesGroupSlots(s,groups))return null;
+        return json.createObjectNode().set("delivery_groups",groups);
+    }
+
+    private boolean matchesGroupSlots(CreationState s,JsonNode groups) {
+        if(!groups.isArray()||groups.size()!=s.products.size())return false;
+        for(int i=0;i<groups.size();i++){
+            var group=groups.get(i);
+            var products=group.path("products");
+            if(!("group-"+(i+1)).equals(group.path("group_id").asText())
+                    ||!products.isArray()||products.size()!=1
+                    ||!s.products.get(i).qcProductId().equals(products.get(0).path("id").asText()))return false;
+        }
+        return true;
+    }
+
+    private void awaitGrouping(CreationState dispatch) {
+        if(System.currentTimeMillis()-dispatch.generationGroupingStartedAt>=GROUPING_WAIT_MS)failGrouping(dispatch);
+    }
+
+    private void failGrouping(CreationState dispatch) {
+        store.mutate(dispatch.tenantId,dispatch.planId,null,s->{
+            if(!sameGrouping(s,dispatch))return;
+            finishGeneration(s,true);
+            s.generationStatus="FAILED";s.generationStage="finished";
+            s.generationMessage="商品分组未完成，未提交素材生成，请重试";
+            s.generationIssues=new ArrayList<>(GenerationIssueMapper.requested(s,s.generationMessage));
+        });
+    }
+
+    private boolean claimGenerationSubmission(CreationState dispatch,JsonNode groups) {
+        var claimed=new AtomicBoolean();
+        store.mutate(dispatch.tenantId,dispatch.planId,null,s->{
+            if(!sameGrouping(s,dispatch))return;
+            if(workspaceLifecycle!=null&&!workspaceLifecycle.lockForDispatch(s.tenantId)){
+                cancelUnsentGeneration(s);return;
+            }
+            s.generationGroupingStartedAt=0;s.groups=groups;
+            s.generationStatus="SUBMITTING";s.generationStage="submitting";
+            s.generationMessage="正在提交引擎任务";
+            claimed.set(true);
+        });
+        return claimed.get();
+    }
+
     public void process(CreationState snapshot) {
         if(isSupportRedo(snapshot)&&Set.of("SUPPORT_QUEUED","SENDING","ACCEPTED").contains(snapshot.generationRetry.status)) {
             if(TenantContext.current().isEmpty())processSupportRedo(snapshot);
@@ -1125,7 +1211,7 @@ public class CreationWorkflowService {
             if(snapshot.enginePlanId==null)return;
             var remote=engine.get("/api/v1/plan-tasks/"+CreationEngineClient.query(snapshot.enginePlanId));
             if(!snapshot.tenantId.equals(remote.path("store_id").asText()))throw new BizException(8002,"引擎任务归属不匹配");
-            String job=remote.path("context").path("current_generation_job_id").asText();
+            String job=remote.path("context").path("current_generation_job_id").asText("");
             if(!job.isBlank()&&(snapshot.engineJobId!=null||!job.equals(snapshot.previousEngineJobId)))
                 store.mutate(snapshot.tenantId,id,null,s->{s.engineJobId=job;s.generationStatus="RUNNING";s.generationMessage="已恢复引擎任务，继续查询结果";});
             else store.mutate(snapshot.tenantId,id,null,s->{s.generationStatus="UNCERTAIN";s.generationMessage="引擎任务提交结果待确认，不会自动重复生成";});
@@ -1148,7 +1234,13 @@ public class CreationWorkflowService {
                 }
                 else charges.validate(snapshot.tenantId,snapshot.generationChargeKey);
             }
-            catch (BizException denied) { store.mutate(snapshot.tenantId,id,null,s->{finishGeneration(s,true);s.generationStatus="FAILED";s.generationMessage=denied.getMessage();}); return; }
+            catch (BizException denied) {
+                store.mutate(snapshot.tenantId,id,null,s->{
+                    if(!sameGrouping(s,snapshot))return;
+                    finishGeneration(s,true);s.generationStatus="FAILED";s.generationMessage=denied.getMessage();
+                });
+                return;
+            }
             if(snapshot.enginePlanId==null) {
                 CreationState registered;
                 try { registered=registerEnginePlan(snapshot); }
@@ -1159,15 +1251,31 @@ public class CreationWorkflowService {
                 process(registered);
                 return;
             }
-            var dispatch=store.mutate(snapshot.tenantId,id,null,s->{
-                if(!"QUEUED".equals(s.generationStatus))return;
-                if(workspaceLifecycle!=null&&!workspaceLifecycle.lockForDispatch(s.tenantId))cancelUnsentGeneration(s);
-                else {s.generationStatus="SUBMITTING";s.generationMessage="正在提交引擎任务";}
-            });
-            if(!"SUBMITTING".equals(dispatch.generationStatus))return;
+            // Grouping has no media side effects. Only the jobs POST below can create a billable task.
+            var groupBody=new LinkedHashMap<String,Object>();groupBody.put("ai_plan_task_id",snapshot.enginePlanId);groupBody.put("store_id",snapshot.tenantId);groupBody.put("products",engineProducts(snapshot));groupBody.put("budget",snapshot.budget);if(snapshot.roi2Goal!=null)groupBody.put("roi",snapshot.roi2Goal);
+            boolean starting=snapshot.generationGroupingStartedAt==0;
+            var dispatch=prepareGrouping(snapshot);
+            if(dispatch==null)return;
+            JsonNode groups;
             try {
-                var groupBody=new LinkedHashMap<String,Object>();groupBody.put("ai_plan_task_id",snapshot.enginePlanId);groupBody.put("store_id",snapshot.tenantId);groupBody.put("products",engineProducts(snapshot));groupBody.put("budget",snapshot.budget);if(snapshot.roi2Goal!=null)groupBody.put("roi",snapshot.roi2Goal);
-                var groups=engine.post("/api/v1/capabilities/perception/products/recommend-groups",groupBody);
+                if(starting) {
+                    groups=engine.post("/api/v1/capabilities/perception/products/recommend-groups",groupBody);
+                } else {
+                    groups=readGrouping(dispatch);
+                }
+                if(groups==null||!groups.isObject()
+                        ||(groups.has("ai_plan_task_id")&&!dispatch.enginePlanId.equals(groups.path("ai_plan_task_id").asText()))
+                        ||(groups.has("delivery_groups")&&!matchesGroupSlots(dispatch,groups.path("delivery_groups")))) {
+                    awaitGrouping(dispatch);
+                    return;
+                }
+            } catch(BizException error) {
+                if(error.code()==8003)awaitGrouping(dispatch);
+                else failGrouping(dispatch);
+                return;
+            }
+            boolean submitted=false;
+            try {
                 var selected=new ArrayList<Map<String,Object>>();
                 for(int i=0;i<snapshot.products.size();i++)if(snapshot.generationProductIds.contains(snapshot.products.get(i).qcProductId())) {
                     var product=snapshot.products.get(i);if(product.imageUrl()==null||product.imageUrl().isBlank())throw new BizException(1503,"商品主图缺失，无法生成素材："+product.name());
@@ -1203,10 +1311,25 @@ public class CreationWorkflowService {
                     constraints.put("video_strategy","product_showcase");
                 if(explicitStyle)constraints.put("video_visual_style",style.name().toLowerCase(Locale.ROOT));
                 body.put("constraints",constraints);
-                var job=engine.post("/api/v1/capabilities/generation/jobs"+(plannedBatch(snapshot)?"/plan-first":""),body);String jobId=job.path("job_id").asText(job.path("id").asText());
+                if(!claimGenerationSubmission(dispatch,groups))return;
+                submitted=true;
+                var job=engine.post("/api/v1/capabilities/generation/jobs"+(plannedBatch(snapshot)?"/plan-first":""),body);
+                String jobId=job==null?"":job.path("job_id").asText(job.path("id").asText(""));
                 if(jobId.isBlank())throw new BizException(8003,"引擎未返回生成任务 ID，提交结果待确认");
-                store.mutate(snapshot.tenantId,id,null,s->{if("SUBMITTING".equals(s.generationStatus)){s.engineJobId=jobId;s.groups=groups;s.generationStatus="RUNNING";s.generationMessage="AI 引擎生成中";}});
-            }catch(BizException e){store.mutate(snapshot.tenantId,id,null,s->{if("SUBMITTING".equals(s.generationStatus)){s.generationStatus=e.code()==8003?"UNCERTAIN":"FAILED";s.generationMessage=e.getMessage();if("FAILED".equals(s.generationStatus)){finishGeneration(s,true);s.generationIssues=new ArrayList<>(GenerationIssueMapper.requested(s,s.generationMessage));}}});}
+                store.mutate(snapshot.tenantId,id,null,s->{if("SUBMITTING".equals(s.generationStatus)){s.engineJobId=jobId;s.generationStatus="RUNNING";s.generationStage="generation";s.generationMessage="AI 引擎生成中";}});
+            }catch(BizException e){
+                boolean uncertain=submitted&&e.code()==8003;
+                boolean sent=submitted;
+                store.mutate(snapshot.tenantId,id,null,s->{
+                    if(sent?!"SUBMITTING".equals(s.generationStatus):!sameGrouping(s,dispatch))return;
+                    s.generationStatus=uncertain?"UNCERTAIN":"FAILED";
+                    s.generationMessage=e.getMessage();
+                    if(!uncertain){
+                        finishGeneration(s,true);s.generationStage="finished";
+                        s.generationIssues=new ArrayList<>(GenerationIssueMapper.requested(s,s.generationMessage));
+                    }
+                });
+            }
             return;
         }
         var current=store.get(snapshot.tenantId,id);

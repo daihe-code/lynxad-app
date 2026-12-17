@@ -95,6 +95,8 @@ public class CreationState {
     public void resetGenerationReconciliation() { generationReconciliationAttempts=0;generationReconciledAt=0; }
     public int progress;
     public String generationStage;
+    /** Non-zero while waiting for a grouping receipt, before the first generation POST. */
+    public long generationGroupingStartedAt;
     public List<GenerationCount> generationCounts = new ArrayList<>();
     public List<GenerationIssue> generationIssues = new ArrayList<>();
     public List<GenerationIssueDismissal> dismissedGenerationIssues = new ArrayList<>();

@@ -337,6 +337,102 @@ class CreationBasicAnalysisWorkflowTest {
     }
 
     private static final String JOB_ROUTE="/api/v1/capabilities/generation/jobs";
+    private static final String GROUP_ROUTE="/api/v1/capabilities/perception/products/recommend-groups";
+    private static final String PLAN_ROUTE="/api/v1/plan-tasks/task";
+
+    private GenerationCharges startDelayedGrouping(){
+        var charges=mock(GenerationCharges.class);
+        service.generationCharges(charges);
+        when(engine.plannedGenerationEnabled()).thenReturn(true);
+        var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
+                CreationState.VideoStyle.AUTO,new CreationState.BatchGenerationCounts(2,2,3,null)));
+        when(engine.post(eq(GROUP_ROUTE),any())).thenThrow(new BizException(8003,"timeout"));
+        service.process(initial);
+        assertEquals("QUEUED",saved.get().generationStatus);
+        assertEquals("grouping",saved.get().generationStage);
+        assertTrue(saved.get().generationGroupingStartedAt>0);
+        verify(engine,never()).post(startsWith(JOB_ROUTE),any());
+        return charges;
+    }
+
+    @Test void delayedGroupingResumesSevenAssetsOnlyOnceFromOriginalPlan(){
+        var charges=startDelayedGrouping();
+        var snapshot=copy(saved.get());
+        var remote=json.createObjectNode().put("store_id","tenant").put("ai_plan_task_id","task");
+        var groups=remote.putObject("context").putArray("product_groups");
+        when(engine.findForCheck(PLAN_ROUTE)).thenReturn(remote);
+        service.process(snapshot);
+        verify(engine,never()).post(startsWith(JOB_ROUTE),any());
+        groups.addObject().put("group_id","group-1").putArray("products").addObject().put("id","123");
+        when(engine.post(eq(JOB_ROUTE+"/plan-first"),any())).thenAnswer(call->{
+            var constraints=json.valueToTree(call.getArgument(1)).path("constraints");
+            var counts=constraints.path("generation_counts");
+            assertEquals(2,counts.path("video_count").intValue());
+            assertEquals(2,counts.path("product_card_count").intValue());
+            assertEquals(3,counts.path("image_count").intValue());
+            assertTrue(constraints.path("automatic_product_titles").asBoolean());
+            assertEquals("SUBMITTING",saved.get().generationStatus);
+            return json.createObjectNode().put("job_id","job");
+        });
+        service.process(snapshot);
+        service.process(snapshot);
+        assertEquals("RUNNING",saved.get().generationStatus);
+        assertEquals("job",saved.get().engineJobId);
+        assertEquals(0,saved.get().generationGroupingStartedAt);
+        verify(engine).post(eq(GROUP_ROUTE),any());
+        verify(engine).post(eq(JOB_ROUTE+"/plan-first"),any());
+        verify(charges).admitPlanning("tenant",snapshot.generationAdmissionKey,"account","user");
+        verify(charges,never()).releasePlanningAdmission(anyString(),anyString());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"wrongProduct","wrongTenant","missing","outage","priorJob"})
+    void invalidOrUnavailableGroupingNeverDispatchesOrLeavesAnAdmission(String mode){
+        var charges=startDelayedGrouping();
+        saved.get().generationGroupingStartedAt-=7*60_000L;
+        var snapshot=copy(saved.get());
+        var remote=json.createObjectNode().put("store_id",mode.equals("wrongTenant")?"other":"tenant")
+                .put("ai_plan_task_id","task");
+        var context=remote.putObject("context");
+        if(mode.equals("priorJob"))context.put("current_generation_job_id","other-job");
+        context.putArray("product_groups").addObject().put("group_id","group-1")
+                .putArray("products").addObject().put("id",mode.equals("wrongProduct")?"456":"123");
+        if(mode.equals("outage"))when(engine.findForCheck(PLAN_ROUTE)).thenThrow(new BizException(8002,"timeout"));
+        else if(!mode.equals("missing"))when(engine.findForCheck(PLAN_ROUTE)).thenReturn(remote);
+        service.process(snapshot);
+        service.process(snapshot);
+        assertEquals("FAILED",saved.get().generationStatus);
+        assertNull(saved.get().generationAdmissionKey);
+        verify(charges).releasePlanningAdmission("tenant",snapshot.generationAdmissionKey);
+        verify(engine,never()).post(startsWith(JOB_ROUTE),any());
+    }
+
+    @Test void wrongPlanGroupingReceiptCannotStartAJob(){
+        var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123")));
+        when(engine.post(eq(GROUP_ROUTE),any())).thenReturn(json.createObjectNode().put("ai_plan_task_id","other"));
+        service.process(initial);
+        assertEquals("grouping",saved.get().generationStage);
+        verify(engine,never()).post(startsWith(JOB_ROUTE),any());
+    }
+
+    @Test void uncertainJobUsesOnlyOriginalReceiptEvenIfGroupingSucceeded(){
+        var initial=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123")));
+        when(engine.post(eq(GROUP_ROUTE),any())).thenReturn(json.createObjectNode());
+        when(engine.post(eq(JOB_ROUTE),any())).thenThrow(new BizException(8003,"timeout"));
+        service.process(initial);
+        assertEquals("UNCERTAIN",saved.get().generationStatus);
+        var remote=json.createObjectNode().put("store_id","tenant");
+        var context=remote.putObject("context").putNull("current_generation_job_id");
+        when(engine.get(PLAN_ROUTE)).thenReturn(remote);
+        service.process(copy(saved.get()));
+        assertEquals("UNCERTAIN",saved.get().generationStatus);
+        context.put("current_generation_job_id","original");
+        service.process(copy(saved.get()));
+        assertEquals("RUNNING",saved.get().generationStatus);
+        assertEquals("original",saved.get().engineJobId);
+        verify(engine).post(eq(GROUP_ROUTE),any());
+        verify(engine).post(eq(JOB_ROUTE),any());
+    }
+
     private static final String JOB_POLL=JOB_ROUTE+"/job?store_id=tenant";
     private static final String BUDGET_ROUTE=JOB_ROUTE+"/job/render-budget";
     private static final String FILM_PLAN="a".repeat(64);
