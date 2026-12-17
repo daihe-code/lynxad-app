@@ -429,8 +429,8 @@ public class LibraryQueryService {
     }
     private static String effectiveBadge(Item item) {
         if(item.aiReview!=null) {
-            if("REJECTED".equals(item.aiReview.status()) || item.carouselId!=null && "FAILED".equals(item.aiReview.status())) return "REJECTED";
-            if(Set.of("QUEUED","RUNNING","PENDING","MANUAL_REVIEW").contains(item.aiReview.status())) return "REVIEWING";
+            if(Set.of("REJECTED","FAILED","MANUAL_REVIEW").contains(item.aiReview.status())) return "REJECTED";
+            if(Set.of("QUEUED","RUNNING","PENDING").contains(item.aiReview.status())) return "REVIEWING";
         }
         return reviewBadge(item.syncs);
     }

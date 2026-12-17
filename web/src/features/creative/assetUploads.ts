@@ -42,13 +42,13 @@ export async function addUploadFiles(files: FileList | File[] | undefined | null
   return errors;
 }
 export function syncLabel(status: string, reviewStatus = 'UNKNOWN') {
-  if (status === 'WAITING_REVIEW') return 'AI 审核通过前暂停同步';
+  if (status === 'WAITING_REVIEW') return '质检通过前暂停同步';
   if (status === 'UPLOADED' && ['REVIEWING', 'REJECTED', 'PASS'].includes(reviewStatus)) return `千川已接收 · ${{ REVIEWING: '审核中', REJECTED: '审核未通过', PASS: '审核已通过' }[reviewStatus as 'REVIEWING' | 'REJECTED' | 'PASS']}`;
   return ({ WAITING_STORAGE: '等待文件入库', QUEUED: '等待千川同步', RUNNING: '正在上传千川', UPLOADED: '千川已接收 · 审核状态待查询', WAITING_AUTH: '等待授权更新', FAILED: '千川同步失败', UNCERTAIN: '千川结果待确认', PAUSED: '已入库 · 千川同步暂停' } as Record<string, string>)[status] || status;
 }
 export function uploadStage(asset: UploadedAsset) {
   const stored = asset.storageMode === 'oss' ? '已上传平台 OSS' : '已保存到平台';
-  if (!asset.aiReview || ['QUEUED', 'RUNNING', 'PENDING'].includes(asset.aiReview.status)) return `${stored} · AI 审核中`;
+  if (!asset.aiReview || ['QUEUED', 'RUNNING', 'PENDING'].includes(asset.aiReview.status)) return `${stored} · 质检中`;
   if (!['APPROVED','NOT_REQUIRED'].includes(asset.aiReview.status)) return `${stored} · ${reviewLabel(asset.aiReview.status)}`;
   if (asset.kind === 'TEXT') return '已入库，可用于文案';
   if (!asset.syncs.length) return '已入库，未选择千川同步账户';
@@ -57,7 +57,7 @@ export function uploadStage(asset: UploadedAsset) {
   return '已入库，请查看千川同步状态';
 }
 export function reviewLabel(status?: string) {
-  return ({ QUEUED: '等待 AI 审核', RUNNING: 'AI 审核中', PENDING: 'AI 审核中', APPROVED: 'AI 审核已通过', NOT_REQUIRED: 'AI 引擎生成 · 无需上传审核', REJECTED: 'AI 审核未通过', MANUAL_REVIEW: 'AI 建议人工复核 · 暂停同步', FAILED: 'AI 审核失败 · 暂停同步' } as Record<string, string>)[status || 'QUEUED'] || '等待 AI 审核';
+  return ({ QUEUED: '等待质检', RUNNING: '质检中', PENDING: '质检中', APPROVED: '质检已通过', NOT_REQUIRED: 'AI 引擎生成 · 无需上传审核', REJECTED: '质检失败', MANUAL_REVIEW: '质检失败', FAILED: '质检失败' } as Record<string, string>)[status || 'QUEUED'] || '等待质检';
 }
 export function reviewPending(status?: string) { return !!status && ['QUEUED', 'RUNNING', 'PENDING'].includes(status); }
 function errorMessage(error: unknown) { const value = error as { message?: string; response?: { data?: { message?: string } } }; return value.response?.data?.message || value.message || '上传失败，请重试'; }

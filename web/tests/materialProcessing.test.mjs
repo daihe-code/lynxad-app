@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { canPreviewWhileSyncing, compositionMediaIsReady, materialProcessingLabel, materialDisplayIsReady, materialIsReady, materialHasPreview, generationResultLabel, processingSummary, componentLabel } from '../src/features/delivery/materialProcessing.ts';
-import { materialFailed, titleAwaitingReview, productHasFailure } from '../src/features/delivery/materialFailures.ts';
+import { materialFailed, materialFailureReason, productHasFailure } from '../src/features/delivery/materialFailures.ts';
 const material=(syncStatus,stage='SYNC')=>({status:'FAILED',engineMaterialId:'engine-result',processing:{generationStatus:'SUCCEEDED',storageStatus:'SUCCEEDED',reviewStatus:'SUCCEEDED',syncStatus,stage,components:[],canRetrySync:syncStatus==='FAILED'}});
 test('生成成功与同步失败、待确认分开显示，不依赖可过期的预览链接',()=>{
   assert.equal(materialProcessingLabel(material('FAILED')),'素材处理中');
@@ -11,7 +11,7 @@ test('生成成功与同步失败、待确认分开显示，不依赖可过期�
   assert.equal(generationResultLabel({generationResultStatus:'SUCCEEDED',generationStatus:'FAILED'}),'生成完成');
 });
 test('质检、登记、投放校验分开归因，不能全部显示成上传失败',()=>{
-  const m=material('PENDING','REVIEW');m.processing.reviewStatus='REJECTED';assert.equal(materialProcessingLabel(m),'已生成 · 质检未通过');
+  const m=material('PENDING','REVIEW');m.processing.reviewStatus='REJECTED';assert.equal(materialProcessingLabel(m),'已生成 · 质检失败');
   m.processing.stage='REGISTRATION';m.processing.storageStatus='FAILED';assert.equal(materialProcessingLabel(m),'已生成 · 登记失败');
   m.processing.stage='VALIDATION';assert.equal(materialProcessingLabel(m),'素材处理中');
 });
@@ -46,23 +46,23 @@ test('Muse 视频和图文可在同步完成前预览，不会变成可投放',(
     assert.equal(canPreviewWhileSyncing({...m,type:'IMAGE'}),false);
   }
 });
-test('已投放列表不把平台拒审标为生成失败，仍保留真实处理故障和标题复核',()=>{
+test('旧标题复核记录直接显示质检失败，不能误报生成失败或已就绪',()=>{
   const shared=material('SUCCEEDED','REVIEW');shared.status='READY';shared.type='VIDEO';shared.productId='lip';
   shared.processing.reviewStatus='REJECTED';
   shared.processing.components=[{component:'VIDEO',reviewStatus:'SUCCEEDED'},{component:'COVER',reviewStatus:'SUCCEEDED'},{component:'TEXT',reviewStatus:'MANUAL_REVIEW'}];
   const videos=['one','two','three'].map(id=>({...shared,id}));
   const [pass,pending,rejected]=videos;
   pass.auditStatus='PASS';pending.auditStatus='IN_PROGRESS';rejected.auditStatus='REJECT';
-  assert.deepEqual(videos.map(m=>materialDisplayIsReady(m)),[true,true,true]);
-  assert.deepEqual(videos.map(m=>materialFailed(m)),[false,false,false]);
-  assert.equal(videos.some(titleAwaitingReview),true);
-  assert.equal(productHasFailure({materials:videos},'lip','VIDEO'),false);
-  assert.equal(productHasFailure({materials:videos},'lip'),false);
+  assert.deepEqual(videos.map(m=>materialDisplayIsReady(m)),[false,false,false]);
+  assert.deepEqual(videos.map(m=>materialFailed(m)),[true,true,true]);
+  assert.equal(materialFailureReason({...pass,error:'建议人工复核'},{generationIssues:[{materialId:pass.id}]}),'标题质检失败');
+  assert.equal(productHasFailure({materials:videos},'lip','VIDEO'),true);
+  assert.equal(productHasFailure({materials:videos},'lip'),true);
   assert.equal(productHasFailure({materials:videos},'lip','TITLE'),false);
   assert.equal(materialIsReady(videos[0]),false);
   const badCover={...shared,processing:{...shared.processing,components:[shared.processing.components[0],{component:'COVER',reviewStatus:'REJECTED'},shared.processing.components[2]]}};
   assert.equal(materialDisplayIsReady(badCover),false);
-  assert.equal(materialProcessingLabel(badCover),'已生成 · 质检未通过');
+  assert.equal(materialProcessingLabel(badCover),'已生成 · 质检失败');
   assert.equal(productHasFailure({materials:[...videos,badCover]},'lip','VIDEO'),true);
 });
 test('投放素材页没有单独加载视频审核结果，仍保留素材失败提示和预览',()=>{
@@ -81,6 +81,6 @@ test('已投放编辑保存复用的素材不被历史质检拦住，新素材�
   assert.equal(compositionMediaIsReady(publishedEdit),true);
   const newVideo={...existing,id:'new',processing:{...existing.processing,components:[{component:'TEXT',reviewStatus:'MANUAL_REVIEW'},{component:'VIDEO',reviewStatus:'REJECTED'}]}};
   assert.equal(compositionMediaIsReady({...publishedEdit,materials:[existing,newVideo]}),false);
-  assert.equal(compositionMediaIsReady({...publishedEdit,materials:[existing,{...newVideo,processing:{...existing.processing}}]}),true);
+  assert.equal(compositionMediaIsReady({...publishedEdit,materials:[existing,{...newVideo,processing:{...existing.processing}}]}),false);
   assert.equal(compositionMediaIsReady({...publishedEdit,products:[...publishedEdit.products,{qcProductId:'not-covered'}]}),false);
 });

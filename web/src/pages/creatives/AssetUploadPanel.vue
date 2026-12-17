@@ -25,8 +25,8 @@
   </div>
   <p class="upload-note">{{ policy.note }}</p>
   <p class="upload-note">本地文件先上传平台 OSS，再调用 LynxAd-ai-engine 审核。视频／音频先创建任务并轮询结果；审核通过后才同步千川。审核失败时保留文件，可直接重试审核。</p>
-  <p v-if="closeBlocked" class="upload-note upload-close-hint" role="status">正在上传或校验素材，进入 AI 审核后即可关闭。</p>
-  <p v-else-if="rows.some(row => reviewPending(row.result?.aiReview?.status))" class="upload-note upload-close-hint" role="status">素材已进入 AI 审核，可关闭弹窗，后台会继续处理。</p>
+  <p v-if="closeBlocked" class="upload-note upload-close-hint" role="status">正在上传或校验素材，进入质检后即可关闭。</p>
+  <p v-else-if="rows.some(row => reviewPending(row.result?.aiReview?.status))" class="upload-note upload-close-hint" role="status">素材已进入质检，可关闭弹窗，后台会继续处理。</p>
   <div class="modal__foot"><button class="btn-modal-ghost" type="button" :disabled="closeBlocked" @click="requestClose">关闭</button><button class="btn-modal-primary" type="button" :disabled="busy || !pending" @click="start">{{ checking ? '正在预检…' : busy ? '正在上传…' : '开始上传' }}</button></div>
 </template>
 <script setup lang="ts">

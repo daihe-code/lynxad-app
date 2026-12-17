@@ -99,7 +99,9 @@ public class AiEngineAssetReviewAdapter implements AssetReviewPort {
         if(!"succeeded".equals(status) || !"succeeded".equals(result.path("status").asText())
                 || !kind.name().equalsIgnoreCase(result.path("material_type").asText())) throw new BizException(1525,"AI 审核没有返回有效结论，请重试");
         String decision=result.path("decision").asText();
-        String mapped=switch(decision) { case "approved" -> result.path("passed").isBoolean() && result.path("passed").asBoolean() ? "APPROVED" : "FAILED"; case "rejected" -> "REJECTED"; case "manual_review" -> "MANUAL_REVIEW"; default -> "FAILED"; };
+        // A legacy engine may still return manual_review. It is terminal, never a queue or a pass.
+        if ("manual_review".equals(decision)) return new Result("REJECTED",id,"rejected","素材质检失败",List.of(),null);
+        String mapped=switch(decision) { case "approved" -> result.path("passed").isBoolean() && result.path("passed").asBoolean() ? "APPROVED" : "FAILED"; case "rejected" -> "REJECTED"; default -> "FAILED"; };
         List<String> reasons=new ArrayList<>();
         for(var reason:result.path("reasons")) {
             String message=reason.isTextual() ? reason.asText() : reason.path("message").asText(reason.path("reason").asText(reason.path("description").asText("")));

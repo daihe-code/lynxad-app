@@ -14,8 +14,8 @@ public final class CarouselReviewPolicy {
             allEngine &= "NOT_REQUIRED".equals(part.status());
             if (Set.of("REJECTED", "MANUAL_REVIEW").contains(Objects.toString(part.status(), ""))) {
                 rejected = true;
-                reasons.add(part.label() + "质检不合格" + ("MANUAL_REVIEW".equals(part.status()) ? "（需人工复核）" : ""));
-                if (part.reasons() != null) for (String reason : part.reasons()) reasons.add(part.label() + "：" + reason);
+                reasons.add(part.label() + "质检失败");
+                if ("REJECTED".equals(part.status()) && part.reasons() != null) for (String reason : part.reasons()) reasons.add(part.label() + "：" + reason);
             } else if ("FAILED".equals(part.status())) {
                 failed = true; reasons.add(part.label() + "质检失败：" + Objects.toString(part.error(), "请重试该组件质检"));
             } else if (!Set.of("APPROVED","NOT_REQUIRED").contains(Objects.toString(part.status(),""))) pending = true;

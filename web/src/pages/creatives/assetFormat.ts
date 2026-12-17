@@ -25,9 +25,9 @@ export function assetStatus(item: LibraryItemVo) {
     const status = item.aiReview?.status;
     if (!status || status === 'NOT_REQUIRED') return { cls: 'ac-use--off', label: '' };
     return { cls: status === 'APPROVED' ? 'ac-use--on' : ['REJECTED', 'FAILED', 'MANUAL_REVIEW'].includes(status || '') ? 'ac-use--bad' : 'ac-use--wait',
-      label: status === 'APPROVED' ? '图文质检合格' : status === 'FAILED' ? '图文质检失败' : ['REJECTED', 'MANUAL_REVIEW'].includes(status || '') ? '图文不合格' : '图文质检中' };
+      label: status === 'APPROVED' ? '图文质检合格' : ['FAILED', 'REJECTED', 'MANUAL_REVIEW'].includes(status || '') ? '图文质检失败' : '图文质检中' };
   }
-  if (item.aiReview && !['APPROVED','NOT_REQUIRED'].includes(item.aiReview.status)) return { cls: ['REJECTED', 'FAILED'].includes(item.aiReview.status) ? 'ac-use--bad' : 'ac-use--wait', label: reviewLabel(item.aiReview.status) };
+  if (item.aiReview && !['APPROVED','NOT_REQUIRED'].includes(item.aiReview.status)) return { cls: ['REJECTED', 'FAILED', 'MANUAL_REVIEW'].includes(item.aiReview.status) ? 'ac-use--bad' : 'ac-use--wait', label: reviewLabel(item.aiReview.status) };
   if (item.reviewBadge === "REVIEWING") return { cls: "ac-use--wait", label: "审核中" };
   if (item.reviewBadge === "REJECTED") return { cls: "ac-use--bad", label: "审核未通过" };
   if (item.used) return { cls: "ac-use--on", label: "已使用" };

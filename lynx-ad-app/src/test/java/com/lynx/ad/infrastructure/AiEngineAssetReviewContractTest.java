@@ -83,7 +83,7 @@ class AiEngineAssetReviewContractTest {
     }
     @Test void textSendsDecodedContentAndDoesNotApproveManualReviewOrProcessingErrors() throws Exception {
         response.set(verdict("text","manual_review",false));
-        assertEquals("MANUAL_REVIEW",adapter.submit(AssetKind.TEXT,null,"文案内容","tenant-a","asset-a").status());
+        assertEquals("REJECTED",adapter.submit(AssetKind.TEXT,null,"文案内容","tenant-a","asset-a").status());
         assertEquals("文案内容",mapper.readTree(body.get()).path("content_text").asText());
         assertFalse(mapper.readTree(body.get()).has("material_url"));
         response.set("{\"material_type\":\"text\",\"status\":\"failed\",\"error\":{\"message\":\"模型未配置\"}}");

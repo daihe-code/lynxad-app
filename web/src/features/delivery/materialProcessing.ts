@@ -1,5 +1,5 @@
 import type { CreationMaterial, CreationState } from './creationApi';
-import { onlyTitleAwaitingReview, systemSyncIssue } from './materialFailures.ts';
+import { systemSyncIssue } from './materialFailures.ts';
 export function processingLabel(status?: string): string {
   return ({SUCCEEDED:'完成',NOT_REQUIRED:'无需处理',PENDING:'等待中',RUNNING:'处理中',FAILED:'失败',
     REJECTED:'未通过',UNCERTAIN:'结果待确认',WAITING_AUTH:'等待授权',PAUSED:'已暂停',UNKNOWN:'待核验'} as Record<string,string>)[status || 'UNKNOWN'] || '待核验';
@@ -15,6 +15,7 @@ export function compositionMediaIsReady(state:CreationState):boolean {
     const p=m.processing;
     if(m.status!=='READY'||m.error||p?.stage!=='REVIEW'||p.storageStatus!=='SUCCEEDED'||p.syncStatus!=='SUCCEEDED'
       ||!p.components.some(c=>c.component==='TEXT'))return false;
+    if(['REJECTED','FAILED','MANUAL_REVIEW'].includes(p.reviewStatus))return false;
     const visual=p.components.filter(c=>c.component!=='TEXT');
     return visual.length>0&&visual.every(c=>['SUCCEEDED','NOT_REQUIRED'].includes(c.reviewStatus));
   };
@@ -23,7 +24,7 @@ export function compositionMediaIsReady(state:CreationState):boolean {
 }
 /** Row presentation only; platform delivery decisions do not describe preview availability. */
 export function materialDisplayIsReady(material:CreationMaterial):boolean {
-  return materialIsReady(material)||onlyTitleAwaitingReview(material);
+  return materialIsReady(material);
 }
 export function materialHasPreview(material: CreationMaterial): boolean {
   return !!(material.posterUrl || material.imageUrls?.length || (material.type === 'VIDEO' && material.previewUrl));
@@ -33,14 +34,13 @@ export function canPreviewWhileSyncing(material: CreationMaterial): boolean {
     && (material.type === 'VIDEO' || material.type === 'CAROUSEL');
 }
 export function materialProcessingLabel(material: CreationMaterial): string {
-  if(onlyTitleAwaitingReview(material))return '已就绪';
   const p=material.processing;
   if (systemSyncIssue(material)) return '素材处理中';
   if (!p) return material.status === 'READY' ? '已就绪' : '素材处理中';
   const origin=p.generationStatus === 'SUCCEEDED' ? '已生成' : p.storageStatus === 'SUCCEEDED' ? '已上传' : '素材';
   if (p.stage === 'READY') return '已就绪';
   if (p.stage === 'REGISTRATION') return `${origin} · ${p.storageStatus === 'FAILED' ? '登记失败' : p.storageStatus === 'UNKNOWN' ? '登记状态待核验' : '正在登记素材'}`;
-  if (p.stage === 'REVIEW') return `${origin} · ${['REJECTED','FAILED'].includes(p.reviewStatus) ? '质检未通过' : '等待质检'}`;
+  if (p.stage === 'REVIEW') return `${origin} · ${['REJECTED','FAILED','MANUAL_REVIEW'].includes(p.reviewStatus) ? '质检失败' : '等待质检'}`;
   if (p.stage === 'SYNC' || p.stage === 'VALIDATION') return '素材处理中';
   return '处理状态待核验';
 }
