@@ -786,8 +786,8 @@ class VideoRemakeServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"none", "auto", "replace"})
-    void happyWanStartsWithoutMuseOrFixedDuration(String cast) throws Exception {
+    @CsvSource({"none,", "auto,false", "replace,false"})
+    void happyWanStartsWithoutMuseOrFixedDuration(String cast, Boolean preview) throws Exception {
         var ref = "rpa_" + "1".repeat(32);
         var gallery = java.util.stream.IntStream.range(0, 8).mapToObj(i -> "https://example.com/" + i + ".jpg").toList();
         String portrait = "replace".equals(cast) ? "rpa_" + "2".repeat(32) : null;
@@ -801,7 +801,7 @@ class VideoRemakeServiceTest {
                 .put("model_profile", "happywan_remake_v1"));
         var request = new VideoRemakeService.Start(ID, "binding", "douyin", "123", ref,
                 null, null, true, !"none".equals(cast), 0, portrait, true, false, portrait == null ? cast : null,
-                new VideoRemakeService.RemakeOptions("idea", "silent", "保留揭晓", 181d, 198d, "portrait", 47, true));
+                new VideoRemakeService.RemakeOptions("idea", "silent", "保留揭晓", 181d, 198d, "portrait", 47, preview));
         when(store.find("tenant", ID, false)).thenReturn(Optional.empty(), Optional.empty(), Optional.of(row("CREATING")));
         service.create("tenant", "actor", request);
         var captured = ArgumentCaptor.forClass(String.class);
@@ -810,6 +810,10 @@ class VideoRemakeServiceTest {
         assertEquals("happywan_remake_v1", payload.path("model_profile").asText());
         assertEquals(47, payload.path("duration_seconds").intValue());
         assertEquals("idea", payload.at("/remake/mode").asText());
+        assertTrue(payload.at("/remake/preview").isBoolean());
+        assertFalse(payload.at("/remake/preview").booleanValue());
+        assertTrue(payload.path("require_plan_confirmation").asBoolean());
+        assertTrue(payload.path("_delivery_admitted").asBoolean());
         assertFalse(payload.has("max_shots") || payload.has("template_single_chat"));
         assertFalse(payload.has("_template_auto_confirm") || payload.has("kling_portrait"));
         assertEquals(8, payload.at("/product/image_urls").size());
@@ -825,7 +829,18 @@ class VideoRemakeServiceTest {
     }
 
     @Test
-    void happyWanPreviewWaitsForExplicitApproval() throws Exception {
+    void stalePreviewFormCannotSilentlyStartAPaidRender() {
+        var request = new VideoRemakeService.Start(ID, "binding", "douyin", "123", "rpa_" + "1".repeat(32),
+                null, null, true, true, 0, null, true, false, "auto",
+                new VideoRemakeService.RemakeOptions("auto", "auto", "", 0d, null, "source", null, true));
+        var error = assertThrows(BizException.class, () -> service.create("tenant", "actor", request));
+        assertTrue(error.getMessage().contains("刷新"));
+        verifyNoInteractions(charges, engine);
+        verify(store, never()).create(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void alreadySavedHappyWanPreviewDoesNotStartOrChargeOnUpgrade() throws Exception {
         var waiting = row("PLANNING", """
                 {"model_profile":"happywan_remake_v1","remake":{"preview":true}}
                 """);

@@ -49,6 +49,17 @@ test('新版复刻提供三种选角方式，仅不出镜可免肖像授权，�
   }
 });
 
+test('复刻提交直接生成，选段和旧表单数据不会开启预算确认', () => {
+  assert.doesNotMatch(descriptor.template.content, /remake\.preview|确认预算并生成|确认后再生成/);
+  const options = descriptor.scriptSetup.content.split('remake: isHappyWan.value ? ')[1].split(' : undefined });')[0];
+  const input = runInNewContext('(' + options + ')', {
+    remake: { value: { start: 12, end: 37, seconds: 25, mode: 'reference', preview: true } },
+  });
+  assert.equal(input.preview, false);
+  assert.equal(input.mode, 'reference');
+  assert.equal(input.end - input.start, input.seconds);
+});
+
 test('长参考片按选段长度校验，不限制起点为前 120 秒', () => {
   const rules = descriptor.scriptSetup.content.split('const rangeError = ')[1].split('const usePhotoPortrait')[0];
   const check = (start, end, seconds = '') => runInNewContext(rules, {

@@ -71,7 +71,7 @@ export interface RemakeInput {
   productPeopleMode?: 'auto' | 'none';
   remake?: {
     mode: string; audio: string; orientation: string; instruction: string;
-    start?: number; end?: number; seconds?: number; preview: boolean;
+    start?: number; end?: number; seconds?: number; preview: false;
   };
 }
 

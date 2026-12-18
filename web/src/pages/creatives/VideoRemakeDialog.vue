@@ -195,7 +195,6 @@
                     <label>成片时长（秒）<input v-model.number="remake.seconds" type="number" min="4" max="120" :disabled="busy" placeholder="跟随选段"></label>
                   </div>
                 </details>
-                <label class="remake-wide"><input v-model="remake.preview" type="checkbox" :disabled="busy"> 先看创意方案和积分报价，确认后再生成</label>
                 <p v-if="fieldError('options')" class="remake-error remake-wide" role="alert">{{ fieldError('options') }}</p>
               </div>
               <h3>{{ isHappyWan ? '人物设置' : '替换人物' }}<template v-if="productPeopleSupported">（可选）</template></h3>
@@ -270,7 +269,7 @@
               <div v-if="selectedProduct"><dt>目标商品</dt><dd>{{ selectedProduct.name }}</dd></div>
             </dl>
             <p v-if="balanceWarning" class="remake-error" role="status">{{ balanceWarning }}</p>
-            <p v-else-if="sourceMatchingReady" class="remake-muted">{{ isHappyWan && remake.preview ? '确认方案后生成，按实际成片扣分。' : '分析后自动生成，交付后按实际成片扣分。' }}</p>
+            <p v-else-if="sourceMatchingReady" class="remake-muted">分析后自动生成，交付后按实际成片扣分。</p>
           </section>
         </aside>
       </div>
@@ -371,17 +370,16 @@
             <span v-else class="remake-task-icon"><AssetIcon name="info-line" /></span>
             <div class="remake-progress-content">
               <h3 aria-live="polite">{{ taskProgress }}</h3>
-              <div v-if="remakeQuote && task.plan?.script" class="remake-plan">
+              <div v-if="task.plan?.script" class="remake-plan">
                 <p v-if="task.plan.hook">{{ task.plan.hook }}</p>
                 <p v-if="task.plan.product_action">{{ task.plan.product_action }}</p>
                 <details><summary>展开分镜</summary>{{ task.plan.script }}</details>
               </div>
-              <p v-if="remakeQuote" class="remake-muted">最多 {{ task.outputSpec?.duration_seconds }} 秒，预计 {{ formatPoints(remakeQuote.points) }} 积分，交付后按实际时长结算。</p>
-              <p v-else-if="task.quote" class="remake-muted">预计 {{ formatPoints(task.quote.points) }} 积分，交付后按实际用量结算。</p>
-              <p v-if="progressStage" class="remake-muted">可关闭弹窗，稍后从任务记录查看进度。</p>
+              <p v-if="task.quote" class="remake-muted">预计 {{ formatPoints(task.quote.points) }} 积分，交付后按实际用量结算。</p>
+              <p v-if="progressStage && !legacyPreviewQuote" class="remake-muted">可关闭弹窗，稍后从任务记录查看进度。</p>
               <p v-if="taskError" class="remake-error" role="alert">{{ taskError }}</p>
               <div class="remake-progress-actions">
-                <el-button v-if="remakeQuote" type="primary" :loading="busy" :disabled="taskLoading" @click="confirmRemakeBudget">确认预算并生成</el-button>
+                <el-button v-if="legacyPreviewQuote" type="primary" :loading="busy" :disabled="taskLoading" @click="startLegacyPreview">开始生成</el-button>
                 <el-button v-if="inProgress.has(task.phase)" :loading="taskLoading" :disabled="busy" @click="refreshTask">刷新状态</el-button>
                 <el-button v-else-if="resumableStage(task.stage)" type="primary" :loading="busy" @click="resumeCheckpoint">
                   {{ referenceRepairAvailable(task.stage) ? '修复参考图并继续' : '从审核断点继续' }}
@@ -531,7 +529,7 @@ const capability = ref<RemakeCapability>(), capabilityLoading = ref(true), capab
 const useKling = computed(() => capability.value?.kling4Available === true);
 const useMuse = computed(() => capability.value?.museAvailable === true);
 const isHappyWan = computed(() => capability.value?.modelProfile === 'happywan_remake_v1');
-const remake = ref({ mode: 'auto', audio: 'auto', orientation: 'source', instruction: '', preview: false,
+const remake = ref({ mode: 'auto', audio: 'auto', orientation: 'source', instruction: '',
   start: '' as number | '', end: '' as number | '', seconds: '' as number | '' });
 const linkPreview = ref<string>();
 const linkBusy = ref(false);
@@ -604,7 +602,7 @@ let productRequest = 0, taskRequest = 0, capabilityRequest = 0, alive = true;
 let poll: ReturnType<typeof setTimeout> | undefined;
 const inProgress = new Set<RemakeTask['phase']>(['CREATING', 'PLANNING', 'REVIEW', 'CONFIRMING', 'SENDING', 'GENERATING']);
 const labels: Record<RemakeTask['phase'], string> = {
-  CREATING: '等待分析', PLANNING: '正在分析视频', REVIEW: '正在准备生成', CONFIRMING: '正在确认生成',
+  CREATING: '等待分析', PLANNING: '正在分析视频', REVIEW: '方案已就绪', CONFIRMING: '正在准备生成',
   SENDING: '正在提交生成', GENERATING: '正在生成', SUCCEEDED: '成片已就绪', FAILED: '生成失败', NEEDS_ATTENTION: '生成失败',
 };
 const failedTask = computed(() => task.value?.phase === 'FAILED' || task.value?.phase === 'NEEDS_ATTENTION');
@@ -652,11 +650,12 @@ const retryStatuses: Record<string, string> = {
 };
 const retryReasonLabel = (reason: string) => retryReasons[reason] || '视频一致性检查未通过';
 const retryStatusLabel = (status: string) => retryStatuses[status] || '重试中';
-const remakeQuote = computed(() => task.value?.phase === 'REVIEW' && (task.value.outputSpec?.remake_driven || task.value.outputSpec?.template_driven)
+// Only older jobs that were deliberately paused before rendering need a start action.
+const legacyPreviewQuote = computed(() => task.value?.phase === 'REVIEW' && (task.value.outputSpec?.remake_driven || task.value.outputSpec?.template_driven)
   ? task.value.quote : undefined);
 const taskProgress = computed(() => {
   if (!task.value) return '';
-  if (remakeQuote.value) return '等待确认复刻预算';
+  if (legacyPreviewQuote.value) return phaseLabel('REVIEW');
   const stage = task.value.stage ?? '';
   const segment = /^segment_(\d+)_of_(\d+)$/.exec(stage);
   if (segment) return '已完成 ' + segment[1] + ' / ' + segment[2] + ' 段';
@@ -945,7 +944,7 @@ async function continueSetup() {
       portraitName: peopleMode || kling ? undefined : portraitName.value, portraitImageId,
       productPeopleMode: peopleMode, rightsConfirmed: rights.value,
       portraitTermsConfirmed, followSource: true,
-      remake: isHappyWan.value ? { ...remake.value, start: remake.value.start || 0,
+      remake: isHappyWan.value ? { ...remake.value, preview: false, start: remake.value.start || 0,
         end: remake.value.end || undefined, seconds: remake.value.seconds || undefined } : undefined });
     requestId = crypto.randomUUID();
     portraitMode.value = 'auto';
@@ -1025,8 +1024,8 @@ async function refreshTask() {
 }
 const referenceRepairAvailable = (stage?: string) => stage === 'reference_repair_available' || stage === 'muse_reference_repair_available';
 const resumableStage = (stage?: string) => stage === 'review_refreshed' || stage === 'muse_review_refreshed' || referenceRepairAvailable(stage);
-async function confirmRemakeBudget() {
-  const id = task.value?.id, quote = remakeQuote.value;
+async function startLegacyPreview() {
+  const id = task.value?.id, quote = legacyPreviewQuote.value;
   if (!id || !quote || busy.value) return;
   busy.value = true;
   clearTimeout(poll);

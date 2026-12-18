@@ -103,7 +103,7 @@ public class VideoRemakeService {
         public LinkImport(String requestId, String url) { this(requestId, url, false, false); }
     }
     public record RemakeOptions(String mode, String audio, String instruction, Double start, Double end,
-                                String orientation, Integer seconds, boolean preview) {}
+                                String orientation, Integer seconds, Boolean preview) {}
 
     private Map<String, Object> importEngineLink(String tenant, String actor, String binding, LinkImport request) {
         if (!request.rightsConfirmed()) throw input("请确认参考视频的使用授权");
@@ -284,7 +284,7 @@ public class VideoRemakeService {
             throw input("纯商品图卡点不支持原生同期声");
         payload.put("model_profile", HAPPYWAN);
         var intent = payload.putObject("remake").put("mode", options.mode()).put("audio", options.audio())
-                .put("preview", options.preview());
+                .put("preview", false);
         if (options.start() != null) intent.put("start", options.start());
         if (options.end() != null) intent.put("end", options.end());
         if (options.instruction() != null && !options.instruction().isBlank())
@@ -299,6 +299,9 @@ public class VideoRemakeService {
         String id = uuid(request.requestId());
         var existing = store.find(tenant, id, false);
         if (existing.isPresent()) return summary(owned(tenant, actor, id));
+        // A cached form may still promise a preview without starting a paid render.
+        if (request.remake() != null && Boolean.TRUE.equals(request.remake().preview()))
+            throw input("复刻已改为直接生成，请刷新页面后重试");
         requireGeneration(tenant, actor, request.bindingId());
         if (!request.rightsConfirmed()) throw input("请确认参考视频的使用授权");
         String productPeopleMode = request.productPeopleMode();
@@ -809,7 +812,7 @@ public class VideoRemakeService {
         switch (remote) {
             case "awaiting_confirmation" -> {
                 if (!"PLANNING".equals(task.phase()) && !"REVIEW".equals(task.phase())) throw input("引擎确认记录待核对");
-                // A preview requires the user's explicit approval before we reserve a budget.
+                // Only historical preview/quote requests can still require a manual start.
                 if (requiresQuote(task) && !autoConfirmQuote(task)) {
                     if (remakeCharge(task, current) == null) throw input("复刻预算尚未核对");
                     store.update(task, token, "REVIEW", task.engine(), null, 30);
