@@ -52,14 +52,14 @@
               </div>
               <template v-if="referenceSource === 'upload'">
                 <RemakeFilePicker kind="video" label="上传或拖入参考视频" :file="reference?.file" :disabled="busy"
-                  :max-video-mb="useMuse ? 50 : 200"
+                  :allow-trim="isHappyWan" :max-video-mb="useMuse ? 50 : 200"
                   :approval-required="!rights" @blocked="promptReferenceRights" @change="selectReference"
                   @metadata="referenceMetadata = $event" />
                 <p v-if="referenceError || fieldError('reference')" class="remake-error" role="alert">{{ referenceError || fieldError('reference') }}</p>
                 <p v-else-if="referenceMetadata === null" class="remake-muted">当前浏览器无法预览，上传后会校验视频规格。</p>
                 <details class="remake-video-requirements">
                   <summary>查看视频要求</summary>
-                  <p v-if="isHappyWan">参考片最长 120 秒，分辨率不超过 4K；成片可选横屏或竖屏。</p>
+                  <p v-if="isHappyWan">原片可超过 120 秒，请选取 4–120 秒的片段。分辨率不超过 4K；成片可选横屏或竖屏。</p>
                   <ul v-else>
                     <li>横屏 16:9 · 1280 × 720 至 2560 × 1440</li>
                     <li>竖屏 9:16 · 720 × 1280 至 1440 × 2560</li>
@@ -171,7 +171,7 @@
                   <select v-model="remake.mode" :disabled="busy">
                     <option value="auto">智能推荐</option><option value="edit">尽量像原片</option>
                     <option value="reference">只学拍法</option><option value="idea">只借创意</option>
-                    <option value="montage">商品图卡点</option>
+                    <option value="montage" :disabled="useCustomPortrait">商品图卡点</option>
                   </select>
                 </label>
                 <label>声音
@@ -183,11 +183,12 @@
                 <label class="remake-wide">补充要求（可选）
                   <input v-model.trim="remake.instruction" maxlength="1000" :disabled="busy" placeholder="例如：保留开头的误会，最后再揭晓">
                 </label>
-                <details class="remake-wide">
+                <details class="remake-wide" :open="(referenceMetadata?.duration ?? 0) > 120.02 || !!rangeError">
                   <summary>选段、画幅和时长</summary>
+                  <p v-if="referenceMetadata" class="remake-muted">原片 {{ referenceMetadata.duration.toFixed(1) }} 秒，请选取 4–120 秒；成片默认跟随选段。</p>
                   <div class="remake-direction">
-                    <label>原片起点（秒）<input v-model.number="remake.start" type="number" min="0" max="116" step="0.1" :disabled="busy" placeholder="0"></label>
-                    <label>原片终点（秒）<input v-model.number="remake.end" type="number" min="4" max="120" step="0.1" :disabled="busy" placeholder="到结尾"></label>
+                    <label>原片起点（秒）<input v-model.number="remake.start" type="number" min="0" :max="referenceMetadata?.duration" step="0.1" :disabled="busy" placeholder="0"></label>
+                    <label>原片终点（秒）<input v-model.number="remake.end" type="number" min="4" :max="referenceMetadata?.duration" step="0.1" :disabled="busy" placeholder="到结尾"></label>
                     <label>成片画幅<select v-model="remake.orientation" :disabled="busy">
                       <option value="source">跟随原片</option><option value="portrait">竖屏 9:16</option><option value="landscape">横屏 16:9</option>
                     </select></label>
@@ -197,14 +198,22 @@
                 <label class="remake-wide"><input v-model="remake.preview" type="checkbox" :disabled="busy"> 先看创意方案和积分报价，确认后再生成</label>
                 <p v-if="fieldError('options')" class="remake-error remake-wide" role="alert">{{ fieldError('options') }}</p>
               </div>
-              <h3>替换人物<template v-if="productPeopleSupported">（可选）</template></h3>
-              <div v-if="productPeopleSupported" class="remake-person-options">
+              <h3>{{ isHappyWan ? '人物设置' : '替换人物' }}<template v-if="productPeopleSupported">（可选）</template></h3>
+              <div v-if="isHappyWan" class="remake-person-options">
+                <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="auto" :disabled="busy">自动选角</label>
+                <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="replace"
+                  :disabled="busy || remake.mode === 'montage'">使用自选人像</label>
+                <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="none" :disabled="busy">不出镜</label>
+                <p class="remake-person-hint">{{ remake.mode === 'montage' ? '商品图卡点不支持指定演员。'
+                  : useCustomPortrait ? '上传已获授权的成年人像，作为独立角色参考。商品图卡点不支持自选人像。'
+                  : portraitMode === 'none' ? '只展示商品与环境，不安排人物出镜。' : '按剧情决定是否出镜，不复用原片人物身份。' }}</p>
+              </div>
+              <div v-else-if="productPeopleSupported" class="remake-person-options">
                 <label class="remake-person-option">
                   <input v-model="useCustomPortrait" type="checkbox" :disabled="busy">
                   <span>使用自选人像</span>
                 </label>
-                <p v-if="isHappyWan" class="remake-person-hint">不指定人像时按剧情决定是否出镜，不复用原片人物身份。</p>
-                <p v-else class="remake-person-hint">不上传时优先使用商品图中的模特。没有模特时，按参考视频中的角色生成表演者。</p>
+                <p class="remake-person-hint">不上传时优先使用商品图中的模特。没有模特时，按参考视频中的角色生成表演者。</p>
               </div>
               <template v-if="!productPeopleMode">
                 <RemakeFilePicker v-if="usePhotoPortrait" kind="image" label="上传已授权的成年人像" :file="portraitImage?.file"
@@ -362,17 +371,17 @@
             <span v-else class="remake-task-icon"><AssetIcon name="info-line" /></span>
             <div class="remake-progress-content">
               <h3 aria-live="polite">{{ taskProgress }}</h3>
-              <div v-if="templateQuote && task.plan?.script" class="remake-plan">
+              <div v-if="remakeQuote && task.plan?.script" class="remake-plan">
                 <p v-if="task.plan.hook">{{ task.plan.hook }}</p>
                 <p v-if="task.plan.product_action">{{ task.plan.product_action }}</p>
                 <details><summary>展开分镜</summary>{{ task.plan.script }}</details>
               </div>
-              <p v-if="templateQuote" class="remake-muted">最多 {{ task.outputSpec?.duration_seconds }} 秒，预计 {{ formatPoints(templateQuote.points) }} 积分，交付后按实际时长结算。</p>
+              <p v-if="remakeQuote" class="remake-muted">最多 {{ task.outputSpec?.duration_seconds }} 秒，预计 {{ formatPoints(remakeQuote.points) }} 积分，交付后按实际时长结算。</p>
               <p v-else-if="task.quote" class="remake-muted">预计 {{ formatPoints(task.quote.points) }} 积分，交付后按实际用量结算。</p>
               <p v-if="progressStage" class="remake-muted">可关闭弹窗，稍后从任务记录查看进度。</p>
               <p v-if="taskError" class="remake-error" role="alert">{{ taskError }}</p>
               <div class="remake-progress-actions">
-                <el-button v-if="templateQuote" type="primary" :loading="busy" :disabled="taskLoading" @click="confirmTemplateBudget">确认预算并生成</el-button>
+                <el-button v-if="remakeQuote" type="primary" :loading="busy" :disabled="taskLoading" @click="confirmRemakeBudget">确认预算并生成</el-button>
                 <el-button v-if="inProgress.has(task.phase)" :loading="taskLoading" :disabled="busy" @click="refreshTask">刷新状态</el-button>
                 <el-button v-else-if="resumableStage(task.stage)" type="primary" :loading="busy" @click="resumeCheckpoint">
                   {{ referenceRepairAvailable(task.stage) ? '修复参考图并继续' : '从审核断点继续' }}
@@ -490,7 +499,8 @@ const referenceMetadata = ref<{ duration: number; width: number; height: number 
 const referenceError = computed(() => {
   const media = referenceMetadata.value;
   if (!media) return '';
-  if (media.duration < 3.98 || media.duration > 120.02) return '参考视频时长须为 4 至 120 秒。';
+  if (isHappyWan.value && media.duration < 3.98) return '参考视频至少需要 4 秒。';
+  if (!isHappyWan.value && (media.duration < 3.98 || media.duration > 120.02)) return '参考视频时长须为 4 至 120 秒。';
   if (isHappyWan.value) return media.width * media.height > 3840 * 2160 ? '参考视频不能超过 4K。' : '';
   const shortEdge = Math.min(media.width, media.height), longEdge = Math.max(media.width, media.height);
   if (shortEdge < 720 || shortEdge > 1440 || longEdge > 2560 || Math.abs(longEdge / shortEdge - 16 / 9) > .005) {
@@ -503,7 +513,7 @@ const linkFormatError = computed(() => referenceLinkUrl.value.trim() && !extract
   ? invalidShareLink : '');
 const referenceRights = ref<HTMLInputElement>();
 const portraitId = ref(''), portraitName = ref('');
-const portraitMode = ref<'auto' | 'replace'>('auto');
+const portraitMode = ref<'auto' | 'replace' | 'none'>('auto');
 const useCustomPortrait = computed({
   get: () => portraitMode.value === 'replace',
   set: (value: boolean) => { portraitMode.value = value ? 'replace' : 'auto'; },
@@ -543,16 +553,19 @@ watch(remake, () => {
 const rangeError = computed(() => {
   if (!isHappyWan.value) return '';
   const { start, end, seconds } = remake.value;
-  const duration = referenceMetadata.value?.duration ?? 120;
-  if (Number(start) < 0 || (end || duration) > duration + .02 || (end === '' ? duration : end) - Number(start) < 3.98)
-    return '请选择原片范围内至少 4 秒的片段。';
+  const duration = referenceMetadata.value?.duration;
+  const stop = end === '' ? duration : end;
+  if (Number(start) < 0 || (stop != null && ((duration != null && stop > duration + .02)
+      || stop - Number(start) < 3.98 || stop - Number(start) > 120.02)))
+    return '请在原片范围内选取 4–120 秒，长视频请填写起止时间。';
   if (seconds !== '' && (!Number.isInteger(seconds) || seconds < 4 || seconds > 120)) return '成片时长须为 4–120 整秒。';
   return '';
 });
 const usePhotoPortrait = computed(() => useKling.value || useMuse.value || isHappyWan.value);
 const productPeopleSupported = computed(() => capability.value?.productPeopleSupported === true);
-const productPeopleMode = computed(() => productPeopleSupported.value && portraitMode.value !== 'replace' ? portraitMode.value : undefined);
-const portraitTermsRequired = computed(() => true); // 仅展示商品已移除，自动与自选均需确认肖像授权。
+const productPeopleMode = computed(() => productPeopleSupported.value && portraitMode.value !== 'replace'
+  ? (isHappyWan.value && portraitMode.value === 'none' ? 'none' : 'auto') : undefined);
+const portraitTermsRequired = computed(() => productPeopleMode.value !== 'none');
 const portraitTermsLabel = computed(() => {
   if (productPeopleMode.value === 'auto') return '如使用商品图中的模特，我确认其为成年人，且已取得用于 AI 生成视频和广告投放的肖像授权';
   if (usePhotoPortrait.value) return `确认图中人物为成年人，且有权将图片交由${isHappyWan.value ? 'HappyWan' : useMuse.value ? 'Muse' : '可灵'}生成视频，并将成片用于广告投放`;
@@ -562,7 +575,7 @@ const sourceMatchingReady = computed(() => capability.value?.ready === true && c
 const formatPoints = (value: number) => value.toLocaleString('zh-CN', { maximumFractionDigits: 6 });
 const expectedOutput = computed<RemakeVideoSpec | undefined>(() => {
   const media = referenceMetadata.value;
-  if (!media || referenceError.value) return;
+  if (!media || referenceError.value || rangeError.value) return;
   const shortEdge = capability.value?.sourceMatchingHd && Math.min(media.width, media.height) >= 900 ? 1080 : 720;
   const longEdge = shortEdge * 16 / 9;
   const portrait = isHappyWan.value && remake.value.orientation !== 'source'
@@ -639,11 +652,11 @@ const retryStatuses: Record<string, string> = {
 };
 const retryReasonLabel = (reason: string) => retryReasons[reason] || '视频一致性检查未通过';
 const retryStatusLabel = (status: string) => retryStatuses[status] || '重试中';
-const templateQuote = computed(() => task.value?.phase === 'REVIEW' && task.value.outputSpec?.template_driven
+const remakeQuote = computed(() => task.value?.phase === 'REVIEW' && (task.value.outputSpec?.remake_driven || task.value.outputSpec?.template_driven)
   ? task.value.quote : undefined);
 const taskProgress = computed(() => {
   if (!task.value) return '';
-  if (templateQuote.value) return '等待确认复刻预算';
+  if (remakeQuote.value) return '等待确认复刻预算';
   const stage = task.value.stage ?? '';
   const segment = /^segment_(\d+)_of_(\d+)$/.exec(stage);
   if (segment) return '已完成 ' + segment[1] + ' / ' + segment[2] + ' 段';
@@ -1012,8 +1025,8 @@ async function refreshTask() {
 }
 const referenceRepairAvailable = (stage?: string) => stage === 'reference_repair_available' || stage === 'muse_reference_repair_available';
 const resumableStage = (stage?: string) => stage === 'review_refreshed' || stage === 'muse_review_refreshed' || referenceRepairAvailable(stage);
-async function confirmTemplateBudget() {
-  const id = task.value?.id, quote = templateQuote.value;
+async function confirmRemakeBudget() {
+  const id = task.value?.id, quote = remakeQuote.value;
   if (!id || !quote || busy.value) return;
   busy.value = true;
   clearTimeout(poll);

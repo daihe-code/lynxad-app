@@ -275,7 +275,14 @@ public class VideoRemakeService {
                 || !Set.of("portrait","landscape","source").contains(String.valueOf(options.orientation())))
             throw input("请核对复刻方式、声音或画幅");
         payload.remove("max_shots");
-        payload.put("model_profile", HAPPYWAN).put(TEMPLATE_AUTO_CONFIRM, !options.preview());
+        double start = options.start() == null ? 0 : options.start();
+        if (!Double.isFinite(start) || start < 0 || (options.end() != null && (!Double.isFinite(options.end())
+                || options.end() - start < 3.98 || options.end() - start > 120.02))) {
+            throw input("请在原片中选取 4–120 秒");
+        }
+        if ("montage".equals(options.mode()) && "native".equals(options.audio()))
+            throw input("纯商品图卡点不支持原生同期声");
+        payload.put("model_profile", HAPPYWAN);
         var intent = payload.putObject("remake").put("mode", options.mode()).put("audio", options.audio())
                 .put("preview", options.preview());
         if (options.start() != null) intent.put("start", options.start());
@@ -313,12 +320,11 @@ public class VideoRemakeService {
                 .orElseThrow(() -> input("所选商品已不可用，请重新选择"));
         String productName = text(product.name(), 200);
         var target = json.createObjectNode().put("id", productId).put("name", productName);
-        // The engine requires a verified fact. The authorized catalog supplies the exact product name.
-        target.putArray("facts").add(productName);
+        if (request.remake() == null) target.putArray("facts").add(productName);
         if (product.category() != null && !product.category().isBlank()) target.put("category", product.category().strip());
         var productImages = Stream.concat(Stream.ofNullable(product.imageUrl()), product.imageUrls().stream())
                 .filter(java.util.Objects::nonNull)
-                .map(String::strip).filter(VideoRemakeService::isProductImageUrl).distinct().limit(6).toList();
+                .map(String::strip).filter(VideoRemakeService::isProductImageUrl).distinct().limit(request.remake() == null ? 6 : 48).toList();
         if (productImages.isEmpty()) throw input("所选商品没有可用的商品图，请重新选择");
         var imageUrls = target.putArray("image_urls");
         productImages.forEach(imageUrls::add);
@@ -343,6 +349,9 @@ public class VideoRemakeService {
                     || capability.path("template_single_chat_available").asBoolean();
             if (HAPPYWAN.equals(capability.path("model_profile").asText())) {
                 applyHappyWan(payload, request.remake());
+                if (request.preserveSourcePeople() || (!skipPortrait && (request.portraitImageId() == null
+                        || request.portraitImageId().isBlank()))) throw input("请选择自动选角、不出镜或上传已授权的成年人像");
+                if (!skipPortrait && "montage".equals(request.remake().mode())) throw input("纯商品图卡点不支持自选人像");
             } else if (request.remake() != null) {
                 throw input("复刻方式已更新，请刷新");
             } else if (request.followSource() && muse) {
@@ -378,7 +387,7 @@ public class VideoRemakeService {
                 throw input("人物参考图和方舟预置人像只能选一种");
             }
             String actorImage = requireAsset(tenant, actor, request.bindingId(), request.portraitImageId(), "image");
-            payload.putObject("kling_portrait").put("image_asset_id", actorImage)
+            payload.putObject(request.remake() == null ? "kling_portrait" : "remake_portrait").put("image_asset_id", actorImage)
                     .put("rights_confirmed", true).put("adult_confirmed", true);
         } else {
             String portrait = text(request.portraitId(), 136).replaceFirst("^asset://", "");
@@ -437,8 +446,8 @@ public class VideoRemakeService {
 
     public View confirm(String tenant, String actor, String id, Confirm request) {
         var task = owned(tenant, actor, id);
-        if (!"REVIEW".equals(task.phase()) || templateAutoConfirm(task)) return summary(task);
-        boolean template = templateDriven(task);
+        if (!"REVIEW".equals(task.phase()) || autoConfirmQuote(task)) return summary(task);
+        boolean template = requiresQuote(task);
         if (!request.accepted() || request.points() == null)
             throw input(template ? "请确认本次复刻的积分预算" : "请重新核对分镜及本次生成所需积分");
         var data = detail(task);
@@ -448,8 +457,8 @@ public class VideoRemakeService {
             throw input("生成积分已变化，请刷新后再确认");
         var payload = json.createObjectNode().put("store_id", tenant).put("request_id", id);
         if (template) {
-            String quote = data.path("template_quote").path("quote_token").asText("");
-            if (!quote.matches("[a-f0-9]{64}")) throw input("模板复刻报价已变化，请刷新");
+            String quote = quoteOf(task, data).path("quote_token").asText("");
+            if (!quote.matches("[a-f0-9]{64}")) throw input("复刻报价已变化，请刷新");
             payload.put("quote_token", quote);
             return queueConfirmation(task, payload, charge, request.points());
         }
@@ -498,8 +507,10 @@ public class VideoRemakeService {
 
     private RemakeCharge remakeCharge(Task task, JsonNode data) {
         var request = parse(task.request());
-        if (templateDriven(task)) {
-            var quote = data.path("template_quote");
+        if (requiresQuote(task)) {
+            if (HAPPYWAN.equals(request.path("model_profile").asText())
+                    && !HAPPYWAN.equals(data.path("model_profile").asText())) return null;
+            var quote = quoteOf(task, data);
             var cap = quote.path("ceiling_seconds");
             if (!media720p(quote) || !cap.isIntegralNumber() || !cap.canConvertToInt()
                     || cap.intValue() < 4 || cap.intValue() > 120
@@ -541,14 +552,30 @@ public class VideoRemakeService {
         return charge;
     }
 
-    private boolean templateDriven(Task task) {
+    private boolean requiresQuote(Task task) {
         var request = parse(task.request());
         return request.path("template_driven").asBoolean(false) || HAPPYWAN.equals(request.path("model_profile").asText());
     }
 
-    private boolean templateAutoConfirm(Task task) {
+    private JsonNode quoteOf(Task task, JsonNode data) {
+        return quoteFor(data, HAPPYWAN.equals(parse(task.request()).path("model_profile").asText()));
+    }
+
+    private static JsonNode quoteFor(JsonNode data, boolean happyWan) {
+        // Tasks quoted before the rollout retain their old token and ceiling.
+        return happyWan && data.has("remake_quote") ? data.path("remake_quote") : data.path("template_quote");
+    }
+
+    private String confirmationPath(Task task) {
+        if (HAPPYWAN.equals(parse(task.request()).path("model_profile").asText())) return "/confirm-remake";
+        return requiresQuote(task) ? "/confirm-template" : "/confirm-plan";
+    }
+
+    private boolean autoConfirmQuote(Task task) {
         var request = parse(task.request());
-        return templateDriven(task) && request.path(TEMPLATE_AUTO_CONFIRM).booleanValue();
+        if (HAPPYWAN.equals(request.path("model_profile").asText()) && request.path("remake").has("preview"))
+            return !request.path("remake").path("preview").asBoolean(true);
+        return requiresQuote(task) && request.path(TEMPLATE_AUTO_CONFIRM).booleanValue();
     }
 
     private static boolean media720p(JsonNode media) {
@@ -564,7 +591,7 @@ public class VideoRemakeService {
 
     private static int deliveredSeconds(JsonNode remote, int reservedSeconds, String renderer) {
         var video = remote.path("delivery");
-        var quote = remote.path("template_quote");
+        var quote = quoteFor(remote, HAPPYWAN.equals(renderer));
         var duration = video.path("duration_seconds");
         var units = video.path("billable_seconds");
         if (!video.path("acceptance_passed").isBoolean() || !video.path("acceptance_passed").booleanValue()
@@ -594,7 +621,7 @@ public class VideoRemakeService {
         String unit=List.of(WorkspacePricing.REMAKE_720P_SECOND,WorkspacePricing.REMAKE_1080P_SECOND,"video").stream()
                 .filter(held.requested()::containsKey).findFirst().orElse(null);
         Integer seconds=null;
-        if(unit!=null&&templateDriven(task)) {
+        if(unit!=null&&requiresQuote(task)) {
             seconds=deliveredSeconds(remote,held.requested().get(unit),
                     HAPPYWAN.equals(parse(task.request()).path("model_profile").asText()) ? HAPPYWAN : "muse_template_v1");
         } else if(unit!=null&&"muse-native-local-v1".equals(video.path("renderer_version").asText())
@@ -782,9 +809,9 @@ public class VideoRemakeService {
         switch (remote) {
             case "awaiting_confirmation" -> {
                 if (!"PLANNING".equals(task.phase()) && !"REVIEW".equals(task.phase())) throw input("引擎确认记录待核对");
-                // Only template tasks started with the one-step flow authorize background confirmation.
-                if (templateDriven(task) && !templateAutoConfirm(task)) {
-                    if (remakeCharge(task, current) == null) throw input("模板复刻的预算尚未核对");
+                // A preview requires the user's explicit approval before we reserve a budget.
+                if (requiresQuote(task) && !autoConfirmQuote(task)) {
+                    if (remakeCharge(task, current) == null) throw input("复刻预算尚未核对");
                     store.update(task, token, "REVIEW", task.engine(), null, 30);
                 } else autoConfirm(task, token, current);
             }
@@ -806,7 +833,7 @@ public class VideoRemakeService {
 
     private boolean happyWanDeliveryAccepted(Task task, JsonNode current, JsonNode request) {
         var held = charges.quote(task.tenant(), chargeKey(task));
-        var quote = current.path("template_quote");
+        var quote = quoteFor(current, true);
         return held != null && task.confirmation() != null
                 && HAPPYWAN.equals(current.path("model_profile").asText())
                 && request.path("product").path("id").asText().equals(current.path("delivery").path("target_product_id").asText())
@@ -820,7 +847,7 @@ public class VideoRemakeService {
         boolean happyWan = HAPPYWAN.equals(request.path("model_profile").asText());
         boolean accepted = happyWan
                 ? happyWanDeliveryAccepted(task, current, request)
-                : templateDriven(task)?templateDeliveryAccepted(video)
+                : requiresQuote(task)?templateDeliveryAccepted(video)
                 :video.path("typography_passed").asBoolean()&&!video.path("video_url").asText().isBlank()
                  &&!video.path("cover_url").asText().isBlank();
         if(!paid||!accepted) {
@@ -836,14 +863,14 @@ public class VideoRemakeService {
 
     private void autoConfirm(Task task, String token, JsonNode data) {
         var charge = remakeCharge(task, data);
-        boolean template = templateAutoConfirm(task);
+        boolean template = autoConfirmQuote(task);
         var plan = data.path("plan");
         if (charge == null || (!template && (!plan.isObject() || !plan.path("shots").isArray() || plan.path("shots").isEmpty()))) {
             store.update(task, token, task.phase(), task.engine(), null, 8);
             return;
         }
         var payload = json.createObjectNode().put("store_id", task.tenant()).put("request_id", task.id());
-        if (template) payload.put("quote_token", data.path("template_quote").path("quote_token").asText());
+        if (template) payload.put("quote_token", quoteOf(task, data).path("quote_token").asText());
         else payload.set("plan", plan);
         try {
             var queued = tx.execute(status -> {
@@ -875,7 +902,7 @@ public class VideoRemakeService {
         try {
             var resume = continuationPayload(task);
             var reply = resume == null
-                    ? engine.remake("POST", path(task) + (templateDriven(task) ? "/confirm-template" : "/confirm-plan"), parse(task.confirmation()))
+                    ? engine.remake("POST", path(task) + confirmationPath(task), parse(task.confirmation()))
                     : engine.remake("POST", path(task) + "/resume-checkpoint", resume);
             if (!task.engine().equals(reply.path("id").asText()) || !task.tenant().equals(reply.path("store_id").asText()))
                 throw input("复刻确认回执待核对");
@@ -1065,10 +1092,12 @@ public class VideoRemakeService {
     private List<String> productImageUrls(Task task) {
         String request = task.request();
         if (request == null || request.isBlank()) return List.of();
-        var urls = parse(request).path("product").path("image_urls");
+        var payload = parse(request);
+        int limit = HAPPYWAN.equals(payload.path("model_profile").asText()) ? 48 : 6;
+        var urls = payload.path("product").path("image_urls");
         if (!urls.isArray()) return List.of();
         return urls.valueStream().filter(JsonNode::isTextual).map(JsonNode::asText).map(String::strip)
-                .filter(VideoRemakeService::isProductImageUrl).distinct().limit(6).toList();
+                .filter(VideoRemakeService::isProductImageUrl).distinct().limit(limit).toList();
     }
 
     private JsonNode detail(Task task) {

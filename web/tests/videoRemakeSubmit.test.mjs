@@ -33,3 +33,32 @@ test('选择商品和人物授权步骤仍沿用原来的按钮规则', () => {
   assert.equal(disabled(2, true, false), true);
   assert.equal(disabled(2, true, true), false);
 });
+
+test('新版复刻提供三种选角方式，仅不出镜可免肖像授权，不免素材授权', () => {
+  const options = [...source.matchAll(/v-model="portraitMode" type="radio" value="(\w+)"/g)];
+  assert.deepEqual(options.map(m => m[1]), ['auto', 'replace', 'none']);
+  const rules = descriptor.scriptSetup.content.split('const productPeopleMode = ')[1].split('const portraitTermsLabel')[0];
+  for (const [mode, expected] of [['auto', 'auto'], ['replace', undefined], ['none', 'none']]) {
+    const ctx = { computed: fn => ({ value: fn() }), isHappyWan: { value: true },
+      portraitMode: { value: mode }, productPeopleSupported: { value: true } };
+    const [people, required] = runInNewContext('const productPeopleMode = ' + rules +
+      '[productPeopleMode.value, portraitTermsRequired.value]', ctx);
+    assert.equal(people, expected);
+    assert.equal(required, mode !== 'none');
+    assert.equal(runInNewContext(expression, {setupStep: 0, rights: false, portraitTermsRequired: required}), true);
+  }
+});
+
+test('长参考片按选段长度校验，不限制起点为前 120 秒', () => {
+  const rules = descriptor.scriptSetup.content.split('const rangeError = ')[1].split('const usePhotoPortrait')[0];
+  const check = (start, end, seconds = '') => runInNewContext(rules, {
+    computed: fn => fn(), isHappyWan: { value: true }, referenceMetadata: { value: { duration: 300 } },
+    remake: { value: { start, end, seconds } },
+  });
+  assert.equal(check(180, 205), '');
+  assert.equal(check(180, ''), '');
+  assert.ok(check(0, ''));
+  assert.ok(check(180, 182));
+  assert.ok(check(285, 301));
+  assert.ok(check(180, 205, 121));
+});

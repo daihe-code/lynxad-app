@@ -22,6 +22,7 @@ export interface RemakeVideoSpec {
   height: number;
   duration_seconds: number;
   template_driven?: boolean;
+  remake_driven?: boolean;
 }
 
 export interface RemakeShot {

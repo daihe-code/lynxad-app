@@ -30,7 +30,7 @@ import { computed, ref, watch } from 'vue';
 import AssetIcon from './AssetIcon.vue';
 import { duration, fileSize } from './assetFormat';
 
-const props = defineProps<{ kind: 'video' | 'image'; label: string; file?: File; disabled?: boolean; approvalRequired?: boolean; maxVideoMb?: number }>();
+const props = defineProps<{ kind: 'video' | 'image'; label: string; file?: File; disabled?: boolean; approvalRequired?: boolean; maxVideoMb?: number; allowTrim?: boolean }>();
 const emit = defineEmits<{
   change: [file?: File];
   blocked: [];
@@ -40,7 +40,7 @@ const input = ref<HTMLInputElement>();
 const error = ref(''), url = ref(''), previewError = ref(false), videoDuration = ref<number>();
 const accept = computed(() => props.kind === 'video' ? '.mp4,.mov,.webm' : '.jpg,.jpeg,.png,.webp');
 const sizeLimit = computed(() => props.kind === 'video' ? props.maxVideoMb ?? 200 : 10);
-const formats = computed(() => props.kind === 'video' ? `MP4 / MOV / WebM · 4–120 秒 · 最大 ${sizeLimit.value} MB` : 'JPG / PNG / WebP · 最大 10 MB');
+const formats = computed(() => props.kind === 'video' ? `MP4 / MOV / WebM · ${props.allowTrim ? '至少 4 秒，可选段' : '4–120 秒'} · 最大 ${sizeLimit.value} MB` : 'JPG / PNG / WebP · 最大 10 MB');
 
 watch(() => props.file, (file, _, onCleanup) => {
   previewError.value = false;

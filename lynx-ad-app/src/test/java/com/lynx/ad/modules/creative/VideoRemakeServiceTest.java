@@ -425,9 +425,14 @@ class VideoRemakeServiceTest {
         assertFalse(json.readTree(confirmation.getValue()).has("plan"));
     }
 
-    @Test
-    void admittedTemplateQueuesOnceWithoutCheckingTheBalanceAgain() throws Exception {
-        var waiting = row("PLANNING", admittedTemplate());
+    @ParameterizedTest
+    @CsvSource({"false,/confirm-template", "true,/confirm-remake"})
+    void admittedQuoteQueuesOnceWithoutCheckingTheBalanceAgain(boolean happyWan, String endpoint) throws Exception {
+        String request = happyWan ? """
+                {"model_profile":"happywan_remake_v1","follow_source":true,"remake":{"preview":false}}
+                """ : AUTO_TEMPLATE_REQUEST;
+        var waiting = row("PLANNING", json.readValue(request, com.fasterxml.jackson.databind.node.ObjectNode.class)
+                .put("_delivery_admitted", true).toString());
         var lease = new java.util.concurrent.atomic.AtomicReference<String>();
         when(store.due()).thenReturn(List.of(waiting));
         when(store.claim(eq(waiting), anyString())).thenAnswer(call -> {
@@ -435,10 +440,14 @@ class VideoRemakeServiceTest {
             return true;
         });
         when(store.find("tenant", ID, true)).thenAnswer(call -> Optional.of(leased(waiting, lease.get())))
-                .thenReturn(Optional.of(row("CONFIRMING", AUTO_TEMPLATE_REQUEST)));
+                .thenReturn(Optional.of(row("CONFIRMING", request)));
         var quoteToken = "a".repeat(64);
-        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null))
-                .thenReturn(awaitingTemplateQuote(quoteToken, 45, 720));
+        var data = (com.fasterxml.jackson.databind.node.ObjectNode) awaitingTemplateQuote(quoteToken, 45, 720);
+        if (happyWan) {
+            data.put("model_profile", "happywan_remake_v1");
+            data.set("remake_quote", data.remove("template_quote"));
+        }
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(data);
         var unit = WorkspacePricing.REMAKE_720P_SECOND;
         var units = Map.of(unit, 45);
         when(charges.quote("tenant", "remake:" + ID)).thenReturn(
@@ -462,12 +471,12 @@ class VideoRemakeServiceTest {
         assertFalse(payload.has("plan"));
         verify(engine, never()).remake(eq("POST"), anyString(), any());
 
-        var confirming = row("CONFIRMING", AUTO_TEMPLATE_REQUEST, confirmation.getValue());
-        var sending = row("SENDING", AUTO_TEMPLATE_REQUEST, confirmation.getValue());
+        var confirming = row("CONFIRMING", request, confirmation.getValue());
+        var sending = row("SENDING", request, confirmation.getValue());
         when(store.due()).thenReturn(List.of(confirming), List.of(sending));
         when(store.claim(eq(confirming), anyString())).thenReturn(true);
         when(store.claim(eq(sending), anyString())).thenReturn(true);
-        when(engine.remake("POST", TASK_PATH + "/confirm-template", payload)).thenReturn(
+        when(engine.remake("POST", TASK_PATH + endpoint, payload)).thenReturn(
                 json.createObjectNode().put("id", ENGINE).put("store_id", "tenant"));
 
         service.advance();
@@ -476,7 +485,7 @@ class VideoRemakeServiceTest {
         order.verify(charges).validate("tenant", "remake:" + ID);
         order.verify(store).update(eq(confirming), anyString(), eq("SENDING"), eq(ENGINE), isNull(), eq(0L));
         order.verify(charges).validate("tenant", "remake:" + ID);
-        order.verify(engine).remake("POST", TASK_PATH + "/confirm-template", payload);
+        order.verify(engine).remake("POST", TASK_PATH + endpoint, payload);
         order.verify(store).update(eq(sending), anyString(), eq("GENERATING"), eq(ENGINE), isNull(), eq(8L));
     }
 
@@ -734,8 +743,8 @@ class VideoRemakeServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"45,44,true", "45,46,false"})
-    void happyWanChargesOnlyTheMeasuredAndAuthorizedSeconds(int cap, int seconds, boolean valid) throws Exception {
+    @CsvSource({"45,44,true,remake_quote", "45,46,false,remake_quote", "45,44,true,template_quote"})
+    void happyWanChargesOnlyTheMeasuredAndAuthorizedSeconds(int cap, int seconds, boolean valid, String field) throws Exception {
         String token = "b".repeat(64);
         var task = row("GENERATING", "{\"model_profile\":\"happywan_remake_v1\",\"product\":{\"id\":\"sku\"}}",
                 "{\"quote_token\":\"" + token + "\"}");
@@ -747,11 +756,11 @@ class VideoRemakeServiceTest {
                 Map.of(unit, cap), Map.of(unit, BigDecimal.valueOf(40))));
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.readTree("""
                 {"id":"%s","store_id":"tenant","status":"succeeded","model_profile":"happywan_remake_v1",
-                 "template_quote":{"width":720,"height":1280,"ceiling_seconds":%d,"quote_token":"%s"},
+                 "%s":{"width":720,"height":1280,"ceiling_seconds":%d,"quote_token":"%s"},
                  "delivery":{"acceptance_passed":true,"renderer_version":"happywan_remake_v1","target_product_id":"sku",
                  "width":720,"height":1280,"duration_seconds":%d,"billable_seconds":%d,
                  "video_url":"https://example.com/v.mp4","cover_url":"https://example.com/c.png"}}
-                """.formatted(ENGINE, cap, token, seconds, seconds)));
+                """.formatted(ENGINE, field, cap, token, seconds, seconds)));
         service.advance();
         if (valid) verify(charges).finishMeasured("tenant", "remake:" + ID,
                 new GenerationCharges.MeasuredUsage(Map.of(unit, seconds), List.of()));
@@ -776,10 +785,13 @@ class VideoRemakeServiceTest {
         verify(engine, never()).remake(eq("POST"), eq("/tasks"), any());
     }
 
-    @Test
-    void happyWanStartsWithoutMuseOrFixedDuration() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"none", "auto", "replace"})
+    void happyWanStartsWithoutMuseOrFixedDuration(String cast) throws Exception {
         var ref = "rpa_" + "1".repeat(32);
-        var gallery = List.of("https://example.com/product.jpg");
+        var gallery = java.util.stream.IntStream.range(0, 8).mapToObj(i -> "https://example.com/" + i + ".jpg").toList();
+        String portrait = "replace".equals(cast) ? "rpa_" + "2".repeat(32) : null;
+        if (portrait != null) when(store.ownsAsset("tenant", "actor", "binding", portrait, "image")).thenReturn(true);
         var product = new Product("p", "123", "商品", null, null, gallery.getFirst(),
                 "类目", null, List.of(), List.of(), null, null, null, null, gallery);
         when(catalog.restorable(new TenantId("tenant"), "binding", "douyin", List.of("123"))).thenReturn(List.of(product));
@@ -788,8 +800,8 @@ class VideoRemakeServiceTest {
                 .put("source_matching_available", true).put("product_people_supported", true)
                 .put("model_profile", "happywan_remake_v1"));
         var request = new VideoRemakeService.Start(ID, "binding", "douyin", "123", ref,
-                null, null, true, false, 0, null, true, false, "none",
-                new VideoRemakeService.RemakeOptions("idea", "silent", "保留揭晓", 1d, 18d, "portrait", 47, true));
+                null, null, true, !"none".equals(cast), 0, portrait, true, false, portrait == null ? cast : null,
+                new VideoRemakeService.RemakeOptions("idea", "silent", "保留揭晓", 181d, 198d, "portrait", 47, true));
         when(store.find("tenant", ID, false)).thenReturn(Optional.empty(), Optional.empty(), Optional.of(row("CREATING")));
         service.create("tenant", "actor", request);
         var captured = ArgumentCaptor.forClass(String.class);
@@ -799,7 +811,34 @@ class VideoRemakeServiceTest {
         assertEquals(47, payload.path("duration_seconds").intValue());
         assertEquals("idea", payload.at("/remake/mode").asText());
         assertFalse(payload.has("max_shots") || payload.has("template_single_chat"));
-        assertFalse(payload.path("_template_auto_confirm").asBoolean());
+        assertFalse(payload.has("_template_auto_confirm") || payload.has("kling_portrait"));
+        assertEquals(8, payload.at("/product/image_urls").size());
+        assertEquals(181, payload.at("/remake/start").intValue());
+        if (portrait == null) {
+            assertEquals(cast, payload.path("product_people_mode").asText());
+            assertFalse(payload.has("remake_portrait"));
+        } else {
+            assertEquals(portrait, payload.at("/remake_portrait/image_asset_id").asText());
+            assertTrue(payload.at("/remake_portrait/rights_confirmed").asBoolean());
+            assertTrue(payload.at("/remake_portrait/adult_confirmed").asBoolean());
+        }
+    }
+
+    @Test
+    void happyWanPreviewWaitsForExplicitApproval() throws Exception {
+        var waiting = row("PLANNING", """
+                {"model_profile":"happywan_remake_v1","remake":{"preview":true}}
+                """);
+        when(store.due()).thenReturn(List.of(waiting));
+        when(store.claim(eq(waiting), anyString())).thenReturn(true);
+        var data = (com.fasterxml.jackson.databind.node.ObjectNode) awaitingTemplateQuote("b".repeat(64), 25, 720);
+        data.put("model_profile", "happywan_remake_v1");
+        data.set("remake_quote", data.remove("template_quote"));
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(data);
+        service.advance();
+        verify(store).update(eq(waiting), anyString(), eq("REVIEW"), eq(ENGINE), isNull(), eq(30L));
+        verifyNoInteractions(charges);
+        verify(engine, never()).remake(eq("POST"), anyString(), any());
     }
 
     @Test
