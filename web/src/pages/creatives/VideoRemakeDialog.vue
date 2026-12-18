@@ -59,7 +59,8 @@
                 <p v-else-if="referenceMetadata === null" class="remake-muted">当前浏览器无法预览，上传后会校验视频规格。</p>
                 <details class="remake-video-requirements">
                   <summary>查看视频要求</summary>
-                  <ul>
+                  <p v-if="isHappyWan">参考片最长 120 秒，分辨率不超过 4K；成片可选横屏或竖屏。</p>
+                  <ul v-else>
                     <li>横屏 16:9 · 1280 × 720 至 2560 × 1440</li>
                     <li>竖屏 9:16 · 720 × 1280 至 1440 × 2560</li>
                   </ul>
@@ -70,6 +71,16 @@
                   <input v-model.trim="referenceLinkUrl" type="text" inputmode="url" :disabled="busy"
                     placeholder="粘贴抖音分享内容或视频链接，例如 v.douyin.com/… 或 douyin.com/video/…" @paste="handleReferenceLinkPaste">
                 </label>
+                <select v-if="linkChoices.length > 1" v-model="referenceLinkUrl" :disabled="busy" aria-label="选择参考视频">
+                  <option disabled value="">请选择一条作品</option>
+                  <option v-for="url in linkChoices" :key="url" :value="url">{{ url }}</option>
+                </select>
+                <template v-if="isHappyWan">
+                  <el-button v-if="!linkPreview" :loading="linkBusy" :disabled="!rights || !bindingId || !extractedReferenceLinkUrl || busy" @click="previewLink">
+                    {{ linkBusy ? '正在获取视频' : '获取并预览' }}
+                  </el-button>
+                  <video v-else class="remake-link-preview" :src="linkPreview" controls controlslist="nodownload" @contextmenu.prevent playsinline preload="metadata"></video>
+                </template>
                 <p class="remake-muted">{{ extractedReferenceLinkUrl ? '已识别链接：' + extractedReferenceLinkUrl : '支持抖音分享短链或视频页链接，也可直接粘贴整段抖音分享文案，会自动提取其中的视频链接；仅支持公开视频。提交时由服务端下载并校验视频规格；链接无法访问、视频私密或已删除时会在此提示，请更换链接或改用本地上传。' }}</p>
                 <p v-if="referenceError || fieldError('reference')" class="remake-error" role="alert">{{ referenceError || fieldError('reference') }}</p>
                 <p v-else-if="referenceLinkAssetId && referenceMetadata" class="remake-muted" role="status">已获取参考视频：{{ referenceMetadata.width }} × {{ referenceMetadata.height }} · {{ Math.round(referenceMetadata.duration) }} 秒（来源：抖音）</p>
@@ -155,13 +166,45 @@
             </div>
 
             <div v-else class="remake-step-body">
+              <div v-if="isHappyWan" class="remake-direction">
+                <label>复刻方式
+                  <select v-model="remake.mode" :disabled="busy">
+                    <option value="auto">智能推荐</option><option value="edit">尽量像原片</option>
+                    <option value="reference">只学拍法</option><option value="idea">只借创意</option>
+                    <option value="montage">商品图卡点</option>
+                  </select>
+                </label>
+                <label>声音
+                  <select v-model="remake.audio" :disabled="busy">
+                    <option value="auto">按剧情判断</option><option value="native" :disabled="remake.mode === 'montage'">原生同期声</option>
+                    <option value="narration">独立旁白</option><option value="silent">静音</option>
+                  </select>
+                </label>
+                <label class="remake-wide">补充要求（可选）
+                  <input v-model.trim="remake.instruction" maxlength="1000" :disabled="busy" placeholder="例如：保留开头的误会，最后再揭晓">
+                </label>
+                <details class="remake-wide">
+                  <summary>选段、画幅和时长</summary>
+                  <div class="remake-direction">
+                    <label>原片起点（秒）<input v-model.number="remake.start" type="number" min="0" max="116" step="0.1" :disabled="busy" placeholder="0"></label>
+                    <label>原片终点（秒）<input v-model.number="remake.end" type="number" min="4" max="120" step="0.1" :disabled="busy" placeholder="到结尾"></label>
+                    <label>成片画幅<select v-model="remake.orientation" :disabled="busy">
+                      <option value="source">跟随原片</option><option value="portrait">竖屏 9:16</option><option value="landscape">横屏 16:9</option>
+                    </select></label>
+                    <label>成片时长（秒）<input v-model.number="remake.seconds" type="number" min="4" max="120" :disabled="busy" placeholder="跟随选段"></label>
+                  </div>
+                </details>
+                <label class="remake-wide"><input v-model="remake.preview" type="checkbox" :disabled="busy"> 先看创意方案和积分报价，确认后再生成</label>
+                <p v-if="fieldError('options')" class="remake-error remake-wide" role="alert">{{ fieldError('options') }}</p>
+              </div>
               <h3>替换人物<template v-if="productPeopleSupported">（可选）</template></h3>
               <div v-if="productPeopleSupported" class="remake-person-options">
                 <label class="remake-person-option">
                   <input v-model="useCustomPortrait" type="checkbox" :disabled="busy">
                   <span>使用自选人像</span>
                 </label>
-                <p class="remake-person-hint">不上传时优先使用商品图中的模特。没有模特时，按参考视频中的角色生成表演者。</p>
+                <p v-if="isHappyWan" class="remake-person-hint">不指定人像时按剧情决定是否出镜，不复用原片人物身份。</p>
+                <p v-else class="remake-person-hint">不上传时优先使用商品图中的模特。没有模特时，按参考视频中的角色生成表演者。</p>
               </div>
               <template v-if="!productPeopleMode">
                 <RemakeFilePicker v-if="usePhotoPortrait" kind="image" label="上传已授权的成年人像" :file="portraitImage?.file"
@@ -218,7 +261,7 @@
               <div v-if="selectedProduct"><dt>目标商品</dt><dd>{{ selectedProduct.name }}</dd></div>
             </dl>
             <p v-if="balanceWarning" class="remake-error" role="status">{{ balanceWarning }}</p>
-            <p v-else-if="sourceMatchingReady" class="remake-muted">分析后自动生成，交付后按实际成片扣分。</p>
+            <p v-else-if="sourceMatchingReady" class="remake-muted">{{ isHappyWan && remake.preview ? '确认方案后生成，按实际成片扣分。' : '分析后自动生成，交付后按实际成片扣分。' }}</p>
           </section>
         </aside>
       </div>
@@ -319,6 +362,11 @@
             <span v-else class="remake-task-icon"><AssetIcon name="info-line" /></span>
             <div class="remake-progress-content">
               <h3 aria-live="polite">{{ taskProgress }}</h3>
+              <div v-if="templateQuote && task.plan?.script" class="remake-plan">
+                <p v-if="task.plan.hook">{{ task.plan.hook }}</p>
+                <p v-if="task.plan.product_action">{{ task.plan.product_action }}</p>
+                <details><summary>展开分镜</summary>{{ task.plan.script }}</details>
+              </div>
               <p v-if="templateQuote" class="remake-muted">最多 {{ task.outputSpec?.duration_seconds }} 秒，预计 {{ formatPoints(templateQuote.points) }} 积分，交付后按实际时长结算。</p>
               <p v-else-if="task.quote" class="remake-muted">预计 {{ formatPoints(task.quote.points) }} 积分，交付后按实际用量结算。</p>
               <p v-if="progressStage" class="remake-muted">可关闭弹窗，稍后从任务记录查看进度。</p>
@@ -404,7 +452,9 @@ const reference = ref<RemakeUpload>(), portraitImage = ref<RemakeUpload>();
 const referenceSource = ref<'upload' | 'link'>('upload');
 const referenceLinkUrl = ref('');
 const douyinHosts = new Set(['v.douyin.com', 'www.douyin.com', 'douyin.com', 'www.iesdouyin.com', 'iesdouyin.com']);
-function extractDouyinShareUrl(text: string) {
+const linkChoices = ref<string[]>([]);
+function extractDouyinShareUrls(text: string) {
+  const matches = new Set<string>();
   const links = text.matchAll(/https?:\/\/[^\s"'<>，。；、！？]+|(?<![\w./@:-])(?:v\.douyin\.com|(?:www\.)?(?:douyin|iesdouyin)\.com)\/[^\s"'<>，。；、！？]+/gi);
   for (const [link] of links) {
     const candidate = link.replace(/[)\]}.,;:!?）】》]+$/, '');
@@ -412,14 +462,25 @@ function extractDouyinShareUrl(text: string) {
       const url = new URL(/^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`);
       if (!douyinHosts.has(url.hostname) || url.username || url.password || url.port || url.pathname === '/') continue;
       url.protocol = 'https:';
-      return url.toString();
+      if (url.hostname === 'v.douyin.com' || /^\/(?:share\/)?video\/\d+\/?$/.test(url.pathname))
+        matches.add(url.origin + url.pathname);
     } catch { /* Continue with the next URL in the share text. */ }
   }
-  return '';
+  return [...matches];
 }
-const extractedReferenceLinkUrl = computed(() => extractDouyinShareUrl(referenceLinkUrl.value));
+const extractedReferenceLinkUrl = computed(() => {
+  const links = extractDouyinShareUrls(referenceLinkUrl.value);
+  return links.length === 1 ? links[0] : '';
+});
 function handleReferenceLinkPaste(event: ClipboardEvent) {
-  const extracted = extractDouyinShareUrl(event.clipboardData?.getData('text') ?? '');
+  const choices = extractDouyinShareUrls(event.clipboardData?.getData('text') ?? '');
+  linkChoices.value = choices;
+  if (choices.length > 1) {
+    event.preventDefault();
+    referenceLinkUrl.value = '';
+    return;
+  }
+  const extracted = choices[0];
   if (!extracted) return;
   event.preventDefault();
   referenceLinkUrl.value = extracted;
@@ -430,6 +491,7 @@ const referenceError = computed(() => {
   const media = referenceMetadata.value;
   if (!media) return '';
   if (media.duration < 3.98 || media.duration > 120.02) return '参考视频时长须为 4 至 120 秒。';
+  if (isHappyWan.value) return media.width * media.height > 3840 * 2160 ? '参考视频不能超过 4K。' : '';
   const shortEdge = Math.min(media.width, media.height), longEdge = Math.max(media.width, media.height);
   if (shortEdge < 720 || shortEdge > 1440 || longEdge > 2560 || Math.abs(longEdge / shortEdge - 16 / 9) > .005) {
     return '参考视频须为横屏 16:9 或竖屏 9:16，分辨率须在 720p 至 1440p 内。';
@@ -448,7 +510,7 @@ const useCustomPortrait = computed({
 });
 const rights = ref(false), portraitTerms = ref(false);
 const rightsAgreementOpen = ref(false);
-const setupSteps = ['参考视频', '目标商品', '替换人物'];
+const setupSteps = computed(() => ['参考视频', '目标商品', isHappyWan.value ? '复刻设置' : '替换人物']);
 const setupStep = ref(0), furthestStep = ref(0);
 const setupIssue = ref<{ field: string; message: string }>();
 const setupError = ref('');
@@ -458,13 +520,42 @@ let requestId = crypto.randomUUID();
 const capability = ref<RemakeCapability>(), capabilityLoading = ref(true), capabilityError = ref('');
 const useKling = computed(() => capability.value?.kling4Available === true);
 const useMuse = computed(() => capability.value?.museAvailable === true);
-const usePhotoPortrait = computed(() => useKling.value || useMuse.value);
+const isHappyWan = computed(() => capability.value?.modelProfile === 'happywan_remake_v1');
+const remake = ref({ mode: 'auto', audio: 'auto', orientation: 'source', instruction: '', preview: false,
+  start: '' as number | '', end: '' as number | '', seconds: '' as number | '' });
+const linkPreview = ref<string>();
+const linkBusy = ref(false);
+let importId = crypto.randomUUID(), linkRevision = 0;
+watch([referenceLinkUrl, referenceSource, reference, bindingId], () => {
+  importId = crypto.randomUUID();
+  ++linkRevision;
+  linkPreview.value = undefined;
+  linkBusy.value = false;
+  referenceLinkAssetId.value = '';
+  if (referenceSource.value === 'link') referenceMetadata.value = undefined;
+  remake.value.start = remake.value.end = '';
+}, { flush: 'sync' });
+watch(remake, () => {
+  requestId = crypto.randomUUID();
+  if (remake.value.mode === 'montage' && remake.value.audio === 'native') remake.value.audio = 'auto';
+  if (setupIssue.value?.field === 'options') setupIssue.value = undefined;
+}, { deep: true });
+const rangeError = computed(() => {
+  if (!isHappyWan.value) return '';
+  const { start, end, seconds } = remake.value;
+  const duration = referenceMetadata.value?.duration ?? 120;
+  if (Number(start) < 0 || (end || duration) > duration + .02 || (end === '' ? duration : end) - Number(start) < 3.98)
+    return '请选择原片范围内至少 4 秒的片段。';
+  if (seconds !== '' && (!Number.isInteger(seconds) || seconds < 4 || seconds > 120)) return '成片时长须为 4–120 整秒。';
+  return '';
+});
+const usePhotoPortrait = computed(() => useKling.value || useMuse.value || isHappyWan.value);
 const productPeopleSupported = computed(() => capability.value?.productPeopleSupported === true);
 const productPeopleMode = computed(() => productPeopleSupported.value && portraitMode.value !== 'replace' ? portraitMode.value : undefined);
 const portraitTermsRequired = computed(() => true); // 仅展示商品已移除，自动与自选均需确认肖像授权。
 const portraitTermsLabel = computed(() => {
   if (productPeopleMode.value === 'auto') return '如使用商品图中的模特，我确认其为成年人，且已取得用于 AI 生成视频和广告投放的肖像授权';
-  if (usePhotoPortrait.value) return `确认图中人物为成年人，且有权将图片交由${useMuse.value ? 'Muse' : '可灵'}生成视频，并将成片用于广告投放`;
+  if (usePhotoPortrait.value) return `确认图中人物为成年人，且有权将图片交由${isHappyWan.value ? 'HappyWan' : useMuse.value ? 'Muse' : '可灵'}生成视频，并将成片用于广告投放`;
   return '确认所选人像为成年人，且有权用于生成和广告投放';
 });
 const sourceMatchingReady = computed(() => capability.value?.ready === true && capability.value.sourceMatchingAvailable === true);
@@ -474,9 +565,11 @@ const expectedOutput = computed<RemakeVideoSpec | undefined>(() => {
   if (!media || referenceError.value) return;
   const shortEdge = capability.value?.sourceMatchingHd && Math.min(media.width, media.height) >= 900 ? 1080 : 720;
   const longEdge = shortEdge * 16 / 9;
-  const portrait = media.height > media.width;
+  const portrait = isHappyWan.value && remake.value.orientation !== 'source'
+    ? remake.value.orientation === 'portrait' : media.height > media.width || (isHappyWan.value && media.height === media.width);
   return { width: portrait ? shortEdge : longEdge, height: portrait ? longEdge : shortEdge,
-    duration_seconds: Math.min(120, Math.max(4, Math.round(media.duration))) };
+    duration_seconds: isHappyWan.value && remake.value.seconds || Math.min(120, Math.max(4, Math.round(
+      isHappyWan.value ? (remake.value.end || media.duration) - Number(remake.value.start) : media.duration))) };
 });
 const queries = useQueryClient();
 const balanceWarning = computed(() => {
@@ -548,9 +641,17 @@ const retryReasonLabel = (reason: string) => retryReasons[reason] || '视频一�
 const retryStatusLabel = (status: string) => retryStatuses[status] || '重试中';
 const templateQuote = computed(() => task.value?.phase === 'REVIEW' && task.value.outputSpec?.template_driven
   ? task.value.quote : undefined);
-const taskProgress = computed(() => task.value
-  ? templateQuote.value ? '等待确认复刻预算' : progressStages[progressStage.value - 1] ?? phaseLabel(task.value.phase)
-  : '');
+const taskProgress = computed(() => {
+  if (!task.value) return '';
+  if (templateQuote.value) return '等待确认复刻预算';
+  const stage = task.value.stage ?? '';
+  const segment = /^segment_(\d+)_of_(\d+)$/.exec(stage);
+  if (segment) return '已完成 ' + segment[1] + ' / ' + segment[2] + ' 段';
+  const labels: Record<string, string> = { reading_source: '正在读取原片', source_ready: '正在改编',
+    receipt_pending: '原提交结果待确认，未重复提交', submitting_video: '正在提交视频',
+    received_video: '正在生成视频', composing: '正在合成', waiting_network: '正在查询原任务' };
+  return labels[stage] ?? progressStages[progressStage.value - 1] ?? phaseLabel(task.value.phase);
+});
 
 async function loadCapability() {
   const revision = ++capabilityRequest;
@@ -720,6 +821,7 @@ function validateStep(step: number) {
         field: 'product', message: '所选商品没有可用的商品图，请重新选择。' },
     ],
     [
+      { when: !!rangeError.value, field: 'options', message: rangeError.value },
       { when: !productPeopleMode.value && portraitMissing,
         field: 'portrait', message: usePhotoPortrait.value ? '请上传已授权的成年人像图。' : '请填写有效的方舟人像 ID 和名称。' },
       { when: portraitTermsRequired.value && !portraitTerms.value, field: 'portraitTerms', message: '请确认人物素材的使用授权。' },
@@ -741,22 +843,57 @@ function goToStep(next: number) {
   furthestStep.value = Math.max(furthestStep.value, next);
 }
 async function importReferenceLink() {
-  uploadProgress.value = { label: '正在下载链接视频', percent: 50 };
+  if (referenceLinkAssetId.value) return referenceLinkAssetId.value;
   const extractedLinkUrl = extractedReferenceLinkUrl.value;
-  if (!extractedLinkUrl) throw new Error(invalidShareLink);
-  referenceLinkUrl.value = extractedLinkUrl;
-  const result = await importRemakeLink(bindingId.value, crypto.randomUUID(), extractedLinkUrl);
-  referenceLinkAssetId.value = result.assetId;
-  referenceMetadata.value = { duration: result.durationSeconds, width: result.width, height: result.height };
-  if (referenceError.value) throw new Error(referenceError.value);
-  uploadProgress.value = { label: '正在校验链接视频', percent: 100 };
-  return result.assetId;
+  if (!extractedLinkUrl || !rights.value) throw new Error(invalidShareLink);
+  const linkId = importId;
+  const binding = bindingId.value;
+  const useEngine = isHappyWan.value;
+  if (!useEngine) uploadProgress.value = { label: '正在下载链接视频', percent: 50 };
+  for (let attempt = 0; attempt < 90; attempt++) {
+    if (linkId !== importId || !rights.value) throw new Error('参考视频已更换');
+    const result = await importRemakeLink(binding, linkId, extractedLinkUrl, useEngine, true);
+    if (linkId !== importId || !rights.value) throw new Error('参考视频已更换');
+    if (result.status === 'downloading') {
+      await new Promise(resolve => window.setTimeout(resolve, 2500));
+      continue;
+    }
+    if (result.status === 'failed' || !result.assetId) {
+      importId = crypto.randomUUID();
+      throw new Error('未取得公开视频，请更换链接或改用本地上传。');
+    }
+    referenceMetadata.value = { duration: result.durationSeconds, width: result.width, height: result.height };
+    if (referenceError.value) throw new Error(referenceError.value);
+    referenceLinkAssetId.value = result.assetId;
+    linkPreview.value = result.preview;
+    return result.assetId;
+  }
+  throw new Error('视频仍在下载，请稍后查询原导入。');
+}
+
+async function previewLink() {
+  if (!validateStep(0) || !bindingId.value || linkBusy.value) return;
+  const revision = linkRevision;
+  linkBusy.value = true;
+  try { await importReferenceLink(); }
+  catch (cause) {
+    if (revision === linkRevision) setupIssue.value = { field: 'reference', message: message(cause) };
+  } finally {
+    if (revision === linkRevision) {
+      linkBusy.value = false;
+      if (setupIssue.value?.field === 'options') setupIssue.value = undefined;
+    }
+  }
 }
 async function continueSetup() {
   if (busy.value || !sourceMatchingReady.value) return;
   if (setupStep.value < 2) { goToStep(setupStep.value + 1); return; }
-  for (let step = 0; step < setupSteps.length; step++) {
+  for (let step = 0; step < setupSteps.value.length; step++) {
     if (!validateStep(step)) { setupStep.value = step; return; }
+  }
+  if (linkBusy.value) {
+    setupIssue.value = { field: 'options', message: '视频仍在下载，完成后即可提交。' };
+    return;
   }
   const product = selectedProduct.value, video = reference.value, kling = usePhotoPortrait.value, peopleMode = productPeopleMode.value;
   if (!product) return;
@@ -772,7 +909,17 @@ async function continueSetup() {
   try {
     let referenceId: string;
     if (referenceSource.value === 'link') {
-      referenceId = await importReferenceLink();
+      try {
+        referenceId = await importReferenceLink();
+      } catch (cause) {
+        setupIssue.value = { field: 'reference', message: message(cause) };
+        setupStep.value = 0;
+        return;
+      }
+      if (rangeError.value) {
+        setupIssue.value = { field: 'options', message: rangeError.value };
+        return;
+      }
     } else {
       if (!video) return;
       referenceId = await upload(video, 'video', '上传参考视频');
@@ -784,7 +931,9 @@ async function continueSetup() {
       portraitId: peopleMode || kling ? undefined : portraitId.value,
       portraitName: peopleMode || kling ? undefined : portraitName.value, portraitImageId,
       productPeopleMode: peopleMode, rightsConfirmed: rights.value,
-      portraitTermsConfirmed, followSource: true });
+      portraitTermsConfirmed, followSource: true,
+      remake: isHappyWan.value ? { ...remake.value, start: remake.value.start || 0,
+        end: remake.value.end || undefined, seconds: remake.value.seconds || undefined } : undefined });
     requestId = crypto.randomUUID();
     portraitMode.value = 'auto';
     portraitTerms.value = false;
@@ -909,7 +1058,7 @@ async function save() {
   finally { busy.value = false; }
 }
 onMounted(() => { void loadCapability(); void loadAccounts(); });
-onUnmounted(() => { alive = false; clearTimeout(poll); });
+onUnmounted(() => { ++linkRevision; importId = crypto.randomUUID(); alive = false; clearTimeout(poll); });
 </script>
 
 <style src="./video-remake.css"></style>

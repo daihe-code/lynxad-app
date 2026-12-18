@@ -332,6 +332,19 @@
 }
 .remake-person-option:has(:checked) { color: #433bb5; }
 .remake-person-option:has(:disabled) { cursor: not-allowed; }
+.remake-direction { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.remake-direction label { font-size: 13px; min-width: 0; }
+.remake-direction select, .remake-direction input:not([type=checkbox]), .remake-link-import select {
+  display: block; width: 100%; min-width: 0; box-sizing: border-box; margin-top: 6px;
+  border: 1px solid var(--el-border-color); padding: 8px; border-radius: 8px;
+  background: var(--el-bg-color); color: var(--el-text-color-primary);
+}
+.remake-wide { grid-column: 1 / -1; }
+.remake-direction summary, .remake-plan summary { cursor: pointer; font-size: 13px; }
+.remake-direction details[open] summary { margin-bottom: 10px; }
+.remake-link-preview { width: 100%; max-height: 240px; border-radius: 8px; background: #111; }
+.remake-plan { white-space: pre-line; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
+
 .remake-link-import label {
   display: grid;
   gap: 6px;

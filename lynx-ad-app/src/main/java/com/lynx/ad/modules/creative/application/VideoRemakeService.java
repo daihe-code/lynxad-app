@@ -97,12 +97,48 @@ public class VideoRemakeService {
                              boolean sourceMatchingAvailable, boolean sourcePeopleSupported, boolean productPeopleSupported,
                              Map<String, BigDecimal> pointsPerSecond, boolean museAvailable, String modelProfile) {}
     public record Upload(String requestId, String mediaType, String filename, long size, String sha256) {}
-    public record LinkImport(String requestId, String url) {}
+    private static final String HAPPYWAN = "happywan_remake_v1";
+
+    public record LinkImport(String requestId, String url, boolean engineDownload, boolean rightsConfirmed) {
+        public LinkImport(String requestId, String url) { this(requestId, url, false, false); }
+    }
+    public record RemakeOptions(String mode, String audio, String instruction, Double start, Double end,
+                                String orientation, Integer seconds, boolean preview) {}
+
+    private Map<String, Object> importEngineLink(String tenant, String actor, String binding, LinkImport request) {
+        if (!request.rightsConfirmed()) throw input("请确认参考视频的使用授权");
+        String key = UUID.nameUUIDFromBytes((actor + ":" + binding + ":link:" + uuid(request.requestId()))
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        var result = engine.remake("POST", "/uploads/link", Map.of("store_id", tenant, "request_id", key,
+                "url", text(request.url(), 2048), "rights_confirmed", true));
+        if (!tenant.equals(result.path("store_id").asText())) throw input("视频导入归属不匹配");
+        String state = result.path("status").asText();
+        if ("downloading".equals(state)) return Map.of("status", state);
+        if (!"ready".equals(state)) return Map.of("status", "failed");
+        String id = identifier(result.path("id").asText(), "rpu_");
+        String asset = identifier(result.path("asset_id").asText(), "rpa_");
+        String url = result.path("url").asText();
+        store.recordUpload(tenant, actor, binding, id, "video");
+        store.recordUploadSource(tenant, id, url, "douyin", "engine");
+        store.finishUpload(tenant, id, asset);
+        return Map.of("assetId", asset, "durationSeconds", result.path("duration_seconds").asDouble(),
+                "width", result.path("width").asInt(), "height", result.path("height").asInt(),
+                "sourceUrl", url, "sourcePlatform", "douyin", "downloadMethod", "engine",
+                "status", state, "preview", result.path("preview").asText());
+    }
     @JsonIgnoreProperties({"facts", "productImageId", "productImageIds", "productImages", "adNotices"})
     public record Start(String requestId, String bindingId, String awemeId, String productId,
                         String referenceId, String portraitId, String portraitName,
                         boolean rightsConfirmed, boolean portraitTermsConfirmed, int durationSeconds,
-                        String portraitImageId, boolean followSource, boolean preserveSourcePeople, String productPeopleMode) {}
+                        String portraitImageId, boolean followSource, boolean preserveSourcePeople, String productPeopleMode, RemakeOptions remake) {
+        public Start(String requestId, String bindingId, String awemeId, String productId,
+                     String referenceId, String portraitId, String portraitName,
+                     boolean rightsConfirmed, boolean portraitTermsConfirmed, int durationSeconds,
+                     String portraitImageId, boolean followSource, boolean preserveSourcePeople, String productPeopleMode) {
+            this(requestId, bindingId, awemeId, productId, referenceId, portraitId, portraitName, rightsConfirmed,
+                    portraitTermsConfirmed, durationSeconds, portraitImageId, followSource, preserveSourcePeople, productPeopleMode, null);
+        }
+    }
     public record ShotEdit(String visualPrompt, String narration, String caption) {}
     public record Confirm(String title, List<ShotEdit> shots, boolean accepted, BigDecimal points) {}
     public record ContinueCheckpoint(String checkpoint, BigDecimal points) {}
@@ -187,6 +223,7 @@ public class VideoRemakeService {
      */
     public Map<String, Object> importLink(String tenant, String actor, String binding, LinkImport request) {
         requireGeneration(tenant, actor, binding);
+        if (request.engineDownload()) return importEngineLink(tenant, actor, binding, request);
         String requestId = uuid(request.requestId());
         DouyinLinkVideoDownloader.DownloadedVideo downloaded;
         try {
@@ -231,6 +268,26 @@ public class VideoRemakeService {
         }
     }
 
+    private void applyHappyWan(ObjectNode payload, RemakeOptions options) {
+        if (options == null) throw input("复刻方式已更新，请刷新");
+        if (!Set.of("auto","edit","reference","idea","montage").contains(String.valueOf(options.mode()))
+                || !Set.of("auto","native","silent","narration").contains(String.valueOf(options.audio()))
+                || !Set.of("portrait","landscape","source").contains(String.valueOf(options.orientation())))
+            throw input("请核对复刻方式、声音或画幅");
+        payload.remove("max_shots");
+        payload.put("model_profile", HAPPYWAN).put(TEMPLATE_AUTO_CONFIRM, !options.preview());
+        var intent = payload.putObject("remake").put("mode", options.mode()).put("audio", options.audio())
+                .put("preview", options.preview());
+        if (options.start() != null) intent.put("start", options.start());
+        if (options.end() != null) intent.put("end", options.end());
+        if (options.instruction() != null && !options.instruction().isBlank())
+            payload.put("instruction", text(options.instruction(), 1000));
+        if (options.seconds() != null) {
+            if (options.seconds() < 4 || options.seconds() > 120) throw input("视频时长须在 4–120 秒之间");
+            payload.put("duration_seconds", options.seconds());
+        }
+    }
+
     public View create(String tenant, String actor, Start request) {
         String id = uuid(request.requestId());
         var existing = store.find(tenant, id, false);
@@ -269,6 +326,7 @@ public class VideoRemakeService {
                 .put("source_material_id", requireAsset(tenant, actor, request.bindingId(), request.referenceId(), "video"))
                 .put("max_shots", 4).put("rights_confirmed", true).put("costs_confirmed", true)
                 .put("require_plan_confirmation", true);
+        if (request.remake() != null && !request.followSource()) throw input("请选择参考视频");
         if (request.followSource() || skipPortrait) {
             var capability = engine.remake("GET", "/capabilities", null);
             if (request.followSource() && !capability.path("source_matching_available").asBoolean()) {
@@ -283,7 +341,11 @@ public class VideoRemakeService {
             boolean muse = capability.path("muse_available").asBoolean()
                     || "muse_all_v1".equals(capability.path("model_profile").asText())
                     || capability.path("template_single_chat_available").asBoolean();
-            if (request.followSource() && muse) {
+            if (HAPPYWAN.equals(capability.path("model_profile").asText())) {
+                applyHappyWan(payload, request.remake());
+            } else if (request.remake() != null) {
+                throw input("复刻方式已更新，请刷新");
+            } else if (request.followSource() && muse) {
                 if (!capability.path("template_single_chat_available").asBoolean()) {
                     throw input("视频复刻暂不可用，请稍后重试");
                 }
@@ -301,7 +363,7 @@ public class VideoRemakeService {
             }
         }
         if (request.followSource()) {
-            payload.put("orientation", "source").put("follow_source", true);
+            payload.put("orientation", request.remake() == null ? "source" : request.remake().orientation()).put("follow_source", true);
         } else {
             payload.put("orientation", "portrait").put("duration_seconds", request.durationSeconds())
                     .put("_charge_by_second", true);
@@ -349,6 +411,8 @@ public class VideoRemakeService {
         if ("FAILED".equals(task.phase())) return failedView(task);
         if (!Set.of("REVIEW", "SUCCEEDED", "GENERATING", "PLANNING").contains(task.phase())) return summary(task);
         var data = detail(task);
+        if ("needs_attention".equals(data.path("status").asText()) && HAPPYWAN.equals(parse(task.request()).path("model_profile").asText()))
+            return summary(task, "receipt_pending");
         if (Set.of("failed", "needs_attention").contains(data.path("status").asText())) return summary(task);
         var result = data.path("delivery");
         boolean finished = "SUCCEEDED".equals(task.phase());
@@ -478,12 +542,13 @@ public class VideoRemakeService {
     }
 
     private boolean templateDriven(Task task) {
-        return parse(task.request()).path("template_driven").asBoolean(false);
+        var request = parse(task.request());
+        return request.path("template_driven").asBoolean(false) || HAPPYWAN.equals(request.path("model_profile").asText());
     }
 
     private boolean templateAutoConfirm(Task task) {
         var request = parse(task.request());
-        return request.path("template_driven").asBoolean(false) && request.path(TEMPLATE_AUTO_CONFIRM).booleanValue();
+        return templateDriven(task) && request.path(TEMPLATE_AUTO_CONFIRM).booleanValue();
     }
 
     private static boolean media720p(JsonNode media) {
@@ -494,21 +559,26 @@ public class VideoRemakeService {
     }
 
     static int templateDeliveredSeconds(JsonNode remote, int reservedSeconds) {
+        return deliveredSeconds(remote, reservedSeconds, "muse_template_v1");
+    }
+
+    private static int deliveredSeconds(JsonNode remote, int reservedSeconds, String renderer) {
         var video = remote.path("delivery");
         var quote = remote.path("template_quote");
         var duration = video.path("duration_seconds");
         var units = video.path("billable_seconds");
         if (!video.path("acceptance_passed").isBoolean() || !video.path("acceptance_passed").booleanValue()
-                || !"muse_template_v1".equals(video.path("renderer_version").asText())
+                || !renderer.equals(video.path("renderer_version").asText())
                 || !media720p(video) || !media720p(quote) || !quote.path("width").equals(video.path("width"))
                 || !quote.path("height").equals(video.path("height")) || !quote.path("ceiling_seconds").isIntegralNumber()
                 || quote.path("ceiling_seconds").asInt(-1) != reservedSeconds
                 || video.path("video_url").asText("").isBlank() || video.path("cover_url").asText("").isBlank()
                 || !duration.isNumber() || !units.isIntegralNumber() || !units.canConvertToInt()
-                || !Double.isFinite(duration.asDouble()) || duration.asDouble() < 3.98
+                || !Double.isFinite(duration.asDouble()) || duration.asDouble() < (HAPPYWAN.equals(renderer) ? 3.35 : 3.98)
                 || BigDecimal.valueOf(units.intValue()).compareTo(
                     duration.decimalValue().subtract(new BigDecimal("0.02")).setScale(0, RoundingMode.CEILING)) != 0
-                || units.intValue() <= 0 || reservedSeconds > 120) return 0;
+                || units.intValue() <= 0 || reservedSeconds > 120
+                || (HAPPYWAN.equals(renderer) && units.intValue() > reservedSeconds)) return 0;
         return units.intValue();
     }
 
@@ -525,7 +595,8 @@ public class VideoRemakeService {
                 .filter(held.requested()::containsKey).findFirst().orElse(null);
         Integer seconds=null;
         if(unit!=null&&templateDriven(task)) {
-            seconds=templateDeliveredSeconds(remote,held.requested().get(unit));
+            seconds=deliveredSeconds(remote,held.requested().get(unit),
+                    HAPPYWAN.equals(parse(task.request()).path("model_profile").asText()) ? HAPPYWAN : "muse_template_v1");
         } else if(unit!=null&&"muse-native-local-v1".equals(video.path("renderer_version").asText())
                 &&"__final__".equals(video.path("slot_id").asText())&&video.path("duration_seconds").isNumber()) {
             double actual=video.path("duration_seconds").doubleValue();
@@ -720,16 +791,36 @@ public class VideoRemakeService {
             case "succeeded" -> finishDelivery(task, token, current, paid);
             case "failed" -> fail(task, token, error(current, "复刻任务执行失败"), paid);
             // The engine no longer schedules this task; a receipt without a verified video is not a delivery.
-            case "needs_attention" -> fail(task, token, NO_DELIVERABLE_VIDEO, paid);
+            case "needs_attention" -> {
+                if (HAPPYWAN.equals(parse(task.request()).path("model_profile").asText())) {
+                    // Poll the original task only. Do not release or settle against an unknown submission.
+                    store.update(task, token, paid ? "GENERATING" : "PLANNING", task.engine(),
+                            "原提交结果待确认，未重复提交", 120);
+                } else fail(task, token, NO_DELIVERABLE_VIDEO, paid);
+            }
             case "queued", "processing", "review_queued", "review_processing" -> store.update(task, token,
                     paid ? "GENERATING" : "PLANNING", task.engine(), error(current, null), 8);
             default -> throw input("未取得复刻任务状态");
         }
     }
 
+    private boolean happyWanDeliveryAccepted(Task task, JsonNode current, JsonNode request) {
+        var held = charges.quote(task.tenant(), chargeKey(task));
+        var quote = current.path("template_quote");
+        return held != null && task.confirmation() != null
+                && HAPPYWAN.equals(current.path("model_profile").asText())
+                && request.path("product").path("id").asText().equals(current.path("delivery").path("target_product_id").asText())
+                && parse(task.confirmation()).path("quote_token").asText().equals(quote.path("quote_token").asText())
+                && deliveredSeconds(current, held.requested().getOrDefault(WorkspacePricing.REMAKE_720P_SECOND, 0), HAPPYWAN) > 0;
+    }
+
     private void finishDelivery(Task task, String token, JsonNode current, boolean paid) {
         var video=current.path("delivery");
-        boolean accepted=templateDriven(task)?templateDeliveryAccepted(video)
+        var request = parse(task.request());
+        boolean happyWan = HAPPYWAN.equals(request.path("model_profile").asText());
+        boolean accepted = happyWan
+                ? happyWanDeliveryAccepted(task, current, request)
+                : templateDriven(task)?templateDeliveryAccepted(video)
                 :video.path("typography_passed").asBoolean()&&!video.path("video_url").asText().isBlank()
                  &&!video.path("cover_url").asText().isBlank();
         if(!paid||!accepted) {

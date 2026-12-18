@@ -733,6 +733,88 @@ class VideoRemakeServiceTest {
         verify(store, never()).ownsAsset(anyString(), anyString(), anyString(), anyString(), eq("image"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"45,44,true", "45,46,false"})
+    void happyWanChargesOnlyTheMeasuredAndAuthorizedSeconds(int cap, int seconds, boolean valid) throws Exception {
+        String token = "b".repeat(64);
+        var task = row("GENERATING", "{\"model_profile\":\"happywan_remake_v1\",\"product\":{\"id\":\"sku\"}}",
+                "{\"quote_token\":\"" + token + "\"}");
+        var unit = WorkspacePricing.REMAKE_720P_SECOND;
+        when(store.due()).thenReturn(List.of(task));
+        when(store.claim(eq(task), anyString())).thenReturn(true);
+        when(store.update(eq(task), anyString(), anyString(), eq(ENGINE), nullable(String.class), eq(0L))).thenReturn(true);
+        when(charges.quote("tenant", "remake:" + ID)).thenReturn(new GenerationCharges.Quote(null,
+                Map.of(unit, cap), Map.of(unit, BigDecimal.valueOf(40))));
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.readTree("""
+                {"id":"%s","store_id":"tenant","status":"succeeded","model_profile":"happywan_remake_v1",
+                 "template_quote":{"width":720,"height":1280,"ceiling_seconds":%d,"quote_token":"%s"},
+                 "delivery":{"acceptance_passed":true,"renderer_version":"happywan_remake_v1","target_product_id":"sku",
+                 "width":720,"height":1280,"duration_seconds":%d,"billable_seconds":%d,
+                 "video_url":"https://example.com/v.mp4","cover_url":"https://example.com/c.png"}}
+                """.formatted(ENGINE, cap, token, seconds, seconds)));
+        service.advance();
+        if (valid) verify(charges).finishMeasured("tenant", "remake:" + ID,
+                new GenerationCharges.MeasuredUsage(Map.of(unit, seconds), List.of()));
+        else verify(charges, never()).finishMeasured(any(), any(), any());
+    }
+
+    @Test
+    void happyWanLinkIsRegisteredOnlyAfterEngineObtainsAFile() {
+        var upload = "rpu_" + "1".repeat(32);
+        var asset = "rpa_" + "1".repeat(32);
+        var url = "https://v.douyin.com/Example/";
+        var request = new VideoRemakeService.LinkImport(ID, url, true, true);
+        var pending = json.createObjectNode().put("store_id", "tenant").put("status", "downloading");
+        var ready = pending.deepCopy().put("status", "ready").put("id", upload).put("asset_id", asset)
+                .put("width", 720).put("height", 1280).put("duration_seconds", 20).put("url", url);
+        when(engine.remake(eq("POST"), eq("/uploads/link"), any())).thenReturn(pending, ready);
+        assertEquals("downloading", service.importLink("tenant", "actor", "binding", request).get("status"));
+        verify(store, never()).finishUpload(anyString(), anyString(), anyString());
+        assertEquals(asset, service.importLink("tenant", "actor", "binding", request).get("assetId"));
+        verify(store).recordUpload("tenant", "actor", "binding", upload, "video");
+        verify(store).finishUpload("tenant", upload, asset);
+        verify(engine, never()).remake(eq("POST"), eq("/tasks"), any());
+    }
+
+    @Test
+    void happyWanStartsWithoutMuseOrFixedDuration() throws Exception {
+        var ref = "rpa_" + "1".repeat(32);
+        var gallery = List.of("https://example.com/product.jpg");
+        var product = new Product("p", "123", "商品", null, null, gallery.getFirst(),
+                "类目", null, List.of(), List.of(), null, null, null, null, gallery);
+        when(catalog.restorable(new TenantId("tenant"), "binding", "douyin", List.of("123"))).thenReturn(List.of(product));
+        when(store.ownsAsset("tenant", "actor", "binding", ref, "video")).thenReturn(true);
+        when(engine.remake("GET", "/capabilities", null)).thenReturn(json.createObjectNode()
+                .put("source_matching_available", true).put("product_people_supported", true)
+                .put("model_profile", "happywan_remake_v1"));
+        var request = new VideoRemakeService.Start(ID, "binding", "douyin", "123", ref,
+                null, null, true, false, 0, null, true, false, "none",
+                new VideoRemakeService.RemakeOptions("idea", "silent", "保留揭晓", 1d, 18d, "portrait", 47, true));
+        when(store.find("tenant", ID, false)).thenReturn(Optional.empty(), Optional.empty(), Optional.of(row("CREATING")));
+        service.create("tenant", "actor", request);
+        var captured = ArgumentCaptor.forClass(String.class);
+        verify(store).create(eq("tenant"), eq(ID), eq("actor"), eq("binding"), eq("商品"), captured.capture());
+        var payload = json.readTree(captured.getValue());
+        assertEquals("happywan_remake_v1", payload.path("model_profile").asText());
+        assertEquals(47, payload.path("duration_seconds").intValue());
+        assertEquals("idea", payload.at("/remake/mode").asText());
+        assertFalse(payload.has("max_shots") || payload.has("template_single_chat"));
+        assertFalse(payload.path("_template_auto_confirm").asBoolean());
+    }
+
+    @Test
+    void happyWanUnknownReceiptIsNotChargedOrResent() {
+        var task = row("GENERATING", "{\"model_profile\":\"happywan_remake_v1\"}");
+        when(store.due()).thenReturn(List.of(task));
+        when(store.claim(eq(task), anyString())).thenReturn(true);
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(
+                json.createObjectNode().put("id", ENGINE).put("store_id", "tenant").put("status", "needs_attention"));
+        service.advance();
+        verify(store).update(eq(task), anyString(), eq("GENERATING"), eq(ENGINE), anyString(), eq(120L));
+        verify(charges, never()).finish(anyString(), anyString(), any());
+        verify(engine, never()).remake(eq("POST"), anyString(), any());
+    }
+
     private String admittedTemplate() throws Exception {
         return json.readValue(AUTO_TEMPLATE_REQUEST, com.fasterxml.jackson.databind.node.ObjectNode.class)
                 .put("_delivery_admitted", true).toString();

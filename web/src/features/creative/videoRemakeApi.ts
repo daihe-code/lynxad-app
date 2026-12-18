@@ -47,7 +47,7 @@ export interface RemakeTask {
   progressSteps?: string[];
   createdAt: string;
   assetId?: string;
-  plan?: { title: string; shots: RemakeShot[] };
+  plan?: { title?: string; shots?: RemakeShot[]; hook?: string; product_action?: string; script?: string };
   videoUrl?: string;
   coverUrl?: string;
   adNotices?: string[];
@@ -68,6 +68,10 @@ export interface RemakeInput {
   portraitTermsConfirmed: boolean;
   followSource: boolean;
   productPeopleMode?: 'auto' | 'none';
+  remake?: {
+    mode: string; audio: string; orientation: string; instruction: string;
+    start?: number; end?: number; seconds?: number; preview: boolean;
+  };
 }
 
 export interface RemakeUpload {
@@ -80,6 +84,8 @@ export interface RemakeUpload {
 }
 
 export interface RemakeLinkImport {
+  status?: 'ready' | 'downloading' | 'failed';
+  preview?: string;
   assetId: string;
   durationSeconds: number;
   width: number;
@@ -114,8 +120,8 @@ export const saveRemake = (id: string) =>
   apiPost<{ assetId: string }>(root + '/' + encodeURIComponent(id) + '/save', null, { ...quiet, timeout: 90000 });
 
 /** 服务端从链接下载并校验视频，返回与本地上传相同的参考素材资产。 */
-export const importRemakeLink = (bindingId: string, requestId: string, url: string) =>
-  apiPost<RemakeLinkImport>(root + '/uploads/link', { requestId, url },
+export const importRemakeLink = (bindingId: string, requestId: string, url: string, engineDownload = false, rightsConfirmed = false) =>
+  apiPost<RemakeLinkImport>(root + '/uploads/link', { requestId, url, engineDownload, rightsConfirmed },
     { ...quiet, params: { bindingId }, timeout: 180000 });
 
 export async function uploadRemakeMedia(session: RemakeUpload, kind: 'video' | 'image', bindingId: string,
