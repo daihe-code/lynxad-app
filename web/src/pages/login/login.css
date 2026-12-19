@@ -39,6 +39,7 @@
 .login-header { height: 80px; padding: 0 48px; display: flex; align-items: center; }
 .login-brand { display: inline-flex; align-items: center; gap: 9px; color: inherit; white-space: nowrap; font-size: 21px; font-weight: 650; letter-spacing: 1px; }
 .login-brand img { display: block; }
+.login-tagline { margin-inline-start: 14px; color: var(--auth-muted); white-space: nowrap; }
 .login-main { padding: 36px 24px 70px; }
 .login-hero { --hero-copy-gap: 19px; max-width: 780px; height: 246px; margin-inline: auto; text-align: center; }
 .login-hero__logo { display: block; margin: 0 auto 19px; }
@@ -131,6 +132,7 @@
 @media (max-width: 600px) {
   .login-header { height: 64px; padding-inline: 18px; }
   .login-brand { font-size: 18px; gap: 4px; }
+  .login-tagline { margin-inline-start: 10px; font-size: 12px; }
   .login-main { padding: 22px 20px 24px; }
   .login-hero { --hero-copy-gap: 12px; height: 216px; }
   .login-hero__logo { width: 48px; height: 48px; margin-bottom: 12px; }

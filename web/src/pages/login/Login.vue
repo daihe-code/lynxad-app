@@ -22,6 +22,7 @@
         <img src="/shigexiang-logo.svg" alt="" width="32" height="32">
         <span>拾个向</span>
       </router-link>
+      <span class="login-tagline">AI广告投放助手</span>
     </header>
 
     <main class="login-main">
@@ -193,10 +194,9 @@
     </main>
 
     <footer class="login-footer">
-      <p>© 2026 拾个向 <span aria-hidden="true">·</span> 让每一步投放更有依据</p>
-      <nav aria-label="账号帮助">
+      <p>© 2026 拾个向 <span aria-hidden="true">·</span> 您的AI广告投放助手</p>
+      <nav v-if="hasClosureReceipt || hasTerminationReceipt" aria-label="账号帮助">
         <router-link v-if="hasClosureReceipt" to="/account-closure-progress">查看账号注销进度</router-link>
-        <router-link to="/account-access-appeal">原手机号无法使用</router-link>
         <router-link v-if="hasTerminationReceipt" to="/team-termination-progress">查看团队终止进度</router-link>
       </nav>
     </footer>
