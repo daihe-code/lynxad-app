@@ -8,12 +8,12 @@
       <symbol id="ic-folder" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l2 2.5h9a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 10h20"/></symbol>
       <symbol id="ic-image-clock" viewBox="0 0 30 30"><path d="M13 22H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v6M2 18l6-6 3 3 4-4 2.5 2.5"/><circle cx="22" cy="21" r="6.5"/><path d="M22 17.5V21l3 2"/></symbol>
       <symbol id="ic-chart" viewBox="0 0 24 24"><path d="M3 20.2h18"/><rect x="4.6" y="11.4" width="3.4" height="6.4" rx="1.2"/><rect x="10.3" y="6.6" width="3.4" height="11.2" rx="1.2"/><rect x="16" y="13.6" width="3.4" height="4.2" rx="1.2"/></symbol>
-      <symbol id="ic-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.8"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/></symbol>
       <symbol id="ic-sparkles" viewBox="0 0 24 24"><path d="M11 3.2l1.75 4.55L17.3 9.5l-4.55 1.75L11 15.8 9.25 11.25 4.7 9.5l4.55-1.75L11 3.2z"/><path d="M18.2 14.6l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8.8-2.1z"/></symbol>
-      <symbol id="ic-eye" viewBox="0 0 24 24"><path d="M2.6 12S6.1 5.8 12 5.8 21.4 12 21.4 12 17.9 18.2 12 18.2 2.6 12 2.6 12z"/><circle cx="12" cy="12" r="3.1"/></symbol>
-      <symbol id="ic-wallet" viewBox="0 0 24 24"><path d="M3.4 7.6A2.6 2.6 0 0 1 6 5h11.4a2 2 0 0 1 2 2v1"/><rect x="3.4" y="7.6" width="17.2" height="11.6" rx="2.6"/><path d="M16.4 13.3h1.8"/></symbol>
-      <symbol id="ic-pulse" viewBox="0 0 24 24"><path d="M2 12.2h4l2.6-6.4 4.1 12.4 2.6-6h6.7"/></symbol>
-      <symbol id="ic-shield" viewBox="0 0 24 24"><path d="M12 2.8l7.6 3v6.1c0 4.5-3.2 8-7.6 9.3-4.4-1.3-7.6-4.8-7.6-9.3V5.8l7.6-3z"/><path d="M8.9 12.1l2.2 2.2 4.1-4.5"/></symbol>
+      <symbol id="ic-pulse" viewBox="0 0 24 24"><path d="M1.5 12h5.3l3-8.5 4.6 17 2.8-8.5h5.3"/></symbol>
+      <symbol id="ic-bag" viewBox="0 0 24 24"><path d="M4.5 7h15L21 19.3a2 2 0 0 1-2 2.2H5a2 2 0 0 1-2-2.2zM8.5 10V6a3.5 3.5 0 1 1 7 0v4"/></symbol>
+      <symbol id="ic-wand" viewBox="0 0 24 24"><path d="m2 19 10-10 2.5 2.5-10 10a1 1 0 0 1-1.4 0L2 20.4A1 1 0 0 1 2 19ZM9 12l2.5 2.5M17 2l1.4 3.6L22 7l-3.6 1.4L17 12l-1.4-3.6L12 7l3.6-1.4zM20 13v4m-2-2h4M9 2v2M8 3h2"/></symbol>
+      <symbol id="ic-trend-up" viewBox="0 0 24 24"><path d="m1.5 18 7-7 5 5 9-10M17 6h5.5v5.5"/></symbol>
+      <symbol id="ic-growth" viewBox="0 0 24 24"><path d="M2.5 13h4v9h-4zM10 8h4v14h-4zM17.5 2h4v20h-4z"/></symbol>
       <symbol id="ic-bottle" viewBox="0 0 24 24"><path d="M9.4 2.8h5.2v2.4c0 .6.3 1.2.7 1.6A4.8 4.8 0 0 1 17 10.4v8a2.8 2.8 0 0 1-2.8 2.8H9.8A2.8 2.8 0 0 1 7 18.4v-8a4.8 4.8 0 0 1 1.7-3.6c.4-.4.7-1 .7-1.6V2.8z"/><path d="M7.1 12.6h9.8"/></symbol>
       <symbol id="ic-pin" viewBox="0 0 24 24"><path d="M20.2 10.6c0 5.2-8.2 11.2-8.2 11.2S3.8 15.8 3.8 10.6a8.2 8.2 0 1 1 16.4 0z"/><circle cx="12" cy="10.4" r="2.8"/></symbol>
       <symbol id="ic-check" viewBox="0 0 24 24"><path d="M4.8 12.4l4.8 4.8L19.4 7"/></symbol>
@@ -210,61 +210,22 @@
       </div>
     </section>
 
-    <section id="features" class="bg-panel pt-[56px] pb-[140px]">
+    <section id="features" class="product-features">
       <div class="container-page">
         <div class="text-center">
-          <span class="badge-pill bg-[rgb(var(--a-mint-bg))] text-[rgb(var(--a-mint))]">全流程托管</span>
-          <h2 class="sec-title mt-4">拾个向接管投放全流程<br>你只需专注生意</h2>
-          <p class="sec-sub mt-3">从选品到复盘，六个环节都由 AI 自动跑，你只需要看结果</p>
+          <span class="badge-pill bg-tint-mint">AI 广告投放助手</span>
+          <h2 class="sec-title">拾个向懂你的生意，<span>更懂广告投放</span></h2>
+          <p class="sec-sub">从选品到复盘，六个环节都由 AI 自动跑，你只需要看结果</p>
         </div>
 
-        <div class="mt-[56px] grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          <article class="card card--lift p-8">
-            <span class="icon-tile bg-tint-indigo text-accent-indigo">
-              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-target"/></svg>
+        <div class="feature-grid grid sm:grid-cols-2 lg:grid-cols-3">
+          <article v-for="feature in productFeatures" :key="feature.title" class="card card--lift">
+            <span class="icon-tile" :class="feature.color">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use :href="feature.icon"/></svg>
             </span>
-            <h3 class="mt-6 text-[18px] font-semibold text-ink">智能选品</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-ink-2">结合类目大盘走势与商品自身潜力，自动挑出真正值得投放的品，冷启动不再凭感觉做决策。</p>
-          </article>
-
-          <article class="card card--lift p-8">
-            <span class="icon-tile bg-tint-purple text-accent-purple">
-              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-sparkles"/></svg>
-            </span>
-            <h3 class="mt-6 text-[18px] font-semibold text-ink">素材智能生成</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-ink-2">一条商品链接批量产出短视频与图文素材，脚本、画面、口播一次到位，不用再等设计排期。</p>
-          </article>
-
-          <article class="card card--lift p-8">
-            <span class="icon-tile bg-tint-sky text-accent-sky">
-              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-eye"/></svg>
-            </span>
-            <h3 class="mt-6 text-[18px] font-semibold text-ink">智能盯盘优化</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-ink-2">7×24 小时盯着账户跑量，计划跑偏自动拉回，预算始终花在能出单的时段和人群上。</p>
-          </article>
-
-          <article class="card card--lift p-8">
-            <span class="icon-tile bg-tint-amber text-accent-amber">
-              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-wallet"/></svg>
-            </span>
-            <h3 class="mt-6 text-[18px] font-semibold text-ink">智能预算调配</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-ink-2">按实时投产比自动加减预算，好计划加码、差计划止损，不用每天早起手动改出价。</p>
-          </article>
-
-          <article class="card card--lift p-8">
-            <span class="icon-tile bg-tint-mint text-accent-mint">
-              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-pulse"/></svg>
-            </span>
-            <h3 class="mt-6 text-[18px] font-semibold text-ink">账户智能诊断</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-ink-2">一键体检全部在投计划，定位消耗跑不出去、转化成本偏高的真实原因，并给出调整建议。</p>
-          </article>
-
-          <article class="card card--lift p-8">
-            <span class="icon-tile bg-tint-pink text-accent-pink">
-              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-shield"/></svg>
-            </span>
-            <h3 class="mt-6 text-[18px] font-semibold text-ink">智能审核修复</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-ink-2">投放内容先过一遍合规校验，违规词与风险画面提前拦下，避免账户被限流影响整体跑量。</p>
+            <h3>{{ feature.title }}</h3>
+            <p class="feature-benefit">{{ feature.benefit }}</p>
+            <p>{{ feature.description }}</p>
           </article>
         </div>
       </div>
@@ -629,6 +590,45 @@ import hero1 from "@/assets/landing/hero-1.jpg";
 import hero2 from "@/assets/landing/hero-2.jpg";
 import hero3 from "@/assets/landing/hero-3.jpg";
 import hero4 from "@/assets/landing/hero-4.jpg";
+
+const productFeatures = [
+  {
+    icon: "#ic-pulse", color: "bg-tint-indigo text-accent-indigo",
+    title: "账户与业务智能诊断",
+    benefit: "先看清情况，再开始投放",
+    description: "综合账户、店铺、商品与历史投放，发现问题，明确投前准备事项。",
+  },
+  {
+    icon: "#ic-bag", color: "bg-tint-purple text-accent-purple",
+    title: "智能选品推荐",
+    benefit: "找到更值得投入预算验证的商品",
+    description: "结合商品、店铺与历史表现，推荐投放商品，说明依据与注意事项。",
+  },
+  {
+    icon: "#ic-wand", color: "bg-tint-sky text-accent-sky",
+    title: "素材智能生成",
+    benefit: "围绕商品卖点，批量准备投放素材",
+    description: "结合商品与创意方向，批量生成视频、图片和图文，可查看、调整并用于投放。",
+  },
+  {
+    icon: "#ic-layers", color: "bg-tint-amber text-accent-amber",
+    title: "行业爆款复刻",
+    benefit: "把爆款思路，用到自己的商品上",
+    description: "借鉴行业优质素材的卖点、结构与镜头，生成适配商品的创意版本。",
+  },
+  {
+    icon: "#ic-trend-up", color: "bg-tint-mint text-accent-mint",
+    title: "智能盯盘优化",
+    benefit: "及时控风险，也不错过增长机会",
+    description: "持续盯ROI、消耗与增长机会，异常及时提醒，按授权或确认执行保护与优化。",
+  },
+  {
+    icon: "#ic-growth", color: "bg-tint-pink text-accent-pink",
+    title: "投放归因与复盘",
+    benefit: "看清表现，把每次投放的经验留下来",
+    description: "结合素材、消耗、成交与操作记录，分析变化及可能原因，积累后续可用的经验。",
+  },
+];
 
 const router = useRouter();
 const route = useRoute();
