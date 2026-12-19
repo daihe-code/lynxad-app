@@ -1669,8 +1669,8 @@ details[open] .faq-icon:after {
   .sm\:flex-wrap {
     flex-wrap: wrap;
   }
-  .sm\:items-start {
-    align-items: flex-start;
+  .sm\:items-end {
+    align-items: flex-end;
   }
   .sm\:justify-center {
     justify-content: center;

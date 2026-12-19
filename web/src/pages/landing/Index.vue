@@ -492,7 +492,7 @@
 
     <footer class="foot-surface">
       <div class="container-page">
-        <div class="flex flex-col gap-8 sm:flex-row sm:items-start sm:justify-between">
+        <div class="flex flex-col gap-8 sm:flex-row sm:items-end sm:justify-between">
 
           <div>
             <div class="flex items-center gap-2.5">
