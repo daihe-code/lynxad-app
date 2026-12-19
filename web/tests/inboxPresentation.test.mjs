@@ -25,6 +25,21 @@ test('PRD four categories classify watcher, approval, optimization and system ev
   for (const [type, expected] of cases) assert.equal(presentation.filterCategory(message('id', type)), expected, String(type));
 });
 
+test('monitoring notices open a read-only destination, never an old decision or a rule editor', () => {
+  for (const type of ['OPTIMIZATION_ADVICE', 'OPTIMIZATION_ACCOUNT_HOLD', 'OPTIMIZATION_ERROR', 'OPTIMIZATION_TAKEOVER']) {
+    assert.deepEqual(presentation.optimizationInboxRoute({ ...message('old', type), bizId: 'plan-1' }),
+      { path: '/campaigns', query: { plan: 'plan-1', tab: 'optimization-current' } });
+  }
+  for (const [days, historyDays] of [[0, undefined], [8, '30'], [40, '180']]) {
+    const sentAt = new Date(Date.now() - days * 86400000).toISOString();
+    const old = { ...message('old', 'OPTIMIZATION_EXECUTION'), bizId: 'plan-1', sentAt };
+    assert.deepEqual(presentation.optimizationInboxRoute(old),
+      { path: '/campaigns', query: { plan: 'plan-1', tab: 'optimization-history', historyDays } });
+  }
+  assert.deepEqual(presentation.optimizationInboxRoute(message('expired', 'OPTIMIZATION_SERVICE_HOLD')), { path: '/subscription' });
+  assert.deepEqual(presentation.optimizationInboxRoute({ ...message('old', 'OPTIMIZATION_EXECUTION'), bizId: '  ' }), { path: '/campaigns' });
+});
+
 test('monitoring lifecycle messages open the matching plan detail or the campaign list', () => {
   const item = { ...message('rules', 'OPTIMIZATION_RULES'), bizId: 'plan-1' };
   assert.equal(presentation.inboxPresentation(item).category, '盯盘优化');

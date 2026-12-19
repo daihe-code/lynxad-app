@@ -131,7 +131,7 @@
       <PlanInsights v-if="insightsPlanId" :key="insightsPlanId" :plan-id="insightsPlanId" :tab="insightsTab" :initial-range="insightsRange" @tab="setInsightsTab" @range="setInsightsRange" @changed="load()" />
     </el-drawer>
     <el-drawer :model-value="!!optimizationPlanId" :with-header="false" size="min(760px, 100vw)" class="optimization-drawer" destroy-on-close :before-close="guardOptimizationClose">
-      <PlanOptimization ref="optimizationPanel" v-if="optimizationPlanId" :key="`${optimizationPlanId}:${route.query.tab}`" :plan-id="optimizationPlanId" :plan="optimizationPlan" :account="accounts.find(account => account.accountId === optimizationPlan?.accountId)" :start-in-setup="!readOnlyRole && startInOptimizationSetup" :start-in-history="startInOptimizationHistory" :start-in-rule-review="!readOnlyRole && startInOptimizationReview" @saved="loadOptimizationStatuses(records)" @close="closeInsights" @data="setInsightsTab($event)" />
+      <PlanOptimization ref="optimizationPanel" v-if="optimizationPlanId" :key="`${optimizationPlanId}:${route.query.tab}:${historyDays}`" :plan-id="optimizationPlanId" :plan="optimizationPlan" :account="accounts.find(account => account.accountId === optimizationPlan?.accountId)" :start-in-setup="!readOnlyRole && startInOptimizationSetup" :start-in-history="startInOptimizationHistory" :start-in-current="startInOptimizationCurrent" :history-days="historyDays" :start-in-rule-review="!readOnlyRole && startInOptimizationReview" @saved="loadOptimizationStatuses(records)" @close="closeInsights" @data="setInsightsTab($event)" />
     </el-drawer>
   </div>
 </template>
@@ -177,16 +177,19 @@ async function guardOptimizationClose() {
   if (await optimizationPanel.value?.canDiscard() !== false) closeInsights();
 }
 const startInOptimizationHistory = computed(() => route.query.tab === 'optimization-history');
+const startInOptimizationCurrent = computed(() => route.query.tab === 'optimization-current');
+const historyDays = computed(() => startInOptimizationHistory.value &&
+  (route.query.historyDays === '30' || route.query.historyDays === '180') ? Number(route.query.historyDays) : 7);
 const startInOptimizationReview = computed(() => route.query.tab === 'optimization-review');
 const startInOptimizationSetup = computed(() => route.query.tab === 'optimization-setup');
-const showOptimization = computed(() => route.query.tab === 'optimization' || startInOptimizationHistory.value || startInOptimizationReview.value || startInOptimizationSetup.value);
+const showOptimization = computed(() => route.query.tab === 'optimization' || startInOptimizationHistory.value || startInOptimizationCurrent.value || startInOptimizationReview.value || startInOptimizationSetup.value);
 const insightsPlanId = computed(() => !showOptimization.value && typeof route.query.plan === 'string' ? route.query.plan : '');
 const optimizationPlanId = computed(() => showOptimization.value && typeof route.query.plan === 'string' ? route.query.plan : '');
 const optimizationPlan = computed(() => records.value.find(row => row.planId === optimizationPlanId.value));
 const insightsTab = computed(() => typeof route.query.tab === 'string' ? route.query.tab : 'data');
 const insightsRange = computed<StatisticsRange>(() => typeof route.query.planStart === 'string' && typeof route.query.planEnd === 'string' ? [route.query.planStart, route.query.planEnd] : [...displayedRange.value]);
 function insightsLink(id: string, tab = 'data') { return { path: '/campaigns', query: { ...route.query, plan: id, tab, planStart: displayedRange.value[0], planEnd: displayedRange.value[1] } }; }
-function closeInsights() { const { plan, tab, planStart, planEnd, ...query } = route.query; void router.replace({ path: '/campaigns', query }); }
+function closeInsights() { const { plan, tab, planStart, planEnd, historyDays: _historyDays, ...query } = route.query; void router.replace({ path: '/campaigns', query }); }
 function setInsightsTab(tab: string) { void router.replace({ query: { ...route.query, tab } }); }
 function setInsightsRange(range: StatisticsRange) { void router.replace({ query: { ...route.query, planStart: range[0], planEnd: range[1] } }); }
 function startCreate() {

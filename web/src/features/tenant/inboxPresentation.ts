@@ -60,8 +60,17 @@ export function billingReminderRoute(item: InboxMessage, access: PointsAccess) {
 export function optimizationInboxRoute(item: InboxMessage) {
   if (!item.bizType?.startsWith('OPTIMIZATION_')) return null;
   if (item.bizType === 'OPTIMIZATION_SERVICE_HOLD') return { path: '/subscription' };
-  return item.bizId ? { path: '/campaigns', query: { plan: item.bizId, tab: 'optimization' } }
-    : { path: '/campaigns' };
+  const plan = item.bizId?.trim();
+  if (!plan) return { path: '/campaigns' };
+  // Inbox bizId identifies a plan, not an action. Reload its current permissions and facts.
+  if (['OPTIMIZATION_ADVICE', 'OPTIMIZATION_ERROR', 'OPTIMIZATION_ACCOUNT_HOLD', 'OPTIMIZATION_TAKEOVER'].includes(item.bizType))
+    return { path: '/campaigns', query: { plan, tab: 'optimization-current' } };
+  if (['OPTIMIZATION_EXECUTION', 'OPTIMIZATION_RECOVERED'].includes(item.bizType)) {
+    const age = (Date.now() - Date.parse(item.sentAt)) / 86400000;
+    const historyDays = age >= 29 ? '180' : age >= 6 ? '30' : undefined;
+    return { path: '/campaigns', query: { plan, tab: 'optimization-history', historyDays } };
+  }
+  return { path: '/campaigns', query: { plan, tab: 'optimization' } };
 }
 
 export function inboxTime(value: string) {

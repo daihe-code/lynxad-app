@@ -50,10 +50,24 @@ class WorkspaceSecurityTest {
         f.jdbc().update("UPDATE tenant_member SET member_role='VIEWER',permission_version=2 WHERE tenant_id='a'");
         principal("a","OWNER");
         assertEquals(403,assertThrows(BizException.class,()->guard.preHandle(request,new MockHttpServletResponse(),new Object())).code());
-        assertTrue(guard.preHandle(new MockHttpServletRequest("GET","/api/v1/delivery/plans/old/optimization/details"),new MockHttpServletResponse(),new Object()));
-        assertEquals(MemberRole.VIEWER,TenantContext.require().memberRole().orElseThrow());
-        assertEquals(403,assertThrows(BizException.class,()->guard.preHandle(
-            new MockHttpServletRequest("POST","/api/v1/delivery/plans/old/optimization/rules/pause"),new MockHttpServletResponse(),new Object())).code());
+        var base="/api/v1/delivery/plans/old/";
+        var history=List.of("optimization/details","optimization/rules","insights/data");
+        for(String path:history) {
+            principal("a","OWNER"); // A new tab can still carry the pre-downgrade role.
+            assertTrue(guard.preHandle(new MockHttpServletRequest("GET",base+path),new MockHttpServletResponse(),new Object()));
+            assertEquals(MemberRole.VIEWER,TenantContext.require().memberRole().orElseThrow());
+        }
+        for(String action:List.of("rules/pause","rules/resume","rules/discard/intent","decisions/old/confirm","decisions/old/track")) {
+            principal("a","OWNER");
+            assertEquals(403,assertThrows(BizException.class,()->guard.preHandle(
+                new MockHttpServletRequest("POST",base+"optimization/"+action),new MockHttpServletResponse(),new Object())).code());
+        }
+        f.jdbc().update("UPDATE tenant_member SET status='REMOVED',permission_version=3 WHERE tenant_id='a'");
+        for(String path:history) {
+            principal("a","OWNER");
+            assertEquals(403,assertThrows(BizException.class,()->guard.preHandle(
+                new MockHttpServletRequest("GET",base+path),new MockHttpServletResponse(),new Object())).code());
+        }
         f.jdbc().update("INSERT INTO workspace_session_revocation VALUES('session',?)",Timestamp.from(Instant.now().plusSeconds(60)));
         TenantContext.set(new TenantPrincipal(new UserId("a"),Optional.empty(),Optional.empty(),SysRole.USER,Optional.of("session")));
         assertEquals(401,assertThrows(BizException.class,()->guard.preHandle(request,new MockHttpServletResponse(),new Object())).code());
@@ -182,6 +196,7 @@ class WorkspaceSecurityTest {
         principal("a","OWNER");
         var response=new MockHttpServletResponse();
         for (String path:List.of("/api/v1/delivery/plans", "/api/v1/delivery/plans/old",
+                "/api/v1/delivery/plans/old/optimization/details","/api/v1/delivery/plans/old/insights/data",
                 "/api/v1/creative/assets/asset/preview","/api/v1/identity/oauth/accounts","/api/v1/billing/subscription"))
             assertTrue(guard.preHandle(new MockHttpServletRequest("GET",path),response,new Object()));
         assertTrue(guard.preHandle(new MockHttpServletRequest("POST","/api/v1/delivery/creation/old/reconcile"),response,new Object()));

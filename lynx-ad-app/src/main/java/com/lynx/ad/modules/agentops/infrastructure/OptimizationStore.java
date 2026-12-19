@@ -379,20 +379,31 @@ public class OptimizationStore {
             return new Pending(id,state.version(),body,now);
         });
     }
-    private void assertLease(State s,String owner) {
-        var rows=jdbc.queryForList("SELECT plan_id FROM optimization_policy WHERE tenant_id=? AND plan_id=? AND lease_owner=? AND policy_version=? AND lease_until>? FOR UPDATE",s.tenant(),s.plan(),owner,s.version(),Timestamp.from(Instant.now()));
+    private State assertLease(State s,String owner) {
+        var rows=jdbc.query("SELECT * FROM optimization_policy WHERE tenant_id=? AND plan_id=? AND lease_owner=? AND policy_version=? AND lease_until>? FOR UPDATE",this::row,s.tenant(),s.plan(),owner,s.version(),Timestamp.from(Instant.now()));
         if(rows.isEmpty())throw new BizException(1803,"盯盘设置或采集租约已变化，等待下轮采集");
+        return rows.getFirst();
     }
     public void complete(State state,String owner,Pending pending,JsonNode result) {
         tx.executeWithoutResult(s->{
-            assertLease(state,owner);var now=Timestamp.from(Instant.now());
+            var locked=assertLease(state,owner);var now=Timestamp.from(Instant.now());
             if(state.basicOnly()!=result.path("basic_only").asBoolean() || state.basicOnly() &&
                     (result.path("effective_monitoring").asBoolean() || !result.path("recommendations").isEmpty()))
                 throw new BizException(1803,"本轮仅可记录基础巡检，不执行经营规则");
-            if(state.policy().rules()!=null && result.hasNonNull("plan_checked_at")
-                && deliveryChange(state.tenant(),state.plan(),Instant.parse(result.path("plan_checked_at").asText())).isPresent())
-                throw new BizException(1803,"投放状态已变化，等待最新检查");
-            jdbc.update("UPDATE optimization_outbox SET status='SENT',updated_at=? WHERE id=? AND tenant_id=? AND plan_id=? AND status='PENDING'",now,pending.id(),state.tenant(),state.plan());
+            var prior=locked.result();
+            if(state.policy().rules()!=null && result.hasNonNull("plan_checked_at")) {
+                var checkedAt=Instant.parse(result.path("plan_checked_at").asText());
+                // Compare under the lease lock: the caller's snapshot can predate another completed check.
+                if(prior!=null && prior.hasNonNull("plan_checked_at")
+                        && !checkedAt.isAfter(Instant.parse(prior.path("plan_checked_at").asText()))) {
+                    discard(state,pending.id());
+                    return;
+                }
+                if(deliveryChange(state.tenant(),state.plan(),checkedAt).isPresent())
+                    throw new BizException(1803,"投放状态已变化，等待最新检查");
+            }
+            if(jdbc.update("UPDATE optimization_outbox SET status='SENT',updated_at=? WHERE id=? AND tenant_id=? AND plan_id=? AND policy_version=? AND status='PENDING'",
+                    now,pending.id(),state.tenant(),state.plan(),state.version())!=1)return;
             jdbc.update("UPDATE optimization_policy SET result_json=?,last_success_at=?,last_error=NULL WHERE tenant_id=? AND plan_id=? AND lease_owner=?",encode(result),now,state.tenant(),state.plan(),owner);
             if(automationStore!=null && state.policy().rules()!=null && result.hasNonNull("plan_checked_at"))
                 automationStore.recordPatrol(state,result);
@@ -405,7 +416,6 @@ public class OptimizationStore {
                     Timestamp.from(now.toInstant().plusSeconds(60)),state.tenant(),state.plan());
                 checkedState=getLocked(state);
             }
-            var prior=state.result();
             boolean restarted=result.hasNonNull("optimization_restarted_at")
                 && (prior==null || !result.path("optimization_restarted_at").equals(prior.path("optimization_restarted_at")));
             if(state.policy().rules()!=null && (restarted || "PAUSED".equals(result.path("plan_status").asText()))) {
@@ -416,7 +426,7 @@ public class OptimizationStore {
             if(automationStore!=null)automationStore.recordAdvice(checkedState,result);
         });
     }
-    public void discard(State s,String id) {jdbc.update("UPDATE optimization_outbox SET status='CANCELLED',updated_at=? WHERE id=? AND tenant_id=? AND plan_id=?",Timestamp.from(Instant.now()),id,s.tenant(),s.plan());}
+    public void discard(State s,String id) {jdbc.update("UPDATE optimization_outbox SET status='CANCELLED',updated_at=? WHERE id=? AND tenant_id=? AND plan_id=? AND status='PENDING'",Timestamp.from(Instant.now()),id,s.tenant(),s.plan());}
     public void disableMissing(State state,String owner) {
         tx.executeWithoutResult(s->{
             if(jdbc.update("UPDATE optimization_policy SET enabled=FALSE WHERE tenant_id=? AND plan_id=? AND lease_owner=? AND policy_version=?",state.tenant(),state.plan(),owner,state.version())==1)

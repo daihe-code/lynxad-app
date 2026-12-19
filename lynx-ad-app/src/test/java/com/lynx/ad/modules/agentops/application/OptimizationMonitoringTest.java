@@ -48,6 +48,24 @@ class OptimizationMonitoringTest {
         var policy=new OptimizationPolicy(true,"OBSERVE",BigDecimal.valueOf(480),BigDecimal.valueOf(200),BigDecimal.valueOf(100),3,3,60,List.of(),null,null,null,rules);
         return new OptimizationStore.State("a","p",1,true,policy,null,null,null,null);
     }
+    @Test void archivedEndStateWinsOverPriorDeliveryWithoutRevivingRules() {
+        var prior=new ObjectMapper().createObjectNode().put("plan_status","DELIVERING").put("platform_status","DELIVERY_OK");
+        var ended=new OptimizationStore.State("a","p",1,true,rulesState().policy(),null,null,null,prior,
+            OptimizationStore.TERMINAL_HOLD,null,null,null,null);
+        when(plan.status()).thenReturn(PlanStatus.FINISHED);
+        when(plan.qcStatus()).thenReturn("TIME_DONE");
+        when(store.get(tenant,id)).thenReturn(Optional.of(ended));
+        var view=service.rulesView(tenant,id);
+        assertFalse(view.available());
+        assertEquals("计划已结束",view.unavailableReason());
+        assertEquals(OptimizationStore.TERMINAL_HOLD,view.holdReason());
+        assertThrows(BizException.class,()->service.run(tenant,id));
+        when(store.claim(eq(ended),anyString(),any())).thenReturn(true);
+        service.cycle(ended);
+        verify(store).suspend(plan,ended,OptimizationStore.TERMINAL_HOLD);
+        verify(store,never()).enqueue(any(),any(),any());
+        verifyNoInteractions(management,insights,engine);
+    }
     @Test void ruleDetailsDoNotFetchPlatformIdsOrCallExternalServices() {
         when(plan.productIds()).thenReturn(List.of());when(store.get(tenant,id)).thenReturn(Optional.of(rulesState()));
         assertTrue(service.rulesView(tenant,id).available());verifyNoInteractions(management,insights,engine);

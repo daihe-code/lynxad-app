@@ -48,9 +48,33 @@ class PlanRemoteStoreIT {
         var day=LocalDate.of(2026,10,11);var ts=Instant.now();store.report(tenant,"plan-a",metrics("5"),null,day,ts);
         store.report(tenant,"plan-a",metrics("3"),null,day.minusDays(1),ts.plusSeconds(1));
         assertEquals(metrics("5"),store.list(tenant).get("plan-a").lastReport());
+        assertEquals(day,store.list(tenant).get("plan-a").reportDate());
+        assertEquals(metrics("5"),store.list(tenant).get("plan-a").todayReport());
         store.report(tenant,"plan-a",metrics("2"),null,day,ts.minusSeconds(1));
         assertEquals(metrics("5"),store.list(tenant).get("plan-a").lastReport());
+        assertEquals(metrics("5"),store.list(tenant).get("plan-a").todayReport());
     }
+    @Test void pausedHistoryRetainsTheRightDayAcrossReplaysAndCorrections() throws Exception {
+        // Archived shape: no current row, identical yesterday and last-available report. Values are replaced.
+        var day=LocalDate.of(2026,1,8);
+        var at=Instant.parse("2026-01-08T01:30:00Z");
+        for(int i=0;i<2;i++)store.reportInstance(tenant,account,"plan-a","111",null,metrics("10"),day,at);
+        var first=store.list(tenant).get("plan-a");
+        assertNull(first.todayReport());
+        assertEquals(day.minusDays(1),first.lastReportDate());
+        assertEquals(first.yesterdayReport(),first.lastReport());
+        store.reportInstance(tenant,account,"plan-a","111",metrics("12"),metrics("9"),day,at.plusSeconds(5));
+        store.reportInstance(tenant,account,"plan-a","111",null,metrics("10"),day,at);
+        store.reportInstance(tenant,account,"plan-a","111",metrics("20"),null,day.minusDays(1),at.plusSeconds(6));
+        store.reportInstance(tenant,account,"plan-a","222",metrics("50"),null,day,at.plusSeconds(7));
+        var current=store.list(tenant).get("plan-a");
+        assertEquals(day,current.reportDate());
+        assertEquals(metrics("12"),current.todayReport());
+        assertEquals(metrics("9"),current.yesterdayReport());
+        assertEquals(current.todayReport(),current.lastReport());
+        assertEquals(at.plusSeconds(5),current.reportTs());
+    }
+
     @Test void zeroIsValidAndUnknownMetricsCannotEraseIt() throws Exception {
         var day=LocalDate.of(2026,10,11);var ts=Instant.now();store.report(tenant,"plan-a",metrics("0"),null,day,ts);
         store.report(tenant,"plan-a",json.createObjectNode(),null,day.plusDays(1),ts.plusSeconds(86400));

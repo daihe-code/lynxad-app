@@ -95,9 +95,14 @@ public class PlanRemoteStore {
         if(last!=null)jdbc.update("UPDATE qc_plan_metadata SET last_report=?,last_report_date=?,last_report_ts=? WHERE tenant_id=? AND plan_id=? AND (last_report_date IS NULL OR last_report_date<? OR (last_report_date=? AND (last_report_ts IS NULL OR last_report_ts<=?)))",
                 last.toString(),java.sql.Date.valueOf(lastDay),java.sql.Timestamp.from(ts),tenant.value(),planId,
                 java.sql.Date.valueOf(lastDay),java.sql.Date.valueOf(lastDay),java.sql.Timestamp.from(ts));
-        jdbc.update("UPDATE qc_plan_metadata SET today_report=?,yesterday_report=?,report_date=?,report_ts=? WHERE tenant_id=? AND plan_id=?",
-                today==null?null:today.toString(), yesterday==null?null:yesterday.toString(), java.sql.Date.valueOf(day),
-                java.sql.Timestamp.from(ts), tenant.value(), planId);
+        // A slow older request must not roll the current two-day window back, even if it arrives last.
+        jdbc.update("""
+                UPDATE qc_plan_metadata SET today_report=?,yesterday_report=?,report_date=?,report_ts=?
+                WHERE tenant_id=? AND plan_id=? AND (report_date IS NULL OR report_date<?
+                  OR (report_date=? AND (report_ts IS NULL OR report_ts<=?)))
+                """, today==null?null:today.toString(), yesterday==null?null:yesterday.toString(), java.sql.Date.valueOf(day),
+                java.sql.Timestamp.from(ts), tenant.value(), planId,
+                java.sql.Date.valueOf(day), java.sql.Date.valueOf(day), java.sql.Timestamp.from(ts));
     }
     public static boolean validReport(JsonNode report) {
         if(report==null || !report.isObject())return false;

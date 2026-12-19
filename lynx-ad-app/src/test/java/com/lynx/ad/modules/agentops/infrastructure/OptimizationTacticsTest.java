@@ -52,6 +52,53 @@ class OptimizationTacticsTest {
         assertEquals("商品库存为零",emptyStock.at("/delivery_issues/0/title").asText());
         assertTrue(emptyStock.path("all_products_blocked").asBoolean());
     }
+    @Test void missingAuditMetadataCannotConfirmOrClearAnIssueForBoundMaterials() {
+        var now=ZonedDateTime.parse("2026-11-23T10:30:00+08:00");
+        var detail=detail("11","111");
+        var group=(ObjectNode)detail.at("/multi_product_creative_list/0");
+        group.putArray("image_material").addObject().putArray("image_ids").add("i1").add("i2");
+        group.putArray("carousel_material").addObject().put("carousel_id","201");
+        group.withArray("carousel_material").addObject().put("carousel_id","202");
+        when(ads.detail(c,"11")).thenReturn(detail);
+        // Historical shape: two of each type, no platform audit/status. Bindings and later verdicts are controls.
+        var counter=100;
+        for(String type:List.of("VIDEO","IMAGE","CAROUSEL")){
+            var rows=new ArrayList<JsonNode>();
+            for(int i=1;i<=2;i++){
+                var row=json.createObjectNode().put("ad_id","11");
+                var key=type.toLowerCase(Locale.ROOT);
+                row.putObject("material_info").putObject(key+"_material").put("material_id",""+(++counter))
+                    .put(key+"_id","carousel".equals(key)?String.valueOf(200+i):key.substring(0,1)+i);
+                rows.add(row);
+            }
+            when(ads.materialReport(c,"11",now.toLocalDate(),now.toLocalDate(),type)).thenReturn(rows);
+        }
+        var missing=gateway.merchantContext(p,now);
+        for(String type:List.of("VIDEO","IMAGE","CAROUSEL"))
+            verify(ads,atLeastOnce()).materialReport(c,"11",now.toLocalDate(),now.toLocalDate(),type);
+        assertTrue(missing.path("delivery_issues").isEmpty());
+        assertTrue(missing.path("verified_deliverable").isEmpty());
+        when(ads.materialReport(c,"11",now.toLocalDate(),now.toLocalDate(),"VIDEO")).thenReturn(List.of(
+            materialRow("11","101","v1",false).put("audit_status","REJECTED"),
+            materialRow("11","102","v2",false),
+            materialRow("11","107","unbound",false).put("audit_status","REJECTED")));
+        var checked=gateway.merchantContext(p,now.plusMinutes(11));
+        assertEquals(1,checked.path("delivery_issues").size());
+        assertEquals("MATERIAL",checked.at("/delivery_issues/0/object_type").asText());
+        assertEquals("101",checked.at("/delivery_issues/0/object_id").asText());
+        assertEquals("MATERIAL:102",checked.at("/verified_deliverable/0").asText());
+        assertFalse(checked.path("all_products_blocked").asBoolean());
+    }
+    @Test void historicalSubmissionReceiptsAreNotEvidenceOfSettledTasks() {
+        var now=ZonedDateTime.parse("2026-11-23T10:30:00+08:00");
+        var receipts=List.of("1","2","3").stream().map(id->(JsonNode)json.createObjectNode()
+            .put("task_id",id).put("status","SUCCEEDED")).toList();
+        when(ads.controls(c,"11")).thenReturn(receipts);
+        var context=gateway.merchantContext(p,now);
+        assertEquals(3,context.path("tasks").size());
+        assertFalse(context.path("task_risk_known").asBoolean(true));
+        assertFalse(context.path("complete").asBoolean(true));
+    }
     @Test void zeroDeliveryRequiresExplicitCountersForEveryBoundProduct() {
         var day = LocalDate.of(2026, 11, 10);
         var ids = List.of("111", "222");

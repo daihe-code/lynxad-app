@@ -333,10 +333,10 @@ import { isOptimizationConfigHold } from '@/features/delivery/optimizationRules'
 import { planStatusDisplay } from '@/features/delivery/planStatus';
 import { listControlTasks, type ControlTask, type PlanListVo } from '@/features/delivery/deliveryApi';
 import type { AccountVo } from '@/features/identity/oauthApi';
-const props = defineProps<{ editing?: boolean; planId: string; plan?: PlanListVo; account?: AccountVo; startInHistory?: boolean }>();
+const props = defineProps<{ editing?: boolean; planId: string; plan?: PlanListVo; account?: AccountVo; startInHistory?: boolean; startInCurrent?: boolean; historyDays?: number }>();
 const emit = defineEmits<{ edit: []; close: []; saved: []; data: [tab: string] }>();
 const authorizationRecovery = defineModel<'recheck' | 'reauthorize' | 'opened'>('authorizationRecovery');
-const router = useRouter(), tab = ref(props.startInHistory ? 'history' : 'overview'), today = ref(false), category = ref('ALL'), days = ref(7), page = ref(1);
+const router = useRouter(), tab = ref(props.startInHistory ? 'history' : props.startInCurrent ? 'current' : 'overview'), today = ref(false), category = ref('ALL'), days = ref(props.historyDays ?? 7), page = ref(1);
 const lastReliable = ref<string>();
 const todoUnavailable = computed(() => data.value?.unreadable?.some(s => ['待办建议','操作核实'].includes(s)));
 const categories = [{ value: 'ALL', label: '全部' }, { value: 'KEY', label: '关键事件' }, { value: 'PATROL', label: '巡检摘要' }, { value: 'RULES', label: '规则变更' }];
