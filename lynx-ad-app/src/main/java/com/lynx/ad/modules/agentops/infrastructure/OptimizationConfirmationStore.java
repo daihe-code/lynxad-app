@@ -28,7 +28,12 @@ public class OptimizationConfirmationStore {
         if(jdbc.queryForList("SELECT account_id FROM optimization_account_guard WHERE tenant_id=? AND account_id=? AND lease_owner=? AND lease_until>? FOR UPDATE",event.tenant(),event.accountId(),owner,Timestamp.from(now)).isEmpty())throw new BizException(1803,"确认租约已变化");
         if(committed(event.tenant(),event.planId(),day).add(addition).compareTo(dailyLimit)>0)throw new BizException(1803,"本日新增预算承诺已达上限");
         if(jdbc.queryForList("SELECT plan_id FROM optimization_policy WHERE tenant_id=? AND plan_id=? AND policy_version=? AND enabled=TRUE AND hold_reason IS NULL FOR UPDATE",event.tenant(),event.planId(),event.version()).isEmpty())throw new BizException(1803,"盯盘规则已变化，请重新确认");
-        if(jdbc.update("UPDATE optimization_event SET status='READY',proposal_json=?,report_json=?,updated_at=? WHERE tenant_id=? AND id=? AND status='RECOMMENDED' AND policy_version=?",encode(action),encode(report),Timestamp.from(now),event.tenant(),event.id(),event.version())!=1)throw new BizException(1803,"建议已变化，请刷新");
+        var evidence=report.deepCopy();
+        if(evidence instanceof com.fasterxml.jackson.databind.node.ObjectNode object){
+            object.put("confirmed_at",now.toString());
+            if(event.report()!=null && event.report().hasNonNull("rules"))object.set("rules",event.report().get("rules"));
+        }
+        if(jdbc.update("UPDATE optimization_event SET status='READY',proposal_json=?,report_json=?,updated_at=? WHERE tenant_id=? AND id=? AND status='RECOMMENDED' AND policy_version=?",encode(action),encode(evidence),Timestamp.from(now),event.tenant(),event.id(),event.version())!=1)throw new BizException(1803,"建议已变化，请刷新");
         jdbc.update("INSERT INTO optimization_confirmation(event_id,tenant_id,plan_id,policy_version,actor_id,facts_json,action_json,report_json,confirmed_at,expires_at,addition,day_key,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?, 'RESERVED')",event.id(),event.tenant(),event.planId(),event.version(),actor,encode(facts),encode(action),encode(report),Timestamp.from(now),Timestamp.from(now.plusSeconds(90)),addition,day);
     });}
     public void dispatched(Confirmation c){jdbc.update("UPDATE optimization_confirmation SET status='DISPATCHED' WHERE tenant_id=? AND event_id=? AND status='RESERVED'",c.tenant(),c.eventId());}

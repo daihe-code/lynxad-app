@@ -65,10 +65,13 @@ public class OptimizationMonitoringService {
     }
     private List<OptimizationPolicy.Economics> economics(AdPlan p,Set<String> ids) {return store.economics(p).stream().filter(e->ids.contains(e.productId())).toList();}
     public View view(TenantId tenant,PlanId id) {
-        return view(tenant,id,true);
+        return view(plan(tenant,id),tenant,id,true);
     }
-    private View view(TenantId tenant,PlanId id,boolean fetchPlatformIds) {
-        var p=plan(tenant,id);var state=store.get(tenant,id).orElse(null);var config=state==null?OptimizationPolicy.defaults():state.policy();
+    private AdPlan historicalPlan(TenantId tenant,PlanId id){
+        return plans.findById(tenant,id).orElseThrow(()->new BizException(1405,"计划不存在"));
+    }
+    private View view(AdPlan p,TenantId tenant,PlanId id,boolean fetchPlatformIds) {
+        var state=store.get(tenant,id).orElse(null);var config=state==null?OptimizationPolicy.defaults():state.policy();
         var ids=p.productIds().stream().map(QcProductId::value).toList();
         if(state!=null && state.result()!=null && state.result().path("product_ids").isArray()) {
             var savedIds=new ArrayList<String>();state.result().path("product_ids").forEach(v->{if(v.isTextual() && !v.asText().isBlank())savedIds.add(v.asText());});
@@ -104,7 +107,8 @@ public class OptimizationMonitoringService {
         try{if(journal!=null && policy.enabled() && journal.unresolved(tenant.value(),p.accountId().value()))throw new BizException(1803,"请先核查账户中结果不明确的操作");store.save(p,policy,expectedVersion,operator);}finally{if(journal!=null)journal.releaseAccount(tenant.value(),p.accountId().value(),owner);}return policy.rules()==null?view(tenant,id):rulesView(tenant,id);
     }
     public View rulesView(TenantId tenant,PlanId id) {
-        var value=view(tenant,id,false);var p=plan(tenant,id);
+        var p=historicalPlan(tenant,id);
+        var value=view(p,tenant,id,false);
         String reason=rulesUnavailable(p);
         return new View(value.policy(),value.version(),value.productIds(),reason==null,reason,value.lastCheck(),value.lastSuccess(),value.error(),value.stale(),value.result(),value.holdReason(),value.lastAction(),value.bidType(),value.planName(),value.accountId(),value.planStatus(),value.qcStatus(),value.pendingRules());
     }

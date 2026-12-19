@@ -31,8 +31,8 @@ export function optimizationDetailState(data: OptimizationDetails, planStatus?: 
   if (result.business_ready === false) return { label: '部分受限', tone: 'warning', reason: '消耗检查继续运行，部分经营判断的数据仍待核实。' };
   return { label: '盯盘中', tone: 'success', reason: result.strategy_approved === false ? '消耗保护继续运行，经营判断策略仍在校准。' : '' };
 }
-export function monitoringDuration(seconds: number) {
-  if (!Number.isFinite(seconds)) return '—';
+export function monitoringDuration(seconds: number | null) {
+  if (seconds == null || !Number.isFinite(seconds)) return '—';
   if (seconds > 0 && seconds < 60) return '不足1分钟';
   const minutes = Math.floor(seconds / 60), hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
   return days ? `${days}天${hours % 24}小时` : hours ? `${hours}小时${minutes % 60}分` : `${minutes}分钟`;

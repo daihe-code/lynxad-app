@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkRows, monitoringFocus, monitoringTodos, patrolSummary } from '../src/features/delivery/monitoringPresentation.ts';
+import { ruleDifferences, checkRows, monitoringFocus, monitoringTodos, patrolSummary } from '../src/features/delivery/monitoringPresentation.ts';
 
 const time = '2026-12-15T10:03:00Z';
 const manual = { group: 'PAUSED', detail: 'DISABLE', label: '手动暂停' };
@@ -83,4 +83,24 @@ test('可靠短窗及成交数据都存在时不报数据缺失，真实阻断�
   const blocked = patrolSummary({report:{patrol:[{code:'DELIVERY',status:'ISSUE',result:'商品不可投'}]}});
   assert.equal(blocked.tag,'发现异常');
   assert.match(blocked.description,/商品不可投/);
+});
+
+test('只读成员不能把系统核实、授权受限或配置提醒计成本人待办', () => {
+  const value = {...details(), operations: {manage:false},pending:[{status:'UNKNOWN',id:'op'}]};
+  assert.deepEqual(monitoringTodos(value,true,true,[],()=>undefined),[]);
+});
+test('未生效修改只展示发生变化的字段，已启用的旧配置仍区分显示', () => {
+  const before={spendProtection:120,protectionAction:'AUTO_PAUSE'};
+  const after={...before,spendProtection:100,protectionAction:'CONFIRM'};
+  assert.deepEqual(ruleDifferences(before,after),['消耗保护：¥120 → ¥100','达到保护金额：允许自动暂停本计划 → 暂停须确认']);
+  assert.deepEqual(ruleDifferences(null,after),[]);
+  const value=details();
+  value.view.policy.rules=before;
+  value.view.pendingRules=after;
+  assert.equal(monitoringFocus(value,manual,state,true).active,true);
+  assert.equal(monitoringTodos(value,true,false,[],()=>undefined).length,1);
+});
+test('报表读取和业务数据时间分离，不因读取时间更新而声称数据成熟', () => {
+  const check={...details().coverage[2],dataAsOf:'2026-12-15T09:00:00Z'};
+  assert.match(checkRows([check],details().view.result)[0].result,/数据截至 12\/15 17:00；报表读取于 12\/15 18:03/);
 });

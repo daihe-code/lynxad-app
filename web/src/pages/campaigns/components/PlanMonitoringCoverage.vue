@@ -6,7 +6,10 @@
       <tbody>
         <tr v-for="check in checks" :key="check.code">
           <th scope="row">{{ check.scope }}</th>
-          <td>{{ check.result }}<small v-if="check.dataAsOf || check.fetchedAt">{{ check.dataAsOf ? '数据截至' : '报表读取' }} {{ format(check.dataAsOf || check.fetchedAt) }}</small></td>
+          <td>{{ check.result }}
+            <small v-if="check.dataAsOf">数据截至 {{ format(check.dataAsOf) }}</small>
+            <small v-if="check.fetchedAt">报表读取 {{ format(check.fetchedAt) }}</small>
+          </td>
           <td>{{ format(check.lastSuccessAt) }}</td>
         </tr>
       </tbody>

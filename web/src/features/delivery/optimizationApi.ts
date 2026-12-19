@@ -37,9 +37,12 @@ export interface DecisionPreview { eventId: string; version: number; hash: strin
 export interface MonitoringReport {
   strategy_approved?: boolean; diagnostics_ready?: boolean; business_ready?: boolean; coverage_gaps?: string[];
   rules?: OptimizationRules;
-  activity?: 'ENABLE' | 'PAUSE' | 'EDIT' | 'RESUME_CHECK' | 'RESUME' | 'ADVICE_EXPIRED' | 'TRANSFER_REVIEW_CONFIRMED' | 'TRANSFER_REVIEW_REQUIRED' | 'PATROL';
+  activity?: 'EDIT_PENDING' | 'ENABLE' | 'PAUSE' | 'EDIT' | 'RESUME_CHECK' | 'RESUME' | 'ADVICE_EXPIRED' | 'TRANSFER_REVIEW_CONFIRMED' | 'TRANSFER_REVIEW_REQUIRED' | 'PATROL';
   patrol?: MonitoringCoverage[];
   check_count?: number;
+  confirmed_at?: string;
+  activated_revision?: number;
+  saved_at?: string;
   first_daily_spend?: string;
   effective_monitoring?: boolean;
   source_mode?: string | null;
@@ -107,18 +110,25 @@ export interface OptimizationView {
 const path = (id: string) => `/api/v1/delivery/plans/${encodeURIComponent(id)}/optimization`;
 export const getOptimization = (id: string) => apiGet<OptimizationView>(path(id), { headers: { 'X-Quiet-Request': 'true' } });
 export const getOptimizationRules = (id: string) => apiGet<OptimizationView>(`${path(id)}/rules`, { headers: { 'X-Quiet-Request': 'true' } });
-export const previewOptimizationRules = (id: string, rules: OptimizationRules, expectedVersion: number) => apiPost<OptimizationResumePreview>(
-  `${path(id)}/rules/preview`, { rules, expectedVersion }, { timeout: 60000, headers: { 'X-Quiet-Request': 'true' } },
+export const previewOptimizationRules = (id: string, rules: OptimizationRules, expectedVersion: number, confirmTransfer = false) => apiPost<OptimizationResumePreview>(
+  `${path(id)}/rules/preview`, { rules: wireRules(rules), enabled: true, expectedVersion, confirmTransfer }, { timeout: 60000, headers: { 'X-Quiet-Request': 'true' } },
 );
+function wireRules(rules: OptimizationRules) {
+  return { ...rules, roiFloor: String(rules.roiFloor) };
+}
 export async function saveOptimizationRules(id: string, rules: OptimizationRules, enabled: boolean, expectedVersion: number,
-  confirmation?: Pick<OptimizationResumePreview, 'version' | 'day' | 'planStatus' | 'outcome'>, confirmTransfer = false) {
+  confirmation?: Pick<OptimizationResumePreview, 'version' | 'day' | 'planStatus' | 'outcome' | 'ticket'>, confirmTransfer = false) {
+  const intent = { rules: wireRules(rules), enabled, expectedVersion, confirmTransfer };
+  const proof = confirmation ? { confirmation } : await apiPost<{ticket: string}>(`${path(id)}/rules/intent`,
+    intent, { headers: { 'X-Quiet-Request': 'true' } });
   const view = await apiPut<OptimizationView>(`${path(id)}/rules`,
-    { rules, enabled, expectedVersion, ...(confirmation ? { confirmation } : {}), ...(confirmTransfer ? { confirmTransfer: true } : {}) },
+    { ...intent, ...proof },
     { timeout: 60000, headers: { 'X-Quiet-Request': 'true' } });
   requestInboxRefresh();
   return view;
 }
 export interface OptimizationResumePreview {
+  ticket: string;
   version: number;
   day: string;
   planStatus: string;
@@ -133,13 +143,14 @@ export const getOptimizationResumePreview = (id: string) => apiGet<OptimizationR
   `${path(id)}/rules/resume-preview`, { headers: { 'X-Quiet-Request': 'true' } },
 );
 export async function pauseOptimizationRules(id: string, expectedVersion: number) {
-  const value = await apiPost<OptimizationView>(`${path(id)}/rules/pause`, { expectedVersion }, { headers: { 'X-Quiet-Request': 'true' } });
+  const { ticket } = await apiPost<{ticket: string}>(`${path(id)}/rules/pause/intent`, { expectedVersion }, { headers: { 'X-Quiet-Request': 'true' } });
+  const value = await apiPost<OptimizationView>(`${path(id)}/rules/pause`, { expectedVersion, ticket }, { headers: { 'X-Quiet-Request': 'true' } });
   requestInboxRefresh();
   return value;
 }
-export async function confirmOptimizationResume(id: string, { version, day, planStatus, outcome }: OptimizationResumePreview) {
+export async function confirmOptimizationResume(id: string, { version, day, planStatus, outcome, ticket }: OptimizationResumePreview) {
   const result = await apiPost<{ pauseStatus?: string | null }>(`${path(id)}/rules/resume`,
-    { version, day, planStatus, outcome }, { timeout: 60000, headers: { 'X-Quiet-Request': 'true' } });
+    { version, day, planStatus, outcome, ticket }, { timeout: 60000, headers: { 'X-Quiet-Request': 'true' } });
   requestInboxRefresh();
   return result;
 }
@@ -159,7 +170,17 @@ export interface MonitoringCoverage {
   code: string; scope: string; status: 'CHECKED' | 'PARTIAL' | 'ISSUE' | 'WAITING' | 'STOPPED'; result: string;
   lastSuccessAt?: string | null; dataAsOf?: string | null; fetchedAt?: string | null;
 }
+interface RuleRevision { number: number; savedAt: string; effectiveAt?: string | null }
 export interface OptimizationDetails {
+  tenantId?: string;
+  zone?: string;
+  snapshotRevision?: string;
+  unreadable?: string[];
+  planId?: string;
+  statDay?: string;
+  limitations?: string[];
+  revisions?: { active?: RuleRevision | null; pending?: RuleRevision | null };
+  durationDays?: { day: string; seconds: number; lastObservedAt?: string }[];
   actions?: OptimizationEvent[];
   reviews?: OptimizationReview[];
   view: OptimizationView;
@@ -168,10 +189,10 @@ export interface OptimizationDetails {
   verifiedActions?: OptimizationEvent[];
   coverage?: MonitoringCoverage[];
   generatedAt?: string;
-  operations?: { manage: boolean };
+  operations?: { manage: boolean; pause?: boolean; configure?: boolean; decide?: boolean; disabledReason?: string };
   transferReview?: { changedAt: string; sourceMode?: string | null; targetMode?: string | null; version: number } | null;
-  effectiveSeconds: number;
-  summary: { found: number; completed: number; protectedCount: number };
+  effectiveSeconds: number | null;
+  summary: { found: number; completed: number; protectedCount: number } | null;
   pending: OptimizationEvent[];
   history: HistoryPage;
   accountStatus?: string;

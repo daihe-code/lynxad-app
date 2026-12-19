@@ -6,35 +6,69 @@
         <span class="badge" :class="focus?.active && state.tone !== 'warning' ? 'accent' : state.tone">● {{ focus?.active ? '规则开启 · ' : '' }}{{ state.label }}</span>
         <small v-if="data" class="started-at">
           <time v-if="data.firstEnabledAt" :datetime="data.firstEnabledAt">首次开启 {{ checkTime(data.firstEnabledAt) }} · </time>
-          {{ data.view.lastCheck ? '最近检查' : '更新于' }} {{ checkTime(data.view.lastCheck || data.generatedAt) }}
+          更新于 {{ checkTime(data.generatedAt) }}
         </small>
         <button class="close" aria-label="关闭盯盘详情" @click="emit('close')">×</button>
       </div>
       <div class="plan" :class="{ 'plan-recovery': recoveryBlocked }">
-        <div><RouterLink v-if="data" class="plan-name-link" :to="'/campaigns/' + encodeURIComponent(planId)">{{ planName }} ↗</RouterLink><strong v-else>{{ planName }}</strong><small>{{ data?.accountName || account?.accountName || data?.view.accountId || '—' }}<template v-if="plan?.qcPlanId || data?.view.result?.plan_id"> · 计划ID：{{ plan?.qcPlanId || data?.view.result?.plan_id }}</template></small></div>
+        <div><RouterLink v-if="dataLink" :title="planName" class="plan-name-link" :to="dataLink" target="_blank" rel="noopener">{{ planName }} ↗</RouterLink><strong v-else>{{ planName }}</strong><small>{{ data?.accountName || account?.accountName || data?.view.accountId || '—' }}<template v-if="plan?.qcPlanId || data?.view.result?.plan_id"> · 计划ID：{{ plan?.qcPlanId || data?.view.result?.plan_id }}</template></small></div>
         <div class="plan-links">
           <span class="badge" :class="verifiedDelivery === 'DELIVERING' ? 'success' : 'muted'">广告：{{ planEnded ? planDisplay.label : verifiedDelivery ? planDisplay.label : '状态待核实' }}</span>
-          <RouterLink v-if="dataLink" :to="dataLink" replace>查看投放数据 ↗</RouterLink>
+          <RouterLink v-if="dataLink" :to="dataLink" target="_blank" rel="noopener">查看投放数据 ↗</RouterLink>
         </div>
       </div>
       <div v-if="transferReview" class="transfer-guide" role="status"><span>投放方式变更，经营规则待核对，旧授权已冻结。{{ basicChecked ? '基础检查继续。' : '基础检查以实际可用数据为准。' }}</span><button type="button" @click="tab = 'current'">查看待办 ›</button></div>
-      <div v-if="focus && !transferReview && !recoveryBlocked && (focus.description || focus.warning)" class="focus" role="status">
+      <div v-if="focus && (focus.description || limits.length)" class="focus" role="status">
         <div class="focus-title"><el-icon><InfoFilled /></el-icon>{{ focus.headline }}</div>
         <p v-if="focus.description">{{ focus.description }}</p>
-        <div v-if="focus.warning" class="limit"><el-icon><Warning /></el-icon>{{ focus.warning }}</div>
+        <div v-if="limits.length" class="limit"><el-icon><Warning /></el-icon>{{ limits[0] }}
+          <button v-if="!detail" class="text-link" @click="openDetail('limits')">{{ limits.length > 1 ? '查看全部（' + limits.length + '）' : '查看受限说明' }}</button>
+        </div>
       </div>
-      <nav aria-label="盯盘详情"><button :class="{ active: tab === 'overview' }" :aria-pressed="tab==='overview'" @click="tab = 'overview'">盯盘成效</button><button :class="{ active: tab === 'current' }" :aria-pressed="tab==='current'" @click="tab = 'current'">当前处理<template v-if="data">（{{ todoCount }}）</template></button><button :class="{ active: tab === 'history' }" :aria-pressed="tab==='history'" @click="tab = 'history'">工作记录</button></nav>
+      <nav aria-label="盯盘详情"><button :class="{ active: tab === 'overview' }" :aria-pressed="tab==='overview'" @click="tab = 'overview'">盯盘成效</button><button :class="{ active: tab === 'current' }" :aria-pressed="tab==='current'" @click="tab = 'current'">当前处理<template v-if="data">（{{ todoUnavailable ? '—' : todoCount }}）</template></button><button :class="{ active: tab === 'history' }" :aria-pressed="tab==='history'" @click="tab = 'history'">工作记录</button></nav>
     </header>
     <main ref="scrollArea">
       <el-alert v-if="error && !recoveryBlocked" :title="error" type="error" :closable="false" show-icon /><el-button v-if="error && !recoveryBlocked" link type="primary" @click="load">重试</el-button>
+      <small v-if="failedAt">上次成功获取：{{ checkTime(failedAt) }}。当前规则暂无法读取。</small>
+      <div v-if="data?.operations?.disabledReason" class="summary">{{ data.operations.disabledReason }}</div>
       <template v-if="data && focus">
-        <div v-if="tab !== 'overview'" class="stats-strip">
+        <div v-if="data.unreadable?.length" class="status-notice warning" role="status">
+          {{ data.unreadable.join('、') }}暂无法读取
+          <small v-if="lastReliable">上次完整读取 {{ checkTime(lastReliable) }}</small>
+          <button class="text-link" @click="load">重试</button>
+        </div>
+        <template v-if="detail">
+          <div class="section-heading">
+            <h3>{{ detailTitles[detail] }}</h3>
+            <button class="text-link" @click="back">‹ 返回</button>
+          </div>
+          <section v-if="detail === 'limits'">
+            <p v-for="item in limits" :key="item">{{ item }}</p>
+            <small>最近检查 {{ time(data.view.lastCheck) }} · 最近成功 {{ time(data.view.lastSuccess) }}</small>
+          </section>
+          <section v-else-if="detail === 'duration'">
+            <p>仅累计连续有效检查间的时长，暂停、受限、检查中断和超过 90 秒的空档不计。</p>
+            <div v-for="day in data.durationDays" :key="day.day" class="state-row">
+              <strong>{{ day.day }}</strong><span>{{ monitoringDuration(day.seconds) }} · 最后观测 {{ checkTime(day.lastObservedAt) }}</span>
+            </div>
+            <p v-if="!data.durationDays?.length">暂无已核实的时长记录。</p>
+          </section>
+          <section v-else-if="detail === 'checks'">
+            <p>{{ today ? '今日' : '近7天' }}已核实 {{ data.recentChecks?.count ?? '—' }} 次计划检查，未确认的检查不计入。</p>
+            <PlanMonitoringCoverage :checks="data.coverage || []" />
+            <p v-if="data.view.policy.rules">当前检查：提醒 {{ money(data.view.policy.rules.spendReminder) }} · 保护 {{ money(data.view.policy.rules.spendProtection) }} · 目标净成交ROI ≥ {{ number(data.view.policy.rules.roiFloor) }}</p>
+            <p>成交与退款以平台实际回传为准，读取成功不代表已完成回传。</p>
+            <button type="button" class="text-link" @click="showHistory('PATROL')">查看巡检记录 ›</button>
+          </section>
+          <small v-else>{{ today ? '今日' : '自开启以来' }} · 截至 {{ time(data.generatedAt) }}</small>
+        </template>
+        <div v-if="!detail && tab !== 'overview'" class="stats-strip">
           <span><el-icon><Clock /></el-icon>有效盯盘 <b>{{ monitoringDuration(data.effectiveSeconds) }}</b></span>
-          <span><el-icon><Document /></el-icon>优化点 <b>{{ data.summary.found }} 项</b></span>
-          <span><el-icon><CircleCheck /></el-icon>已完成 <b>{{ data.summary.completed }} 项</b></span>
+          <span><el-icon><Document /></el-icon>优化点 <b>{{ data.summary?.found ?? '—' }} 项</b></span>
+          <span><el-icon><CircleCheck /></el-icon>已完成 <b>{{ data.summary?.completed ?? '—' }} 项</b></span>
           <button type="button" @click="tab = 'overview'">查看成效 ›</button>
         </div>
-        <template v-if="tab === 'overview'">
+        <template v-if="!detail && tab === 'overview'">
           <template v-if="paused">
             <div v-if="!recoveryBlocked && planDisplay.group === 'DELIVERING'" class="status-notice warning">广告仍在投放，消耗保护当前不生效。</div>
             <div v-if="data.pause?.pausedAt" class="summary">暂停时间 {{ time(data.pause.pausedAt) }}</div>
@@ -43,12 +77,12 @@
             <h3>{{ paused ? (data.pause?.snapshot ? '暂停前累计成效' : '累计盯盘成效') : '盯盘工作与成效' }}</h3>
             <div class="range"><button :class="{ active: !today }" @click="today = false">自开启以来</button><button :class="{ active: today }" @click="today = true">今日</button></div>
           </div>
-          <div class="metrics"><article><el-icon><Clock /></el-icon><small>{{ today ? '今日' : '累计' }}有效盯盘</small><strong>{{ monitoringDuration(data.effectiveSeconds) }}</strong></article><article><el-icon><Document /></el-icon><small>发现优化点</small><strong>{{ data.summary.found }}<em>项</em></strong><button v-if="data.summary.found" type="button" class="text-link" @click="showHistory('ALL')">查看事件 ›</button></article><article><el-icon><CircleCheck /></el-icon><small>已完成处理</small><strong>{{ data.summary.completed }}<em>项</em></strong><button v-if="data.summary.completed" type="button" class="text-link" @click="showCompleted">查看已核实 ›</button></article></div>
-          <small>{{ today ? '今日' : '历史累计' }}时长<template v-if="focus.frozenDuration">；当前{{ state.label === '盯盘中' ? '部分检查受限' : state.label }}，暂不增加</template>。巡检不计入优化成果。</small>
+          <div class="metrics"><article><el-icon><Clock /></el-icon><small>{{ today ? '今日' : '累计' }}有效盯盘</small><strong>{{ monitoringDuration(data.effectiveSeconds) }}</strong><button class="text-link" @click="openDetail('duration')">查看时长 ›</button></article><article><el-icon><Document /></el-icon><small>发现优化点</small><strong>{{ data.summary?.found ?? '—' }}<em>项</em></strong><button v-if="data.summary?.found" type="button" class="text-link" @click="openDetail('FOUND')">查看事件 ›</button></article><article><el-icon><CircleCheck /></el-icon><small>已完成处理</small><strong>{{ data.summary?.completed ?? '—' }}<em>项</em></strong><button v-if="data.summary?.completed" type="button" class="text-link" @click="openDetail('COMPLETED')">查看已核实 ›</button></article></div>
+          <small>{{ today ? '今日' : '历史累计' }}时长<template v-if="focus.frozenDuration">；当前{{ state.label === '盯盘中' ? '部分检查受限' : state.label }}，暂不增加</template>。巡检不计入优化成果。统计截至 {{ checkTime(data.generatedAt) }}。</small>
           <section class="work-evidence">
             <div class="section-heading">
               <h3>{{ focus.active ? '小灵当前在盯什么' : '分项检查状态' }}</h3>
-              <button v-if="rows.length" type="button" class="text-link" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '收起检查详情 ↑' : '查看检查详情 ›' }}</button>
+              <button v-if="rows.length" type="button" class="text-link" @click="openDetail('checks')">查看检查详情 ›</button>
             </div>
             <div v-if="rows.length" class="checks">
               <div v-for="row in rows" :key="row.name">
@@ -56,13 +90,6 @@
               </div>
             </div>
             <p v-else>暂无可核实的分项检查记录。</p>
-            <div v-if="expanded && data.coverage?.length" class="check-details">
-              <div class="section-heading">
-                <small v-if="data.recentChecks">{{ today ? '今日' : '近7天' }}已核实 {{ data.recentChecks.count }} 次计划检查</small>
-                <button type="button" class="text-link" @click="showHistory('PATROL')">查看巡检记录 ›</button>
-              </div>
-              <PlanMonitoringCoverage :checks="data.coverage" />
-            </div>
           </section>
           <template v-if="paused">
             <section v-if="data.pending.length || followingReviews">
@@ -85,13 +112,13 @@
           </template>
           <template v-else>
             <div class="pair">
-              <section><h3>消耗保护</h3><strong class="large">{{ data.summary.protectedCount }}<em>次</em></strong>
-                <button v-if="data.summary.protectedCount" class="text-link" @click="showHistory('RISK')">查看已核实的保护暂停 ›</button>
-                <p v-else>所选时段暂无已核实的保护暂停</p>
+              <section><h3>消耗保护</h3><strong class="large">{{ data.summary?.protectedCount ?? '—' }}<em>次</em></strong>
+                <button v-if="data.summary?.protectedCount" class="text-link" @click="openDetail('PROTECTION')">查看已核实的保护暂停 ›</button>
+                <p v-else-if="data.summary">所选时段暂无已核实的保护暂停</p>
               </section>
               <section><h3>优化后表现</h3>
                 <p v-if="latestEffect">净成交ROI {{ number(latestEffect.before_roi) }} → {{ number(latestEffect.after_roi) }}</p>
-                <p v-else>{{ followingReviews ? '正在等待可比较的成交数据' : '暂无可复评的优化动作' }}</p>
+                <p v-else>{{ data.unreadable?.includes('优化后表现') ? '复评数据暂不可用' : followingReviews ? '优化后效果观察中' : data.reviews?.length ? data.reviews[0]?.result?.reason || '缺少可比较的投放数据' : '暂无可复评的优化动作' }}</p>
                 <small v-if="latestEffect">结果变化不等于全部由小灵带来。</small>
                 <button v-if="data.reviews?.length" class="text-link" @click="tab = 'current'">查看复评依据 ›</button>
               </section>
@@ -99,20 +126,27 @@
             <button v-if="todoCount" class="panel-link" @click="tab = 'current'">{{ todoCount }} 项需要您处理 ›</button>
           </template>
         </template>
-        <PlanOptimizationAuthorizationRecovery v-else-if="tab === 'current' && recoveryBlocked"
+        <PlanOptimizationAuthorizationRecovery v-else-if="!detail && tab === 'current' && recoveryBlocked"
           :authorization-url="authorizationUrl" :can-check="canCheckRecovery" :checking="canCheckRecovery && (recoveryChecking || tasksLoading)"
           :error="recoveryError" @authorize="openAuthorization" @check="checkRecovery" />
-        <template v-else-if="tab === 'current'">
+        <template v-else-if="!detail && tab === 'current'">
           <section v-if="!planEnded && !transferInactive" class="work-box">
-            <h3>需要您处理 <span>{{ todoCount }} 项</span></h3>
-            <div v-if="!todoCount" class="zero-todo">
+            <h3>需要您处理 <span>{{ todoUnavailable ? '—' : todoCount }} 项</span></h3>
+            <p v-if="todoUnavailable">待办信息暂不完整，请重试。</p>
+            <div v-else-if="!todoCount" class="zero-todo">
               <el-icon><Check /></el-icon>
-              <strong>当前无需处理</strong>
+              <strong>{{ data.operations?.manage ? '当前无需处理' : '当前为只读访问' }}</strong>
               <p>{{ focus.manual ? '广告已手动暂停，拾个向不会自动恢复广告。' : focus.waiting ? '计划尚未投放，拾个向不会自动启动广告。' : data.pending.length ? '已提交操作正在核实，无需重复提交。' : '暂无需要您确认的操作。' }}</p>
               <RouterLink v-if="focus.waiting && plan?.canEdit && data.operations?.manage" class="settings-link" :to="{path: '/campaigns/' + planId + '/edit', query: {step:'2'}}">查看投放设置 ↗</RouterLink>
             </div>
             <ul v-else class="todos">
-              <li v-for="item in todos" :key="item.id">{{ item.label }}</li>
+              <li v-for="item in todos" :key="item.id">
+                <strong>{{ item.label }}</strong> · {{ planName }}
+                <small>{{ todoEvidence(item.id) }}</small>
+                <button v-if="item.id === 'rules' && data.operations?.configure" class="text-link" @click="emit('edit')">核对规则 ›</button>
+                <button v-else-if="item.id === 'authorization'" class="text-link" @click="router.push(authorizationUrl)">前往授权 ›</button>
+                <button v-else class="text-link" @click="locateAction(item.id)">查看处理依据 ›</button>
+              </li>
             </ul>
           </section>
           <section v-if="transferReview" class="transfer-todo">
@@ -120,7 +154,7 @@
             <p v-if="data.transferReview">{{ time(data.transferReview.changedAt) }} · {{ modeLabel(data.transferReview.sourceMode) }} → {{ modeLabel(data.transferReview.targetMode) }}。</p>
             <p v-else>请按当前投放方式（{{ modeLabel(data.view.bidType) }}）核对；未记录原投放方式。</p>
             <p>旧自动保护暂不执行；核对不会恢复广告{{ paused ? '，也不会解除原盯盘暂停' : '' }}。</p>
-            <div class="actions"><el-button v-if="data.operations?.manage !== false" :disabled="state.label === '服务已停止'" size="small" type="primary" @click="emit('edit')">{{ paused ? '核对规则并保存' : '核对规则并继续' }}</el-button><button type="button" class="text-link" @click="showHistory('RULES')">查看变更记录 ›</button></div>
+            <div class="actions"><el-button v-if="data.operations?.configure" :disabled="state.label === '服务已停止'" size="small" type="primary" @click="emit('edit')">{{ paused ? '核对规则并保存' : '核对规则并继续' }}</el-button><button type="button" class="text-link" @click="showHistory('RULES')">查看变更记录 ›</button></div>
           </section>
           <section v-if="transferReview && data.coverage?.length"><h3>{{ basicChecked ? '小灵仍在做基础检查' : '基础检查状态' }}</h3><PlanMonitoringCoverage :checks="data.coverage.slice(0, 3)" /></section>
           <template v-if="restartAt">
@@ -152,15 +186,17 @@
             <section v-if="data.pending.length || followingReviews"><h3>仍在跟进</h3><small>继续核实已提交的操作和复评历史任务。已核实的结果才计入成效。</small></section>
           </template>
           <section v-if="state.label === '授权失效'"><h3>请重新授权，恢复检查能力</h3><p>无法获取新的投放状态，也不能确认广告已停止消耗。</p><el-button type="primary" @click="router.push('/accounts')">前往账户管理</el-button><div class="summary">最近成功检查：{{ time(data.view.lastSuccess) }}<br>最近可见消耗：{{ money(data.view.result?.daily_spend) }}（历史数据）</div></section>
-          <section v-if="data.pending.length"><h3>小灵正在核对操作结果</h3><article v-for="event in data.pending" :key="event.id" class="verification"><strong>{{ event.title }}</strong><span class="badge warning">{{ event.status === 'UNKNOWN' ? '结果待人工核查' : '核实中' }}</span><p>{{ event.error || '已提交请求，平台状态回读尚未确认。' }}</p><div class="steps"><span>保护条件命中</span><span>请求已提交</span><span>平台结果核实中</span></div><small>结果未明前不会重复提交。独立调控任务另行核对。</small><el-button link type="primary" :loading="checking === event.id" @click="recheck(event)">查看最新状态</el-button></article></section>
+          <section v-if="data.pending.length"><h3>小灵正在核对操作结果</h3><article v-for="event in data.pending" :key="event.id" :data-event="event.id" class="verification"><strong>{{ event.title }}</strong><span class="badge warning">{{ event.status === 'UNKNOWN' ? '结果待人工核查' : '核实中' }}</span><p>{{ event.error || '已提交请求，平台状态回读尚未确认。' }}</p><div class="steps"><span>{{ event.proposal?.kind === 'PAUSE' ? '暂停条件核对' : '方案核对' }}</span><span>{{ event.dispatchedAt ? '请求已提交' : '核对提交状态' }}</span><span>平台结果核实中</span></div><small>{{ checkTime(event.dispatchedAt || event.createdAt) }} · 结果未明前不会重复提交。独立调控任务另行核对。</small><el-button v-if="data.operations?.manage" link type="primary" :loading="checking === event.id" @click="recheck(event)">查看最新状态</el-button></article></section>
           <section v-if="!planEnded && !transferInactive" class="work-box">
             <h3>{{ focus.active ? '小灵正在跟进' : '检查与核实状态' }}</h3>
+            <small>{{ planName }} · 最近检查 {{ checkTime(data.view.lastCheck) }}</small>
             <div v-if="focus.follow" class="follow-row"><el-icon><Setting /></el-icon><strong>基础检查</strong><span>{{ focus.follow }}</span></div>
-            <div class="follow-row"><el-icon><Files /></el-icon><strong>操作核实</strong><span>{{ data.pending.length ? data.pending.length + ' 项已提交操作待核实，不会重复提交' : '暂无待核实的已提交操作' }}</span></div>
+            <div class="follow-row"><el-icon><Files /></el-icon><strong>操作核实</strong><span>{{ data.unreadable?.includes('操作核实') ? '核实状态暂不可用' : data.pending.length ? data.pending.length + ' 项已提交操作待核实，不会重复提交' : '暂无待核实的已提交操作' }}</span></div>
             <div v-if="followingReviews" class="follow-row"><el-icon><DataAnalysis /></el-icon><strong>效果复评</strong><span>跟进历史任务，等待可比较的投放数据</span></div>
           </section>
           <section v-if="focus.conditions.length" class="work-box">
             <h3>等待条件满足</h3>
+            <small>{{ planName }} · 更新于 {{ checkTime(data.generatedAt) }}</small>
             <div v-for="item in focus.conditions" :key="item.title" class="follow-row">
               <el-icon><component :is="item.title.startsWith('广告') ? VideoPlay : item.title.includes('消耗') ? Histogram : Coin" /></el-icon>
               <strong>{{ item.title }}</strong><span>{{ item.description }}</span>
@@ -172,28 +208,28 @@
             <div v-if="!restartAt" class="metrics current-metrics"><article><small>今日消耗</small><strong>{{ money(data.view.result?.daily_spend) }}</strong></article><article><small>成熟窗口净成交ROI</small><strong>{{ number(data.view.result?.actual_net_roi) }}</strong></article><article><small>最近检查</small><strong>{{ time(data.view.lastCheck, true) }}</strong></article></div>
             <section v-if="watching"><h3>{{ watching.title }}</h3><p>{{ watching.evidence }}</p></section>
             <h3 v-if="risks.length">先看原因，再决定怎样调整</h3>
-            <section v-for="(item, index) in risks" :key="index" class="risk"><h3>{{ item.title }}</h3><p>{{ item.evidence }}</p><template v-if="item.type === 'ROI_PROTECTION'"><div class="metrics"><article><small>成熟窗口ROI</small><strong>{{ number(data.view.result?.actual_net_roi) }}</strong></article><article><small>你的要求</small><strong>{{ number(data.view.policy.rules?.roiFloor) }}</strong></article><article><small>窗口消耗</small><strong>{{ money(data.view.result?.mature_spend) }}</strong></article></div><div v-if="data.view.result?.roi_windows?.length" class="windows"><div v-for="window in data.view.result.roi_windows" :key="window.window_end"><small>{{ time(window.window_start, true) }}—{{ time(window.window_end, true) }}</small><strong>ROI {{ windowRoi(window) }}</strong></div></div><p>根据真实的连续完整小时与成交回补判断；原因仍需结合商品、素材和流量数据核对。</p></template><div class="actions"><el-button v-if="item.action && eventFor(item)?.status === 'RECOMMENDED'" type="primary" :loading="deciding === eventFor(item)?.id" @click="preview(item)">查看并确认{{ item.action.kind === 'PAUSE' ? '暂停' : '预算调整' }}</el-button><el-button v-else type="primary" :loading="!!deciding" @click="handoff(item)">{{ item.workflow === 'materials' ? '调整对应素材' : '核对计划并处理' }}</el-button></div></section>
-            <section v-if="growth.length"><h3>增长机会</h3><article v-for="(item, index) in growth" :key="index"><strong>{{ item.title }}</strong><p>{{ item.evidence }}</p><div class="summary">单次建议上限 {{ money(data.view.policy.rules?.maxAddition) }} · 每日累计建议上限 {{ money(data.view.policy.rules?.dailyAddition) }}</div><el-button type="primary" :loading="!!deciding" @click="item.action ? preview(item) : handoff(item)">{{ item.action ? '查看预算调整方案' : '查看素材调整方案' }}</el-button></article></section>
+            <section v-for="(item, index) in risks" :key="index" :data-event="eventFor(item)?.id" class="risk"><h3>{{ item.title }}</h3><p>{{ item.evidence }}</p><template v-if="item.type === 'ROI_PROTECTION'"><div class="metrics"><article><small>成熟窗口ROI</small><strong>{{ number(data.view.result?.actual_net_roi) }}</strong></article><article><small>你的要求</small><strong>{{ number(data.view.policy.rules?.roiFloor) }}</strong></article><article><small>窗口消耗</small><strong>{{ money(data.view.result?.mature_spend) }}</strong></article></div><div v-if="data.view.result?.roi_windows?.length" class="windows"><div v-for="window in data.view.result.roi_windows" :key="window.window_end"><small>{{ time(window.window_start, true) }}—{{ time(window.window_end, true) }}</small><strong>ROI {{ windowRoi(window) }}</strong></div></div><p>根据真实的连续完整小时与成交回补判断；原因仍需结合商品、素材和流量数据核对。</p></template><div v-if="data.operations?.decide" class="actions"><el-button v-if="item.action && eventFor(item)?.status === 'RECOMMENDED'" type="primary" :loading="deciding === eventFor(item)?.id" @click="preview(item)">查看并确认{{ item.action.kind === 'PAUSE' ? '暂停' : '预算调整' }}</el-button><el-button v-else type="primary" :loading="!!deciding" @click="handoff(item)">{{ item.workflow === 'materials' ? '调整对应素材' : '核对计划并处理' }}</el-button></div></section>
+            <section v-if="growth.length"><h3>增长机会</h3><article v-for="(item, index) in growth" :key="index" :data-event="eventFor(item)?.id"><strong>{{ item.title }}</strong><p>{{ item.evidence }}</p><div class="summary">单次建议上限 {{ money(data.view.policy.rules?.maxAddition) }} · 每日累计建议上限 {{ money(data.view.policy.rules?.dailyAddition) }}</div><el-button v-if="data.operations?.decide" type="primary" :loading="!!deciding" @click="item.action ? preview(item) : handoff(item)">{{ item.action ? '查看预算调整方案' : '查看素材调整方案' }}</el-button></article></section>
           </template>
           <section v-else-if="!transferReview && !restartAt && !paused && !planEnded && state.label !== '授权失效' && planDisplay.group !== 'PAUSED' && !data.pending.length"><h3>仅暂停受影响的判断</h3><p>{{ data.view.error || '等待最新可用数据；历史数值不能代表当前投放状态。' }}</p><el-button @click="load">刷新状态</el-button></section>
           <section v-if="completed.length" class="verified-actions" tabindex="-1" aria-label="已完成的处理过程"><h3>已完成的处理过程</h3>
             <div v-for="event in completed" :key="event.id" class="completed-row action-proof">
               <strong>{{ event.title }} <span class="badge success">已核实</span></strong>
-              <small>发现 {{ time(event.createdAt) }}<template v-if="event.dispatchedAt"> · 提交 {{ time(event.dispatchedAt, true) }}</template> · 平台结果核实 {{ time(event.finishedAt, true) }} · 规则 v{{ event.version }}</small>
+              <small>发现 {{ time(event.createdAt) }}<template v-if="event.dispatchedAt"> · 提交 {{ time(event.dispatchedAt, true) }}</template> · 平台结果核实 {{ time(event.finishedAt, true) }}</small>
               <p v-if="event.evidence">{{ event.evidence }}</p>
             </div>
           </section>
           <PlanOptimizationReviews :reviews="data.reviews || []" />
         </template>
-        <template v-else>
-          <div class="history-filters"><button v-for="item in categories" :key="item.value" :class="{ active: category === item.value }" :aria-pressed="category === item.value" @click="category = item.value">{{ item.label }}</button><el-select v-model="days" aria-label="工作记录时间范围"><el-option :value="7" label="最近7天" /><el-option :value="30" label="最近30天" /><el-option :value="180" label="最近180天" /></el-select></div>
+        <template v-else-if="metric || !detail">
+          <div v-if="!metric" class="history-filters"><button v-for="item in categories" :key="item.value" :class="{ active: category === item.value }" :aria-pressed="category === item.value" @click="category = item.value">{{ item.label }}</button><el-select v-model="days" aria-label="工作记录时间范围"><el-option :value="7" label="最近7天" /><el-option :value="30" label="最近30天" /><el-option :value="180" label="最近180天" /></el-select></div>
           <div class="work-timeline" :aria-busy="refreshing">
             <div v-for="group in historyGroups" :key="group.day">
               <h3>{{ group.label }}</h3>
               <ol>
                 <li v-for="{ event, title, tag, description, subtitle } in group.records" :key="event.id">
                   <div class="work-heading">
-                    <time :datetime="event.createdAt">{{ time(event.createdAt, true) }}<template v-if="event.kind === 'PATROL' && event.finishedAt && time(event.createdAt,true) !== time(event.finishedAt,true)">–{{ time(event.finishedAt, true) }}</template></time>
+                    <time :datetime="timelineTime(event)">{{ time(timelineTime(event), true) }}<template v-if="event.kind === 'PATROL' && event.finishedAt && time(event.createdAt,true) !== time(event.finishedAt,true)">–{{ time(event.finishedAt, true) }}</template></time>
                     <strong>{{ title }}</strong>
                     <span v-if="tag" class="badge" :class="tag === '发现异常' ? 'warning' : 'muted'">{{ tag }}</span>
                   </div>
@@ -203,6 +239,18 @@
                     <div class="work-detail">
                       <p v-if="event.error && event.error !== description">{{ event.error }}</p>
                       <p v-if="event.report?.rules">{{ ruleChangeText(event) }}</p>
+                      <p v-if="event.kind === 'RULES_CHANGE' && event.report?.rules && isSave(event)">
+                        保存于 {{ time(event.createdAt) }} · {{ event.report.enabled ? '配置生效于 ' + time(event.createdAt) : '当时未生效' }} · {{ event.report.operator || '未记录操作者' }}
+                      </p>
+                      <p v-if="event.proposal">方案：{{ event.proposal.kind === 'PAUSE' ? '暂停主计划' : event.title }}
+                        <template v-if="event.proposal.expected != null"> · {{ event.proposal.expected }} → {{ event.proposal.target }}</template>
+                      </p>
+                      <p v-if="event.report?.confirmed_at">逐次确认 {{ time(event.report.confirmed_at) }}</p>
+                      <p v-if="event.report?.activated_revision">启用规则 V{{ event.report.activated_revision }} · 保存于 {{ time(event.report.saved_at) }} · 生效于 {{ time(event.createdAt) }}</p>
+                      <p v-if="event.proposal && event.report?.complete && event.report.daily_spend != null">
+                        当时消耗 {{ money(event.report.daily_spend) }} · 报表读取 {{ time(event.report.fetched_at) }}
+                      </p>
+                      <p v-if="event.dispatchedAt">请求提交 {{ time(event.dispatchedAt) }} · 结果核实 {{ time(event.finishedAt) }}</p>
                       <p v-if="event.report?.pause_snapshot?.dailySpend != null">
                         暂停时最近记录的消耗 {{ money(event.report.pause_snapshot.dailySpend) }}<template v-if="event.report.pause_snapshot.dataAt"> · 数据截至 {{ restartTime(event.report.pause_snapshot.dataAt) }}</template>
                       </p>
@@ -215,42 +263,49 @@
                         <PlanMonitoringCoverage v-if="event.report?.patrol?.length" :checks="event.report.patrol" />
                         <p v-else>该时段未留存分项检查明细。</p>
                       </template>
-                      <p v-if="event.kind !== 'RULES_CHANGE' && event.kind !== 'PATROL'">当前结果 {{ event.status === 'SUCCEEDED' ? '已回查确认生效' : event.status === 'RECOMMENDED' ? (event.kind === 'RULE_DELIVERY_OBSERVING' ? '继续观察' : '已记录建议，尚无已执行结果') : eventStatus(event.status) }}</p>
-                      <el-button v-if="['EXECUTING','VERIFY_PENDING','UNKNOWN'].includes(event.status)" link type="primary" :loading="checking === event.id" @click="recheck(event)">只读回查结果</el-button>
+                      <p v-if="event.kind !== 'RULES_CHANGE' && event.kind !== 'PATROL' && event.kind !== 'EXTERNAL'">当前结果 {{ event.status === 'SUCCEEDED' ? '已回查确认生效' : event.status === 'RECOMMENDED' ? (event.kind === 'RULE_DELIVERY_OBSERVING' ? '继续观察' : '已记录建议，尚无已执行结果') : eventStatus(event.status) }}</p>
+                      <el-button v-if="data.operations?.manage && ['EXECUTING','VERIFY_PENDING','UNKNOWN'].includes(event.status)" link type="primary" :loading="checking === event.id" @click="recheck(event)">只读回查结果</el-button>
                     </div>
                   </details>
                 </li>
               </ol>
             </div>
           </div>
-          <el-empty v-if="!data.history.records.length" description="暂无工作记录" :image-size="50" /><el-pagination v-if="data.history.total > 20" small layout="prev, pager, next" :total="data.history.total" :page-size="20" v-model:current-page="page" />
+          <el-empty v-if="!data.unreadable?.includes('工作记录') && !data.history.records.length" description="所选时段暂无记录" :image-size="50" /><el-pagination v-if="data.history.total > 20" small layout="prev, pager, next" :total="data.history.total" :page-size="20" v-model:current-page="visiblePage" />
           <small v-if="data.history.records.length" class="work-footnote">暂停、恢复和修改规则不计入已完成任务。暂停时段不计入有效盯盘时长。</small>
         </template>
-        <template v-if="tab !== 'history' && data.view.policy.rules && !recoveryBlocked">
-          <PlanMonitoringRuleSummary :rules="transferReview ? data.view.pendingRules || data.view.policy.rules : data.view.policy.rules"
-            :title="ruleSummaryTitle" :version="transferReview ? data.transferReview?.version : data.view.version"
-            :note="ruleSummaryNote || (data.view.policy.enabled ? '已开启' : '未开启')" :description="focus.ruleNote" />
-          <PlanMonitoringRuleSummary v-if="data.view.pendingRules && !transferReview" :rules="data.view.pendingRules" title="待生效修改" note="当前未生效，须重新预检并确认" />
+        <template v-if="!detail && data.view.policy.rules">
+          <PlanMonitoringRuleSummary :rules="data.view.policy.rules"
+            :title="ruleSummaryTitle" :version="data.revisions?.active?.number"
+            :note="ruleSummaryNote || (data.view.policy.enabled ? '已开启' : '未开启')"
+            :description="focus.ruleNote || focus.description || limits[0]" />
+          <small v-if="data.revisions?.active && (planEnded || transferInactive)">
+            保存于 {{ time(data.revisions.active.savedAt) }} · 当时生效 {{ time(data.revisions.active.effectiveAt || undefined) }}
+          </small>
+          <PlanMonitoringRuleSummary v-if="data.view.pendingRules" :rules="data.view.pendingRules"
+            title="待生效修改" :version="data.revisions?.pending?.number" note="当前未生效，须重新预检并确认"
+            :description="ruleDifferences(data.view.policy.rules, data.view.pendingRules).join('；') || '配置值相同，仍需核对生效条件'" />
         </template>
+        <section v-else-if="!detail"><h3>当前规则</h3><p>尚未设置盯盘规则。</p></section>
       </template>
     </main>
     <el-dialog :model-value="!!decision" title="确认盯盘处理方案" width="min(480px, 90vw)" append-to-body :close-on-click-modal="false" :show-close="!confirming" @close="!confirming && (decision = undefined)">
       <template v-if="decision"><p>{{ decision.title }}</p><div class="summary">{{ decision.preview.action.kind === 'PAUSE' ? '暂停当前主计划' : `日预算：${money(decision.preview.action.expected)} → ${money(decision.preview.action.target)}` }}</div><p v-if="decision.preview.action.kind === 'BUDGET'">本次新增 {{ money(decision.preview.addition) }} · 今日已承诺 {{ money(decision.preview.committed) }}</p><p v-else>独立调控任务需单独确认处理。</p><el-alert v-if="decisionError" type="error" :title="decisionError" :closable="false" /></template>
-      <template #footer><el-button :disabled="confirming" @click="decision = undefined">取消</el-button><el-button type="primary" :loading="confirming" :disabled="!!decisionError" @click="confirmDecision">确认执行</el-button></template>
+      <template #footer><el-button :disabled="confirming" @click="decision = undefined">取消</el-button><el-button type="primary" :loading="confirming" :disabled="!!decisionError || !data?.operations?.decide" @click="confirmDecision">确认执行</el-button></template>
     </el-dialog>
     <PlanOptimizationPauseDialog v-model="pauseConfirmOpen" :busy="closing" :error="pauseError" :tasks="tasks" :tasks-loading="tasksLoading" :tasks-unavailable="!!taskError" @confirm="pauseOptimization" @tasks="showControlTasks" />
     <PlanOptimizationResumeDialog v-model="resumeOpen" :plan-id="planId" :preview="resumePreview" :loading="resumeLoading"
       :busy="resuming" :error="resumeError" :running-task-count="runningTasks.length"
       @confirm="resumeOptimization" @refresh="loadResumePreview" @edit="emit('edit')" @tasks="emit('data', 'controls')" />
-    <footer v-if="data && data.operations?.manage !== false && (!planEnded || data.pending.length)">
-      <el-button v-if="!planEnded && !transferInactive && data.view.policy.enabled" :loading="closing" @click="openPauseConfirmation">暂停盯盘优化</el-button>
+    <footer v-if="data && data.operations?.manage && (!planEnded || data.pending.length)">
+      <el-button v-if="!planEnded && !transferInactive && data.operations.pause" :loading="closing" @click="openPauseConfirmation">暂停盯盘优化</el-button>
       <small v-if="recoveryBlocked">{{ canCheckRecovery ? '请完成数据核对' : '请先重新授权并完成数据核对' }}</small><small v-else-if="data.view.policy.enabled && !transferInactive">暂停后经营规则不再生效，广告状态不变</small>
       <div class="footer-actions">
         <el-button v-if="data.pending.length && !paused" :loading="refreshing" @click="load">查看最新状态</el-button>
-        <el-button v-if="!planEnded && !transferInactive" :type="paused && !transferReview ? 'default' : 'primary'" :disabled="closing || resuming || recoveryChecking || state.label === '服务已停止'" @click="emit('edit')">
+        <el-button v-if="!planEnded && !transferInactive && (data.operations.configure || data.view.policy.rules)" :type="paused && !transferReview ? 'default' : 'primary'" :disabled="!data.operations.configure || closing || resuming || recoveryChecking || state.label === '服务已停止'" @click="emit('edit')">
           {{ reviewingConfig ? '核对配置' : data.view.policy.enabled || paused ? '修改规则' : '设置并开启' }}
         </el-button>
-        <el-button v-if="canResume" type="primary" :disabled="closing || recoveryBlocked" @click="openResumeConfirmation">{{ paused ? '恢复盯盘优化' : '核对并生效' }}</el-button>
+        <el-button v-if="canResume" type="primary" :disabled="!data.operations.configure || closing || recoveryBlocked || refreshing || !!data.pending.length || !!todoUnavailable" @click="openResumeConfirmation">{{ paused ? '恢复盯盘优化' : '核对并生效' }}</el-button>
       </div>
     </footer>
   </div>
@@ -260,7 +315,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Clock, CircleCheck, Document, InfoFilled, Warning, Check, Setting, Files, DataAnalysis, VideoPlay, Histogram, Coin } from '@element-plus/icons-vue';
-import { checkRows, checkTime, monitoringFocus, monitoringTodos, patrolSummary } from '@/features/delivery/monitoringPresentation';
+import { ruleDifferences, checkRows, checkTime, monitoringFocus, monitoringTodos, patrolSummary } from '@/features/delivery/monitoringPresentation';
 import PlanOptimizationReviews from './PlanOptimizationReviews.vue';
 import PlanMonitoringCoverage from './PlanMonitoringCoverage.vue';
 import PlanMonitoringRuleSummary from './PlanMonitoringRuleSummary.vue';
@@ -274,11 +329,13 @@ import { isOptimizationConfigHold } from '@/features/delivery/optimizationRules'
 import { planStatusDisplay } from '@/features/delivery/planStatus';
 import { listControlTasks, type ControlTask, type PlanListVo } from '@/features/delivery/deliveryApi';
 import type { AccountVo } from '@/features/identity/oauthApi';
-const props = defineProps<{ planId: string; plan?: PlanListVo; account?: AccountVo; startInHistory?: boolean }>();
+const props = defineProps<{ editing?: boolean; planId: string; plan?: PlanListVo; account?: AccountVo; startInHistory?: boolean }>();
 const emit = defineEmits<{ edit: []; close: []; saved: []; data: [tab: string] }>();
 const authorizationRecovery = defineModel<'recheck' | 'reauthorize' | 'opened'>('authorizationRecovery');
-const router = useRouter(), tab = ref(props.startInHistory ? 'history' : 'overview'), today = ref(false), category = ref('ALL'), days = ref(props.startInHistory ? 180 : 7), page = ref(1);
-const categories = [{ value: 'ALL', label: '全部' }, { value: 'PATROL', label: '巡检摘要' }, { value: 'RISK', label: '风险处理' }, { value: 'GROWTH', label: '增长优化' }, { value: 'RULES', label: '规则变更' }];
+const router = useRouter(), tab = ref(props.startInHistory ? 'history' : 'overview'), today = ref(false), category = ref('ALL'), days = ref(7), page = ref(1);
+const lastReliable = ref<string>();
+const todoUnavailable = computed(() => data.value?.unreadable?.some(s => ['待办建议','操作核实'].includes(s)));
+const categories = [{ value: 'ALL', label: '全部' }, { value: 'KEY', label: '关键事件' }, { value: 'PATROL', label: '巡检摘要' }, { value: 'RULES', label: '规则变更' }];
 const followingReviewStatuses = ['TRACKING', 'OBSERVING', 'WAITING_DATA'];
 const data = ref<OptimizationDetails>(), loading = ref(true), refreshing = ref(false), closing = ref(false), checking = ref(''), error = ref(''), taskError = ref('');
 const resumeOpen = ref(false), resumeLoading = ref(false), resuming = ref(false), resumeError = ref('');
@@ -300,17 +357,19 @@ const transferInactive = computed(() => data.value?.view.holdReason === 'TRANSFE
 const planName = computed(() => data.value?.view.planName || props.plan?.name || '当前投放计划');
 const dayKey = (date: Date) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 const dataLink = computed(() => {
-  if (!data.value || error.value || (!props.plan?.qcPlanId && !data.value.view.result?.plan_id)) return;
+  if (!data.value || !data.value.view.accountId || data.value.view.unavailableReason === '草稿尚未发布') return;
   const cutoff = new Date(data.value.generatedAt || Date.now());
   const end = dayKey(cutoff);
   const earliest = dayKey(new Date(cutoff.getTime() - 179 * 86400000));
   const first = data.value.firstEnabledAt ? dayKey(new Date(data.value.firstEnabledAt)) : end;
   const start = today.value ? end : first < earliest ? earliest : first;
-  return { path: '/campaigns', query: { ...router.currentRoute.value.query, plan: props.planId, tab: 'data', planStart: start, planEnd: end } };
+  return { path: '/campaigns', query: { ...router.currentRoute.value.query, accountId: data.value.view.accountId,
+    plan: props.planId, tab: 'data', planStart: start, planEnd: end } };
 });
 const basicChecked = computed(() => data.value?.coverage?.some(check => check.code === 'DELIVERY' && check.lastSuccessAt && check.status !== 'STOPPED'));
 const ruleSummaryTitle = computed(() => planEnded.value || transferInactive.value ? '历史规则' : transferReview.value ? '待核对规则' : paused.value || data.value?.view.holdReason ? '已保存规则' : '当前规则');
-const ruleSummaryNote = computed(() => transferReview.value || paused.value ? '当前未生效' : data.value?.view.holdReason ? state.value.label : '');
+const ruleSummaryNote = computed(() => planEnded.value || transferInactive.value ? '历史只读' :
+  transferReview.value ? '待核对' : paused.value ? '已暂停' : data.value?.view.holdReason ? state.value.label : '');
 const reviewingConfig = computed(() => !!data.value?.view.policy.rules && data.value.view.policy.enabled && isOptimizationConfigHold(data.value.view.holdReason));
 const canResume = computed(() => !planEnded.value && !transferReview.value && !transferInactive.value && (paused.value || !!data.value?.view.pendingRules ||
   ['AUTHORIZATION_REQUIRED', 'SERVICE_EXPIRED', 'REVISION_REQUIRED'].includes(data.value?.view.holdReason || '')));
@@ -338,12 +397,50 @@ const state = computed(() => {
   const status = planEnded.value ? 'FINISHED' : verifiedDelivery.value ? planDisplay.value.group : undefined;
   return optimizationDetailState(data.value, status, accountStatus.value, runningTasks.value.length);
 });
-const expanded = ref(false);
+const failedAt = ref<string>();
+const detailTitles = { limits: '当前限制', duration: '有效盯盘时长', checks: '检查详情', FOUND: '发现优化点', COMPLETED: '已核实处理', PROTECTION: '消耗保护记录' };
+type Detail = keyof typeof detailTitles;
+const detail = ref<Detail>();
+const metric = computed(() => detail.value && ['FOUND','COMPLETED','PROTECTION'].includes(detail.value) ? detail.value : undefined);
+const metricPage = ref(1);
+const visiblePage = computed({
+  get: () => metric.value ? metricPage.value : page.value,
+  set: value => { if (metric.value) metricPage.value = value; else page.value = value; },
+});
+const positions = new Map<string, number>();
+function openDetail(value: Detail) {
+  positions.set(tab.value, scrollArea.value?.scrollTop || 0);
+  metricPage.value = 1;
+  detail.value = value;
+  scrollArea.value?.scrollTo({ top: 0 });
+}
+async function back() {
+  detail.value = undefined;
+  await nextTick();
+  scrollArea.value?.scrollTo({ top: positions.get(tab.value) || 0 });
+}
+const limits = computed(() => {
+  const list = data.value?.limitations || [];
+  const remaining = runningTasks.value.length && planDisplay.value.group === 'PAUSED'
+    ? ['主计划已暂停，仍有 ' + runningTasks.value.length + ' 项独立任务运行，可能继续消耗'] : [];
+  return [...new Set([...remaining, ...list, taskError.value].filter(Boolean).concat(
+    focus.value?.warning && !list.some(item => item.includes('分钟')) ? [focus.value.warning] : []))];
+});
+function todoEvidence(id: string) {
+  const event = [...(data.value?.pending || []), ...(data.value?.actions || [])].find(item => item.id === id);
+  if (event) return checkTime(event.createdAt) + ' · ' + (event.status === 'UNKNOWN' ? '回执不明，先核查，勿重复提交' : event.evidence);
+  if (id === 'authorization') return '授权待核实，无法确认广告是否继续消耗';
+  return '待核对 · ' + checkTime(data.value?.revisions?.pending?.savedAt || data.value?.transferReview?.changedAt) + ' · 未确认的修改不会执行';
+}
+function locateAction(id: string) {
+  scrollArea.value?.querySelector<HTMLElement>('[data-event="' + CSS.escape(id) + '"]')?.scrollIntoView({block: 'center'});
+}
+const isSave = (event: OptimizationEvent) => ['ENABLE','EDIT','EDIT_PENDING','TRANSFER_REVIEW_CONFIRMED'].includes(event.report?.activity || '');
 const focus = computed(() => data.value && monitoringFocus(data.value, planDisplay.value, state.value, !!verifiedDelivery.value));
 const rows = computed(() => {
   const note = taskError.value ? '调控任务未核实' : tasksLoading.value ? '正在核对调控任务'
     : runningTasks.value.length ? runningTasks.value.length + ' 项调控任务进行中'
-    : tasks.value.length ? tasks.value.length + ' 项调控任务状态待核实' : '暂无已确认的进行中调控任务';
+    : tasks.value.length ? tasks.value.length + ' 项调控任务状态待核实' : data.value?.view.bidType === 'CUSTOM' ? '本次查询未发现进行中任务' : '独立调控任务未单独查询';
   return checkRows(data.value?.coverage || [], data.value?.view.result, focus.value?.waiting, note);
 });
 const canShowCurrent = computed(() => !!data.value && !planEnded.value && !error.value && !data.value.pending.length && data.value.view.policy.enabled && !data.value.view.error && !data.value.view.stale && !data.value.view.holdReason && planDisplay.value.group === 'DELIVERING' && state.value.label !== '授权失效');
@@ -351,7 +448,7 @@ const recommendations = computed(() => canShowCurrent.value ? data.value?.view.r
 const todos = computed(() => {
   if (planEnded.value || transferInactive.value || !data.value) return [];
   return monitoringTodos(data.value, transferReview.value || reviewingConfig.value,
-    recoveryBlocked.value || ['授权失效', '待核对授权'].includes(state.value.label), recommendations.value, eventFor);
+    recoveryBlocked.value || ['授权失效', '待核对授权'].includes(state.value.label), data.value.operations?.decide ? recommendations.value : [], eventFor);
 });
 const todoCount = computed(() => todos.value.length);
 const watching = computed(() => recommendations.value.find(item => item.type === 'DELIVERY_OBSERVING'));
@@ -377,10 +474,13 @@ function historyItem(event: OptimizationEvent) {
   const tag = event.kind === 'RULE_DELIVERY_OBSERVING' && event.status === 'RECOMMENDED' ? '继续观察' : eventStatus(event.status);
   const entry = { event, title: event.title, tag, description: event.evidence || '', subtitle: '' };
   if (event.kind === 'PATROL') return patrolSummary(event);
+  if (event.kind === 'EXTERNAL') return { ...entry, tag: '外部操作', subtitle: '人工操作 · 非小灵执行' };
   if (event.kind !== 'RULES_CHANGE') return entry;
   entry.tag = report?.operator || '';
-  const config = `配置 v${event.version}`;
+  const config = isSave(event) ? '规则 V' + event.version : '盯盘规则';
   switch (report?.activity) {
+    case 'EDIT_PENDING':
+      return { ...entry, title: '已保存待生效修改', subtitle: [config, '保存时未生效', ...ruleDifferences(report.previous_rules, rules)].join(' · ') };
     case 'TRANSFER_REVIEW_REQUIRED':
       return { ...entry, tag: '规则待核对', subtitle: `${modeLabel(report.source_mode)} → ${modeLabel(report.target_mode)} · ${config}` };
     case 'TRANSFER_REVIEW_CONFIRMED':
@@ -392,16 +492,9 @@ function historyItem(event: OptimizationEvent) {
         subtitle: rules?.protectionAction === 'AUTO_PAUSE' ? `${config} · 授权范围为本计划消耗保护` : config };
     case 'RESUME_CHECK':
       return { ...entry, description: `当日已消耗 ${money(report.daily_spend)}，保护金额 ${money(rules?.spendProtection)}，已用追加额度 ${money(report.daily_committed_addition)}。`,
-        subtitle: report.fetched_at ? `数据截至 ${restartTime(report.fetched_at)} · 核对通过` : '核对通过' };
+        subtitle: report.fetched_at ? `报表读取于 ${restartTime(report.fetched_at)} · 核对通过` : '核对通过' };
     case 'EDIT': {
-      const previous = report.previous_rules;
-      const labels = { roiFloor: '目标 ROI', spendReminder: '提醒金额', spendProtection: '保护金额', protectionAction: '暂停方式',
-        runawayMinutes: '跑飞窗口', runawaySpend: '跑飞提醒金额', maxAddition: '单次追加上限', dailyAddition: '每日追加上限' } as const;
-      const changes = rules && previous ? (Object.keys(labels) as (keyof typeof labels)[]).filter(key => rules[key] !== previous[key]).map(key => {
-        const format = (value: number | string) => key === 'protectionAction' ? (value === 'AUTO_PAUSE' ? '自动暂停' : '逐次确认')
-          : key === 'runawayMinutes' ? `${value}分钟` : key === 'roiFloor' ? number(value) : money(value);
-        return `${labels[key]} ${format(previous[key])} → ${format(rules[key])}`;
-      }) : [];
+      const changes = ruleDifferences(report.previous_rules, rules);
       return { ...entry, title: '修改规则', description: `已保存${config}${report.enabled === false ? '，仍保持暂停' : ''}。`,
         subtitle: changes.join(' · ') };
     }
@@ -415,11 +508,15 @@ function historyItem(event: OptimizationEvent) {
       return { ...entry, subtitle: config };
   }
 }
+function timelineTime(event: OptimizationEvent) {
+  return (metric.value === 'COMPLETED' || metric.value === 'PROTECTION') && event.finishedAt
+    ? event.finishedAt : event.createdAt;
+}
 const historyGroups = computed(() => {
   const groups = new Map<string, { day: string; label: string; records: ReturnType<typeof historyItem>[] }>();
   const todayInShanghai = shanghaiDay(new Date());
   for (const event of data.value?.history.records || []) {
-    const date = new Date(event.createdAt);
+    const date = new Date(timelineTime(event));
     const day = shanghaiDay(date);
     let group = groups.get(day);
     if (!group) {
@@ -432,13 +529,6 @@ const historyGroups = computed(() => {
   return [...groups.values()];
 });
 function showHistory(value: string) { category.value = value; tab.value = 'history'; }
-async function showCompleted() {
-  tab.value='current';
-  await nextTick();
-  const section=scrollArea.value?.querySelector<HTMLElement>('.verified-actions');
-  if(section){section.scrollIntoView({block:'nearest'});section.focus({preventScroll:true});}
-  else showHistory('ALL');
-}
 function eventFor(item: MonitoringRecommendation) { return data.value?.actions?.find(e => e.title === item.title && (item.action ? JSON.stringify(e.proposal) === JSON.stringify(item.action) : !e.proposal)); }
 async function preview(item: MonitoringRecommendation) {
   const event = eventFor(item); if (!event || deciding.value) return;
@@ -475,12 +565,32 @@ async function handoff(item: MonitoringRecommendation) {
 }
 async function load() {
   const current = ++revision; refreshing.value = true;
-  const history = tab.value === 'history';
-  try { const value = await getOptimizationDetails(props.planId, { today: today.value, category: history ? category.value : 'ALL', days: history ? days.value : 7, pageNum: history ? page.value : 1, pageSize: 20 }); if (!disposed && current === revision) { data.value = value; error.value = ''; } }
+  const id = props.planId;
+  const query = { today: today.value, category: metric.value || category.value,
+    days: metric.value ? (today.value ? 1 : 180) : days.value, pageNum: visiblePage.value, pageSize: 20 };
+  try {
+    const value = await getOptimizationDetails(id, query);
+    if (disposed || current !== revision || props.editing || props.planId !== id) return;
+    if (value.planId && value.planId !== id || value.view.version < (data.value?.view.version || 0) ||
+        value.tenantId && data.value?.tenantId && value.tenantId !== data.value.tenantId ||
+        props.plan?.accountId && value.view.accountId !== props.plan.accountId)
+      throw new Error('计划或规则版本已变化，请重试');
+    if (data.value && !props.editing && value.view.version !== data.value.view.version)
+      ElMessage.info('规则或授权状态已变化，已更新盯盘详情');
+    if (!value.unreadable?.length) lastReliable.value = value.generatedAt;
+    data.value = value;
+    failedAt.value = undefined;
+    error.value = '';
+  }
   catch (err) {
     if (!disposed && current === revision) {
       const failure = requestFailure(err);
-      if ([401, 403, 1405].includes(failure.code || 0)) { data.value = undefined; tasks.value = []; }
+      failedAt.value = data.value?.generatedAt || failedAt.value;
+      data.value = undefined;
+      tasks.value = [];
+      decision.value = undefined;
+      pauseConfirmOpen.value = resumeOpen.value = false;
+      if ([401, 403, 1405].includes(failure.code || 0)) { failedAt.value = undefined; lastReliable.value = undefined; }
       error.value = failure.message;
     }
   }
@@ -532,13 +642,18 @@ async function checkRecovery() {
   }
 }
 async function loadTasks(forRecovery = false): Promise<boolean> {
+  if (!data.value || planEnded.value || state.value.label === '服务已停止' || accountStatus.value !== 'ACTIVE') {
+    tasks.value = [];
+    taskError.value = '';
+    return false;
+  }
   if (tasksLoading.value || recoveryBlocked.value && !forRecovery) return false;
   if ((data.value?.view.qcStatus ?? props.plan?.qcStatus) === 'TRANSFER_ARCHIVED') { tasks.value = []; taskError.value = ''; return true; }
   if (props.plan?.smartBidType !== 'SMART_BID_CUSTOM' && data.value?.view.bidType !== 'CUSTOM') return true;
   tasksLoading.value = true;
   const values = await Promise.allSettled(['一键起量', '素材追投'].map(async kind => (await listControlTasks(props.planId, kind)).map(task => ({ ...task, kind }))));
   tasksLoading.value = false;
-  if (disposed || recoveryBlocked.value && !forRecovery) return false;
+  if (!data.value || disposed || recoveryBlocked.value && !forRecovery) return false;
   if (values.some(value => value.status === 'rejected' && handleAuthorizationFailure(value.reason))) {
     refreshAuthorizationStatus();
     return false;
@@ -619,21 +734,26 @@ async function resumeOptimization() {
   }
 }
 async function recheck(event: OptimizationEvent) { if (checking.value) return; checking.value = event.id; try { await recheckOptimization(event.id); await load(); emit('saved'); } catch (err: any) { error.value = err?.response?.data?.message || err?.message || '暂时无法核实，请稍后重试'; } finally { checking.value = ''; } }
-watch([today, category, days], () => {
-  if (page.value === 1) void load();
-  else page.value = 1;
+watch([category, days], () => { page.value = 1; });
+watch([today, category, days, visiblePage, metric], () => {
+  loading.value = true;
+  void load();
 });
-watch(page, () => { if (tab.value === 'history') void load(); });
-watch(tab, (value, previous) => {
-  scrollArea.value?.scrollTo({ top: 0 });
-  scrollArea.value?.parentElement?.scrollTo({ top: 0 });
-  if (value === 'history' || previous === 'history') void load();
+watch(tab, async (value, previous) => {
+  if (!detail.value) positions.set(previous, scrollArea.value?.scrollTop || 0);
+  detail.value = undefined;
+  await nextTick();
+  scrollArea.value?.scrollTo({ top: positions.get(value) || 0 });
+});
+watch(() => props.editing, editing => {
+  if (editing) { revision++; refreshing.value = false; }
+  else { loading.value = true; void load(); }
 });
 watch([canResume, accountStatus], ([recoverable, status]) => {
   if (recoverable && status && status !== 'ACTIVE') requireAuthorizationRecovery();
 }, { flush: 'sync' });
 watch(recoveryBlocked, blocked => { if (blocked) tab.value = 'current'; });
-async function poll() { if (disposed) return; if (!refreshing.value && !closing.value && !resuming.value && !confirming.value) { await load(); await loadTasks(); } if (!disposed) timer = setTimeout(poll, 30000); }
+async function poll() { if (disposed) return; if (!props.editing && !refreshing.value && !closing.value && !resuming.value && !confirming.value) { await load(); await loadTasks(); } if (!disposed) timer = setTimeout(poll, 30000); }
 onMounted(async () => {
   window.addEventListener('focus', refreshAuthorizationStatus);
   await load();
@@ -892,4 +1012,16 @@ footer small{display:none}
  .monitor-details .focus p{margin-left:0}
  .limit{font-size:12px;padding:5px 8px}
 }
+@media(min-width:691px){
+  .monitor-details .focus p,.monitor-details .limit,.monitor-details .checks>div,
+  .monitor-details .follow-row,.monitor-details main p,.monitor-details .work-timeline summary{
+    font-size:14px;line-height:1.5
+  }
+  .monitor-details .badge,.monitor-details .completed-row small{font-size:12px}
+  .monitor-details .limit button{flex-shrink:0}
+  .monitor-details main{padding-bottom:18px;overscroll-behavior:contain}
+}
+.todos li{overflow-wrap:anywhere}
+.todos small{display:block}
+.monitor-details :is(button,a,summary):focus-visible{outline:2px solid var(--el-color-primary);outline-offset:2px}
 </style>

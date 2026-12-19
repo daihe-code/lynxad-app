@@ -130,8 +130,8 @@
       <button type="button" class="insights-close" aria-label="关闭计划运营面板" @click="closeInsights">×</button>
       <PlanInsights v-if="insightsPlanId" :key="insightsPlanId" :plan-id="insightsPlanId" :tab="insightsTab" :initial-range="insightsRange" @tab="setInsightsTab" @range="setInsightsRange" @changed="load()" />
     </el-drawer>
-    <el-drawer :model-value="!!optimizationPlanId" :with-header="false" size="min(760px, 100vw)" class="optimization-drawer" destroy-on-close :before-close="closeInsights">
-      <PlanOptimization v-if="optimizationPlanId" :key="`${optimizationPlanId}:${route.query.tab}`" :plan-id="optimizationPlanId" :plan="optimizationPlan" :account="accounts.find(account => account.accountId === optimizationPlan?.accountId)" :start-in-setup="startInOptimizationSetup" :start-in-history="startInOptimizationHistory" :start-in-rule-review="startInOptimizationReview" @saved="loadOptimizationStatuses(records)" @close="closeInsights" @data="setInsightsTab($event)" />
+    <el-drawer :model-value="!!optimizationPlanId" :with-header="false" size="min(760px, 100vw)" class="optimization-drawer" destroy-on-close :before-close="guardOptimizationClose">
+      <PlanOptimization ref="optimizationPanel" v-if="optimizationPlanId" :key="`${optimizationPlanId}:${route.query.tab}`" :plan-id="optimizationPlanId" :plan="optimizationPlan" :account="accounts.find(account => account.accountId === optimizationPlan?.accountId)" :start-in-setup="!readOnlyRole && startInOptimizationSetup" :start-in-history="startInOptimizationHistory" :start-in-rule-review="!readOnlyRole && startInOptimizationReview" @saved="loadOptimizationStatuses(records)" @close="closeInsights" @data="setInsightsTab($event)" />
     </el-drawer>
   </div>
 </template>
@@ -172,6 +172,10 @@ import { recentRange, rangeError, shanghaiToday, shiftDay, type StatisticsRange 
 
 const user = useUserStore();
 const router = useRouter(), route = useRoute(), wizard = useWizardStore();
+const optimizationPanel = ref<InstanceType<typeof PlanOptimization>>();
+async function guardOptimizationClose() {
+  if (await optimizationPanel.value?.canDiscard() !== false) closeInsights();
+}
 const startInOptimizationHistory = computed(() => route.query.tab === 'optimization-history');
 const startInOptimizationReview = computed(() => route.query.tab === 'optimization-review');
 const startInOptimizationSetup = computed(() => route.query.tab === 'optimization-setup');

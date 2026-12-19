@@ -80,7 +80,7 @@ public class WorkspaceRequestGuard implements HandlerInterceptor,WebMvcConfigure
                 || path.startsWith("/api/v1/optimization/") || path.startsWith("/api/v1/agentops/")) {
             // A local monitoring stop and receipt lookups remain possible without a paid service.
             return !("POST".equals(method) && (path.matches("/api/v1/delivery/plans(?:/[^/]+)?/(sync|sync-detail|audit-refresh)")
-                    || path.matches("/api/v1/delivery/plans/[^/]+/optimization/rules/pause")
+                    || path.matches("/api/v1/delivery/plans/[^/]+/optimization/rules/pause(?:/intent)?")
                     || path.matches("/api/v1/delivery/creation/[^/]+/(reconcile|materials/[^/]+/sync/reconcile)")
                     || path.matches("/api/v1/creative/assets/[^/]+/sync/reconcile")
                     || path.matches("/api/v1/optimization/history/[^/]+/(recheck|acknowledge)")));

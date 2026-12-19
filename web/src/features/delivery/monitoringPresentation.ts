@@ -1,4 +1,4 @@
-import type { MonitoringCoverage, MonitoringReport, MonitoringRecommendation, OptimizationDetails, OptimizationEvent } from './optimizationApi';
+import type { OptimizationRules, MonitoringCoverage, MonitoringReport, MonitoringRecommendation, OptimizationDetails, OptimizationEvent } from './optimizationApi';
 import type { PlanStatusDisplay } from './planStatus';
 import { planStatusDisplay } from './planStatus.ts';
 
@@ -23,8 +23,8 @@ function spendText(report?: MonitoringReport) {
 
 // A report fetch is not evidence of the platform's conversion or refund update time.
 function dataText(check: MonitoringCoverage, report?: MonitoringReport) {
-  const stamp = check.dataAsOf ? '数据截至 ' + checkTime(check.dataAsOf)
-    : check.fetchedAt ? '报表读取于 ' + checkTime(check.fetchedAt) : '';
+  const stamp = [check.dataAsOf && '数据截至 ' + checkTime(check.dataAsOf),
+    check.fetchedAt && '报表读取于 ' + checkTime(check.fetchedAt)].filter(Boolean).join('；');
   const sales = report?.complete ? (report.daily_net_revenue == null ? '成交数据待更新' : '净成交 ' + amount(report.daily_net_revenue)) : '';
   return [spendText(report), sales, stamp].filter(Boolean).join('；') || check.result;
 }
@@ -61,7 +61,7 @@ export function checkRows(checks: MonitoringCoverage[], report?: MonitoringRepor
 
 export function monitoringFocus(data: OptimizationDetails, plan: PlanStatusDisplay, state: { label: string; reason: string }, verified: boolean) {
   const { view, coverage = [] } = data;
-  const active = verified && view.policy.enabled && !view.holdReason && !view.pendingRules && !view.stale && !view.error
+  const active = verified && view.policy.enabled && !view.holdReason && (!view.pendingRules || !!view.policy.rules) && !view.stale && !view.error
     && !['服务已停止', '授权失效', '已结束'].includes(state.label);
   const waiting = active && (plan.group === 'PAUSED' || state.label === '等待投放');
   const manual = waiting && plan.detail === 'DISABLE';
@@ -96,6 +96,7 @@ export function monitoringFocus(data: OptimizationDetails, plan: PlanStatusDispl
 
 export function monitoringTodos(data: OptimizationDetails, rules: boolean, authorization: boolean,
   recommendations: MonitoringRecommendation[], eventFor: (item: MonitoringRecommendation) => OptimizationEvent | undefined) {
+  if (data.operations?.manage === false) return [];
   const items = new Map<string, string>();
   if (rules || data.view.pendingRules) items.set('rules', '核对变更后的盯盘规则');
   if (authorization) items.set('authorization', '核对广告账户授权');
@@ -128,6 +129,26 @@ export function patrolSummary(event: OptimizationEvent) {
   const subtitle = [report?.check_count ? '检查 ' + report.check_count + ' 次' : '',
     data?.fetchedAt ? '报表读取 ' + checkTime(data.fetchedAt) : '',
     event.finishedAt ? '最近检查 ' + checkTime(event.finishedAt) : '',
-    '规则 V' + event.version].filter(Boolean).join(' · ');
+    ].filter(Boolean).join(' · ');
   return { event, title, tag, description, subtitle };
+}
+
+const labelsByField: Record<keyof OptimizationRules, string> = {
+  roiFloor: '目标净成交ROI', spendReminder: '当天消耗提醒', spendProtection: '消耗保护',
+  protectionAction: '达到保护金额', runawayMinutes: '跑飞观察时间', runawaySpend: '跑飞消耗',
+  maxAddition: '单次追加上限', dailyAddition: '当日累计追加上限',
+};
+export function ruleDifferences(before?: OptimizationRules | null, after?: OptimizationRules | null) {
+  if (!before || !after) return [];
+  return (Object.keys(labelsByField) as (keyof OptimizationRules)[]).flatMap(key => {
+    const describe = (rules: OptimizationRules) => {
+      const value = rules[key];
+      if (value == null) return '未记录';
+      if (key === 'protectionAction') return value === 'AUTO_PAUSE' ? '允许自动暂停本计划' : '暂停须确认';
+      if (key === 'runawayMinutes') return value + '分钟';
+      return key === 'roiFloor' ? Number(value).toFixed(2) : amount(String(value));
+    };
+    const a = describe(before), b = describe(after);
+    return a === b ? [] : [labelsByField[key] + '：' + a + ' → ' + b];
+  });
 }

@@ -32,6 +32,14 @@ public class OptimizationRuleMetricsStore {
     }
     public void reset(String tenant,String plan){jdbc.update("UPDATE optimization_rule_day SET last_eligible=FALSE WHERE tenant_id=? AND plan_id=?",tenant,plan);}
     public long seconds(String tenant,String plan,boolean today){String sql="SELECT COALESCE(SUM(effective_seconds),0) FROM optimization_rule_day WHERE tenant_id=? AND plan_id=?";return today?jdbc.queryForObject(sql+" AND day_key=?",Long.class,tenant,plan,LocalDate.now(ZoneId.of("Asia/Shanghai")).toString()):jdbc.queryForObject(sql,Long.class,tenant,plan);}
+    public record Day(String day,long seconds,Instant lastObservedAt) {}
+    public java.util.List<Day> breakdown(String tenant,String plan,boolean today) {
+        return jdbc.query("""
+            SELECT day_key,effective_seconds,last_observed_at FROM optimization_rule_day
+            WHERE tenant_id=? AND plan_id=? AND day_key>=? ORDER BY day_key DESC
+            """,(r,i)->new Day(r.getString(1),r.getLong(2),r.getTimestamp(3)==null?null:r.getTimestamp(3).toInstant()),
+            tenant,plan,today?LocalDate.now(ZONE).toString():"0001-01-01");
+    }
 
     /** The outbox retains seven days of checks; only completed platform observations count. */
     public RecentChecks recentChecks(String tenant,String plan,boolean today,Instant until) {

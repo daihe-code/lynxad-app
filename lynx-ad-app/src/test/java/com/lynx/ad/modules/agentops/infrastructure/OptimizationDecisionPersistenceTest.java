@@ -30,7 +30,7 @@ class OptimizationDecisionPersistenceTest {
         var ds=new DriverManagerDataSource("jdbc:h2:mem:monitor_"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE","sa","");jdbc=new JdbcTemplate(ds);var tx=new DataSourceTransactionManager(ds);
         try(var c=ds.getConnection()){for(String migration:List.of("V22__plan_transfer.sql","V28__optimization_monitor.sql","V29__optimization_execution.sql","V50__optimization_rule_details.sql","V51__optimization_decision_reviews.sql","V55__optimization_rule_lifecycle.sql"))ScriptUtils.executeSqlScript(c,new ClassPathResource("db/migration-mysql/"+migration));}
         jdbc.execute("CREATE TABLE sys_tenant(id VARCHAR(64) PRIMARY KEY)");jdbc.update("INSERT INTO sys_tenant VALUES('tenant')");jdbc.execute("CREATE TABLE notification(id VARCHAR(36) PRIMARY KEY,tenant_id VARCHAR(64),channel VARCHAR(20),title VARCHAR(255),body TEXT,biz_type VARCHAR(64),biz_id VARCHAR(64),sent_at TIMESTAMP)");
-        jdbc.execute("CREATE TABLE agent_action(tenant_id VARCHAR(64),ad_plan_id VARCHAR(64),action_type VARCHAR(32),result VARCHAR(16),snapshot_ts TIMESTAMP(3))");
+        jdbc.execute("CREATE TABLE agent_action(id VARCHAR(36),tenant_id VARCHAR(64),ad_plan_id VARCHAR(64),action_type VARCHAR(32),result VARCHAR(16),snapshot_ts TIMESTAMP(3))");
         var p=mock(AdPlan.class);plan=p;when(p.tenantId()).thenReturn(new TenantId("tenant"));when(p.id()).thenReturn(new PlanId("plan"));when(p.accountId()).thenReturn(new AccountId("account"));when(p.awemeId()).thenReturn(new AwemeId("aweme"));when(p.name()).thenReturn(new PlanName("测试计划"));when(p.qcPlanId()).thenReturn(Optional.of(new QcPlanId("123")));when(p.status()).thenReturn(PlanStatus.DELIVERING);
         repo=mock(AdPlanRepository.class);when(repo.findById(new TenantId("tenant"),new PlanId("plan"))).thenReturn(Optional.of(p));store=new OptimizationStore(jdbc,json,tx);journal=new OptimizationAutomationStore(jdbc,json,tx,repo);confirmations=new OptimizationConfirmationStore(jdbc,json,tx);reviews=new OptimizationReviewStore(jdbc,json);
         var d=OptimizationPolicy.defaults();var rules=new OptimizationRules(BigDecimal.ONE,new BigDecimal("400"),new BigDecimal("480"),"CONFIRM",5,new BigDecimal("100"),new BigDecimal("100"),new BigDecimal("200"));
@@ -224,6 +224,19 @@ class OptimizationDecisionPersistenceTest {
         assertEquals(0,metrics.recentChecks("tenant","plan",false,timestamp.toInstant().minusSeconds(1)).count());
     }
 
+    @Test void onlyRecordedManualChangesAreExternalAndNeverCountedAsWork(){
+        jdbc.update("INSERT INTO agent_action VALUES('one','tenant','plan','MANUAL_DISABLE','DONE',?)",Timestamp.from(Instant.now()));
+        jdbc.update("INSERT INTO agent_action VALUES('two','tenant','plan','MANUAL_ENABLE','UNKNOWN',?)",Timestamp.from(Instant.now()));
+        var records=journal.ruleHistory("tenant","plan","KEY",7,1,20);
+        assertEquals(1,records.total());
+        assertEquals("EXTERNAL",records.records().getFirst().kind());
+        assertEquals("人工暂停广告",records.records().getFirst().title());
+        assertEquals(1,journal.ruleHistory("tenant","plan","ALL",7,1,20).total());
+        assertEquals(0,journal.ruleHistory("other","plan","ALL",7,1,20).total());
+        assertEquals(0,journal.ruleHistory("tenant","plan","FOUND",7,1,20).total());
+        assertEquals(new OptimizationAutomationStore.RuleSummary(0,0,0),journal.ruleSummary("tenant","plan",false));
+    }
+
     @Test void patrolMergesRepeatedChecksWithoutInflatingProgressAndKeepsScope() {
         store.automationStore(journal);
         var clock=LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(1).atTime(12,0).atZone(ZoneId.of("Asia/Shanghai")).toInstant();
@@ -262,6 +275,10 @@ class OptimizationDecisionPersistenceTest {
             Timestamp.from(start.minusSeconds(1)),Timestamp.from(start),action.id());
         assertEquals(new OptimizationAutomationStore.RuleSummary(0,1,1),journal.ruleSummary("tenant","plan",true));
         assertEquals(action.id(),journal.recentVerifiedActions("tenant","plan",true,null).getFirst().id());
+        assertEquals(1,journal.ruleHistory("tenant","plan","COMPLETED",1,1,20).total());
+        assertEquals(1,journal.ruleHistory("tenant","plan","PROTECTION",1,1,20).total());
+        assertEquals(0,journal.ruleHistory("tenant","plan","FOUND",1,1,20).total());
+        assertEquals(1,journal.ruleHistory("tenant","plan","FOUND",180,1,20).total());
     }
 
     @Test void localPauseDoesNotNeedProviderAndKeepsIndependentSubscriptionAndRevisionBlocks() {
@@ -281,6 +298,10 @@ class OptimizationDecisionPersistenceTest {
         assertEquals(blocked.version()+1,paused.version());
         assertEquals(OptimizationStore.SERVICE_HOLD,paused.holdReason());
         assertNotNull(paused.pendingRules());
+        var revisions=journal.revisions("tenant","plan",paused.version(),true);
+        assertNotNull(revisions.pending());
+        assertEquals(state.version()+1,revisions.pending().number());
+        assertNull(revisions.pending().effectiveAt());
         verify(gateway,never()).writable(any());
         verifyNoInteractions(insights,execution);
     }
@@ -682,6 +703,10 @@ class OptimizationDecisionPersistenceTest {
         assertNull(recovered.holdReason());
         assertNull(recovered.pendingRules());
         assertEquals(changed,recovered.policy().rules());
+        var effective=journal.revisions("tenant","plan",recovered.version(),false).active();
+        assertNotNull(effective);
+        assertEquals(held.version(),effective.number());
+        assertNotNull(effective.effectiveAt());
         verify(gateway,never()).write(any(),any());
     }
 

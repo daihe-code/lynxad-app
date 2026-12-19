@@ -7,6 +7,12 @@
     </header>
     <main ref="scrollArea" @scroll="onScroll">
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+      <section v-if="conflict">
+        <strong>规则已变化，您的输入已保留。请对照最新配置后重新确认。</strong>
+        <p v-for="line in ruleDifferences(conflict.pendingRules || conflict.policy.rules, form)" :key="line">{{ line }}</p>
+        <el-button @click="useLatest(false)">载入最新配置</el-button>
+        <el-button @click="useLatest(true)">保留输入，重新核对</el-button>
+      </section>
       <el-alert v-if="view && !view.available" :title="view.unavailableReason || '当前计划暂不可开启盯盘'" type="warning" :closable="false" />
       <template v-if="form">
         <el-alert v-if="transferReview" :title="paused ? '请按新投放方式核对规则。确认后仍保持盯盘暂停，不会恢复广告。' : '请按新投放方式核对规则。预检校验通过后恢复经营规则，不会恢复广告。'" type="warning" :closable="false" show-icon />
@@ -52,7 +58,7 @@
         <section class="capabilities"><button class="expand" :aria-expanded="expanded" @click="expanded = !expanded"><h3>能力与处理说明 <span class="tag">了解即可</span></h3><span>{{ expanded ? '收起' : '展开' }}⌄</span></button><template v-if="expanded"><h4>小灵会寻找哪些机会？</h4><table><thead><tr><th>发现的表现</th><th>对应处理建议</th></tr></thead><tbody><tr v-for="row in opportunities" :key="row[0]"><td>{{ row[0] }}</td><td>{{ row[1] }}</td></tr></tbody></table><h4>发现机会后怎样处理？</h4><p>先核对数据、投放资格、当前消耗和运行任务，再给出具体建议。每次说明原因、预算和观察安排，由你确认后执行，并继续跟踪结果。</p><p>有跑飞或其他消耗风险时，先处理风险，暂缓追加投入建议；不会自动提高消耗保护金额。</p></template></section>
       </template>
     </main>
-    <footer><small>{{ dirty ? '修改尚未保存' : '' }}</small><div><el-button :disabled="saving" @click="emit('close')">取消</el-button><el-button v-if="view?.available" type="primary" :loading="saving" :disabled="!form" @click="save">{{ saveLabel }}</el-button></div></footer>
+    <footer><small>{{ dirty ? '修改尚未保存' : '' }}</small><div><el-button :disabled="saving" @click="emit('close')">取消</el-button><el-button v-if="view?.available" type="primary" :loading="saving" :disabled="!form || !!conflict" @click="save">{{ saveLabel }}</el-button></div></footer>
   </div>
 </template>
 <script setup lang="ts">
@@ -63,6 +69,7 @@ import { requestFailure } from '@/api/apiErrors';
 import { getOptimizationRules, previewOptimizationRules, saveOptimizationRules, type OptimizationRules, type OptimizationView } from '@/features/delivery/optimizationApi';
 import { activeOptimizationRuleSection, defaultOptimizationRules, isOptimizationConfigHold, numericOptimizationRules, optimizationRuleScrollTarget, validateOptimizationRules } from '@/features/delivery/optimizationRules';
 import { planStatusDisplay } from '@/features/delivery/planStatus';
+import { ruleDifferences } from '@/features/delivery/monitoringPresentation';
 import type { PlanListVo } from '@/features/delivery/deliveryApi';
 const props = defineProps<{ planId: string; plan?: PlanListVo; accountName?: string }>();
 const emit = defineEmits<{ saved: []; close: [] }>();
@@ -76,8 +83,28 @@ const transferReview = computed(() => view.value?.holdReason === 'TRANSFER_REVIE
 const reviewingConfig = computed(() => transferReview.value || !!view.value?.policy.rules && view.value.policy.enabled && isOptimizationConfigHold(view.value.holdReason));
 const loading = ref(true), saving = ref(false), error = ref(''), expanded = ref(false), active = ref(0);
 const scrollArea = ref<HTMLElement>(), roiSection = ref<HTMLElement>(), spendSection = ref<HTMLElement>(), growthSection = ref<HTMLElement>();
-let disposed = false, saved = '';
-const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== saved);
+let disposed = false;
+const saved = ref(''), conflict = ref<OptimizationView>();
+async function canDiscard() {
+  if (saving.value) return false;
+  if (!dirty.value) return true;
+  try {
+    await ElMessageBox.confirm('修改尚未保存，确定放弃这些修改？', '放弃修改', { confirmButtonText: '放弃修改', cancelButtonText: '继续编辑' });
+    return true;
+  } catch { return false; }
+}
+defineExpose({ canDiscard });
+function useLatest(keep: boolean) {
+  const value = conflict.value;
+  if (!value) return;
+  view.value = value;
+  const rules = value.pendingRules || value.policy.rules;
+  if (!keep && rules) form.value = { ...rules };
+  saved.value = JSON.stringify(rules || {});
+  conflict.value = undefined;
+  error.value = '';
+}
+const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== saved.value);
 const saveLabel = computed(() => transferReview.value ? (paused.value ? '确认并保存' : '确认盯盘规则') : paused.value ? '保存规则，不恢复' : reviewingConfig.value ? dirty.value ? '保存并核对' : '确认沿用' : configured.value ? '保存修改' : '保存并开启');
 const format = (value: unknown) => value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 function jump(index: number, behavior: ScrollBehavior = 'instant') {
@@ -96,7 +123,7 @@ function onScroll() {
   active.value = activeOptimizationRuleSection(tops, area.scrollTop, area.scrollHeight, area.clientHeight);
 }
 async function save() {
-  if (!form.value || !view.value?.available || saving.value) return;
+  if (!form.value || !view.value?.available || conflict.value || saving.value) return;
   errors.value = validateOptimizationRules(form.value);
   if (Object.keys(errors.value).length) {
     const key=Object.keys(errors.value)[0];
@@ -127,7 +154,7 @@ async function save() {
       value = await saveOptimizationRules(props.planId, rules, !paused.value, expectedVersion, undefined, confirmingTransfer);
     } catch (cause) {
       if (requestFailure(cause).code !== 1815) throw cause;
-      const { version, day, planStatus, outcome, spend } = await previewOptimizationRules(props.planId, rules, expectedVersion);
+      const { version, day, planStatus, outcome, ticket, spend } = await previewOptimizationRules(props.planId, rules, expectedVersion, confirmingTransfer);
       if (disposed) return;
       if (outcome === 'LIMIT_PAUSE') {
         try {
@@ -138,19 +165,26 @@ async function save() {
         } catch { return; }
       }
       if (disposed) return;
-      value = await saveOptimizationRules(props.planId, rules, !paused.value, expectedVersion, { version, day, planStatus, outcome }, confirmingTransfer);
+      value = await saveOptimizationRules(props.planId, rules, !paused.value, expectedVersion, { version, day, planStatus, outcome, ticket }, confirmingTransfer);
     }
     if (disposed) return;
     view.value = value;
-    saved = JSON.stringify(form.value);
-    ElMessage.success({ message: value.pendingRules ? '规则已保存，待核对生效' : wasReviewing && !value.holdReason ? '盯盘规则已核对' : '盯盘规则已保存', duration: 3000 });
+    saved.value = JSON.stringify(form.value);
+    ElMessage.success({ message: value.pendingRules ? '规则已保存，待核对生效' : !value.policy.enabled ? '规则已保存，盯盘仍为暂停' : value.holdReason ? '已保存，解除限制后需再次核对' : wasReviewing ? '盯盘规则已核对' : '已保存并启用规则', duration: 3000 });
     emit('saved');
   } catch (cause) {
-    if (!disposed) error.value = requestFailure(cause, { method: 'PUT' }).message;
+    if (disposed) return;
+    const problem = requestFailure(cause, { method: 'PUT' });
+    error.value = problem.message;
+    if (problem.code === 1804) {
+      try { conflict.value = await getOptimizationRules(props.planId); }
+      catch { error.value = '最新规则加载失败，已保留输入，请稍后重试'; }
+    }
+    scrollArea.value?.scrollTo({ top: 0 });
   }
   finally { saving.value = false; }
 }
-onMounted(async () => { try { const value = await getOptimizationRules(props.planId); if (!disposed) { view.value = value; form.value = { ...(value.pendingRules || value.policy.rules || defaultOptimizationRules(props.plan?.roi2Goal, props.plan?.budget)) }; saved = JSON.stringify(form.value); } } catch (err: any) { if (!disposed) error.value = err?.response?.data?.message || err?.message || '暂时无法加载规则，请重试'; } finally { if (!disposed) loading.value = false; } });
+onMounted(async () => { try { const value = await getOptimizationRules(props.planId); if (!disposed) { view.value = value; form.value = { ...(value.pendingRules || value.policy.rules || defaultOptimizationRules(props.plan?.roi2Goal, props.plan?.budget)) }; saved.value = JSON.stringify(form.value); } } catch (err: any) { if (!disposed) error.value = err?.response?.data?.message || err?.message || '暂时无法加载规则，请重试'; } finally { if (!disposed) loading.value = false; } });
 watch(form, () => { if (form.value && Object.keys(errors.value).length) errors.value = validateOptimizationRules(form.value); }, { deep: true });
 onBeforeUnmount(() => { disposed = true; });
 </script>

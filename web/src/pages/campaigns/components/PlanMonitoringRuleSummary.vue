@@ -25,12 +25,12 @@ h3{margin:0;font-size:16px}
 .title span{color:#5243e9;background:#e9e5ff;font-size:12px;font-weight:600;padding:3px 10px;border-radius:16px}
 p{font-size:13px;line-height:1.5;margin:4px 0 0;color:#535c84}
 .rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:9px;gap:1px;border:1px solid #e3e4fa;background:#e3e4fa;overflow:hidden;border-radius:6px}
-dl{display:grid;grid-template-columns:42% 1fr;align-items:center;background:white;min-width:0;margin:0;padding:6px 12px;font-size:13px;line-height:1.4}
+dl{display:grid;grid-template-columns:42% 1fr;align-items:center;background:white;min-width:0;margin:0;padding:6px 12px;font-size:14px;line-height:1.5}
 dt{font-weight:600}dd{margin:0}dl:last-child{grid-column:1/-1;grid-template-columns:calc(21% - 5px) 1fr}
 @media(min-width:691px) and (max-height:1000px){
-  p{font-size:12px;margin:1px 0}
+  p{font-size:13px;margin:2px 0}
   .rules{margin-top:5px}
-  dl{font-size:12px;padding:4px 10px}
+  dl{padding:5px 10px}
 }
 @media(max-width:610px){.rules{grid-template-columns:1fr}dl:last-child{grid-template-columns:42% 1fr}}
 </style>

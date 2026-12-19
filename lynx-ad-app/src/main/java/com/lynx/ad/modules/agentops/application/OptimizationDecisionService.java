@@ -25,7 +25,7 @@ public class OptimizationDecisionService {
         if(policies.deliveryChangedSinceReport(state))throw new BizException(1803,"投放已变化，请等待最新判断");
         String day=LocalDate.now(ZoneId.of("Asia/Shanghai")).toString();var addition=addition(event.proposal());
         var used=confirmations.committed(tenant,plan,day);
-        return new Preview(id,state.version(),hash(state,event,facts),facts,event.proposal(),state.result(),addition,used,Instant.now().plusSeconds(90));
+        return new Preview(id,state.version(),hash(state,event,facts,day,used),facts,event.proposal(),state.result(),addition,used,Instant.now().plusSeconds(90));
     }
     public Event confirm(String tenant,String plan,String id,String actor,long version,String expectedHash){
         var original=event(tenant,plan,id);if(confirmations.find(tenant,id).isPresent())return original; // An HTTP retry never queues another action.
@@ -55,5 +55,11 @@ public class OptimizationDecisionService {
         var delta=addition(action);var rules=s.policy().rules();
         if(delta.signum()<=0||delta.compareTo(rules.maxAddition())>0||delta.compareTo(OptimizationExecutionService.decimal(report.path("diagnostic_context"),"headroom"))>0)throw new BizException(1803,"新增预算超过本计划风险空间");
     }
-    private static String hash(OptimizationStore.State state,Event event,JsonNode facts){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest((state.version()+"|"+event.id()+"|"+facts+"|"+event.proposal()+"|"+state.result().path("observed_at").asText()).getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
+    private static String hash(OptimizationStore.State state,Event event,JsonNode facts,String day,BigDecimal used){
+        // Routine observations may advance without changing the operation. validate() checks freshness again.
+        String binding=String.join("|",event.tenant(),event.accountId(),event.planId(),event.id(),
+            String.valueOf(state.version()),day,used.stripTrailingZeros().toPlainString(),facts.toString(),event.proposal().toString());
+        try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(binding.getBytes(StandardCharsets.UTF_8)));}
+        catch(Exception e){throw new IllegalStateException(e);}
+    }
 }

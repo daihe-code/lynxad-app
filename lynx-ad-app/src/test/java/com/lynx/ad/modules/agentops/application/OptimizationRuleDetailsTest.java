@@ -15,4 +15,43 @@ class OptimizationRuleDetailsTest {
         assertThrows(BizException.class,()->new OptimizationRuleDetailsService(monitor,journal,metrics,accounts).details(tenant,id,false,"ALL",7,1,20));
         verifyNoInteractions(journal,metrics,accounts);
     }
+    @Test void aFailedSummaryStaysUnknownAndDoesNotHideOtherSectionsOrGrantWrites(){
+        var monitor=mock(OptimizationMonitoringService.class);
+        var journal=mock(OptimizationAutomationStore.class);
+        var metrics=mock(OptimizationRuleMetricsStore.class);
+        var accounts=mock(OauthAccountRepository.class);
+        var tenant=new TenantId("tenant");var id=new PlanId("plan");
+        var view=mock(OptimizationMonitoringService.View.class);
+        when(view.policy()).thenReturn(OptimizationPolicy.defaults());
+        when(view.accountId()).thenReturn("acct");
+        when(monitor.rulesView(tenant,id)).thenReturn(view);
+        when(journal.ruleSummary("tenant","plan",true)).thenThrow(new org.springframework.dao.DataRetrievalFailureException("unavailable"));
+        when(metrics.seconds("tenant","plan",true)).thenReturn(60L);
+        var snapshot=new OptimizationRuleDetailsService(monitor,journal,metrics,accounts).details(tenant,id,true,"ALL",7,1,20);
+        assertNull(snapshot.summary());
+        assertEquals(60L,snapshot.effectiveSeconds());
+        assertEquals(java.util.List.of("成效统计"),snapshot.unreadable());
+        assertFalse(snapshot.operations().configure());
+        assertFalse(snapshot.operations().decide());
+        verify(journal).ruleHistory("tenant","plan","ALL",7,1,20);
+    }
+
+    @Test void aTransferredPlanRetainsConfigurationRightsButCannotDispatchAsAnActivePlan(){
+        var monitor=mock(OptimizationMonitoringService.class);
+        var tenant=new TenantId("tenant");var id=new PlanId("plan");
+        var view=mock(OptimizationMonitoringService.View.class);
+        when(view.policy()).thenReturn(OptimizationPolicy.defaults());
+        when(view.accountId()).thenReturn("acct");
+        when(view.qcStatus()).thenReturn("TRANSFER_ARCHIVED");
+        when(view.available()).thenReturn(true);
+        when(monitor.rulesView(tenant,id)).thenReturn(view);
+        when(monitor.canManageRules(tenant,id)).thenReturn(true);
+        var service=new OptimizationRuleDetailsService(monitor,mock(OptimizationAutomationStore.class),
+            mock(OptimizationRuleMetricsStore.class),mock(OauthAccountRepository.class));
+        var snapshot=service.details(tenant,id,false,"KEY",7,1,20);
+        assertTrue(snapshot.operations().configure());
+        assertFalse(snapshot.operations().decide());
+        when(view.unavailableReason()).thenReturn("计划已结束");
+        assertFalse(service.details(tenant,id,false,"KEY",7,1,20).operations().manage());
+    }
 }

@@ -29,8 +29,12 @@ export function validateOptimizationRules(rules: OptimizationRules) {
     if (value == null || !Number.isFinite(Number(value)) || Number(value) < .01 || Number(value) > max || !/^\d+(\.\d{1,2})?$/.test(String(value)))
       errors[key] = key === 'roiFloor' ? '请输入0.01–100，最多两位小数' : '请输入0.01–999,999,999.99，最多两位小数';
   }
-  if (!errors.spendProtection && !errors.spendReminder && Number(rules.spendProtection) < Number(rules.spendReminder)) errors.spendProtection = '保护金额不能低于提醒金额';
-  if (!errors.dailyAddition && !errors.maxAddition && Number(rules.dailyAddition) < Number(rules.maxAddition)) errors.dailyAddition = '每日累计金额不能低于单次金额';
+  const cents = (value: number) => {
+    const [integer, fraction = ''] = String(value).split('.');
+    return Number(integer + fraction.padEnd(2, '0'));
+  };
+  if (!errors.spendProtection && !errors.spendReminder && cents(rules.spendProtection) < cents(rules.spendReminder)) errors.spendProtection = '保护金额不能低于提醒金额';
+  if (!errors.dailyAddition && !errors.maxAddition && cents(rules.dailyAddition) < cents(rules.maxAddition)) errors.dailyAddition = '每日累计金额不能低于单次金额';
   const minutes = String(rules.runawayMinutes ?? '');
   if (!minutes.trim()) errors.runawayMinutes = '请输入观察时长';
   else if (!Number.isInteger(Number(minutes)) || Number(minutes) < 1 || Number(minutes) > 60) errors.runawayMinutes = '请输入 1–60 的整数';

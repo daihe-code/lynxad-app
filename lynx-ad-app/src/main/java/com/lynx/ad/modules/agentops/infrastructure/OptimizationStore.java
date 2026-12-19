@@ -200,7 +200,7 @@ public class OptimizationStore {
                 WHERE tenant_id=? AND plan_id=?
                 """,encode(rules),hold==null?current.holdReason():hold,current.tenant(),current.plan());
             if(automationStore!=null) {
-                automationStore.ruleDeferred(plan,current.version()+1,rules,operator,now.toInstant());
+                automationStore.ruleDeferred(plan,current,rules,operator,now.toInstant());
                 if(scopedHold(hold) && !hold.equals(current.holdReason()))
                     automationStore.ruleSuspended(plan,current.version()+1,hold,now.toInstant());
             }

@@ -186,6 +186,7 @@ class WorkspaceSecurityTest {
             assertTrue(guard.preHandle(new MockHttpServletRequest("GET",path),response,new Object()));
         assertTrue(guard.preHandle(new MockHttpServletRequest("POST","/api/v1/delivery/creation/old/reconcile"),response,new Object()));
         assertTrue(guard.preHandle(new MockHttpServletRequest("POST","/api/v1/delivery/plans/old/optimization/rules/pause"),response,new Object()));
+        assertTrue(guard.preHandle(new MockHttpServletRequest("POST","/api/v1/delivery/plans/old/optimization/rules/pause/intent"),response,new Object()));
         assertEquals(1904,assertThrows(BizException.class,() -> guard.preHandle(
                 new MockHttpServletRequest("GET","/api/v1/identity/oauth/url"),response,new Object())).code());
         assertEquals(0,entitlements.adAccountLimit(tenant));
@@ -193,6 +194,7 @@ class WorkspaceSecurityTest {
                 "/api/v1/delivery/plans","/plans","/api/v1/delivery/creation/draft/materials",
                 "/api/v1/delivery/creation/draft/publish","/api/v1/delivery/plans/old/actions",
                 "/api/v1/delivery/plans/old/control-tasks","/api/v1/delivery/plans/old/optimization/rules/resume",
+                "/api/v1/delivery/plans/old/optimization/rules/intent",
                 "/api/v1/creative/assets/uploads/init","/api/v1/optimization/plans/old/resume","/api/v1/%64elivery/plans/old/actions")) {
             assertEquals(1904,assertThrows(BizException.class,() -> guard.preHandle(
                     new MockHttpServletRequest("POST",path),response,new Object()),path).code(),path);

@@ -35,6 +35,11 @@ public class OptimizationAutomationStore {
     public List<Event> pending(){return jdbc.query("SELECT * FROM optimization_event WHERE status IN ('READY','EXECUTING','VERIFY_PENDING') ORDER BY created_at LIMIT 30",this::row);}
     public boolean unresolved(String tenant,String account){return jdbc.queryForObject("SELECT COUNT(*) FROM optimization_event WHERE tenant_id=? AND account_id=? AND status IN ('EXECUTING','VERIFY_PENDING','UNKNOWN') AND (kind IS NULL OR kind<>'MATERIAL_GENERATE')",Integer.class,tenant,account)>0;}
     public void recordAdvice(OptimizationStore.State state,JsonNode report){
+        if(state.policy().rules()!=null && report instanceof com.fasterxml.jackson.databind.node.ObjectNode source){
+            var snapshot=source.deepCopy();
+            snapshot.set("rules",json.valueToTree(state.policy().rules()));
+            report=snapshot;
+        }
         var plan=plans.findById(new TenantId(state.tenant()),new PlanId(state.plan())).orElseThrow(()->new BizException(1405,"计划不存在"));
         if(state.policy().rules()!=null && report.path("rule_version").asText().equals("merchant-rules-v2")){recordMerchantAdvice(state,report,plan);return;}
         for(var item:report.path("recommendations")){
@@ -107,6 +112,38 @@ public class OptimizationAutomationStore {
     }
     private static final String RULES_ENABLED_TITLE = "盯盘优化已开启";
     private static final String VERIFIED_ACTION = "status='SUCCEEDED' AND finished_at IS NOT NULL AND kind IN ('PAUSE','ENABLE','BUDGET','ROI','BOOST','MATERIAL_FOLLOW','MATERIAL_ADD','MATERIAL_REMOVE','PRODUCT_REMOVE')";
+    private static final String FINDING = "(kind IS NULL OR kind NOT IN ('RULES_CHANGE','PATROL','EXTERNAL','RULE_SPEND_REMINDER','RULE_GROWTH_REVIEW','RULE_DELIVERY_OBSERVING'))";
+    public record Revision(long number,Instant savedAt,Instant effectiveAt) {}
+    public record Revisions(Revision active,Revision pending) {}
+
+    // Only configuration saves identify a revision. A pause or a lease change is not a new configuration.
+    public Revisions revisions(String tenant,String plan,long version,boolean pending) {
+        var changes=jdbc.query("""
+            SELECT policy_version,created_at,report_json FROM optimization_event
+            WHERE tenant_id=? AND plan_id=? AND policy_version<=? AND kind='RULES_CHANGE'
+            ORDER BY policy_version DESC,created_at DESC
+            """,(rs,n)->new Object[]{rs.getLong(1),rs.getTimestamp(2).toInstant(),node(rs.getString(3))},tenant,plan,version);
+        Revision draft=null;
+        Instant activated=null;
+        for(var row:changes){
+            JsonNode report=(JsonNode)row[2];
+            if(report==null || !report.hasNonNull("rules"))continue;
+            String activity=report.path("activity").asText();
+            var at=(Instant)row[1];
+            if(activity.equals("EDIT_PENDING")){
+                if(pending && draft==null)draft=new Revision((long)row[0],at,null);
+                continue;
+            }
+            if(activity.equals("RESUME") && activated==null)activated=at;
+            if(activity.equals("RESUME") && report.hasNonNull("activated_revision"))
+                return new Revisions(new Revision(report.path("activated_revision").asLong(),
+                    Instant.parse(report.path("saved_at").asText()),at),draft);
+            if(!Set.of("ENABLE","EDIT","TRANSFER_REVIEW_REQUIRED","TRANSFER_REVIEW_CONFIRMED").contains(activity))continue;
+            if(activated==null && report.path("enabled").asBoolean())activated=at;
+            return new Revisions(new Revision((long)row[0],at,activated),draft);
+        }
+        return new Revisions(null,draft);
+    }
 
     void ruleChanged(AdPlan p,OptimizationPolicy policy,OptimizationStore.State previous,PauseSnapshot snapshot,
                      int expired,JsonNode resumeReport,String operator,Instant at){
@@ -118,6 +155,11 @@ public class OptimizationAutomationStore {
         var report=json.createObjectNode().put("rule_version","merchant-rules-v1").put("activity",activity)
             .put("operator",operator).put("enabled",policy.enabled());
         report.set("rules",json.valueToTree(policy.rules()));
+        if(resumed && previous.pendingRules()!=null){
+            var staged=revisions(p.tenantId().value(),p.id().value(),previous.version(),true).pending();
+            if(staged!=null)report.put("activated_revision",staged.number()).put("saved_at",staged.savedAt().toString());
+            report.set("previous_rules",json.valueToTree(previous.policy().rules()));
+        }
         if("EDIT".equals(activity))report.set("previous_rules",json.valueToTree(previous.policy().rules()));
         if(snapshot!=null){
             report.set("pause_snapshot",json.valueToTree(snapshot));
@@ -150,10 +192,11 @@ public class OptimizationAutomationStore {
         }
         if(policy.enabled()||previouslyEnabled)notice(p.tenantId().value(),p.id().value(),"OPTIMIZATION_RULES",title,p.name().text()+"："+body);
     }
-    void ruleDeferred(AdPlan plan,long version,com.lynx.ad.modules.agentops.application.OptimizationRules rules,String operator,Instant at) {
+    void ruleDeferred(AdPlan plan,OptimizationStore.State prior,com.lynx.ad.modules.agentops.application.OptimizationRules rules,String operator,Instant at) {
         var report=json.createObjectNode().put("activity","EDIT_PENDING").put("operator",operator);
         report.set("rules",json.valueToTree(rules));
-        ruleEntry(plan,version,"已保存待生效规则","完成核对后可确认生效。",report,at);
+        report.set("previous_rules",json.valueToTree(prior.policy().rules()));
+        ruleEntry(plan,prior.version()+1,"已保存待生效规则","完成核对后可确认生效。",report,at);
     }
 
     void ruleTransferConfirmed(AdPlan plan,OptimizationStore.State previous,OptimizationPolicy policy,JsonNode verification,String operator,Instant at) {
@@ -203,6 +246,7 @@ public class OptimizationAutomationStore {
             .put("checked_at",at.toString()).put("basic_only",state.basicOnly()).put("plan_status",status);
         // Keep only evidence for this interval, never the full diagnostic payload or today's live view.
         report.put("check_count",1);
+        report.set("rules",json.valueToTree(state.policy().rules()));
         for(String field:List.of("platform_status","source_as_of","fetched_at","effective_monitoring"))
             if(result.hasNonNull(field))report.set(field,result.get(field));
         if(result.path("complete").asBoolean() && result.hasNonNull("daily_spend") && result.hasNonNull("fetched_at")) {
@@ -286,7 +330,7 @@ public class OptimizationAutomationStore {
             },tenant,plan,version).stream().findFirst();
     }
     public RuleSummary ruleSummary(String tenant,String plan,boolean today){
-        String found="(kind IS NULL OR kind NOT IN ('RULES_CHANGE','RULE_SPEND_REMINDER','RULE_GROWTH_REVIEW','RULE_DELIVERY_OBSERVING'))";
+        String found=FINDING;
         String done=VERIFIED_ACTION;
         var args=new ArrayList<Object>();
         if(today){
@@ -360,11 +404,37 @@ public class OptimizationAutomationStore {
     }
 
     public Page ruleHistory(String tenant,String plan,String category,int days,int page,int size){
-        if(page<1 || size<1 || size>50 || days<1 || days>180 || !Set.of("ALL","PATROL","RISK","GROWTH","RULES").contains(category))throw new BizException(1802,"工作记录筛选范围不正确");
-        String sql=" FROM optimization_event WHERE tenant_id=? AND plan_id=? AND created_at>=?";var args=new ArrayList<Object>(List.of(tenant,plan,Timestamp.from(LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(days-1).atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant())));
-        sql+=switch(category){case "PATROL"->" AND kind='PATROL'";case "RULES"->" AND kind='RULES_CHANGE'";case "GROWTH"->" AND kind IN ('BUDGET','ROI','BOOST','MATERIAL_FOLLOW','MATERIAL_GENERATE','MATERIAL_ADD','RULE_GROWTH_REVIEW','RULE_GROWTH','RULE_BUDGET_CONSTRAINT')";case "RISK"->" AND (kind IS NULL OR kind IN ('PAUSE','MATERIAL_REMOVE','PRODUCT_REMOVE','RULE_SPEND_REMINDER','RULE_ROI_PROTECTION','RULE_RUNAWAY_RISK','RULE_RUNAWAY_CHECK','RULE_EFFECT','RULE_NO_DELIVERY'))";default->"";};
+        boolean metric=Set.of("FOUND","COMPLETED","PROTECTION").contains(category);
+        if(page<1 || size<1 || size>50 || days<1 || days>180 || !metric && !Set.of("ALL","KEY","PATROL","RISK","GROWTH","RULES").contains(category))throw new BizException(1802,"工作记录筛选范围不正确");
+        boolean finished=category.equals("COMPLETED") || category.equals("PROTECTION");
+        String sql=" FROM optimization_event WHERE tenant_id=? AND plan_id=?";
+        var args=new ArrayList<Object>(List.of(tenant,plan));
+        if(!metric || days==1){
+            sql+=finished?" AND finished_at>=?":" AND created_at>=?";
+            var zone=ZoneId.of("Asia/Shanghai");
+            args.add(Timestamp.from(LocalDate.now(zone).minusDays(days-1).atStartOfDay(zone).toInstant()));
+        }
+        sql+=switch(category){
+            case "FOUND"->" AND "+FINDING;
+            case "COMPLETED"->" AND "+VERIFIED_ACTION;
+            case "PROTECTION"->" AND "+VERIFIED_ACTION+" AND kind='PAUSE'";
+            case "KEY"->" AND (kind IS NULL OR kind NOT IN ('PATROL','RULES_CHANGE'))";
+            case "PATROL"->" AND kind='PATROL'";case "RULES"->" AND kind='RULES_CHANGE'";case "GROWTH"->" AND kind IN ('BUDGET','ROI','BOOST','MATERIAL_FOLLOW','MATERIAL_GENERATE','MATERIAL_ADD','RULE_GROWTH_REVIEW','RULE_GROWTH','RULE_BUDGET_CONSTRAINT')";case "RISK"->" AND (kind IS NULL OR kind IN ('PAUSE','MATERIAL_REMOVE','PRODUCT_REMOVE','RULE_SPEND_REMINDER','RULE_ROI_PROTECTION','RULE_RUNAWAY_RISK','RULE_RUNAWAY_CHECK','RULE_EFFECT','RULE_NO_DELIVERY'))";default->"";};
+        if(category.equals("ALL") || category.equals("KEY")){
+            // Read the plan command ledger only; a difference between two polls is not evidence of a manual action.
+            sql=" FROM (SELECT id,tenant_id,plan_id,account_id,plan_name,policy_version,kind,title,evidence,"
+                +"proposal_json,report_json,status,error_message,actual_json,created_at,dispatched_at,finished_at"+sql+" "+"""
+                UNION ALL SELECT id,tenant_id,ad_plan_id,NULL,NULL,0,'EXTERNAL',
+                CASE WHEN action_type='MANUAL_DISABLE' THEN '人工暂停广告' ELSE '人工恢复广告' END,
+                '来源：计划操作记录。此操作不计入盯盘完成数。',NULL,'{}','EXTERNAL',NULL,NULL,snapshot_ts,NULL,snapshot_ts
+                FROM agent_action WHERE tenant_id=? AND ad_plan_id=? AND snapshot_ts>=?
+                AND action_type IN ('MANUAL_ENABLE','MANUAL_DISABLE') AND result='DONE'
+                ) combined
+                """;
+            args.addAll(List.of(tenant,plan,args.get(2)));
+        }
         long count=jdbc.queryForObject("SELECT COUNT(*)"+sql,Long.class,args.toArray());args.add(size);args.add((long)(page-1)*size);
-        return new Page(jdbc.query("SELECT *"+sql+" ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",this::row,args.toArray()),count,page,size);
+        return new Page(jdbc.query("SELECT *"+sql+" ORDER BY "+(finished?"finished_at":"created_at")+" DESC,id DESC LIMIT ? OFFSET ?",this::row,args.toArray()),count,page,size);
     }
     private static String hash(String value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
     public void notice(String tenant,String plan,String type,String title,String body){jdbc.update("INSERT INTO notification(id,tenant_id,channel,title,body,biz_type,biz_id,sent_at) VALUES(?,?,'INBOX',?,?,?,?,?)",UUID.randomUUID().toString(),tenant,title,body,type,plan,Timestamp.from(Instant.now()));}
