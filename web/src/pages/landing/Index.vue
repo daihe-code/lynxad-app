@@ -5,7 +5,8 @@
 
       <symbol id="ic-trend-down" viewBox="0 0 24 24"><path d="M22 17l-8.5-8.5-5 5L2 7"/><path d="M16.5 17H22v-5.5"/></symbol>
       <symbol id="ic-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="M9.6 9.2a2.5 2.5 0 1 1 3.3 2.4c-.6.2-.9.8-.9 1.4v.4"/><path d="M12 17h.01"/></symbol>
-      <symbol id="ic-users" viewBox="0 0 24 24"><path d="M16 20.5v-1.6a4 4 0 0 0-4-4H7.4a4 4 0 0 0-4 4v1.6"/><circle cx="9.7" cy="7.4" r="3.6"/><path d="M21 20.5v-1.6a4 4 0 0 0-3-3.86"/><path d="M15.6 3.9a4 4 0 0 1 0 7.8"/></symbol>
+      <symbol id="ic-folder" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l2 2.5h9a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 10h20"/></symbol>
+      <symbol id="ic-image-clock" viewBox="0 0 30 30"><path d="M13 22H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v6M2 18l6-6 3 3 4-4 2.5 2.5"/><circle cx="22" cy="21" r="6.5"/><path d="M22 17.5V21l3 2"/></symbol>
       <symbol id="ic-chart" viewBox="0 0 24 24"><path d="M3 20.2h18"/><rect x="4.6" y="11.4" width="3.4" height="6.4" rx="1.2"/><rect x="10.3" y="6.6" width="3.4" height="11.2" rx="1.2"/><rect x="16" y="13.6" width="3.4" height="4.2" rx="1.2"/></symbol>
       <symbol id="ic-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.8"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/></symbol>
       <symbol id="ic-sparkles" viewBox="0 0 24 24"><path d="M11 3.2l1.75 4.55L17.3 9.5l-4.55 1.75L11 15.8 9.25 11.25 4.7 9.5l4.55-1.75L11 3.2z"/><path d="M18.2 14.6l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8.8-2.1z"/></symbol>
@@ -166,44 +167,44 @@
       </div>
     </section>
 
-    <section class="bg-white pt-[70px] pb-[100px]">
+    <section class="business-challenges bg-white" aria-labelledby="challenges-title">
       <div class="container-page">
         <div class="text-center">
-          <h2 class="sec-title">你是不是也这样？</h2>
-          <p class="sec-sub mt-3">中小微企业做广告投放，几乎都会卡在这四件事上</p>
+          <h2 id="challenges-title" class="sec-title">做广告投放，<span>你是不是也有这些困扰？</span></h2>
+          <p class="sec-sub">担心投入没回报，也头疼素材和盯盘；<span>想把生意做好，却总有使不上劲的地方。</span></p>
         </div>
 
-        <div class="mt-[54px] grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          <article class="card card--lift p-8">
+        <div class="challenge-grid grid sm:grid-cols-2 lg:grid-cols-4">
+          <article class="card card--lift">
             <span class="icon-tile bg-tint-pink text-accent-pink">
-              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-trend-down"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-trend-down"/></svg>
             </span>
-            <h3 class="mt-6 text-[18px] font-semibold text-ink">投了没效果</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-ink-2">预算花完了，订单却没几单；出价来回调，ROI 还是一路往下掉，一个月下来都不知道钱到底花在哪里。</p>
+            <h3>钱和时间都投了，<br>生意却没起色</h3>
+            <p>广告投了不少，时间也搭进去了，订单却没见明显增长。继续投怕白花钱，停下来又不甘心，不知道问题到底出在哪。</p>
           </article>
 
-          <article class="card card--lift p-8">
+          <article class="card card--lift">
             <span class="icon-tile bg-tint-purple text-accent-purple">
-              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-help"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-help"/></svg>
             </span>
-            <h3 class="mt-6 text-[18px] font-semibold text-ink">不会投不敢投</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-ink-2">千川后台太复杂，出价、定向、素材、落地页样样都要学；身边没人带，自己试错一轮成本太高。</p>
+            <h3>不会投、不敢投<br>最怕“花钱没效果”</h3>
+            <p>都说广告能带来生意，自己却不知道从哪开始。效果好坏说不清原因，预算一直在花，心里没有底，更不敢扩大投入。</p>
           </article>
 
-          <article class="card card--lift p-8">
+          <article class="card card--lift">
             <span class="icon-tile bg-tint-indigo text-accent-indigo">
-              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-users"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-folder"/></svg>
             </span>
-            <h3 class="mt-6 text-[18px] font-semibold text-ink">找专业团队不划算</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-ink-2">代运营一个月报价几千上万，沟通成本也高；预算不大的商家根本请不动，请了也未必盯得过来。</p>
+            <h3>人力成本花了不少，<br>投放积累却不多</h3>
+            <p>拍视频、做素材、管投放，样样都要投入人力。素材、数据和操作记录分散，效果好坏难复盘，换个商品或计划，又得从头摸索。</p>
           </article>
 
-          <article class="card card--lift p-8">
+          <article class="card card--lift">
             <span class="icon-tile bg-tint-sky text-accent-sky">
-              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-chart"/></svg>
+              <svg class="image-clock" viewBox="0 0 30 30" aria-hidden="true"><use href="#ic-image-clock"/></svg>
             </span>
-            <h3 class="mt-6 text-[18px] font-semibold text-ink">广告数据看不懂</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-ink-2">报表里几十个指标，不知道该看哪个、该调哪个；看完还是不知道下一步该做什么动作。</p>
+            <h3>好素材跟不上，<br>日常盯盘太耗精力</h3>
+            <p>高质量素材难批量做，看到爆款也不知道怎么适配自己的商品。投起来还得持续盯消耗、看效果、抓机会，既考验专业，也占用精力。</p>
           </article>
         </div>
       </div>

@@ -1937,3 +1937,58 @@ header .btn--outline { border-color: rgb(var(--c-primary)/.17); }
   .hero-examples { padding: 0 9px 10px; gap: 7px; }
   .hero-metrics { padding: 10px; }
 }
+
+.business-challenges {
+  --c-text-1: 13 17 44;
+  --c-text-2: 69 79 115;
+  padding-block: clamp(40px, 3.9vw, 56px) clamp(48px, 6.875vw, 100px);
+  color: rgb(var(--c-text-2));
+}
+.business-challenges .container-page { max-width: clamp(1060px, 83vw, 1200px); }
+.business-challenges .sec-title {
+  font-size: clamp(24px, 2.5vw, 36px);
+  letter-spacing: normal;
+  line-height: 1.38;
+}
+.business-challenges .text-center span { display: inline-block; text-wrap: balance; }
+.business-challenges .sec-sub {
+  margin-top: 9px;
+  max-width: none;
+  color: inherit;
+  font-size: clamp(15px, 1.25vw, 18px);
+  line-height: 1.7;
+}
+.challenge-grid {
+  margin-top: clamp(26px, 2.65vw, 40px);
+  gap: clamp(16px, 1.4vw, 20px);
+}
+.challenge-grid .card {
+  padding: clamp(22px, 1.9vw, 28px) clamp(20px, 2vw, 30px);
+  border-radius: 17px;
+}
+.challenge-grid .icon-tile { width: 46px; height: 46px; }
+.challenge-grid svg {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.challenge-grid .image-clock { width: 30px; height: 30px; }
+.challenge-grid h3 {
+  margin-top: 12px;
+  color: rgb(var(--c-text-1));
+  font-size: clamp(18px, 1.5vw, 22px);
+  font-weight: 700;
+  line-height: 1.35;
+}
+.challenge-grid p {
+  margin-top: 12px;
+  font-size: clamp(12px, .96vw, 14px);
+  line-height: 1.75;
+}
+@media (max-width: 1023px) {
+  .challenge-grid p { font-size: 14px; line-height: 1.65; }
+}
