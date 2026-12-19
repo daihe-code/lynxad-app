@@ -26,7 +26,7 @@
           </div>
           <p v-if="!readOnly && !recommendationsOpen && !tipDismissed" class="tip" role="note" aria-label="商品投放建议">
             <svg class="tip__icon h-[17px] w-[17px]" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor" /><path d="M12 6.4v7.2M12 17.1h.01" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" /></svg>
-            <span class="tip__text">结合搭配场景和已有 ROI 目标选择商品。<span class="tip__accent">点击已选商品，查看 AI 商品组合推荐</span></span>
+            <span class="tip__text">不同商品可新建多条计划，建议相似商品（属性、受众、定位等）在一条计划下投放。<span class="tip__accent">可根据系统推荐选择相似商品</span></span>
             <button class="tip__close" type="button" aria-label="关闭商品投放建议" title="关闭提示" @click="dismissTip"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#create-close" /></svg></button>
           </p>
         </div>
