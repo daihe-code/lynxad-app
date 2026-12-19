@@ -20,8 +20,7 @@
         <AdvertisingAccountPicker v-if="showAdvertisingAccount" />
         <AccountHeaderBalance v-if="isAccount && route.path !== '/subscription'" />
         <NotificationCenter v-if="businessWriteRole" />
-        <UserMenu v-if="usesReferenceHeader" />
-        <template v-else><span class="who">{{ user.me?.nickname || user.me?.phone || "用户" }}</span><el-button text @click="onLogout">退出</el-button></template>
+        <UserMenu />
       </div>
       </div>
     </header>
@@ -49,7 +48,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import UserMenu from "./UserMenu.vue";
 import AccountHeaderBalance from "./AccountHeaderBalance.vue";
@@ -76,7 +75,6 @@ const isReference = computed(() => isCreate.value || isAsset.value || isAccount.
 const usesReferenceHeader = computed(() => isReference.value || route.path.startsWith("/campaigns"));
 const navOpen = ref(false);
 watch(() => route.fullPath, () => { navOpen.value = false; });
-const router = useRouter();
 const active = computed(() => {
   if (route.path.startsWith("/creatives")) return "/creatives";
   if (route.path.startsWith("/analytics")) return "/campaigns";
@@ -87,12 +85,6 @@ const active = computed(() => {
 function onHelp() {
   ElMessage.info("帮助中心即将上线");
 }
-
-async function onLogout() {
-  await user.logout();
-  router.push("/login");
-}
-
 
 </script>
 
@@ -150,10 +142,6 @@ async function onLogout() {
   gap: 12px;
 }
 .account-context-loading { padding: 40px 24px; text-align: center; color: #7c7f99; font-size: 14px; }
-.campaign-list-topbar :deep(.user-menu-name) { max-width: 96px; }
-.who {
-  color: #4b5563;
-}
 .main {
   flex: 1;
   padding: 20px 24px 40px;
@@ -221,7 +209,5 @@ async function onLogout() {
 @media (max-width: 639px) { .reference-header .right { gap: 4px; } }
 @media (max-width: 639px) {
   .reference-header .campaign-list-topbar .topbar-inner { padding: 0 12px; }
-  .reference-header .campaign-list-topbar :deep(.user-menu-name) { display: none; }
-  .reference-header .campaign-list-topbar :deep(.user-menu-trigger) { padding-right: 4px; }
 }
 </style>

@@ -43,7 +43,7 @@
         <div class="ml-auto flex items-center gap-2 sm:gap-3">
           <template v-if="verifiedLogin">
             <a class="home-workspace" href="/campaigns" :aria-busy="checkingTrial" @click.prevent="goTrial"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.7"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.7"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.7"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.7"/></svg><span>进入工作台</span></a>
-            <span class="home-account hidden sm:inline-flex"><UserMenu appearance="home" /></span>
+            <span class="home-account hidden sm:inline-flex"><UserMenu /></span>
           </template>
           <template v-else>
             <router-link class="btn btn--outline btn--md hidden sm:inline-flex" to="/login">登录</router-link>
@@ -61,7 +61,7 @@
         <router-link class="block rounded-md px-1 py-3 text-[15px] font-medium text-ink-nav hover:text-primary-ink" to="/#features" @click="menuOpen = false">产品功能</router-link>
         <router-link class="block rounded-md px-1 py-3 text-[15px] font-medium text-ink-nav hover:text-primary-ink" to="/#industries" @click="menuOpen = false">解决方案</router-link>
         <router-link class="block rounded-md px-1 py-3 text-[15px] font-medium text-ink-nav hover:text-primary-ink" to="/#faq" @click="menuOpen = false">帮助中心</router-link>
-        <router-link v-if="verifiedLogin" class="block rounded-md px-1 py-3 text-[15px] font-medium text-primary-ink" to="/accounts" @click="menuOpen = false">{{ userName }} · 账户信息</router-link>
+        <router-link v-if="verifiedLogin" class="block rounded-md px-1 py-3 text-[15px] font-medium text-primary-ink" to="/accounts" @click="menuOpen = false">账户信息</router-link>
         <router-link v-else class="block rounded-md px-1 py-3 text-[15px] font-medium text-primary-ink" to="/login" @click="menuOpen = false">登录</router-link>
       </nav>
     </header>
@@ -637,7 +637,6 @@ const router = useRouter();
 const route = useRoute();
 const user = useUserStore();
 const verifiedLogin = computed(() => user.isLoggedIn && user.me !== null);
-const userName = computed(() => user.me?.nickname || user.me?.phone || "已登录");
 const menuOpen = ref(false);
 const checkingTrial = ref(false);
 const contactOpen = ref(false), submitting = ref(false), submitted = ref(false);
