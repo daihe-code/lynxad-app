@@ -36,11 +36,6 @@ const billingRules = ref(false);
 .subscription-reference-shell :deep(.acct-head) { margin-bottom: 18px; }
 .subscription-reference-shell :deep(.acct-head__h) { font-size: 24px; line-height: 1.35; }
 .subscription-reference-shell :deep(.acct-head__d) { margin-top: 6px; font-size: 12px; }
-.subscription-reference-shell :deep(.mg-foot) {
-  margin-top: 0; padding: 20px 0; background: #222135; border-color: transparent;
-}
-.subscription-reference-shell :deep(.mg-foot__in) { max-width: none; padding-inline: 32px; }
-.subscription-reference-shell :deep(.mg-foot__a), .subscription-reference-shell :deep(.mg-foot__c) { color: #d6d2e2; font-size: 10px; }
 .subscription-sidebar-help { display: grid; justify-items: start; gap: 7px; margin: 48px 8px 0; padding: 20px 8px 0; border-top: 1px solid var(--av4-line); }
 .subscription-sidebar-help p { margin: 3px 0 0; font-size: 11px; line-height: 1.65; color: var(--av4-muted); }
 .subscription-sidebar-help__mark { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 7px; color: var(--av4-brand); background: var(--av4-soft); }

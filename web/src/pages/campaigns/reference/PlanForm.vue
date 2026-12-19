@@ -345,7 +345,7 @@
         </form>
       </div>
     </main>
-    <ReferenceFooter /><ReferenceModal
+    <AppFooter /><ReferenceModal
       v-if="pickerOpen"
       title="选择推广商品"
       :busy="busy"
@@ -411,7 +411,7 @@ import {
 import { creationGoal, creationSelect, type CreationState } from "@/features/delivery/creationApi";
 import { useUserStore } from "@/stores/user";
 import ReferenceIcon from "./ReferenceIcon.vue";
-import ReferenceFooter from "./ReferenceFooter.vue";
+import AppFooter from "@/components/AppFooter.vue";
 import ReferenceModal from "./ReferenceModal.vue";
 import { amount, mediaUrl } from "./planPresentation";
 import { COST_DAILY_BUDGET_MINIMUM, COST_DAILY_BUDGET_HINT } from '@/features/delivery/budgetValidation';

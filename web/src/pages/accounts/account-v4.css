@@ -31,9 +31,6 @@ html.dark :is(.account-v4,.av4-progress), html[data-theme="dark"] :is(.account-v
 .account-pages.account-v4 .acct-wrap { max-width: 1450px; padding-inline: clamp(24px, 3vw, 54px); }
 .account-pages.account-v4.acct--billing .acct-wrap { max-width: 1380px; }
 .account-pages.account-v4.acct--log .acct-wrap { max-width: 1128px; }
-.account-pages.account-v4:not(.acct--billing) .mg-foot { margin-top: 0; background: var(--av4-soft); color: var(--av4-muted); border-top: 1px solid var(--av4-line); padding-block: 17px; }
-.account-pages.account-v4:not(.acct--billing) :is(.mg-foot__a,.mg-foot__c) { color: var(--av4-muted); font-size: 11px; }
-.account-pages.account-v4:not(.acct--billing) .mg-foot__a:hover { color: var(--av4-brand); }
 .account-v4__service { margin: 24px 14px 0; padding: 18px 10px; border-top: 1px solid var(--av4-line); display: grid; justify-items: start; gap: 7px; }
 .account-v4__service strong { color: var(--av4-ink); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .account-v4__service small { color: var(--av4-muted); font-size: 11px; }

@@ -231,7 +231,7 @@
         >
       </div>
     </main>
-    <ReferenceFooter />
+    <AppFooter />
   </div>
 </template>
 <script setup lang="ts">
@@ -246,7 +246,7 @@ import {
 import { ruleLabel } from "@/features/agentops/agentopsApi";
 import { csvDownload } from "@/pages/accounts/accountFormat";
 import ReferenceIcon from "./ReferenceIcon.vue";
-import ReferenceFooter from "./ReferenceFooter.vue";
+import AppFooter from "@/components/AppFooter.vue";
 import PlanKpis from "./PlanKpis.vue";
 import "./reference.css";
 const route = useRoute(),

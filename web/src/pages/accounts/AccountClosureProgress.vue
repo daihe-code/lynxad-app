@@ -35,12 +35,13 @@
         </section>
       </main>
     </div>
-    <footer class="progress-footer">© 2026 拾个向 · 广告智能投放平台</footer>
+    <AppFooter />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed,onMounted,ref } from 'vue';
+import AppFooter from "@/components/AppFooter.vue";
 import { useUserStore } from '@/stores/user';
 import { closureStatus,getClosureProgress,savedClosure,type ClosureProgress } from '@/features/tenant/accountClosureApi';
 import { requestFailure } from '@/api/apiErrors';
@@ -76,6 +77,5 @@ onMounted(load);
 .progress-center { padding: 44px 12px; text-align: center; display: grid; justify-items: center; gap: 9px; }
 .progress-center .av4-icon { border-radius: 50%; width: 44px; height: 44px; }
 .progress-ok { color: var(--av4-ok); background: var(--av4-ok-bg); }
-.progress-footer { padding: 16px 24px; color: var(--av4-muted); font-size: 11px; }
 @media(max-width:750px){.progress-layout{grid-template-columns:1fr}.progress-sidebar{display:none}}
 </style>

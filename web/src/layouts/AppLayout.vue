@@ -32,17 +32,7 @@
       </div>
       <router-view v-else />
     </main>
-    <div v-if="route.path === '/campaigns'" class="campaign-reference reference-footer-only"><ReferenceFooter /></div>
-    <footer v-if="!isReference && route.path !== '/campaigns'" class="foot">
-      <span>© 2026 拾个向 LynxAd · 智能投放平台</span>
-      <span>
-        <a href="#" @click.prevent="onHelp">帮助中心</a>
-        ·
-        <router-link to="/legal/terms">使用指南</router-link>
-        ·
-        <router-link to="/legal/privacy">隐私政策</router-link>
-      </span>
-    </footer>
+    <AppFooter v-if="route.path === '/campaigns' || !isReference" />
   </div>
 </template>
 
@@ -50,7 +40,6 @@
 import { computed, provide, ref, shallowRef, watch } from "vue";
 import { additionInboxKey, type AdditionInbox } from "@/features/tenant/inboxRefresh";
 import { useRoute } from "vue-router";
-import { ElMessage } from "element-plus";
 import UserMenu from "./UserMenu.vue";
 import AccountHeaderBalance from "./AccountHeaderBalance.vue";
 import NotificationCenter from "./NotificationCenter.vue";
@@ -59,7 +48,7 @@ import AdvertisingAccountPicker from '@/components/AdvertisingAccountPicker.vue'
 import { useAdvertisingAccountsStore } from '@/stores/advertisingAccounts';
 import { useUserStore } from "@/stores/user";
 import "@/pages/campaigns/campaign-ui.css";
-import ReferenceFooter from "@/pages/campaigns/reference/ReferenceFooter.vue";
+import AppFooter from "@/components/AppFooter.vue";
 import "@/pages/campaigns/reference/reference.css";
 
 const user = useUserStore();
@@ -85,10 +74,6 @@ const active = computed(() => {
   return "/campaigns";
 });
 
-function onHelp() {
-  ElMessage.info("帮助中心即将上线");
-}
-
 </script>
 
 <style scoped>
@@ -98,12 +83,10 @@ function onHelp() {
   flex-direction: column;
 }
 .campaign-shell { background: #f7f7ff; --el-color-primary: #575cf6; }
-.reference-footer-only { min-height: 0; }
+.campaign-shell > .app-footer { margin-top: 48px; }
 .campaign-shell .main { padding: 20px 24px 40px; }
-.campaign-shell .foot { background: #1a1a32; font-size: 12px; padding: 24px; color: #a7a2bc; }
 @media (max-width: 950px) {
   .campaign-shell .main { padding: 16px 12px 28px; }
-  .campaign-shell .foot { gap: 16px; flex-wrap: wrap; padding: 20px 16px; }
 }
 .topbar {
   position: sticky;
@@ -148,16 +131,6 @@ function onHelp() {
 .main {
   flex: 1;
   padding: 20px 24px 40px;
-}
-.foot {
-  background: #111827;
-  color: #9ca3af;
-  padding: 16px 24px;
-  display: flex;
-  justify-content: space-between;
-}
-.foot a {
-  color: #d1d5db;
 }
 :deep(.el-menu) {
   border-bottom: none;

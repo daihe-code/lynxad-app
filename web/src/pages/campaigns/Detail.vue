@@ -214,7 +214,7 @@
         ></template>
       </div>
     </main>
-    <CampaignOperationDialog v-model="operationOpen" kind="修改计划" :plan="plan" @saved="load" /><ReferenceFooter />
+    <CampaignOperationDialog v-model="operationOpen" kind="修改计划" :plan="plan" @saved="load" /><AppFooter />
     <CampaignPlanActionDialog :model-value="pendingAction === 'DISABLE'" :plan="plan || null" action="pause" :busy="busy" @update:model-value="value => { if (!value) pendingAction = null; }" @confirm="act" />
     <ReferenceModal
       v-if="pendingAction && pendingAction !== 'DISABLE'"
@@ -255,7 +255,7 @@ import {
 } from "./reference/planPresentation";
 import { ruleLabel } from "@/features/agentops/agentopsApi";
 import ReferenceIcon from "./reference/ReferenceIcon.vue";
-import ReferenceFooter from "./reference/ReferenceFooter.vue";
+import AppFooter from "@/components/AppFooter.vue";
 import ReferenceModal from "./reference/ReferenceModal.vue";
 import PlanKpis from "./reference/PlanKpis.vue";
 import "./reference/reference.css";

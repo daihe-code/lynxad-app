@@ -903,49 +903,6 @@ to {
   --tw-text-opacity: 1;
   color: rgb(var(--c-text-3)/var(--tw-text-opacity,1))
 }
-.account-pages .mg-foot {
-  margin-top: 48px;
-  --tw-bg-opacity: 1;
-  background-color: rgb(26 26 50/var(--tw-bg-opacity,1));
-  padding-top: 26px;
-  padding-bottom: 26px;
-  --tw-text-opacity: 1;
-  color: rgb(255 255 255/var(--tw-text-opacity,1))
-}
-.account-pages .mg-foot__in {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  -moz-column-gap: 1.5rem;
-  column-gap: 1.5rem;
-  row-gap: .75rem
-}
-.account-pages .mg-foot__c {
-  font-size: 13px;
-  line-height: 1;
-  color: hsla(0,0%,100%,.7)
-}
-.account-pages .mg-foot__l {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  -moz-column-gap: 1.75rem;
-  column-gap: 1.75rem;
-  row-gap: .5rem
-}
-.account-pages .mg-foot__a {
-  font-size: 13px;
-  line-height: 1;
-  color: hsla(0,0%,100%,.85);
-  transition-property: color,background-color,border-color,text-decoration-color,fill,stroke;
-  transition-timing-function: cubic-bezier(.4,0,.2,1);
-  transition-duration: .15s
-}
-.account-pages .mg-foot__a:hover {
-  --tw-text-opacity: 1;
-  color: rgb(255 255 255/var(--tw-text-opacity,1))
-}
 @media (max-width:1023px) {
 .account-pages .lsearch, .account-pages .ltool__r {
   width: 100%

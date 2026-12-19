@@ -1431,23 +1431,12 @@
         </section>
       </div>
     </main>
-    <footer class="app-footer">
-      <div class="app-footer__inner">
-        <p class="app-footer__copy">© 2026 拾个向 · 广告智能投放平台</p>
-        <nav class="app-footer__links">
-          <router-link class="app-footer__link" to="/#faq">帮助中心</router-link
-          ><router-link class="app-footer__link" to="/legal/terms"
-            >使用指南</router-link
-          ><router-link class="app-footer__link" to="/legal/privacy"
-            >隐私政策</router-link
-          >
-        </nav>
-      </div>
-    </footer>
+    <AppFooter />
   </div>
 </template>
 <script setup lang="ts">
 import { computed, ref, onMounted, watch } from "vue";
+import AppFooter from "@/components/AppFooter.vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   oauthUrl,

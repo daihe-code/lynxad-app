@@ -26,14 +26,14 @@
       </div></section>
     </div>
     <AccountWorkspaceSwitch v-if="switching" @close="switching=false" />
-    <footer class="mg-foot"><div class="container-page mg-foot__in"><span class="mg-foot__c">© 2026 拾个向 · 广告智能投放平台</span><div class="mg-foot__l"><button class="mg-foot__a" type="button" @click="ElMessage.info('帮助中心即将上线')">帮助中心</button><router-link class="mg-foot__a" to="/legal/terms">使用指南</router-link><router-link class="mg-foot__a" to="/legal/privacy">隐私政策</router-link></div></div></footer>
+    <AppFooter />
   </div>
 </template>
 <script setup lang="ts">
 import { accountNavigationForRole,teamRoleLabel } from '@/features/tenant/accountNavigation';
 import { useAccountWorkspaces } from '@/features/tenant/useAccountWorkspaces';
 import { computed,ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import AppFooter from "@/components/AppFooter.vue";
 import { accountServiceName } from './accountFormat';
 import AccountIcon from './AccountIcon.vue';
 import AccountWorkspaceSwitch from './AccountWorkspaceSwitch.vue';
@@ -80,8 +80,6 @@ function openSwitch(){switching.value=true;}
   .acct--overview .account-v4__service { margin: 34px 0 0; gap: 9px; border-top: 1px solid var(--av4-line); }
   .acct--overview .account-v4__service strong { font-size: 12px; }
   .acct--overview .acct-wrap { padding-inline: var(--page-gutter); }
-  .acct--overview .mg-foot { padding-left: var(--side-width); }
-  .acct--overview .mg-foot__in { min-height: 16px; max-width: 1450px; padding-inline: var(--page-gutter); }
 }
 @media (max-width: 639px) {
   .acct--overview .acct-menu { padding-inline: 12px; }
