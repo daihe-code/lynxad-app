@@ -1,3 +1,17 @@
+export function accountServiceName(isTeam: boolean, workspace?: string, nickname?: string) {
+  const name = nickname?.trim();
+  if (!isTeam && name) return `${name}的个人服务`;
+  return workspace?.trim() || (isTeam ? '团队服务' : '个人服务');
+}
+
+const subscriptionDate = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+export function subscriptionEndLabel(raw?: string | null) {
+  if (!raw || !Number.isFinite(Date.parse(raw))) return '';
+  return subscriptionDate.format(new Date(raw));
+}
+
 export function date(raw?: string | null) {
   if (!raw) return '—';
   const d = new Date(raw);

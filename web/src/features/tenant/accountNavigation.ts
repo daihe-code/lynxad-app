@@ -18,7 +18,7 @@ export function accountNavigationForRole(role?: string, roles?: string[], team =
   const entry = (key: string,label: string,description: string,to: string,icon: string,sidebar = true) =>
     ({key,label,description,to,icon,sidebar});
   return [
-    entry('workspace',personalView?'我的账户概览':'账户概览',personalView?'自行绑定广告账户，在团队权益内开展投放。':team?'查看团队权益与本人业务，团队其他成员账户仅供管理查看。':'查看个人服务、套餐权益与本人广告账户。','/accounts?tab=workspace','home'),
+    entry('workspace',personalView?'我的账户概览':'账户概览',personalView?'自行绑定广告账户，在团队权益内开展投放。':team?'查看团队权益与本人业务，团队其他成员账户仅供管理查看。':'套餐供本人使用，多个广告账户共用个人服务积分。','/accounts?tab=workspace','home'),
     commercial ? entry('billing','订阅与积分','按素材用量、广告账户和协作人数，选择适合的方案。','/subscription','note')
       : entry('benefits','套餐权益与用量','查看当前套餐与可访问的任务用量。','/accounts?tab=benefits','note'),
     ...(!['FINANCE','VIEWER'].includes(role ?? '') ? [entry('oauth',personalView?'我的广告账户':'广告账户与授权','管理本人授权的广告账户，团队账户仅供查看。','/accounts?tab=oauth','id-card')] : []),
