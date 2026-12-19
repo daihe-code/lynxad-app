@@ -1,7 +1,10 @@
 package com.lynx.ad.support;
 
 import static org.junit.jupiter.api.Assertions.*;
+import com.lynx.ad.modules.agentops.application.OptimizationStoreIT;
 import java.util.Map;
+import java.util.function.Predicate;
+import org.junit.jupiter.api.condition.EnabledIf;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -21,15 +24,22 @@ class IsolatedStoreTestUrlTest {
                 "com.lynx.ad.modules.delivery.PlanTransferStoreIT","lynxad_transfer_verify_fixture");
         for(var entry:suites.entrySet()) {
             var type=Class.forName(entry.getKey(),false,getClass().getClassLoader());
-            var rule=Pattern.compile(type.getAnnotation(EnabledIfEnvironmentVariable.class).matches());
+            Predicate<String> allowed;
+            if(type==OptimizationStoreIT.class) {
+                assertEquals("isolatedDatabase",type.getAnnotation(EnabledIf.class).value());
+                allowed=OptimizationStoreIT::acceptsTestUrl;
+                assertTrue(allowed.test(null)); // No external URL selects the in-memory H2 store.
+            } else {
+                allowed=Pattern.compile(type.getAnnotation(EnabledIfEnvironmentVariable.class).matches()).asMatchPredicate();
+            }
             String suffix="/"+entry.getValue()+"?useSSL=false";
-            assertTrue(rule.matcher("jdbc:mysql://127.0.0.1:3306"+suffix).matches(),entry.getKey());
-            assertTrue(rule.matcher("jdbc:mysql://127.0.0.1:55406"+suffix).matches(),entry.getKey());
+            assertTrue(allowed.test("jdbc:mysql://127.0.0.1:3306"+suffix),entry.getKey());
+            assertTrue(allowed.test("jdbc:mysql://127.0.0.1:55406"+suffix),entry.getKey());
             for(String unsafe:new String[]{"jdbc:mysql://10.0.0.1:55406"+suffix,
                     "jdbc:mysql://127.0.0.1:55406/lynx-ad-app?useSSL=false",
                     "jdbc:mysql://127.0.0.1:3307"+suffix,
                     "jdbc:mysql://127.0.0.1:55406/mysql?useSSL=false"})
-                assertFalse(rule.matcher(unsafe).matches(),unsafe);
+                assertFalse(allowed.test(unsafe),unsafe);
         }
     }
 }

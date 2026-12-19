@@ -26,9 +26,11 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 /** Isolated H2 by default; external MySQL only with an explicit local verification schema. */
 @EnabledIf("isolatedDatabase")
-class OptimizationStoreIT {
+public class OptimizationStoreIT {
     static boolean isolatedDatabase() {
-        String url=System.getenv("LYNXAD_OPT_TEST_URL");
+        return acceptsTestUrl(System.getenv("LYNXAD_OPT_TEST_URL"));
+    }
+    public static boolean acceptsTestUrl(String url) {
         return url==null || url.matches("jdbc:mysql://127\\.0\\.0\\.1:(?:3306|55406)/lynxad_optimization_verify_[a-zA-Z0-9_]+\\?.*");
     }
     static JdbcTemplate jdbc;static OptimizationStore store;static String database,server,user,password;static boolean created;
