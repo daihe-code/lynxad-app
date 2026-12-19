@@ -479,10 +479,10 @@
           准备好让拾个向<br>接管你的广告投放了吗？
         </h2>
         <p class="mx-auto mt-5 max-w-[560px] text-[15px] leading-[1.7] text-white/75 sm:text-[16px]">
-          免费体验 3 天，试用后可自主选择是否订阅
+          提供专属体验版，<span>无忧尝试后再选择是否长期订阅</span>
         </p>
         <div class="mt-9 flex flex-wrap items-center justify-center gap-4">
-          <a class="btn btn--light btn--lg px-9" href="#" :aria-busy="checkingTrial" @click.prevent="goTrial">免费试用 3 天</a>
+          <a class="btn btn--light btn--lg px-9" href="#" :aria-busy="checkingTrial" @click.prevent="goTrial">立即体验</a>
           <a class="btn btn--glass btn--lg px-9" href="#" @click.prevent="openContact">联系客服咨询</a>
         </div>
       </div>
@@ -517,7 +517,7 @@
           <span class="footer-company">北京坤境科技有限公司 <span aria-hidden="true">｜</span> 营业执照</span>
           <a href="https://beian.mps.gov.cn/#/query/webSearch?code=11010802050988" target="_blank" rel="noopener noreferrer"><img src="/images/police-beian.png" alt="" width="18" height="20" />京公网安备11010802050988号</a>
           <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">京ICP备2026062306号-2</a>
-          <span>© 2026 拾个向（lynxad.cn）版权所有</span>
+          <span>© 2026 拾个向 版权所有</span>
         </div>
       </div>
     </footer>

@@ -1748,6 +1748,8 @@ details[open] .faq-icon:after {
 #top, #features, #industries, #pricing, #faq, #cta { scroll-margin-top: 72px; }
 /* Keep the decorative background behind the banner content and above the page. */
 #cta { isolation: isolate; }
+#cta p span { display: inline-block; }
+#cta .btn { min-width: 170px; }
 
 header, .bg-hero {
   --c-primary: 50 43 255;
