@@ -2,14 +2,19 @@ package com.lynx.ad.modules.admin;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.lynx.ad.common.domain.PhoneNumber;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.admin.infrastructure.AdminUserQuery;
+import com.lynx.ad.modules.tenant.application.PhoneAccess;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
 class AdminClosureHistoryTest {
     @ParameterizedTest
@@ -18,7 +23,9 @@ class AdminClosureHistoryTest {
         var jdbc=new JdbcTemplate(new DriverManagerDataSource(
                 "jdbc:h2:mem:closure_"+UUID.randomUUID()+";MODE="+mode+";DB_CLOSE_DELAY=-1","sa",""));
         jdbc.execute("""
-                CREATE TABLE sys_user(id VARCHAR PRIMARY KEY,phone VARCHAR,status VARCHAR,created_at TIMESTAMP WITH TIME ZONE,password_hash VARCHAR);
+                CREATE TABLE sys_user(id VARCHAR PRIMARY KEY,phone VARCHAR(20) NOT NULL UNIQUE,status VARCHAR NOT NULL,created_at TIMESTAMP WITH TIME ZONE,password_hash VARCHAR);
+                CREATE TABLE platform_phone_access(phone VARCHAR(20) PRIMARY KEY,blocked BOOLEAN NOT NULL DEFAULT FALSE);
+                INSERT INTO platform_phone_access VALUES ('13900000001',TRUE);
                 CREATE TABLE user_profile(user_id VARCHAR,nickname VARCHAR,company_name VARCHAR,email VARCHAR,industry VARCHAR,
                     avatar_url VARCHAR,company_scale VARCHAR,position VARCHAR,monthly_budget VARCHAR,ad_experience VARCHAR,core_demand VARCHAR,completed_at TIMESTAMP);
                 CREATE TABLE sys_tenant(id VARCHAR PRIMARY KEY,name VARCHAR,status VARCHAR);
@@ -51,6 +58,18 @@ class AdminClosureHistoryTest {
                 INSERT INTO tenant_member VALUES ('closed','one','REMOVED','OWNER'),('closed','two','REMOVED','ADMIN');
                 INSERT INTO billing_trial VALUES('one',TIMESTAMP '2099-01-01 00:00:00');
                 """);
+        String dir="MySQL".equals(mode) ? "migration-mysql" : "migration";
+        new ResourceDatabasePopulator(new ClassPathResource("db/"+dir+"/V94__release_self_closed_phone.sql"))
+                .execute(jdbc.getDataSource());
+        assertNull(jdbc.queryForObject("SELECT phone FROM sys_user WHERE id='closed'",String.class));
+        assertEquals(3,jdbc.queryForObject("SELECT COUNT(phone) FROM sys_user",Integer.class));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(closed_phone) FROM account_closure",Integer.class));
+        var access=new PhoneAccess(jdbc);
+        var number=new PhoneNumber("13900000001");
+        assertEquals(1121,assertThrows(BizException.class,()->access.requireAllowed(number)).code());
+        assertEquals(1121,assertThrows(BizException.class,()->access.requireAllowed(new PhoneNumber("13900000002"))).code());
+        jdbc.update("UPDATE platform_phone_access SET blocked=FALSE WHERE phone=?",number.value());
+        access.requireAllowed(number);
         var query=new AdminUserQuery(jdbc);
         assertEquals(2,query.overview().users());
         assertEquals(1,query.overview().selfClosedUsers());
@@ -70,6 +89,7 @@ class AdminClosureHistoryTest {
         var detail=query.detail("closed");
         var user=detail.user();
         assertEquals("SELF_CLOSED",user.status());
+        assertEquals(number.value(),user.phone());
         assertEquals(Instant.parse("2026-01-01T00:00:00Z"),user.registeredAt());
         assertEquals(Instant.parse("2026-01-31T01:00:00Z"),user.lastLoginAt());
         assertEquals(1,user.loginCount());
@@ -83,5 +103,13 @@ class AdminClosureHistoryTest {
         assertEquals(1,history.total());
         assertEquals("before",history.records().getFirst().requestId());
         assertEquals(3,query.adjustments(null,1,20).total());
+        String insert="INSERT INTO sys_user(id,phone,status,created_at) VALUES(?,?,'ACTIVE',CURRENT_TIMESTAMP)";
+        jdbc.update(insert,"fresh",number.value());
+        assertThrows(DataIntegrityViolationException.class,()->jdbc.update(insert,"duplicate",number.value()));
+        assertThrows(DataIntegrityViolationException.class,()->jdbc.update(insert,"missing",null));
+        assertEquals(2,query.users(number.value(),null,1,20).total());
+        assertEquals("fresh",query.users(number.value(),null,"ACTIVE",1,20).records().getFirst().id());
+        assertEquals("closed",query.users(number.value(),null,"SELF_CLOSED",1,20).records().getFirst().id());
+        assertTrue(query.detail("fresh").formerAccounts().isEmpty());
     }
 }

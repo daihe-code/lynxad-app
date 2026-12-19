@@ -81,8 +81,10 @@ public class AdminAccountModeration {
     public void delete(String userId, String reason) {
         var admin = auth.require();
         String note = requireReason(reason);
-        var phone = jdbc.query("SELECT phone FROM sys_user WHERE id=?", (r, n) -> new PhoneNumber(r.getString(1)), userId)
-                .stream().findFirst().orElseThrow(() -> new BizException(1904, "用户不存在"));
+        var numbers = jdbc.queryForList("SELECT phone FROM sys_user WHERE id=?", String.class, userId);
+        if (numbers.isEmpty()) throw new BizException(1904, "用户不存在");
+        if (numbers.getFirst() == null) return; // Self-closed. Never act on a new owner of the archived number.
+        var phone = new PhoneNumber(numbers.getFirst());
         phones.lock(phone);
         Account user = lockUser(phone);
         if (user == null || !userId.equals(user.id())) throw new BizException(409, "账户信息已变更，请刷新后重试");

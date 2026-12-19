@@ -95,13 +95,14 @@ public class MpUserRepository implements UserRepository {
 
     @Override
     public Optional<User> findById(UserId id) {
-        return Optional.ofNullable(userMapper.selectById(id.value())).map(this::toDomain);
+        return Optional.ofNullable(userMapper.selectById(id.value()))
+                .filter(po -> po.getPhone() != null).map(this::toDomain);
     }
 
     @Override
     public Optional<User> findByIdForUpdate(UserId id) {
         return Optional.ofNullable(userMapper.selectOne(new LambdaQueryWrapper<UserPo>()
-                .eq(UserPo::getId, id.value()).last("FOR UPDATE"))).map(this::toDomain);
+                .eq(UserPo::getId, id.value()).isNotNull(UserPo::getPhone).last("FOR UPDATE"))).map(this::toDomain);
     }
 
     private User toDomain(UserPo po) {

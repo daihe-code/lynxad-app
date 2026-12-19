@@ -47,7 +47,7 @@ public class AdminUserQuery {
             """;
     private static final String STATUS="CASE WHEN s.status IN ('ACTIVE','PENDING_DOWNGRADE') AND s.period_end>? THEN 'ACTIVE' WHEN b.expires_at>? THEN 'TRIAL' WHEN s.tenant_id IS NOT NULL OR b.tenant_id IS NOT NULL THEN 'EXPIRED' ELSE 'NONE' END";
     private static final String SELECT = """
-            SELECT u.id,u.phone,CASE WHEN c.id IS NOT NULL THEN 'SELF_CLOSED' ELSE u.status END AS status,
+            SELECT u.id,COALESCE(c.closed_phone,u.phone) AS phone,CASE WHEN c.id IS NOT NULL THEN 'SELF_CLOSED' ELSE u.status END AS status,
                    c.created_at AS closure_started_at,c.updated_at AS closed_at,u.created_at AS registered_at,
                    CASE WHEN u.password_hash IS NOT NULL AND u.password_hash<>'' THEN 1 ELSE 0 END AS has_password,
                    p.nickname,p.email,p.company_name,p.industry,t.id AS tenant_id,t.name AS tenant_name,
@@ -80,7 +80,7 @@ public class AdminUserQuery {
         }
         if(q!=null&&!q.isBlank()){
             String term="%"+q.trim()+"%";
-            where.append(" AND (u.phone LIKE ? OR p.nickname LIKE ? OR p.company_name LIKE ? OR t.name LIKE ? OR u.id=?")
+            where.append(" AND (COALESCE(c.closed_phone,u.phone) LIKE ? OR p.nickname LIKE ? OR p.company_name LIKE ? OR t.name LIKE ? OR u.id=?")
                     .append(" OR (c.id IS NOT NULL AND EXISTS (SELECT 1").append(FORMER_ACCOUNTS)
                     .append(" AND fm.user_id=u.id AND ft.name LIKE ?)))");
             Collections.addAll(args,term,term,term,term,q.trim(),term);

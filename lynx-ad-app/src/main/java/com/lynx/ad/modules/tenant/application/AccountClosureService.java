@@ -251,7 +251,14 @@ public class AccountClosureService {
     private void complete(Case request, Subject subject, List<Relation> relations, Instant now) {
         // Only the applicant's identity and local authority change. Do not release advertiser slots,
         // transfer OAuth credentials, touch delivery plans, or call the advertising platform.
-        jdbc.update("UPDATE sys_user SET status='DELETED',session_version=session_version+1,password_hash=NULL WHERE id=? AND status='ACTIVE'", subject.user);
+        if (jdbc.update("""
+                UPDATE account_closure SET closed_phone=?
+                WHERE id=? AND user_id=? AND status IN ('STARTED','PENDING_APPROVAL') AND closed_phone IS NULL
+                """, subject.phone, request.id, subject.user) != 1) throw changed();
+        if (jdbc.update("""
+                UPDATE sys_user SET status='DELETED',session_version=session_version+1,password_hash=NULL,phone=NULL
+                WHERE id=? AND status='ACTIVE' AND phone=?
+                """, subject.user, subject.phone) != 1) throw changed();
         jdbc.update("UPDATE workspace_team_join_code SET status='REVOKED' WHERE actor_membership_id IN (SELECT membership_id FROM tenant_member WHERE user_id=?) AND status IN ('CREATED','SENT')", subject.user);
         jdbc.update("""
                 UPDATE workspace_owner_transfer SET status='CANCELLED',code_hash=NULL

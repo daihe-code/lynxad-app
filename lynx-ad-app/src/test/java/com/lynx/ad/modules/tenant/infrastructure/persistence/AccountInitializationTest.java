@@ -35,9 +35,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.context.annotation.*;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.*;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -125,6 +127,8 @@ class AccountInitializationTest {
         context.registerBean(com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.class,
                 () -> mock(com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.class));
         context.registerBean(PhoneAccess.class);
+        context.registerBean(AccountClosureInbox.class);
+        context.registerBean(AccountClosureService.class);
         context.registerBean(AdminAuthService.class, () -> mock(AdminAuthService.class));
         context.registerBean(AdminAccountStore.class, () -> mock(AdminAccountStore.class));
         context.registerBean(AdminAccountModeration.class);
@@ -283,6 +287,101 @@ class AccountInitializationTest {
         assertThrows(BizException.class, () -> jwt.parse(token));
         verify(context.getBean(AdminAccountStore.class), times(1))
                 .audit(isNull(AdminAccountStore.Account.class), eq("USER_DELETE"), eq("SUCCESS"), eq(user), eq(tenant), anyString());
+    }
+
+    private void closureDatabase(String mode) throws Exception {
+        database(mode);
+        String dir = "MySQL".equals(mode) ? "db/migration-mysql/" : "db/migration/";
+        if ("PostgreSQL".equals(mode)) jdbc.execute("CREATE DOMAIN IF NOT EXISTS TIMESTAMPTZ AS TIMESTAMP WITH TIME ZONE");
+        new ResourceDatabasePopulator(
+                new ClassPathResource(dir + "V68__self_account_closure.sql"),
+                new ClassPathResource(dir + "V69__closure_recent_sms_login.sql"),
+                new ClassPathResource(dir + "V94__release_self_closed_phone.sql")).execute(jdbc.getDataSource());
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})
+    void selfClosureReleasesTheNumberWithoutRestoringThePreviousIdentityOrWorkspace(String mode) throws Exception {
+        closureDatabase(mode);
+        String number = "13900008822";
+        login(number);
+        jdbc.update("UPDATE sys_user SET password_hash='previous' WHERE phone=?", number);
+        String oldToken = login(number).path("token").asText();
+        var old = jwt.parse(oldToken);
+        String user = old.userId().value(), tenant = old.tenantId().orElseThrow().value();
+        jdbc.update("INSERT INTO user_profile(user_id,nickname) VALUES(?,'原用户')", user);
+        jdbc.update("UPDATE point_wallet SET available=716 WHERE tenant_id=?", tenant);
+        jdbc.update("INSERT INTO billing_subscription VALUES(?,'PRO','ACTIVE',TIMESTAMP '2099-01-01 00:00:00')", tenant);
+        jdbc.update("INSERT INTO ad_account_binding(id,tenant_id,bound_user_id,status) VALUES('original',?,?,'ACTIVE')",tenant,user);
+        jdbc.update("INSERT INTO ad_plan VALUES(?,'DRAFT')",tenant);
+
+        var closure = context.getBean(AccountClosureService.class);
+        var preview = new AccountClosurePreviewService(jdbc);
+        TenantContext.set(old);
+        var request = closure.startWithRecentLogin(preview.preview().scopeRevision());
+        String id = request.progress().id();
+        assertEquals(user, users.findByPhone(new PhoneNumber(number)).orElseThrow().id().value());
+        assertEquals("COMPLETED", closure.submit(id, null, true).status());
+        TenantContext.clear();
+        assertEquals(number, jdbc.queryForObject("SELECT closed_phone FROM account_closure WHERE id=?", String.class, id));
+        assertTrue(users.findByPhone(new PhoneNumber(number)).isEmpty());
+        assertTrue(users.findById(old.userId()).isEmpty());
+        assertTrue(users.findByIdForUpdate(old.userId()).isEmpty());
+        assertThrows(BizException.class, () -> jwt.parse(oldToken));
+        assertEquals(716, jdbc.queryForObject("SELECT available FROM point_wallet WHERE tenant_id=?", Integer.class, tenant));
+        assertEquals("MEMBER_SUSPENDED", jdbc.queryForObject("SELECT status FROM ad_account_binding WHERE bound_user_id=?", String.class, user));
+
+        var fresh = jwt.parse(login(number).path("token").asText());
+        String nextTenant = fresh.tenantId().orElseThrow().value();
+        assertNotEquals(old.userId(), fresh.userId());
+        assertNotEquals(tenant, nextTenant);
+        var registered = users.findByPhone(new PhoneNumber(number)).orElseThrow();
+        assertEquals(fresh.userId(), registered.id());
+        assertTrue(registered.profile().isEmpty());
+        assertNull(registered.passwordHash());
+        assertEquals(0, jdbc.queryForObject("SELECT available FROM point_wallet WHERE tenant_id=?", Integer.class, nextTenant));
+        for (String table : List.of("billing_subscription","ad_account_binding","ad_plan")) {
+            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE tenant_id=?", Integer.class, nextTenant));
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE tenant_id=?", Integer.class, tenant));
+        }
+        context.getBean(AdminAccountModeration.class).delete(user,"重复删除旧账号");
+        assertEquals(fresh.userId(), jwt.parse(login(number).path("token").asText()).userId());
+        assertThrows(BizException.class, () -> jwt.parse(oldToken));
+        assertEquals("COMPLETED", closure.readReceipt(id, request.receipt()).status());
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})
+    void teamApprovalReleasesOnlyOnCompletionAndTheNumberCanBeReleasedAgain(String mode) throws Exception {
+        closureDatabase(mode);
+        var owner = jwt.parse(login("13900008823").path("token").asText());
+        var number = new PhoneNumber("13900008824");
+        var member = User.register(number);
+        users.save(member);
+        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'MEMBER','leaver')",
+                owner.tenantId().orElseThrow().value(), member.id().value());
+        var closure = context.getBean(AccountClosureService.class);
+        var preview = new AccountClosurePreviewService(jdbc);
+        TenantContext.set(jwt.parse(login(number.value()).path("token").asText()));
+        String id = closure.startWithRecentLogin(preview.preview().scopeRevision()).progress().id();
+        assertEquals("PENDING_APPROVAL", closure.submit(id, null, true).status());
+        assertEquals(member.id(), users.findByPhone(number).orElseThrow().id());
+        assertNull(jdbc.queryForObject("SELECT closed_phone FROM account_closure WHERE id=?", String.class, id));
+        TenantContext.set(owner);
+        closure.decide(id, true);
+        assertTrue(users.findByPhone(number).isEmpty());
+        TenantContext.clear();
+        var next = jwt.parse(login(number.value()).path("token").asText());
+        assertNotEquals(member.id(), next.userId());
+        assertNotEquals(owner.tenantId(), next.tenantId());
+        TenantContext.set(next);
+        var second = closure.startWithRecentLogin(preview.preview().scopeRevision());
+        assertEquals("COMPLETED", closure.submit(second.progress().id(), null, true).status());
+        TenantContext.clear();
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(DISTINCT user_id) FROM account_closure WHERE closed_phone=? AND status='COMPLETED'",
+                Integer.class, number.value()));
+        assertTrue(users.findByPhone(number).isEmpty());
+        var again = jwt.parse(login(number.value()).path("token").asText());
+        assertNotEquals(next.userId(), again.userId());
+        assertNotEquals(member.id(), again.userId());
     }
 
     @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})
