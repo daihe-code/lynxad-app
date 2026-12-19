@@ -70,3 +70,12 @@ a {
   color: var(--color-primary);
   font-weight: 600;
 }
+
+/* Suppress only the pointer action's focus ring, not selected/hover shadows. */
+@media (forced-colors: none) {
+  [data-pointer-focus]:focus-visible {
+    outline: none !important;
+    --tw-ring-offset-shadow: 0 0 #0000 !important;
+    --tw-ring-shadow: 0 0 #0000 !important;
+  }
+}
