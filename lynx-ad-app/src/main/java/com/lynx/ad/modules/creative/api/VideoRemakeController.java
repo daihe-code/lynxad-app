@@ -73,6 +73,12 @@ public class VideoRemakeController {
         return ApiResponse.ok(Map.of("assetId", service.finishUpload(tenant(), actor(), bindingId, id)));
     }
 
+    @PostMapping("/uploads/library")
+    public ApiResponse<Map<String, Object>> importLibrary(@RequestParam String bindingId,
+            @RequestBody VideoRemakeService.LibraryImport request) {
+        return ApiResponse.ok(service.importLibrary(tenant(), actor(), bindingId, request));
+    }
+
     @PostMapping("/uploads/link")
     public ApiResponse<Map<String, Object>> importLink(@RequestParam String bindingId,
             @RequestBody VideoRemakeService.LinkImport request) {

@@ -188,6 +188,15 @@ public class LibraryQueryService {
                 searched.stream().anyMatch(item -> !item.usageKnown));
     }
 
+    /** Resolve only local, approved videos still visible in this workspace's picker. */
+    public com.lynx.ad.modules.creative.infrastructure.persistence.AssetUploadRepository.Asset
+            remakeVideo(TenantId tenant, String itemId) {
+        var item = visible(tenant, uploadedItems(tenant)).stream()
+                .filter(row -> row.id.equals(itemId) && "VIDEO".equals(row.type) && selectable(row))
+                .findFirst().orElseThrow(() -> new BizException(1402, "该视频已不可用，请重新选择"));
+        return uploads.require(tenant.value(), item.objectId);
+    }
+
     private static boolean selectable(Item item) {
         if (item.carouselId!=null) return item.aiReview!=null && Set.of("APPROVED","NOT_REQUIRED").contains(item.aiReview.status());
         return (item.id.startsWith("UPLOAD:") || item.id.startsWith("ENGINE:")) && item.aiReview!=null

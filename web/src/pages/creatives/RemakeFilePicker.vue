@@ -1,10 +1,12 @@
 <template>
   <div class="remake-file">
     <input ref="input" hidden type="file" :accept="accept" :disabled="disabled || approvalRequired" @change="choose">
-    <div v-if="!file" class="remake-file-drop" @dragover.prevent @drop.prevent="drop">
+    <div v-if="!file" class="remake-file-drop" :class="{ 'remake-video-drop': kind === 'video' }" @click="openPicker" @dragover.prevent @drop.prevent="drop">
       <span class="remake-file-icon"><AssetIcon :name="kind === 'video' ? 'video' : 'image'" /></span>
-      <div><strong>{{ label }}</strong><small>{{ formats }}</small></div>
-      <el-button type="primary" plain :disabled="disabled" @click="openPicker">选择{{ kind === 'video' ? '视频' : '图片' }}</el-button>
+      <div><strong>{{ label }}</strong><small>{{ formats }}</small>
+        <small>{{ kind === 'video' ? '画面清晰，商品与动作完整可见' : '请使用清晰的成年人单人正面照片' }}</small>
+      </div>
+      <el-button type="primary" :plain="kind !== 'video'" :disabled="disabled" @click.stop="openPicker">选择{{ kind === 'video' ? '视频' : '图片' }}</el-button>
     </div>
     <div v-else class="remake-file-picked">
       <video controlslist="nodownload" @contextmenu.prevent v-if="kind === 'video' && url && !previewError" :src="url" controls playsinline preload="metadata"
@@ -15,9 +17,11 @@
         <strong :title="file.name">{{ file.name }}</strong>
         <small>{{ fileSize(file.size) }}<template v-if="videoDuration != null"> · {{ duration(videoDuration) }}</template></small>
         <small v-if="previewError && kind === 'image'">当前浏览器无法预览，提交时会校验文件。</small>
+        <small v-if="kind === 'image' && uploaded" class="remake-success">人物图片已上传</small>
+        <slot />
         <div class="remake-file-actions">
-          <el-button link type="primary" :disabled="disabled" @click="openPicker">更换</el-button>
-          <el-button link :disabled="disabled" @click="remove">移除</el-button>
+          <el-button link type="primary" :disabled="disabled" @click="openPicker">{{ kind === 'image' ? '更换图片' : '更换' }}</el-button>
+          <el-button link :disabled="disabled" @click="remove">{{ kind === 'image' ? '删除' : '移除' }}</el-button>
         </div>
       </div>
     </div>
@@ -30,7 +34,7 @@ import { computed, ref, watch } from 'vue';
 import AssetIcon from './AssetIcon.vue';
 import { duration, fileSize } from './assetFormat';
 
-const props = defineProps<{ kind: 'video' | 'image'; label: string; file?: File; disabled?: boolean; approvalRequired?: boolean; maxVideoMb?: number; allowTrim?: boolean }>();
+const props = defineProps<{ kind: 'video' | 'image'; label: string; file?: File; disabled?: boolean; approvalRequired?: boolean; maxVideoMb?: number; allowTrim?: boolean; uploaded?: boolean }>();
 const emit = defineEmits<{
   change: [file?: File];
   blocked: [];

@@ -60,6 +60,7 @@ public class VideoRemakeService {
     private final VideoRemakeStore store;
     private final CreationAssetImporter importer;
     private final AssetUploadService assets;
+    private final LibraryQueryService library;
     private final TransactionTemplate tx;
     private final ObjectMapper json;
 
@@ -75,7 +76,8 @@ public class VideoRemakeService {
     public VideoRemakeService(CreationEngineClient engine, CreationQianchuanGateway catalog,
             AccountBindingRegistry bindings, WorkspaceAccess access, GenerationCharges charges,
             WorkspacePricing pricing, VideoRemakeStore store, CreationAssetImporter importer,
-            AssetUploadService assets, TransactionTemplate tx, ObjectMapper json) {
+            AssetUploadService assets, LibraryQueryService library, TransactionTemplate tx, ObjectMapper json) {
+        this.library = library;
         this.engine = engine;
         this.catalog = catalog;
         this.bindings = bindings;
@@ -129,11 +131,19 @@ public class VideoRemakeService {
                 "sourceUrl", url, "sourcePlatform", "douyin", "downloadMethod", "engine",
                 "status", state, "preview", result.path("preview").asText());
     }
+    public record Gallery(List<String> catalogUrls, List<String> uploadIds) {}
     @JsonIgnoreProperties({"facts", "productImageId", "productImageIds", "productImages", "adNotices"})
     public record Start(String requestId, String bindingId, String awemeId, String productId,
                         String referenceId, String portraitId, String portraitName,
                         boolean rightsConfirmed, boolean portraitTermsConfirmed, int durationSeconds,
-                        String portraitImageId, boolean followSource, boolean preserveSourcePeople, String productPeopleMode, RemakeOptions remake) {
+                        String portraitImageId, boolean followSource, boolean preserveSourcePeople, String productPeopleMode, RemakeOptions remake, Gallery gallery) {
+        public Start(String requestId, String bindingId, String awemeId, String productId,
+                     String referenceId, String portraitId, String portraitName,
+                     boolean rightsConfirmed, boolean portraitTermsConfirmed, int durationSeconds,
+                     String portraitImageId, boolean followSource, boolean preserveSourcePeople, String productPeopleMode, RemakeOptions remake) {
+            this(requestId, bindingId, awemeId, productId, referenceId, portraitId, portraitName, rightsConfirmed,
+                    portraitTermsConfirmed, durationSeconds, portraitImageId, followSource, preserveSourcePeople, productPeopleMode, remake, null);
+        }
         public Start(String requestId, String bindingId, String awemeId, String productId,
                      String referenceId, String portraitId, String portraitName,
                      boolean rightsConfirmed, boolean portraitTermsConfirmed, int durationSeconds,
@@ -212,12 +222,56 @@ public class VideoRemakeService {
     }
 
     public String finishUpload(String tenant, String actor, String binding, String id) {
+        return finishAsset(tenant, actor, binding, id).path("id").asText();
+    }
+
+    private JsonNode finishAsset(String tenant, String actor, String binding, String id) {
         requireGeneration(tenant, actor, binding);
         requireUpload(tenant, actor, binding, id);
         var result = engine.remake("POST", "/uploads/" + id + "/finish" + scope(tenant), null);
         String asset = identifier(result.path("id").asText(), "rpa_");
         store.finishUpload(tenant, id, asset);
-        return asset;
+        return result;
+    }
+
+    private void sendChunks(String tenant, String actor, String binding, String id, Path file) {
+        try (var in = Files.newInputStream(file)) {
+            byte[] buffer = new byte[CHUNK_BYTES];
+            int index = 0;
+            int read;
+            while ((read = in.readNBytes(buffer, 0, buffer.length)) > 0) {
+                chunk(tenant, actor, binding, id, index++, read == buffer.length ? buffer : Arrays.copyOf(buffer, read));
+            }
+        } catch (IOException ex) {
+            throw new BizException(1402, "参考视频上传到引擎失败，请稍后重试。");
+        }
+    }
+
+    public record LibraryImport(String requestId, String itemId, boolean rightsConfirmed) {}
+
+    public Map<String, Object> importLibrary(String tenant, String actor, String binding, LibraryImport request) {
+        requireGeneration(tenant, actor, binding);
+        if (!request.rightsConfirmed()) throw input("请确认参考视频的使用授权");
+        String requestId = uuid(request.requestId());
+        var workspace = new TenantId(tenant);
+        var video = library.remakeVideo(workspace, request.itemId());
+        if (video.sizeBytes() <= 0 || video.sizeBytes() > 200L * CHUNK_BYTES) throw input("视频大小不符合要求");
+        Path file = null;
+        try {
+            file = assets.download(workspace, video);
+            var initiated = upload(tenant, actor, binding, new Upload(requestId, "video", video.filename(),
+                    video.sizeBytes(), DouyinLinkVideoDownloader.sha256Hex(file)));
+            String id = String.valueOf(initiated.get("id"));
+            sendChunks(tenant, actor, binding, id, file);
+            var asset = finishAsset(tenant, actor, binding, id);
+            return Map.of("assetId", asset.path("id").asText(),
+                    "durationSeconds", asset.at("/metadata/duration_seconds").asDouble(),
+                    "width", video.width() == null ? 0 : video.width(), "height", video.height() == null ? 0 : video.height());
+        } catch (IOException ex) {
+            throw input("无法读取素材库视频，请重试或更换视频。");
+        } finally {
+            AssetUploadService.remove(file);
+        }
     }
 
     /**
@@ -245,18 +299,7 @@ public class VideoRemakeService {
             String id = String.valueOf(initiated.get("id"));
             store.recordUploadSource(tenant, id, downloaded.sourceUrl(), downloaded.platform(),
                     downloaded.downloadMethod());
-            try (var in = Files.newInputStream(file)) {
-                byte[] buffer = new byte[CHUNK_BYTES];
-                int index = 0;
-                int read;
-                while ((read = in.readNBytes(buffer, 0, buffer.length)) > 0) {
-                    byte[] data = read == buffer.length ? buffer : Arrays.copyOf(buffer, read);
-                    chunk(tenant, actor, binding, id, index, data);
-                    index++;
-                }
-            } catch (IOException ex) {
-                throw new BizException(1402, "链接视频上传到引擎失败，请稍后重试。");
-            }
+            sendChunks(tenant, actor, binding, id, file);
             String asset = finishUpload(tenant, actor, binding, id);
             return Map.of("assetId", asset, "durationSeconds", downloaded.probe().durationSeconds(),
                     "width", downloaded.probe().width(), "height", downloaded.probe().height(),
@@ -337,10 +380,29 @@ public class VideoRemakeService {
         var target = json.createObjectNode().put("id", productId).put("name", productName);
         if (request.remake() == null) target.putArray("facts").add(productName);
         if (product.category() != null && !product.category().isBlank()) target.put("category", product.category().strip());
+        int imageLimit = request.remake() == null ? 6 : 48;
         var productImages = Stream.concat(Stream.ofNullable(product.imageUrl()), product.imageUrls().stream())
                 .filter(java.util.Objects::nonNull)
-                .map(String::strip).filter(VideoRemakeService::isProductImageUrl).distinct().limit(request.remake() == null ? 6 : 48).toList();
-        if (productImages.isEmpty()) throw input("所选商品没有可用的商品图，请重新选择");
+                .map(String::strip).filter(VideoRemakeService::isProductImageUrl).distinct().limit(imageLimit).toList();
+        var selection = request.gallery();
+        if (selection != null) {
+            var urls = selection.catalogUrls();
+            var ids = selection.uploadIds();
+            if (urls == null || ids == null || urls.size() + ids.size() > imageLimit
+                    || urls.size() + ids.size() == 0 || urls.stream().distinct().count() != urls.size()
+                    || ids.stream().distinct().count() != ids.size()) throw input("请检查商品参考图数量");
+            // No client URL may reach the engine unless present in the current product catalog.
+            if (urls.stream().anyMatch(java.util.Objects::isNull) || !productImages.containsAll(urls))
+                throw input("商品图片已更新，请重新选择商品");
+            productImages = urls;
+            if (!ids.isEmpty()) {
+                var uploads = target.putArray("image_asset_ids");
+                for (String upload : ids) {
+                    if (upload == null || upload.equals(request.portraitImageId())) throw input("请使用独立的商品参考图");
+                    uploads.add(requireAsset(tenant, actor, request.bindingId(), upload, "image"));
+                }
+            }
+        } else if (productImages.isEmpty()) throw input("所选商品没有可用的商品图，请重新选择");
         var imageUrls = target.putArray("image_urls");
         productImages.forEach(imageUrls::add);
         var payload = json.createObjectNode().put("store_id", tenant).put("request_id", id)

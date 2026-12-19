@@ -1,8 +1,14 @@
 <template>
   <el-dialog :model-value="true" title="爆款复刻" width="min(1080px, calc(100vw - 32px))" append-to-body
-    class="remake-dialog" align-center :close-on-click-modal="false" :close-on-press-escape="!busy && !rightsAgreementOpen && !coverPreviewOpen" :show-close="!busy"
+    class="remake-dialog" align-center :close-on-click-modal="false" :close-on-press-escape="!busy && !rightsAgreementOpen && !coverPreviewOpen && !photoPreview" :show-close="!busy"
     @close="emit('close')">
-    <div class="remake-workspace">
+    <template #header="{ titleId, titleClass }">
+      <div class="remake-heading">
+        <span :id="titleId" :class="titleClass">爆款复刻</span>
+        <span v-if="panel === 'new'">借鉴参考视频的方法，为你的商品制作新视频。</span>
+      </div>
+    </template>
+    <div class="remake-workspace" :class="{ 'remake-wizard': panel === 'new' }">
       <div class="remake-toolbar">
         <div class="remake-nav" role="group" aria-label="复刻工作台">
           <button type="button" :aria-pressed="panel === 'new'" :disabled="busy" @click="newTask">
@@ -14,11 +20,11 @@
         </div>
         <router-link v-if="capability?.availablePoints != null && !busy" class="remake-balance" :to="pointsRoute" @click="emit('close')">
           <AssetIcon name="sparkle" />
-          {{ capability.availablePoints < 0 ? '欠' : '剩余' }} {{ formatPoints(Math.abs(capability.availablePoints)) }} 积分
+          {{ capability.availablePoints < 0 ? '欠' : '可用积分' }} {{ formatPoints(Math.abs(capability.availablePoints)) }}
         </router-link>
       </div>
 
-      <div v-if="panel === 'new'" class="remake-grid">
+      <div v-if="panel === 'new'" class="remake-grid" :key="screenKey">
         <div class="remake-main">
           <div v-if="capabilityLoading" class="remake-empty" role="status">正在检查套餐与复刻服务…</div>
 
@@ -33,7 +39,7 @@
             <el-button v-else type="primary" @click="loadCapability">重新检查</el-button>
           </section>
 
-          <form v-else class="remake-form" @submit.prevent="continueSetup">
+          <form v-else class="remake-form" @submit.prevent>
             <ol class="remake-steps" aria-label="准备素材的步骤">
               <li v-for="(item, index) in setupSteps" :key="item" :class="{ current: setupStep === index }">
                 <button type="button" :aria-current="setupStep === index ? 'step' : undefined"
@@ -44,18 +50,21 @@
             </ol>
 
             <div v-if="setupStep === 0" class="remake-step-body">
-              <h3>参考视频</h3>
-              <p class="remake-muted">选择要参考镜头、构图和节奏的视频。</p>
+              <div>
+                <h3>选择参考视频</h3>
+                <p class="remake-muted">{{ referenceSource === 'library' ? '从当前可用的素材库中选择 1 条视频作为参考。' : '学习开场、节奏和展示方法，画面与文案会为你的商品重新制作。' }}</p>
+              </div>
               <div class="remake-source-switch" role="group" aria-label="参考视频来源">
                 <button type="button" :aria-pressed="referenceSource === 'upload'" :disabled="busy" @click="switchReferenceSource('upload')">本地上传</button>
+                <button type="button" :aria-pressed="referenceSource === 'library'" :disabled="busy" @click="switchReferenceSource('library')">从素材库选择</button>
                 <button type="button" :aria-pressed="referenceSource === 'link'" :disabled="busy" @click="switchReferenceSource('link')">粘贴链接</button>
               </div>
               <template v-if="referenceSource === 'upload'">
-                <RemakeFilePicker kind="video" label="上传或拖入参考视频" :file="reference?.file" :disabled="busy"
+                <RemakeFilePicker kind="video" label="点击选择或拖入参考视频" :file="reference?.file" :disabled="busy"
                   :allow-trim="isHappyWan" :max-video-mb="useMuse ? 50 : 200"
                   :approval-required="!rights" @blocked="promptReferenceRights" @change="selectReference"
                   @metadata="referenceMetadata = $event" />
-                <p v-if="referenceError || fieldError('reference')" class="remake-error" role="alert">{{ referenceError || fieldError('reference') }}</p>
+                <p v-if="reference && referenceMetadata === undefined" class="remake-muted" role="status">正在检查视频规格…</p>
                 <p v-else-if="referenceMetadata === null" class="remake-muted">当前浏览器无法预览，上传后会校验视频规格。</p>
                 <details class="remake-video-requirements">
                   <summary>查看视频要求</summary>
@@ -66,36 +75,51 @@
                   </ul>
                 </details>
               </template>
+              <RemakeLibraryPicker v-else-if="referenceSource === 'library'" :selected="libraryVideo" :disabled="busy" @pick="chooseLibrary" />
               <div v-else class="remake-link-import">
                 <label>抖音视频链接
+                  <span class="remake-search"><AssetIcon name="link" />
                   <input v-model.trim="referenceLinkUrl" type="text" inputmode="url" :disabled="busy"
                     placeholder="粘贴抖音分享内容或视频链接，例如 v.douyin.com/… 或 douyin.com/video/…" @paste="handleReferenceLinkPaste">
+                  </span>
                 </label>
                 <select v-if="linkChoices.length > 1" v-model="referenceLinkUrl" :disabled="busy" aria-label="选择参考视频">
                   <option disabled value="">请选择一条作品</option>
                   <option v-for="url in linkChoices" :key="url" :value="url">{{ url }}</option>
                 </select>
+                <p v-if="extractedReferenceLinkUrl && !referenceError && !fieldError('reference')" class="remake-success">
+                  {{ referenceLinkAssetId ? '已获取参考视频' : '链接格式正确，下一步检查是否可用' }}
+                </p>
+                <div v-if="!linkPreview" class="remake-link-examples">
+                  <strong>链接示例</strong>
+                  <p>短链接：https://v.douyin.com/xxxxxx/</p>
+                  <p>视频链接：https://www.douyin.com/video/1234567890</p>
+                  <p>也可粘贴整段分享文案，系统自动提取其中的链接。</p>
+                </div>
+                <p v-if="!linkPreview" class="remake-muted">打开抖音视频 → 分享 → 复制链接 → 粘贴到此处。仅支持可访问的公开视频。</p>
                 <template v-if="isHappyWan">
                   <el-button v-if="!linkPreview" :loading="linkBusy" :disabled="!rights || !bindingId || !extractedReferenceLinkUrl || busy" @click="previewLink">
                     {{ linkBusy ? '正在获取视频' : '获取并预览' }}
                   </el-button>
                   <video v-else class="remake-link-preview" :src="linkPreview" controls controlslist="nodownload" @contextmenu.prevent playsinline preload="metadata"></video>
                 </template>
-                <p class="remake-muted">{{ extractedReferenceLinkUrl ? '已识别链接：' + extractedReferenceLinkUrl : '支持抖音分享短链或视频页链接，也可直接粘贴整段抖音分享文案，会自动提取其中的视频链接；仅支持公开视频。提交时由服务端下载并校验视频规格；链接无法访问、视频私密或已删除时会在此提示，请更换链接或改用本地上传。' }}</p>
-                <p v-if="referenceError || fieldError('reference')" class="remake-error" role="alert">{{ referenceError || fieldError('reference') }}</p>
-                <p v-else-if="referenceLinkAssetId && referenceMetadata" class="remake-muted" role="status">已获取参考视频：{{ referenceMetadata.width }} × {{ referenceMetadata.height }} · {{ Math.round(referenceMetadata.duration) }} 秒（来源：抖音）</p>
               </div>
+              <p v-if="stepIssue(0)?.field === 'reference' && libraryVideo && !referenceError" role="alert" class="remake-error">{{ stepIssue(0)?.message }}</p>
+              <p v-if="referenceError || fieldError('reference') || (referenceSource === 'link' && linkFormatError)" class="remake-error" role="alert">
+                {{ referenceError || fieldError('reference') || linkFormatError }}
+                <template v-if="referenceSource === 'link'">也可改用本地上传或从素材库选择。</template>
+              </p>
               <div class="remake-rights-row">
                 <label class="remake-check"><input ref="referenceRights" v-model="rights" type="checkbox" :disabled="busy"
-                  :aria-describedby="fieldError('rights') ? 'remake-video-rights-error' : undefined">我已阅读并同意协议，确认有权使用此参考视频<template v-if="productPeopleSupported">及本次使用的商品图</template></label>
+                  :aria-describedby="fieldError('rights') ? 'remake-video-rights-error' : undefined">我已阅读并同意协议，确认有权使用此参考视频及本次使用的商品图</label>
                 <button type="button" class="remake-agreement-link" aria-haspopup="dialog" :disabled="busy"
                   @click="rightsAgreementOpen = true">《素材授权与责任协议》</button>
               </div>
               <p v-if="fieldError('rights')" id="remake-video-rights-error" class="remake-error" role="alert">{{ fieldError('rights') }}</p>
             </div>
 
-            <div v-else-if="setupStep === 1" class="remake-step-body">
-              <h3>替换目标商品</h3>
+            <div v-else-if="choosingProduct" class="remake-step-body remake-pick-product">
+              <h3>选择商品</h3>
               <div class="remake-row">
                 <label>千川账户
                   <select v-model="bindingId" :disabled="busy || accountsLoading">
@@ -119,12 +143,8 @@
               <div v-else-if="bindingId && !awemes.length" class="remake-muted">该千川账户暂无可用抖音账号。</div>
 
               <div v-if="awemeId" class="remake-catalog">
-                <div class="remake-card-title">
-                  <strong>目标商品</strong>
-                  <span v-if="selectedProduct">已选 {{ selectedProduct.name }}</span>
-                </div>
-                <div class="remake-search">
-                  <input v-model="keyword" type="search" aria-label="搜索目标商品" placeholder="商品名称 / ID" :disabled="busy"
+                <div class="remake-search"><AssetIcon name="search" />
+                  <input v-model="keyword" type="search" aria-label="搜索目标商品" placeholder="搜索商品名称 / ID" :disabled="busy"
                     @keydown.enter.prevent="searchProducts">
                   <el-button :loading="productsLoading" :disabled="busy" @click="searchProducts">搜索</el-button>
                 </div>
@@ -134,19 +154,22 @@
                     :aria-pressed="selectedProduct?.qcProductId === product.qcProductId"
                     :disabled="busy || productsLoading" @click="selectedProduct = product">
                     <span class="remake-product-image"><img v-if="product.imageUrl" :src="product.imageUrl" alt="" loading="lazy"><AssetIcon v-else name="image" /></span>
-                    <span class="remake-product-meta"><strong :title="product.name">{{ product.name }}</strong><small>{{ product.qcProductId }}</small></span>
-                    <AssetIcon v-if="selectedProduct?.qcProductId === product.qcProductId" name="check" />
+                    <span class="remake-product-meta"><strong :title="product.name">{{ product.name }}</strong><small>商品 ID：{{ product.qcProductId }}</small><small v-if="product.category">{{ product.category }}</small></span>
+                    <span class="remake-radio"></span>
                   </button>
                 </div>
                 <p v-else-if="productsLoading" class="remake-muted" role="status">正在加载商品…</p>
                 <p v-else-if="!productsError" class="remake-muted" role="status">没有符合条件的商品。</p>
                 <p v-if="fieldError('product')" class="remake-error" role="alert">{{ fieldError('product') }}</p>
                 <nav v-if="productTotalPages > 0" class="remake-pager" aria-label="商品分页">
+                  <span>共 {{ productTotal }} 件</span>
                   <div class="remake-pager-pages">
                     <el-button link class="remake-pager-arrow remake-pager-prev" aria-label="上一页"
                       :disabled="busy || productPage <= 1 || productsLoading" @click="loadProducts(productPage - 1)">
                       <AssetIcon name="chevron-right" />
                     </el-button>
+                    <button v-for="page in visiblePages" :key="page" type="button" :aria-current="page === productPage ? 'page' : undefined"
+                      :disabled="busy || productsLoading" @click="loadProducts(page)">{{ page }}</button>
                     <span aria-live="polite">{{ productPage }}/{{ productTotalPages }}</span>
                     <el-button link class="remake-pager-arrow" aria-label="下一页"
                       :disabled="busy || productPage >= productTotalPages || productsLoading" @click="loadProducts(productPage + 1)">
@@ -165,8 +188,103 @@
               </div>
             </div>
 
-            <div v-else class="remake-step-body">
-              <div v-if="isHappyWan" class="remake-direction">
+            <div v-else-if="setupStep === 1 && selectedProduct" class="remake-step-body">
+              <h3>选择目标商品</h3>
+              <div class="remake-picked">
+                <img v-if="selectedProduct.imageUrl" :src="selectedProduct.imageUrl" alt="">
+                <span class="remake-product-meta"><strong :title="selectedProduct.name">{{ selectedProduct.name }}</strong>
+                  <small>商品 ID：{{ selectedProduct.qcProductId }}</small></span>
+                <el-button type="primary" plain :disabled="busy" @click="configuring = false">更换商品</el-button>
+              </div>
+              <div class="remake-gallery-title"><strong>商品参考图</strong>
+                <small>请使用已获授权的同款图片，仅用于本次复刻。</small>
+                <el-button v-if="edited" type="primary" link :disabled="busy" @click="resetPhotos">恢复原图</el-button>
+              </div>
+              <div class="remake-photos">
+                <div v-for="(photo, index) in photos" :key="photo.src" class="remake-photo">
+                  <button type="button" :aria-label="'预览商品图 ' + (index+1)" @click="photoPreview = photo.src">
+                    <img :src="photo.src" alt=""><AssetIcon name="search" />
+                  </button>
+                  <button type="button" :aria-label="'移除商品图 ' + (index+1)" :disabled="busy" @click="removePhoto(index)"><AssetIcon name="close" /></button>
+                </div>
+                <input ref="extraInput" hidden type="file" multiple accept=".jpg,.jpeg,.png,.webp" :disabled="busy" @change="supplement">
+                <el-button plain type="primary" :disabled="busy || photos.length >= photoLimit" @click="extraInput?.click()"><AssetIcon name="plus" />补充图片</el-button>
+              </div>
+              <p v-if="photoError || fieldError('gallery')" role="alert" class="remake-error">{{ photoError || fieldError('gallery') }}</p>
+              <div class="remake-gallery-title"><strong>展示重点</strong>
+                <span v-for="tag in highlights" :key="tag">{{ tag }}</span>
+              </div>
+              <strong>出镜方式</strong>
+              <label class="remake-display"><input type="checkbox" checked disabled>商品展示 <small>默认开启，镜头呈现由系统判断</small></label>
+              <div v-if="isHappyWan && productPeopleSupported" class="remake-person-options">
+                <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="auto" :disabled="busy">自动选角</label>
+                <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="replace"
+                  :disabled="busy || remake.mode === 'montage'">使用指定人物出镜</label>
+                <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="none" :disabled="busy">不出镜</label>
+                <p class="remake-person-hint">{{ remake.mode === 'montage' ? '商品图卡点不支持指定演员。'
+                  : useCustomPortrait ? '上传已获授权的成年人像，作为独立角色参考。商品图卡点不支持自选人像。'
+                  : portraitMode === 'none' ? '只展示商品与环境，不安排人物出镜。' : '按剧情决定是否出镜，不复用原片人物身份。' }}</p>
+              </div>
+              <div v-else-if="productPeopleSupported" class="remake-person-options">
+                <label class="remake-person-option">
+                  <input v-model="useCustomPortrait" type="checkbox" :disabled="busy">
+                  <span>使用指定人物出镜</span>
+                </label>
+                <p class="remake-person-hint">不上传时优先使用商品图中的模特。没有模特时，按参考视频中的角色生成表演者。</p>
+              </div>
+              <template v-if="!productPeopleMode">
+                <RemakeFilePicker v-if="usePhotoPortrait" kind="image" label="上传指定人物图片" :file="portraitImage?.file"
+                  :disabled="busy" :uploaded="!!portraitImage?.assetId" @change="selectPortrait">
+                  <small v-if="portraitImage && !portraitImage.assetId">{{ uploadProgress?.label.includes('人物图') ? '人物图片上传中…' : '确认授权并点击下一步后上传' }}</small>
+                </RemakeFilePicker>
+                <template v-else>
+                  <div class="remake-row">
+                    <label>方舟预置虚拟人像 ID<input v-model.trim="portraitId" placeholder="asset-…" maxlength="136" :disabled="busy"></label>
+                    <label>人物名称<input v-model.trim="portraitName" placeholder="输入人像名称" maxlength="80" :disabled="busy"></label>
+                  </div>
+                  <a class="remake-link" href="https://ark.volcengine.com/region:cn-beijing/docs/avatar-library"
+                    target="_blank" rel="noopener noreferrer">查看方舟虚拟人像库 <AssetIcon name="chevron-right" /></a>
+                </template>
+                <p v-if="!usePhotoPortrait && portraitId && portraitName && stepIssue(1)?.field === 'portrait'" class="remake-error" role="alert">{{ stepIssue(1)?.message }}</p>
+                <p v-if="fieldError('portrait')" class="remake-error" role="alert">{{ fieldError('portrait') }}</p>
+              </template>
+              <template v-if="portraitTermsRequired">
+                <div class="remake-rights-row">
+                  <label class="remake-check"><input v-model="portraitTerms" type="checkbox" :disabled="busy"
+                    :aria-describedby="fieldError('portraitTerms') ? 'remake-portrait-rights-error' : undefined">我已阅读并同意协议，{{ portraitTermsLabel }}</label>
+                  <button type="button" class="remake-agreement-link" aria-haspopup="dialog" :disabled="busy"
+                    @click="rightsAgreementOpen = true">《素材授权与责任协议》</button>
+                </div>
+                <p v-if="fieldError('portraitTerms')" id="remake-portrait-rights-error" class="remake-error" role="alert">{{ fieldError('portraitTerms') }}</p>
+              </template>
+            </div>
+
+            <div v-else class="remake-step-body remake-confirm">
+              <h3>本次如何制作？</h3>
+              <ul class="remake-outline">
+                <li>{{ method }}</li>
+                <li>围绕{{ highlights.join('、') }}，用所选商品参考图重新制作画面与文案。</li>
+                <li>{{ appearance }}，{{ soundPlan }}。</li>
+              </ul>
+              <h3>保留与调整</h3>
+              <div class="remake-row">
+                <div class="remake-adjust"><AssetIcon name="video" /><strong>借鉴</strong><small>{{ borrowing }}</small></div>
+                <div class="remake-adjust"><AssetIcon name="note" /><strong>重做</strong><small>商品画面、具体文案与场景</small></div>
+              </div>
+              <h3>本次使用</h3>
+              <div class="remake-row">
+                <div class="remake-use"><img v-if="photos[0]" :src="photos[0].src" alt="">
+                  <span class="remake-product-meta"><strong :title="selectedProduct?.name">{{ selectedProduct?.name }}</strong>
+                    <small>{{ photos.length }} 张商品参考图</small></span></div>
+                <div class="remake-use"><img v-if="portraitPreview" :src="portraitPreview" alt=""><AssetIcon v-else name="user" />
+                  <strong>{{ appearance }}</strong></div>
+              </div>
+              <div class="remake-quote"><AssetIcon name="mountain" /><strong>成片规格</strong><span>{{ specLabel }}</span></div>
+              <div class="remake-quote"><AssetIcon name="tag" /><strong>费用</strong><div><b>{{ feeLabel }}</b>
+                <p class="remake-muted">分析后自动生成，按实际成片结算。{{ useMuse || isHappyWan ? '' : '如有分镜图费用，按实际生成数量结算。' }}</p></div></div>
+              <details v-if="isHappyWan" class="remake-settings" :open="!!rangeError || !!fieldError('options')">
+                <summary>复刻方式、声音与成片设置 <small>{{ modeLabel }} · {{ audioLabel }}</small></summary>
+              <div class="remake-direction">
                 <label>复刻方式
                   <select v-model="remake.mode" :disabled="busy">
                     <option value="auto">跟随原片</option><option value="edit">原片换品</option>
@@ -201,86 +319,49 @@
                     <label>成片时长（秒）<input v-model.number="remake.seconds" type="number" min="4" max="120" :disabled="busy" placeholder="跟随选段"></label>
                   </div>
                 </details>
-                <p v-if="fieldError('options')" class="remake-error remake-wide" role="alert">{{ fieldError('options') }}</p>
+                <p v-if="rangeError || fieldError('options')" class="remake-error remake-wide" role="alert">{{ rangeError || fieldError('options') }}</p>
               </div>
-              <h3>{{ isHappyWan ? '人物设置' : '替换人物' }}<template v-if="productPeopleSupported">（可选）</template></h3>
-              <div v-if="isHappyWan" class="remake-person-options">
-                <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="auto" :disabled="busy">自动选角</label>
-                <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="replace"
-                  :disabled="busy || remake.mode === 'montage'">使用自选人像</label>
-                <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="none" :disabled="busy">不出镜</label>
-                <p class="remake-person-hint">{{ remake.mode === 'montage' ? '商品图卡点不支持指定演员。'
-                  : useCustomPortrait ? '上传已获授权的成年人像，作为独立角色参考。商品图卡点不支持自选人像。'
-                  : portraitMode === 'none' ? '只展示商品与环境，不安排人物出镜。' : '按剧情决定是否出镜，不复用原片人物身份。' }}</p>
-              </div>
-              <div v-else-if="productPeopleSupported" class="remake-person-options">
-                <label class="remake-person-option">
-                  <input v-model="useCustomPortrait" type="checkbox" :disabled="busy">
-                  <span>使用自选人像</span>
-                </label>
-                <p class="remake-person-hint">不上传时优先使用商品图中的模特。没有模特时，按参考视频中的角色生成表演者。</p>
-              </div>
-              <template v-if="!productPeopleMode">
-                <RemakeFilePicker v-if="usePhotoPortrait" kind="image" label="上传已授权的成年人像" :file="portraitImage?.file"
-                  :disabled="busy" @change="selectPortrait" />
-                <template v-else>
-                  <div class="remake-row">
-                    <label>方舟预置虚拟人像 ID<input v-model.trim="portraitId" placeholder="asset-…" maxlength="136" :disabled="busy"></label>
-                    <label>人物名称<input v-model.trim="portraitName" placeholder="输入人像名称" maxlength="80" :disabled="busy"></label>
-                  </div>
-                  <a class="remake-link" href="https://ark.volcengine.com/region:cn-beijing/docs/avatar-library"
-                    target="_blank" rel="noopener noreferrer">查看方舟虚拟人像库 <AssetIcon name="chevron-right" /></a>
-                </template>
-                <p v-if="fieldError('portrait')" class="remake-error" role="alert">{{ fieldError('portrait') }}</p>
-              </template>
-              <template v-if="portraitTermsRequired">
-                <div class="remake-rights-row">
-                  <label class="remake-check"><input v-model="portraitTerms" type="checkbox" :disabled="busy"
-                    :aria-describedby="fieldError('portraitTerms') ? 'remake-portrait-rights-error' : undefined">我已阅读并同意协议，{{ portraitTermsLabel }}</label>
-                  <button type="button" class="remake-agreement-link" aria-haspopup="dialog" :disabled="busy"
-                    @click="rightsAgreementOpen = true">《素材授权与责任协议》</button>
-                </div>
-                <p v-if="fieldError('portraitTerms')" id="remake-portrait-rights-error" class="remake-error" role="alert">{{ fieldError('portraitTerms') }}</p>
-              </template>
-            </div>
-
-            <p v-if="setupError" class="remake-inline-error" role="alert">{{ setupError }}</p>
-            <div v-if="uploadProgress" class="remake-upload-progress" role="status">
-              <span>{{ uploadProgress.label }}</span>
-              <el-progress :percentage="uploadProgress.percent" :aria-label="uploadProgress.label" />
-            </div>
-            <div class="remake-actions">
-              <el-button v-if="setupStep > 0" :disabled="busy" @click="goToStep(setupStep - 1)">上一步</el-button>
-              <el-button native-type="submit" type="primary" class="remake-submit" :loading="busy"
-                :disabled="(setupStep === 0 && !rights) || (setupStep === 2 && portraitTermsRequired && !portraitTerms)">{{ setupStep < 2 ? '下一步' : '开始复刻' }}</el-button>
+              </details>
             </div>
           </form>
         </div>
 
-        <aside class="remake-sidebar" aria-label="复刻流程与成片设置">
-          <section class="remake-side-card">
-            <h3>复刻流程</h3>
-            <ol class="remake-workflow">
-              <li><span><AssetIcon name="video" /></span><div><strong>准备素材</strong><small>参考视频、目标商品与可选人像</small></div></li>
-              <li><span><AssetIcon name="note" /></span><div><strong>后台生成</strong><small>自动生成分镜并核对成片规格</small></div></li>
-              <li><span><AssetIcon name="sparkle" /></span><div><strong>生成与入库</strong><small>生成后预览，合适即可保存</small></div></li>
-            </ol>
-          </section>
-          <section class="remake-side-card remake-summary">
-            <h3>成片设置</h3>
-            <dl>
-              <div><dt>画幅</dt><dd>{{ expectedOutput ? orientationLabel(expectedOutput) : '跟随原视频' }}</dd></div>
-              <div><dt>时长</dt><dd>{{ expectedOutput ? expectedOutput.duration_seconds + ' 秒' : '跟随原视频' }}</dd></div>
-              <div><dt>分辨率</dt><dd>{{ expectedOutput ? resolutionLabel(expectedOutput) : capability?.sourceMatchingHd === false ? '720p' : '匹配原视频' }}</dd></div>
-              <div v-if="selectedProduct"><dt>目标商品</dt><dd>{{ selectedProduct.name }}</dd></div>
-            </dl>
-            <p v-if="balanceWarning" class="remake-error" role="status">{{ balanceWarning }}</p>
-            <p v-else-if="sourceMatchingReady" class="remake-muted">分析后自动生成，交付后按实际成片扣分。</p>
-          </section>
+        <aside class="remake-side-card remake-summary" aria-label="本次生成">
+          <h3>本次生成</h3>
+          <dl>
+            <div v-for="row in summaryRows" :key="row.label" :class="{ populated: hasReference }">
+              <span class="remake-file-icon"><AssetIcon :name="row.icon" /></span>
+              <dt>{{ row.label }}</dt>
+              <dd :title="row.value">{{ row.value }}</dd>
+              <img v-if="row.image" :key="row.image" :src="row.image" alt="" @error="hideUnavailableImage">
+            </div>
+          </dl>
+          <p v-if="balanceWarning" class="remake-error" role="status">{{ balanceWarning }}</p>
         </aside>
+        <el-dialog :model-value="!!photoPreview" title="商品参考图" append-to-body align-center
+          width="min(700px, 92vw)" @close="photoPreview = ''">
+          <img class="remake-cover-full" :src="photoPreview" alt="商品参考图">
+        </el-dialog>
       </div>
 
-      <section v-else-if="panel === 'history'" class="remake-history">
+      <footer v-if="panel === 'new' && sourceMatchingReady && !capabilityLoading" class="remake-actions">
+        <div v-if="uploadProgress" class="remake-upload-progress" role="status">
+          <span>{{ uploadProgress.label }}</span>
+          <el-progress v-if="uploadProgress.percent >= 0" :percentage="uploadProgress.percent" :aria-label="uploadProgress.label" />
+        </div>
+        <div v-else-if="setupError" class="remake-error" role="alert">{{ setupError }}</div>
+        <div v-else class="remake-hint" role="status">
+          <AssetIcon :name="canContinue ? 'check-circle' : 'info-line'" /><span :title="hint">{{ hint }}</span>
+        </div>
+        <el-button v-if="canCancel" @click="cancelUpload">取消上传</el-button>
+        <template v-else>
+          <el-button :disabled="busy || setupStep === 0" @click="back">上一步</el-button>
+          <el-button type="primary" class="remake-submit" :loading="busy || linkBusy"
+            :disabled="!canContinue" @click="continueSetup">{{ actionLabel }}</el-button>
+        </template>
+      </footer>
+
+      <section v-if="panel === 'history'" class="remake-history">
         <div class="remake-history-bar">
           <label><span class="remake-sr-only">搜索任务</span><input v-model="historyQuery" type="search" placeholder="搜索商品名称或任务 ID"></label>
           <label><span class="remake-sr-only">任务状态</span><select v-model="historyFilter"><option value="all">全部状态</option><option value="running">处理中</option><option value="completed">成片已就绪</option><option value="failed">复刻失败</option></select></label>
@@ -302,7 +383,7 @@
         </ul>
       </section>
 
-      <section v-else class="remake-task" :class="{ 'remake-task--with-gallery': progressStage && task?.productImageUrls?.length }">
+      <section v-else-if="panel === 'task'" class="remake-task" :class="{ 'remake-task--with-gallery': progressStage && task?.productImageUrls?.length }">
         <div class="remake-task-header">
           <el-button link :disabled="busy" @click="history"><AssetIcon name="arrow-left" />返回任务列表</el-button>
           <span v-if="task" class="remake-muted">任务 ID {{ task.id }}</span>
@@ -451,6 +532,11 @@ import {
 } from '@/features/creative/videoRemakeApi';
 import AssetIcon from './AssetIcon.vue';
 import RemakeFilePicker from './RemakeFilePicker.vue';
+import { importRemakeLibrary } from '@/features/creative/videoRemakeApi';
+import type { LibraryItemVo } from '@/features/creative/creativeApi';
+import { assetUrl } from './assetFormat';
+import RemakeLibraryPicker from './RemakeLibraryPicker.vue';
+import { useRemakeGallery } from './useRemakeGallery';
 
 const emit = defineEmits<{ close: []; saved: [] }>();
 const advertising = useAdvertisingAccountsStore();
@@ -465,7 +551,9 @@ const productPageInput = ref(''), productPageError = ref('');
 let productQuery = '';
 
 const reference = ref<RemakeUpload>(), portraitImage = ref<RemakeUpload>();
-const referenceSource = ref<'upload' | 'link'>('upload');
+type ReferenceSource = 'upload' | 'link' | 'library';
+const referenceSource = ref<ReferenceSource>('upload');
+const libraryVideo = ref<LibraryItemVo>();
 const referenceLinkUrl = ref('');
 const douyinHosts = new Set(['v.douyin.com', 'www.douyin.com', 'douyin.com', 'www.iesdouyin.com', 'iesdouyin.com']);
 const linkChoices = ref<string[]>([]);
@@ -527,7 +615,10 @@ const useCustomPortrait = computed({
 });
 const rights = ref(false), portraitTerms = ref(false);
 const rightsAgreementOpen = ref(false);
-const setupSteps = computed(() => ['参考视频', '目标商品', isHappyWan.value ? '复刻设置' : '替换人物']);
+const setupSteps = ['选择参考视频', '选择目标商品', '确认生成'];
+const configuring = ref(false);
+const choosingProduct = computed(() => setupStep.value === 1 && !configuring.value);
+const screenKey = computed(() => choosingProduct.value ? 'picker' : setupStep.value);
 const setupStep = ref(0), furthestStep = ref(0);
 const setupIssue = ref<{ field: string; message: string }>();
 const setupError = ref('');
@@ -591,7 +682,7 @@ const formatPoints = (value: number) => value.toLocaleString('zh-CN', { maximumF
 const expectedOutput = computed<RemakeVideoSpec | undefined>(() => {
   const media = referenceMetadata.value;
   if (!media || referenceError.value || rangeError.value) return;
-  const shortEdge = capability.value?.sourceMatchingHd && Math.min(media.width, media.height) >= 900 ? 1080 : 720;
+  const shortEdge = !isHappyWan.value && !useMuse.value && capability.value?.sourceMatchingHd && Math.min(media.width, media.height) >= 900 ? 1080 : 720;
   const longEdge = shortEdge * 16 / 9;
   const portrait = isHappyWan.value && remake.value.orientation !== 'source'
     ? remake.value.orientation === 'portrait' : media.height > media.width || (isHappyWan.value && media.height === media.width);
@@ -608,6 +699,106 @@ const balanceWarning = computed(() => {
 const orientationLabel = (spec: RemakeVideoSpec) => spec.height > spec.width ? '竖屏 9:16' : '横屏 16:9';
 const resolutionLabel = (spec: RemakeVideoSpec) => `${spec.width} × ${spec.height}`;
 const pointsRoute = { path: '/accounts', query: { tab: 'workspace' } };
+
+const photoLimit = computed(() => isHappyWan.value ? 48 : 6);
+const { photos, photoError, edited, resetPhotos, removePhoto, supplement } = useRemakeGallery(selectedProduct, photoLimit);
+const extraInput = ref<HTMLInputElement>(), photoPreview = ref(''), portraitPreview = ref('');
+const productTotal = ref(0);
+const visiblePages = computed(() => {
+  const count = Math.min(productTotalPages.value, 4);
+  const first = Math.max(1, Math.min(productPage.value - 1, productTotalPages.value - count + 1));
+  return Array.from({ length: count }, (_, i) => first + i);
+});
+watch([portraitImage, productPeopleMode], ([image, mode], _, cleanup) => {
+  portraitPreview.value = !mode && image ? URL.createObjectURL(image.file) : '';
+  const src = portraitPreview.value;
+  if (src) cleanup(() => URL.revokeObjectURL(src));
+});
+const highlights = computed(() => {
+  const product = selectedProduct.value;
+  const tags = product?.tags?.filter(tag => tag && !/^[A-Z_]+$/.test(tag)) ?? [];
+  return tags.length ? tags.slice(0, 3) : [product?.category?.split('>').pop() || '商品外观', '使用细节'];
+});
+const specLabel = computed(() => {
+  const spec = expectedOutput.value;
+  if (!spec) return rangeError.value ? '请调整选段或时长' : hasReference.value ? '跟随原片，分析后确定' : '选择参考后确认';
+  return '1 条 · ' + spec.duration_seconds + ' 秒 · ' + orientationLabel(spec).slice(3) + ' · ' + resolutionLabel(spec);
+});
+const estimate = computed(() => {
+  const spec = expectedOutput.value;
+  if (!spec) return;
+  const rate = capability.value?.pointsPerSecond?.[Math.min(spec.width, spec.height) === 1080 ? '1080p' : '720p'];
+  if (rate != null) return formatPoints(rate * spec.duration_seconds);
+});
+const feeLabel = computed(() => estimate.value ? '预估 ' + estimate.value + ' 积分' :
+  !hasReference.value ? '选择参考后估算' : '按实际成片结算');
+const hasReference = computed(() => !!(reference.value || libraryVideo.value || extractedReferenceLinkUrl.value));
+const appearance = computed(() => {
+  if (productPeopleMode.value === 'none') return '仅商品展示（不出镜）';
+  if (productPeopleMode.value === 'auto') return isHappyWan.value ? '商品展示（自动选角）' : '商品展示（默认）';
+  if (!usePhotoPortrait.value) return portraitName.value || '预置人像（待选择）';
+  return '商品展示＋指定人物' + (portraitImage.value ? '' : '（待上传）');
+});
+function hideUnavailableImage(event: Event) {
+  (event.target as HTMLImageElement).hidden = true;
+}
+const summaryRows = computed(() => {
+  const seconds = referenceMetadata.value?.duration;
+  const name = libraryVideo.value?.filename || reference.value?.file.name || (extractedReferenceLinkUrl.value ? '抖音视频链接' : '待选择');
+  return [
+    { label: '参考视频', icon: 'video', value: name + (seconds ? ' · ' + Math.round(seconds) + ' 秒' : ''),
+      image: libraryVideo.value?.posterUrl && assetUrl(libraryVideo.value.posterUrl) },
+    { label: '目标商品', icon: 'tag', value: selectedProduct.value?.name || '待选择', image: photos.value[0]?.src },
+    { label: '出镜方式', icon: 'user', value: appearance.value, image: portraitPreview.value },
+    { label: '成片规格', icon: 'mountain', value: specLabel.value },
+    { label: '费用', icon: 'sparkle', value: feeLabel.value },
+  ];
+});
+const modes: Record<string, [string, string]> = {
+  auto: ['跟随原片', '开场方式、演示顺序与镜头节奏'],
+  edit: ['原片换品', '原片构图、动作与节奏'],
+  reference: ['只学拍法', '镜头拍法、景别与节奏'],
+  idea: ['只借创意', '创意方向，不照搬原片镜头'],
+  montage: ['商品图卡点', '原片节奏，用商品图片卡点'],
+};
+const modeLabel = computed(() => modes[remake.value.mode][0]);
+const borrowing = computed(() => modes[remake.value.mode][1]);
+const method = computed(() => '参考' + (referenceSource.value === 'link' ? '抖音视频' : '所选视频') + '的' + borrowing.value + '。');
+const audioLabel = computed(() => {
+  const sounds: Record<string, string> = { auto: followsSource.value ? '跟随原片' : '按剧情判断', native: '原生同期声', narration: '独立旁白', silent: '静音' };
+  return sounds[remake.value.audio];
+});
+const soundPlan = computed(() => {
+  const { reuseMusic, reuseVoice, reuseSinging } = remake.value;
+  const reuse = [reuseMusic && '原配乐', reuseSinging && '歌曲演唱', reuseVoice && '原片音色'].filter(Boolean);
+  if (reuse.length) return '优先保留已授权的' + reuse.join('、');
+  return isHappyWan.value ? '声音设置：' + audioLabel.value : '按画面节奏重新配音';
+});
+const actionLabel = computed(() => {
+  if (canContinue.value && setupIssue.value && ['gallery', 'portrait', 'reference'].includes(setupIssue.value.field)) return '重试';
+  if (choosingProduct.value) return '使用该商品';
+  if (setupStep.value !== 2) return '下一步';
+  return estimate.value ? '确认生成 · 约 ' + estimate.value + ' 积分' : '确认生成';
+});
+const hint = computed(() => {
+  if (setupStep.value === 0) {
+    if (!hasReference.value) return { upload: '请上传参考视频', library: '请选择参考视频', link: '请粘贴抖音视频链接' }[referenceSource.value];
+    if (!rights.value) return '请确认素材使用授权';
+    if (setupIssue.value?.field === 'reference') return '请检查参考视频或更换来源';
+    if (referenceSource.value === 'link') return linkBusy.value ? '正在获取视频' : referenceLinkAssetId.value ? '参考视频已就绪' : '下一步检查链接是否可用';
+    if (reference.value && referenceMetadata.value === undefined) return '正在检查视频规格';
+    return '已选择 1 条参考视频';
+  }
+  if (choosingProduct.value) return selectedProduct.value ? '已选择：' + selectedProduct.value.name : '请选择 1 件商品';
+  if (setupStep.value === 1) {
+    if (!photos.value.length) return '请补充商品参考图';
+    if (!productPeopleMode.value && usePhotoPortrait.value && !portraitImage.value) return '请上传人物图片并确认授权';
+    if (!productPeopleMode.value && !usePhotoPortrait.value && (!portraitId.value || !portraitName.value)) return '请填写人像 ID 和名称';
+    if (portraitTermsRequired.value && !portraitTerms.value) return '请确认人物素材的使用授权';
+    return '已选择：' + selectedProduct.value?.name;
+  }
+  return rangeError.value ? '请检查成片设置' : '提交后可在任务记录中查看进度';
+});
 
 const panel = ref<'new' | 'history' | 'task'>('new');
 const tasks = ref<RemakeTask[]>([]), historyError = ref(''), historyLoading = ref(false);
@@ -727,6 +918,7 @@ async function loadProducts(page: number, query = productQuery) {
       return;
     }
     products.value = result.items;
+    productTotal.value = result.total;
     productPage.value = totalPages > 0 ? page : 1;
     productTotalPages.value = totalPages;
     productPageInput.value = '';
@@ -770,6 +962,9 @@ watch([bindingId, awemeId], () => {
   ++productRequest;
   keyword.value = '';
   productQuery = '';
+  configuring.value = false;
+  portraitTerms.value = false;
+  productTotal.value = 0;
   products.value = [];
   selectedProduct.value = undefined;
   productPage.value = 1;
@@ -781,14 +976,14 @@ watch([bindingId, awemeId], () => {
   furthestStep.value = Math.min(furthestStep.value, 1);
   void loadProducts(1);
 });
-watch([productPeopleMode, usePhotoPortrait, portraitId, () => selectedProduct.value?.qcProductId], () => {
+watch([productPeopleMode, usePhotoPortrait, portraitId, portraitName, photos, () => selectedProduct.value?.qcProductId], () => {
   portraitTerms.value = false;
 });
 watch(referenceMetadata, () => {
   if (setupIssue.value?.field === 'reference') setupIssue.value = undefined;
 });
 watch([reference, portraitImage, productPeopleMode, bindingId, awemeId, () => selectedProduct.value?.qcProductId,
-  portraitId, portraitName, rights, portraitTerms, referenceLinkUrl, referenceSource], () => {
+  portraitId, portraitName, rights, portraitTerms, referenceLinkUrl, referenceSource, photos, libraryVideo], () => {
   requestId = crypto.randomUUID();
   setupIssue.value = undefined;
   setupError.value = '';
@@ -805,21 +1000,43 @@ function selectReference(file?: File) {
   referenceMetadata.value = undefined;
   furthestStep.value = 0;
 }
-function switchReferenceSource(next: 'upload' | 'link') {
+function switchReferenceSource(next: ReferenceSource) {
   if (busy.value || next === referenceSource.value) return;
   referenceSource.value = next;
   setupIssue.value = undefined;
   setupError.value = '';
-  if (next === 'link') {
-    reference.value = undefined;
-    referenceMetadata.value = undefined;
-  } else {
-    referenceLinkUrl.value = '';
-    referenceLinkAssetId.value = '';
-    referenceMetadata.value = undefined;
-  }
+  reference.value = undefined;
+  libraryVideo.value = undefined;
+  linkChoices.value = [];
+  referenceLinkUrl.value = '';
+  referenceMetadata.value = undefined;
+  rights.value = false;
   furthestStep.value = 0;
 }
+function chooseLibrary(item: LibraryItemVo) {
+  if (libraryVideo.value?.id === item.id || busy.value) return;
+  if (libraryVideo.value) rights.value = false;
+  libraryVideo.value = item;
+  referenceMetadata.value = item.durationSec && item.width && item.height
+    ? { duration: item.durationSec, width: item.width, height: item.height } : undefined;
+  furthestStep.value = 0;
+}
+watch(libraryVideo, () => {
+  importId = crypto.randomUUID();
+  referenceLinkAssetId.value = '';
+  remake.value.start = remake.value.end = '';
+  remake.value.reuseMusic = remake.value.reuseVoice = remake.value.reuseSinging = false;
+}, { flush: 'sync' });
+watch(referenceLinkUrl, (_, old) => {
+  if (old) rights.value = false;
+  furthestStep.value = 0;
+});
+watch(() => photos.value.map(photo => photo.src), () => {
+  requestId = crypto.randomUUID();
+  portraitTerms.value = false;
+  setupError.value = '';
+  setupIssue.value = undefined;
+});
 function promptReferenceRights() {
   setupIssue.value = { field: 'rights', message: '请先阅读并勾选《素材授权与责任协议》，再选择视频。' };
   referenceRights.value?.focus();
@@ -829,13 +1046,16 @@ function selectPortrait(file?: File) {
   portraitTerms.value = false;
 }
 const fieldError = (field: string) => setupIssue.value?.field === field ? setupIssue.value.message : '';
-function validateStep(step: number) {
+function stepIssue(step: number) {
   const portraitMissing = usePhotoPortrait.value ? !portraitImage.value
     : !/^asset-[A-Za-z0-9_-]{4,120}$/.test(portraitId.value.replace(/^asset:\/\//, '')) || !portraitName.value;
   const issues: { when: boolean; field: string; message: string }[][] = [
     [
       { when: !rights.value, field: 'rights', message: '请阅读并同意协议，确认参考视频的使用授权。' },
       { when: referenceSource.value === 'upload' && !reference.value, field: 'reference', message: '请上传参考视频。' },
+      { when: referenceSource.value === 'library' && !libraryVideo.value, field: 'reference', message: '请选择参考视频。' },
+      { when: (libraryVideo.value?.sizeBytes ?? 0) > (useMuse.value ? 50 : 200) * 1024 * 1024,
+        field: 'reference', message: '视频超过大小限制，请更换视频。' },
       { when: referenceSource.value === 'upload' && useMuse.value && (reference.value?.file.size ?? 0) > 50 * 1024 * 1024,
         field: 'reference', message: 'Muse 参考视频最多50MB，请压缩完整视频后上传。' },
       { when: referenceSource.value === 'link' && !referenceLinkUrl.value.trim(), field: 'reference', message: '请粘贴抖音视频链接。' },
@@ -846,30 +1066,32 @@ function validateStep(step: number) {
     [
       { when: !bindingId.value || !awemeId.value, field: 'account', message: '请选择千川账户和抖音账号。' },
       { when: !selectedProduct.value, field: 'product', message: '请选择目标商品。' },
-      { when: !!selectedProduct.value && !selectedProduct.value.imageUrls?.length && !selectedProduct.value.imageUrl,
-        field: 'product', message: '所选商品没有可用的商品图，请重新选择。' },
-    ],
-    [
-      { when: !!rangeError.value, field: 'options', message: rangeError.value },
-      { when: !productPeopleMode.value && portraitMissing,
+      { when: !choosingProduct.value && !photos.value.length, field: 'gallery', message: '请补充至少一张商品参考图。' },
+      { when: !choosingProduct.value && !productPeopleMode.value && portraitMissing,
         field: 'portrait', message: usePhotoPortrait.value ? '请上传已授权的成年人像图。' : '请填写有效的方舟人像 ID 和名称。' },
-      { when: portraitTermsRequired.value && !portraitTerms.value, field: 'portraitTerms', message: '请确认人物素材的使用授权。' },
+      { when: !choosingProduct.value && portraitTermsRequired.value && !portraitTerms.value, field: 'portraitTerms', message: '请确认人物素材的使用授权。' },
     ],
+    [{ when: !!rangeError.value, field: 'options', message: rangeError.value }],
   ];
-  setupIssue.value = issues[step]?.find(issue => issue.when);
+  return issues[step]?.find(issue => issue.when);
+}
+function validateStep(step: number) {
+  setupIssue.value = stepIssue(step);
   return !setupIssue.value;
 }
+const canContinue = computed(() => !busy.value && !linkBusy.value && !productsPending.value
+  && !stepIssue(setupStep.value));
+const productsPending = computed(() => choosingProduct.value && productsLoading.value);
+function back() {
+  if (setupStep.value === 1 && configuring.value) configuring.value = false;
+  else goToStep(setupStep.value - 1);
+}
 function goToStep(next: number) {
-  if (busy.value) return;
-  if (next > setupStep.value) {
-    for (let step = 0; step < next; step++) {
-      if (!validateStep(step)) { setupStep.value = step; return; }
-    }
-  }
+  if (busy.value || next < 0 || next === setupStep.value || next > furthestStep.value) return;
+  if (next > setupStep.value) { void continueSetup(); return; }
   setupIssue.value = undefined;
   setupError.value = '';
   setupStep.value = next;
-  furthestStep.value = Math.max(furthestStep.value, next);
 }
 async function importReferenceLink() {
   if (referenceLinkAssetId.value) return referenceLinkAssetId.value;
@@ -878,7 +1100,6 @@ async function importReferenceLink() {
   const linkId = importId;
   const binding = bindingId.value;
   const useEngine = isHappyWan.value;
-  if (!useEngine) uploadProgress.value = { label: '正在下载链接视频', percent: 50 };
   for (let attempt = 0; attempt < 90; attempt++) {
     if (linkId !== importId || !rights.value) throw new Error('参考视频已更换');
     const result = await importRemakeLink(binding, linkId, extractedLinkUrl, useEngine, true);
@@ -889,7 +1110,7 @@ async function importReferenceLink() {
     }
     if (result.status === 'failed' || !result.assetId) {
       importId = crypto.randomUUID();
-      throw new Error('未取得公开视频，请更换链接或改用本地上传。');
+      throw new Error('未取得公开视频，请重试或更换链接。');
     }
     referenceMetadata.value = { duration: result.durationSeconds, width: result.width, height: result.height };
     if (referenceError.value) throw new Error(referenceError.value);
@@ -914,49 +1135,110 @@ async function previewLink() {
     }
   }
 }
+const canCancel = ref(false);
+let pendingUpload: AbortController | undefined;
+function cancelUpload() {
+  pendingUpload?.abort();
+}
+
+async function prepareReference() {
+  if (referenceSource.value === 'link') {
+    uploadProgress.value = { label: '正在获取并检查参考视频', percent: -1 };
+    await importReferenceLink();
+  } else if (referenceSource.value === 'library' && libraryVideo.value && !referenceLinkAssetId.value) {
+    uploadProgress.value = { label: '正在检查素材库视频规格', percent: -1 };
+    const item = libraryVideo.value;
+    const result = await importRemakeLibrary(bindingId.value, importId, item.id, rights.value);
+    const duration = result.durationSeconds || item.durationSec;
+    const width = result.width || item.width, height = result.height || item.height;
+    referenceMetadata.value = duration && width && height ? { duration, width, height } : null;
+    if (referenceError.value) throw new Error(referenceError.value);
+    referenceLinkAssetId.value = result.assetId;
+  } else if (reference.value && !reference.value.assetId) {
+    await upload(reference.value, 'video', '上传参考视频');
+  }
+}
+
+async function upload(session: RemakeUpload, kind: 'video' | 'image', label: string) {
+  if (session.assetId) return session.assetId;
+  uploadProgress.value = { label, percent: 0 };
+  const controller = new AbortController();
+  pendingUpload = controller;
+  canCancel.value = true;
+  try {
+    const result = await uploadRemakeMedia(session, kind, bindingId.value, percent => {
+      uploadProgress.value = { label: percent === 100 ? '正在校验' + label.replace(/^上传/, '') : label, percent };
+    }, controller.signal);
+    if (controller.signal.aborted) throw new Error('上传已取消');
+    return result;
+  } catch (cause) {
+    if (controller.signal.aborted) throw new Error('上传已取消，可重试或重新选择。');
+    throw cause;
+  } finally {
+    pendingUpload = undefined;
+    canCancel.value = false;
+  }
+}
+
 async function continueSetup() {
-  if (busy.value || !sourceMatchingReady.value) return;
-  if (setupStep.value < 2) { goToStep(setupStep.value + 1); return; }
-  for (let step = 0; step < setupSteps.value.length; step++) {
+  if (busy.value || linkBusy.value || productsPending.value || !sourceMatchingReady.value) return;
+  const current = setupStep.value;
+  for (let step = 0; step <= current; step++) {
     if (!validateStep(step)) { setupStep.value = step; return; }
   }
-  if (linkBusy.value) {
-    setupIssue.value = { field: 'options', message: '视频仍在下载，完成后即可提交。' };
+  if (choosingProduct.value) {
+    configuring.value = true;
     return;
   }
-  const product = selectedProduct.value, video = reference.value, kling = usePhotoPortrait.value, peopleMode = productPeopleMode.value;
-  if (!product) return;
+  const product = selectedProduct.value, kling = usePhotoPortrait.value, peopleMode = productPeopleMode.value;
   const portraitTermsConfirmed = portraitTermsRequired.value && portraitTerms.value;
   busy.value = true;
   setupError.value = '';
-  const upload = (session: RemakeUpload, kind: 'video' | 'image', label: string) => {
-    uploadProgress.value = { label, percent: 0 };
-    return uploadRemakeMedia(session, kind, bindingId.value, percent => {
-      uploadProgress.value = { label: percent === 100 ? '正在校验' + label.replace(/^上传/, '') : label, percent };
-    });
-  };
   try {
-    let referenceId: string;
-    if (referenceSource.value === 'link') {
-      try {
-        referenceId = await importReferenceLink();
-      } catch (cause) {
-        setupIssue.value = { field: 'reference', message: message(cause) };
+    // The account can change in the product picker; uploads are scoped to that binding.
+    if (bindingId.value) {
+      try { await prepareReference(); }
+      catch (cause) {
         setupStep.value = 0;
+        setupIssue.value = { field: 'reference', message: message(cause) };
         return;
       }
-      if (rangeError.value) {
-        setupIssue.value = { field: 'options', message: rangeError.value };
-        return;
-      }
-    } else {
-      if (!video) return;
-      referenceId = await upload(video, 'video', '上传参考视频');
     }
-    const portraitImageId = !peopleMode && kling && portraitImage.value ? await upload(portraitImage.value, 'image', '上传人物图') : undefined;
+    if (current === 0) {
+      setupStep.value = 1;
+      furthestStep.value = Math.max(furthestStep.value, 1);
+      return;
+    }
+    if (!product) return;
+    const referenceId = referenceSource.value === 'upload' ? reference.value?.assetId : referenceLinkAssetId.value;
+    if (!referenceId) {
+      setupStep.value = 0;
+      setupIssue.value = { field: 'reference', message: '未获取参考视频，请重试。' };
+      return;
+    }
+    const uploadIds: string[] = [];
+    let portraitImageId: string | undefined;
+    try {
+      for (const photo of photos.value) {
+        if (photo.upload) uploadIds.push(await upload(photo.upload, 'image', '上传商品参考图'));
+      }
+      if (!peopleMode && kling && portraitImage.value) {
+        portraitImageId = await upload(portraitImage.value, 'image', '上传人物图');
+      }
+    } catch (cause) {
+      setupStep.value = 1;
+      setupIssue.value = { field: photos.value.some(item => item.upload && !item.upload.assetId) ? 'gallery' : 'portrait',
+        message: message(cause) };
+      return;
+    }
+    if (current === 1) {
+      setupStep.value = furthestStep.value = 2;
+      return;
+    }
+    const gallery = edited.value ? { catalogUrls: photos.value.filter(item => !item.upload).map(item => item.src), uploadIds } : undefined;
     uploadProgress.value = undefined;
     const result = await createRemake({ requestId, bindingId: bindingId.value, awemeId: awemeId.value,
-      productId: product.qcProductId, referenceId,
+      productId: product.qcProductId, referenceId, gallery,
       portraitId: peopleMode || kling ? undefined : portraitId.value,
       portraitName: peopleMode || kling ? undefined : portraitName.value, portraitImageId,
       productPeopleMode: peopleMode, rightsConfirmed: rights.value,
@@ -966,7 +1248,8 @@ async function continueSetup() {
     requestId = crypto.randomUUID();
     portraitMode.value = 'auto';
     portraitTerms.value = false;
-    setupStep.value = 0;
+    configuring.value = false;
+    setupStep.value = furthestStep.value = 0;
     await openTask(result.id, result);
   } catch (cause) { setupError.value = message(cause); }
   finally { busy.value = false; uploadProgress.value = undefined; }

@@ -62,6 +62,7 @@ export interface RemakeInput {
   awemeId: string;
   productId: string;
   referenceId: string;
+  gallery?: { catalogUrls: string[]; uploadIds: string[] };
   portraitId?: string;
   portraitName?: string;
   portraitImageId?: string;
@@ -126,11 +127,15 @@ export const importRemakeLink = (bindingId: string, requestId: string, url: stri
   apiPost<RemakeLinkImport>(root + '/uploads/link', { requestId, url, engineDownload, rightsConfirmed },
     { ...quiet, params: { bindingId }, timeout: 180000 });
 
+export const importRemakeLibrary = (bindingId: string, requestId: string, itemId: string, rightsConfirmed: boolean) =>
+  apiPost<Pick<RemakeLinkImport, 'assetId' | 'durationSeconds' | 'width' | 'height'>>(root + '/uploads/library',
+    { requestId, itemId, rightsConfirmed }, { ...quiet, params: { bindingId }, timeout: 180000 });
+
 export async function uploadRemakeMedia(session: RemakeUpload, kind: 'video' | 'image', bindingId: string,
-                                        progress: (percent: number) => void) {
+                                        progress: (percent: number) => void, signal?: AbortSignal) {
   if (session.assetId) return session.assetId;
   const { file, requestId } = session;
-  const config = { ...quiet, params: { bindingId }, timeout: 30000 };
+  const config = { ...quiet, signal, params: { bindingId }, timeout: 30000 };
   if (!session.sha256) {
     const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
     session.sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');

@@ -68,19 +68,40 @@ function findSubmit(node) {
 
 const button = findSubmit(descriptor.template.ast);
 const expression = button.props.find(prop => prop.name === 'bind' && prop.arg?.content === 'disabled').exp.content;
-const disabled = (setupStep, rights, portraitTerms = false) =>
-  runInNewContext(expression, { setupStep, rights, portraitTerms, portraitTermsRequired: true });
+const checks = descriptor.scriptSetup.content.split('function stepIssue')[1].split('function validateStep')[0];
+const eligibility = descriptor.scriptSetup.content.split('const canContinue = ')[1].split(';')[0];
+const disabled = (step, fields = {}) => {
+  const values = {
+    setupStep: step, rights: true, usePhotoPortrait: true, portraitImage: null, portraitTerms: false,
+    productPeopleMode: 'auto', portraitTermsRequired: true, referenceSource: 'upload', reference: { file: { size: 10 } },
+    libraryVideo: null, useMuse: true, referenceMetadata: {}, referenceLinkUrl: '', referenceError: '', linkFormatError: '',
+    bindingId: 'binding', awemeId: 'aweme', selectedProduct: {}, photos: [{}], choosingProduct: false, rangeError: '',
+    busy: false, linkBusy: false, productsPending: false, ...fields,
+  };
+  const state = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value }]));
+  return runInNewContext(asJs('function stepIssue' + checks + '\nconst canContinue = ' + eligibility + '; ' + expression),
+    { ...state, computed: fn => fn() });
+};
 
-test('参考视频授权未勾选时下一步置灰，勾选后恢复，取消勾选再次置灰', () => {
-  assert.equal(disabled(0, false), true);
-  assert.equal(disabled(0, true), false);
-  assert.equal(disabled(0, false), true);
+test('参考视频必须授权且检查完成，上传、素材库与链接分别检查来源', () => {
+  assert.equal(disabled(0, { rights: false }), true);
+  assert.equal(disabled(0), false);
+  assert.equal(disabled(0, { referenceMetadata: undefined }), true);
+  assert.equal(disabled(0, { referenceSource: 'library' }), true);
+  assert.equal(disabled(0, { referenceSource: 'library', libraryVideo: { sizeBytes: 100 } }), false);
+  assert.equal(disabled(0, { referenceSource: 'link', referenceLinkUrl: 'bad', linkFormatError: 'invalid' }), true);
 });
 
-test('选择商品和人物授权步骤仍沿用原来的按钮规则', () => {
-  assert.equal(disabled(1, true), false);
-  assert.equal(disabled(2, true, false), true);
-  assert.equal(disabled(2, true, true), false);
+test('选品后再验证参考图和肖像授权，确认生成前验证成片选段', () => {
+  assert.equal(disabled(1, { choosingProduct: true }), false);
+  assert.equal(disabled(1, { choosingProduct: true, selectedProduct: null }), true);
+  assert.equal(disabled(1, { portraitTerms: true, photos: [] }), true);
+  assert.equal(disabled(1), true);
+  assert.equal(disabled(1, { portraitTerms: true }), false);
+  assert.equal(disabled(1, { portraitTerms: true, productPeopleMode: undefined }), true);
+  assert.equal(disabled(1, { portraitTermsRequired: false, productPeopleMode: 'none' }), false);
+  assert.equal(disabled(2, { rangeError: 'invalid' }), true);
+  assert.equal(disabled(2, { busy: true }), true);
 });
 
 test('新版复刻提供三种选角方式，仅不出镜可免肖像授权，不免素材授权', () => {
@@ -94,7 +115,7 @@ test('新版复刻提供三种选角方式，仅不出镜可免肖像授权，�
       '[productPeopleMode.value, portraitTermsRequired.value]', ctx);
     assert.equal(people, expected);
     assert.equal(required, mode !== 'none');
-    assert.equal(runInNewContext(expression, {setupStep: 0, rights: false, portraitTermsRequired: required}), true);
+    assert.equal(disabled(0, { rights: false, portraitTermsRequired: required }), true);
   }
 });
 

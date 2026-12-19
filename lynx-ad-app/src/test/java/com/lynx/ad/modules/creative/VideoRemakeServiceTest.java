@@ -13,6 +13,7 @@ import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.application.GenerationCharges;
 import com.lynx.ad.modules.billing.application.WorkspacePricing;
+import com.lynx.ad.modules.creative.application.LibraryQueryService;
 import com.lynx.ad.modules.creative.application.AssetUploadService;
 import com.lynx.ad.modules.creative.application.CreationAssetImporter;
 import com.lynx.ad.modules.creative.application.VideoRemakeService;
@@ -54,9 +55,11 @@ class VideoRemakeServiceTest {
     private final VideoRemakeStore store = mock(VideoRemakeStore.class);
     private final GenerationCharges charges = mock(GenerationCharges.class);
     private final CreationQianchuanGateway catalog = mock(CreationQianchuanGateway.class);
+    private final LibraryQueryService library = mock(LibraryQueryService.class);
+    private final AssetUploadService assets = mock(AssetUploadService.class);
     private final VideoRemakeService service = new VideoRemakeService(engine, catalog,
             mock(AccountBindingRegistry.class), mock(WorkspaceAccess.class), charges, new WorkspacePricing(), store,
-            mock(CreationAssetImporter.class), mock(AssetUploadService.class), new TransactionTemplate() {
+            mock(CreationAssetImporter.class), assets, library, new TransactionTemplate() {
                 @Override public <T> T execute(TransactionCallback<T> action) {
                     return action.doInTransaction(new SimpleTransactionStatus());
                 }
@@ -271,7 +274,7 @@ class VideoRemakeServiceTest {
         when(access.canReadBinding("tenant", "binding")).thenReturn(true);
         var readableService = new VideoRemakeService(engine, catalog, mock(AccountBindingRegistry.class), access,
                 charges, new WorkspacePricing(), store, mock(CreationAssetImporter.class), mock(AssetUploadService.class),
-                mock(TransactionTemplate.class), json);
+                library, mock(TransactionTemplate.class), json);
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(task));
         when(store.history("tenant", "actor")).thenReturn(List.of(task));
 
@@ -294,7 +297,7 @@ class VideoRemakeServiceTest {
         when(access.canReadBinding("tenant", "binding")).thenReturn(true);
         var readable = new VideoRemakeService(engine, catalog, mock(AccountBindingRegistry.class), access,
                 charges, new WorkspacePricing(), store, mock(CreationAssetImporter.class), mock(AssetUploadService.class),
-                mock(TransactionTemplate.class), json);
+                library, mock(TransactionTemplate.class), json);
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(task));
         when(store.history("tenant", "actor")).thenReturn(List.of(task));
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.createObjectNode()
@@ -601,6 +604,77 @@ class VideoRemakeServiceTest {
         assertEquals("生成失败",view.error());
         assertNull(view.videoUrl());
         verifyNoInteractions(charges);
+    }
+
+    @Test
+    void customGalleryRejectsForeignSourcesAndForwardsOnlyChosenImages() throws Exception {
+        var reference = "rpa_" + "1".repeat(32);
+        var extra = "rpa_" + "2".repeat(32);
+        var gallery = List.of("https://example.com/model.jpg", "https://example.com/product.jpg");
+        var product = new Product("p", "123", "商品", null, null, gallery.getFirst(),
+                "类目", null, List.of(), List.of(), null, null, null, null, gallery);
+        when(catalog.restorable(new TenantId("tenant"), "binding", "douyin", List.of("123"))).thenReturn(List.of(product));
+        when(store.ownsAsset("tenant", "actor", "binding", reference, "video")).thenReturn(true);
+        when(engine.remake("GET", "/capabilities", null)).thenReturn(json.createObjectNode()
+                .put("source_matching_available", true).put("product_people_supported", true));
+        var data = """
+                {"requestId":"%s","bindingId":"binding","awemeId":"douyin","productId":"123","referenceId":"%s",
+                 "productPeopleMode":"auto","rightsConfirmed":true,"portraitTermsConfirmed":true,"followSource":true,
+                 "gallery":{"catalogUrls":["%s"],"uploadIds":["%s"]}}
+                """;
+        var request = json.readValue(data.formatted(ID, reference, gallery.getLast(), extra), VideoRemakeService.Start.class);
+        assertThrows(BizException.class, () -> service.create("tenant", "actor", request));
+        when(store.ownsAsset("tenant", "actor", "binding", extra, "image")).thenReturn(true);
+        var foreign = json.readValue(data.formatted(ID, reference, "https://external.example/x", extra), VideoRemakeService.Start.class);
+        assertThrows(BizException.class, () -> service.create("tenant", "actor", foreign));
+        verify(charges, never()).admitPlanning(any(), any(), any(), any());
+        when(store.find("tenant", ID, false)).thenReturn(Optional.empty(), Optional.empty(), Optional.of(row("CREATING")));
+        service.create("tenant", "actor", request);
+        var captured = ArgumentCaptor.forClass(String.class);
+        verify(store).create(eq("tenant"), eq(ID), eq("actor"), eq("binding"), eq("商品"), captured.capture());
+        var payload = json.readTree(captured.getValue());
+        assertEquals(json.valueToTree(List.of(gallery.getLast())), payload.at("/product/image_urls"));
+        assertEquals(json.valueToTree(List.of(extra)), payload.at("/product/image_asset_ids"));
+    }
+
+    @Test
+    void libraryVideoIsCopiedInTheSelectedBindingWithoutCreatingARender() throws Exception {
+        var tenant = new TenantId("tenant");
+        var video = mock(com.lynx.ad.modules.creative.infrastructure.persistence.AssetUploadRepository.Asset.class);
+        when(video.sizeBytes()).thenReturn(4L);
+        when(video.filename()).thenReturn("example.mp4");
+        when(video.width()).thenReturn(720);
+        when(video.height()).thenReturn(1280);
+        when(library.remakeVideo(tenant, "UPLOAD:1")).thenReturn(video);
+        var file = java.nio.file.Files.createTempFile("test-remake", ".mp4");
+        java.nio.file.Files.write(file, new byte[]{1,2,3,4});
+        when(assets.download(tenant, video)).thenReturn(file);
+        String id = "rpu_" + "1".repeat(32);
+        String asset = "rpa_" + "1".repeat(32);
+        when(engine.remake(eq("POST"), eq("/uploads"), any())).thenReturn(json.createObjectNode().put("id", id));
+        when(store.ownsUpload("tenant", "actor", "binding", id)).thenReturn(true);
+        var response = json.createObjectNode().put("id", asset);
+        response.putObject("metadata").put("duration_seconds", 20.5);
+        when(engine.remake("POST", "/uploads/" + id + "/finish?store_id=tenant", null)).thenReturn(response);
+        var result = service.importLibrary("tenant", "actor", "binding",
+                new VideoRemakeService.LibraryImport(ID, "UPLOAD:1", true));
+        assertEquals(asset, result.get("assetId"));
+        assertEquals(20.5, result.get("durationSeconds"));
+        verify(store).recordUpload("tenant", "actor", "binding", id, "video");
+        verify(store).finishUpload("tenant", id, asset);
+        verify(charges, never()).admitPlanning(any(), any(), any(), any());
+        assertFalse(java.nio.file.Files.exists(file));
+    }
+
+    @Test
+    void libraryImportRequiresAuthorizationAndVisibleVideoBeforeReadingStorage() {
+        var unapproved = new VideoRemakeService.LibraryImport(ID, "UPLOAD:1", false);
+        assertThrows(BizException.class, () -> service.importLibrary("tenant", "actor", "binding", unapproved));
+        verifyNoInteractions(library);
+        when(library.remakeVideo(new TenantId("tenant"), "UPLOAD:1")).thenThrow(new BizException(1402, "不可用"));
+        var approved = new VideoRemakeService.LibraryImport(ID, "UPLOAD:1", true);
+        assertThrows(BizException.class, () -> service.importLibrary("tenant", "actor", "binding", approved));
+        verifyNoInteractions(assets, engine);
     }
 
     @Test

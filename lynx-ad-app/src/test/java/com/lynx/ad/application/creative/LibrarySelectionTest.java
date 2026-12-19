@@ -55,6 +55,14 @@ class LibrarySelectionTest {
         var other=new TenantId("other-tenant");
         assertEquals(0,service.query(other,"IMAGE",null,null,null,"ALL",null,1,18,true).pageInfo().total());
         verify(uploads).list(other.value());
+
+        var video = assets.getLast();
+        assets.add(asset("rejected-video", tenant, "VIDEO", recent));
+        when(uploads.require(tenant.value(), "video")).thenReturn(video);
+        assertSame(video, service.remakeVideo(tenant, "UPLOAD:video"));
+        assertThrows(com.lynx.ad.common.exception.BizException.class, () -> service.remakeVideo(other, "UPLOAD:video"));
+        assertThrows(com.lynx.ad.common.exception.BizException.class, () -> service.remakeVideo(tenant, "UPLOAD:usable-0"));
+        assertThrows(com.lynx.ad.common.exception.BizException.class, () -> service.remakeVideo(tenant, "UPLOAD:rejected-video"));
     }
     private static AssetUploadRepository.Asset asset(String id,TenantId tenant,String kind,Instant created) {
         return new AssetUploadRepository.Asset(id,tenant.value(),"user",id,kind,id+".png","image/png",1000,
