@@ -19,6 +19,22 @@ test('单张图片即时返回或轮询完成时，弹框内显示结果，收�
   }
 });
 
+test('图文收起后仅提醒本套结果，不能在导入期间提醒或重复播报',()=>{
+  for (const success of [true,false]) {
+    const {shown,notices}=setup();
+    const job={id:'album',productId:'product',type:'CAROUSEL',materialId:'set'};
+    const receipt=status=>state({products:[{qcProductId:'product'}],generationAdditions:[{...job,status}],
+      materials:status==='SUCCEEDED'?[material('set','READY',{type:'CAROUSEL',generationRequestId:'album'})]:[]});
+    notices.addition(receipt('RUNNING'),'album','album');
+    notices.observe(receipt('IMPORTING'),'');
+    assert.deepEqual(shown,[]);
+    const done=receipt(success?'SUCCEEDED':'FAILED');
+    notices.observe(done,'');
+    notices.observe(done,'');
+    assert.deepEqual(shown,[success?'图文已生成，已加入素材列表':'图文生成失败，已有素材不受影响']);
+  }
+});
+
 test('each newly added video, product card and carousel waits for readiness for library and upload',()=>{
   for(const type of ['VIDEO','IMAGE','CAROUSEL'])for(const addedVia of ['LIBRARY','UPLOAD']){
     const {shown,notices}=setup(),before=state(),waiting=state({materials:[material('new','PROCESSING',{type,addedVia})]});

@@ -37,6 +37,28 @@ test('单图从点击立即显示提交中，收起不重开，真实回执覆�
   assert.equal(additionFailure(failed.job)[0], '图片生成服务暂时不可用');
 });
 
+test('新增整套图文按本次请求展示，配图同步期间不提前报成功，音频标识随实际结果变化', () => {
+  const body = { productId:'p2', type:'CAROUSEL', requestId:'set', description:'' };
+  const receipt = { ...job, type:body.type, id:body.requestId, materialId:'album' };
+  const album = { ...material, type:body.type, id:'album', generationRequestId:'set',
+    imageUrls:['1','2','3'], text:'从这一站出发。', previewUrl:'sound' };
+  assert.equal(additionProgress(state(), 'set', body).phase, 'queued');
+  assert.equal(additionProgress(state(receipt), 'set').detail, '正在制作配图、图文描述与音频，请稍候。');
+  assert.equal(batchGenerationRunning(state(receipt)), false);
+  const done = { ...receipt, status:'SUCCEEDED' };
+  for (const patch of [{generationRequestId:'old'}, {processing:{stage:'SYNC'}}, {status:'PROCESSING'}]) {
+    assert.equal(additionProgress(state(done,[{...album,...patch}]),'set').phase, 'importing');
+  }
+  const view = additionProgress(state(done,[album]), 'set');
+  assert.equal(view.phase, 'done');
+  assert.equal(view.result.text, album.text);
+  assert.equal(additionMetadata(view.result), '图文 · 3张图片 · 含音频');
+  assert.equal(additionMetadata({...album,previewUrl:undefined}), '图文 · 3张图片');
+  const failed = additionProgress(state({...receipt,status:'FAILED',error:'生成服务暂时不可用'}), 'set');
+  assert.equal(failed.phase,'failed');
+  assert.equal(additionFailure(failed.job)[0],'图文生成服务暂时不可用');
+});
+
 test('没有本地提交或回执不显示进度，收起后轮询不自动重开，原任务仍可查', () => {
   assert.equal(additionProgress(state(), 'not-submitted'), undefined);
   assert.equal(additionProgress(state(), ''), undefined);

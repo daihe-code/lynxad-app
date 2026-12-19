@@ -288,7 +288,7 @@ function imageMetadata(id: string, event: Event) {
 }
 function metadataLabel(m: CreationMaterial) {
   const data = mediaMetadata.value[m.id];
-  if (m.type === 'CAROUSEL') return `${m.imageUrls?.length || 0} 张图片 · 图文配音`;
+  if (m.type === 'CAROUSEL') return `${m.imageUrls?.length || 0} 张图片 · ${m.previewUrl ? '图文配音' : '图文'}`;
   if (m.type === 'IMAGE') return data ? `${data.width} × ${data.height} · 商品卡图片` : '商品卡图片';
   return videoMetadataLabel(m,data,metadataUnavailable.value[m.id]===m.previewUrl || !m.previewUrl);
 }

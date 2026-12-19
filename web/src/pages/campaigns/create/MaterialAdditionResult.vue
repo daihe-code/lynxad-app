@@ -1,6 +1,7 @@
 <template>
-  <section class="result" :class="{ 'image-result': isImage }">
-    <div class="preview" :class="{ square: result.type === 'IMAGE' }">
+  <section class="result" :class="{ 'image-result': isImage, 'carousel-result': isCarousel }">
+    <MaterialAdditionCarousel v-if="isCarousel" :key="result.id" :material="result" />
+    <div v-else class="preview" :class="{ square: isImage }">
       <template v-if="result.type === 'VIDEO' && result.previewUrl && !unavailable">
         <video controlslist="nodownload" @contextmenu.prevent ref="player" :src="playbackUrl" :poster="result.posterUrl" :class="{ poster: result.posterUrl && !playing }"
           :controls="playing" playsinline :preload="result.posterUrl ? 'none' : 'metadata'" @ended="playing = false" @error="unavailable = true" />
@@ -19,7 +20,11 @@
       <strong :title="title">{{ title }}</strong>
       <p>{{ additionMetadata(result, imageSize) }}</p>
       <span class="badge ai">智能生成</span>
-      <template v-if="!isImage">
+      <div v-if="isCarousel && result.text?.trim()" class="description">
+        <b>图文描述</b>
+        <p>{{ result.text.trim() }}</p>
+      </div>
+      <template v-if="result.type === 'VIDEO'">
         <div class="cost">{{ billing.label }}</div>
         <p v-if="billing.detail">{{ billing.detail }}</p>
       </template>
@@ -37,6 +42,7 @@ import { computed, ref } from 'vue';
 import { ZoomIn } from '@element-plus/icons-vue';
 import { additionBilling, additionMetadata, type AdditionProgress } from '@/features/delivery/materialAdditionProgress';
 import ReferenceIcon from '../reference/ReferenceIcon.vue';
+import MaterialAdditionCarousel from './MaterialAdditionCarousel.vue';
 
 const props = defineProps<{ progress: Extract<AdditionProgress, { phase:'done' }> }>();
 const result = computed(() => props.progress.result);
@@ -48,6 +54,7 @@ const playing = ref(false), unavailable = ref(false), coverFailed = ref(false);
 const activeSource = ref('');
 const playbackUrl = computed(() => activeSource.value || result.value.previewUrl);
 const isImage = computed(() => result.value.type === 'IMAGE');
+const isCarousel = computed(() => result.value.type === 'CAROUSEL');
 const viewer = ref<HTMLDialogElement>();
 const imageSize = ref<{ width: number; height: number }>();
 const cover = computed(() => isImage.value ? result.value.imageUrls?.[0] || result.value.posterUrl
@@ -93,11 +100,23 @@ async function play() {
 .image-viewer img { display: block; max-width: 92vw; max-height: 88dvh; object-fit: contain; }
 .image-viewer button { position: absolute; top: 10px; right: 10px; border-radius: 50%; background: #10102fbf; padding: 6px; color: white; }
 .image-viewer svg { width: 21px; }
+.carousel-result { grid-template-columns: 222px minmax(0,1fr); padding: 0; align-items: start; margin: 12px 0; }
+.carousel-result .summary { padding-top: 7px; }
+.description { border-top: 1px solid #e5e4f6; padding-top: 10px; margin-top: 12px; }
+.description p { font-size: 13px; line-height: 1.65; color: #44476a; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (min-width: 576px) {
+  .description p { max-height: 108px; overflow-y: auto; scrollbar-width: thin; }
+}
 @media (max-width: 575px) {
   .image-result .summary { padding-top: 0; }
   .image-result .summary p { font-size: 13px; }
   .preview .zoom { font-size: 12px; padding: 4px 6px; }
   .result { padding: 0; gap: 14px; grid-template-columns: 37% minmax(0,1fr); font-size: 13px; }
+  .carousel-result { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .carousel-result .gallery { width: min(100%, 240px); justify-self: center; }
+  .carousel-result .summary { padding-top: 0; }
+  .carousel-result .summary strong { margin-top: 4px; }
+  .description { margin-top: 8px; padding-top: 6px; }
   .summary strong { font-size: 15px; }
 }
 </style>

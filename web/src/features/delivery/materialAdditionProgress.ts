@@ -43,7 +43,8 @@ export function additionProgress(state: Pick<CreationState, 'generationAdditions
   if (['QUEUED', 'SUBMITTING', 'SENDING'].includes(job.status)) {
     return { ...info, phase: 'queued', label: job.status === 'QUEUED' ? '等待生成' : '正在提交生成任务', detail: `正在为当前商品准备${name}素材。` } as const;
   }
-  return { ...info, phase: 'running', label: `${name}生成中`, detail: `正在结合商品信息制作${name}，请稍候。` } as const;
+  const detail = job.type === 'CAROUSEL' ? '正在制作配图、图文描述与音频，请稍候。' : `正在结合商品信息制作${name}，请稍候。`;
+  return { ...info, phase: 'running', label: `${name}生成中`, detail } as const;
 }
 
 export type AdditionProgress = NonNullable<ReturnType<typeof additionProgress>>;
@@ -70,7 +71,10 @@ export function additionFailure(job: GenerationAddition) {
 }
 
 export function additionMetadata(m: CreationMaterial, imageSize?: { width: number; height: number }) {
-  if (m.type === 'CAROUSEL') return m.imageUrls?.length ? `图文 · ${m.imageUrls.length}张图片` : '图文';
+  if (m.type === 'CAROUSEL') {
+    const count = m.imageUrls?.length;
+    return ['图文', count && `${count}张图片`, m.previewUrl && '含音频'].filter(Boolean).join(' · ');
+  }
   const image = m.type === 'IMAGE';
   const { width: w, height: h } = image && !(m.width && m.height) && imageSize ? imageSize : m;
   const fields = [image ? '图片' : '视频'];

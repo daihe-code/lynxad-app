@@ -1,16 +1,16 @@
 <template>
-  <ReferenceModal class="addition-progress" :class="{ finished, failed, 'image-addition': isImage }" :title="title" :width="558" @close="emit('close')">
+  <ReferenceModal class="addition-progress" :class="{ finished, failed, 'image-addition': isImage, 'carousel-addition': isCarousel }" :title="title" :width="558" @close="emit('close')">
     <template #header-extra>
       <span class="status-icon" aria-hidden="true">
-        <ReferenceIcon v-if="failed && isImage" name="close" />
+        <ReferenceIcon v-if="failed && (isImage || isCarousel)" name="close" />
         <b v-else-if="failed">!</b>
         <ReferenceIcon v-else-if="finished" name="check" />
         <span v-else class="ring" />
       </span>
       <p class="subtitle" role="status">
-        <template v-if="failed">本次未生成{{ progress.name }}，未新增素材，已有素材不受影响。</template>
+        <template v-if="failed">本次未生成{{ isCarousel ? '完整图文' : progress.name }}，未新增素材，已有素材不受影响。</template>
         <template v-else-if="finished">已生成 {{ isImage ? '1 张图片' : progress.quantity }}，并自动添加到当前计划的素材列表。</template>
-        <template v-else>正在为当前商品生成 {{ progress.quantity }}。</template>
+        <template v-else>正在为当前商品生成 {{ progress.quantity }}{{ isCarousel ? '素材' : '' }}。</template>
       </p>
     </template>
 
@@ -20,7 +20,7 @@
     </div>
     <template v-if="progress.phase === 'done'">
       <MaterialAdditionResult :progress="progress" />
-      <p class="notice"><ReferenceIcon name="info" />新{{ progress.name }}已加入素材列表，当前计划中的已有素材保持不变。</p>
+      <p class="notice"><ReferenceIcon name="info" />{{ isCarousel ? '整套图文' : '新' + progress.name }}已加入素材列表，当前计划中的已有素材保持不变。</p>
       <p class="hint">{{ editing ? '素材已添加，保存修改后才会更新原计划。' : '素材已添加，广告尚未发布，发布前仍可查看和调整。' }}</p>
     </template>
     <template v-else-if="failed">
@@ -31,14 +31,17 @@
         <p>{{ reason[1] }}</p>
       </div>
       <p class="failure-cost">{{ additionBilling(progress.job).label }}</p>
-      <p class="notice"><ReferenceIcon name="info" />重新生成成功后，{{ progress.name }}将自动加入当前计划的素材列表。</p>
+      <p class="notice"><ReferenceIcon name="info" />重新生成成功后，{{ isCarousel ? '整套图文' : progress.name }}将自动加入当前计划的素材列表。</p>
       <p v-if="retryError" class="retry-error" role="alert">{{ retryError }}</p>
       <p v-else class="hint">关闭弹框后，可从当前商品的素材列表再次发起生成。</p>
     </template>
     <div v-else class="status" role="status" aria-live="polite">
-      <span v-if="isImage" class="image-ring" aria-hidden="true">
-        <svg viewBox="0 0 110 110"><circle cx="55" cy="55" r="49" /><circle cx="55" cy="55" r="49" pathLength="100" stroke-dasharray="24 76" /></svg>
-        <ReferenceIcon name="image" />
+      <span v-if="isImage || isCarousel" class="image-ring" aria-hidden="true">
+        <svg class="arc" viewBox="0 0 110 110"><circle cx="55" cy="55" r="49" /><circle cx="55" cy="55" r="49" pathLength="100" stroke-dasharray="24 76" /></svg>
+        <span v-if="isCarousel" class="carousel-symbol">
+          <ReferenceIcon name="image" /><i /><ReferenceIcon name="music" />
+        </span>
+        <ReferenceIcon v-else name="image" />
       </span>
       <span v-else class="ring" aria-hidden="true" />
       <strong>{{ progress.label }}</strong>
@@ -51,8 +54,8 @@
       </li>
     </ol>
     <template v-if="!finished">
-      <p v-if="!isImage" class="charge">{{ additionCharge(progress.job.type) }}</p>
-      <p class="notice"><ReferenceIcon name="info" />关闭弹框不会中断生成，完成后将自动加入当前计划的素材列表。</p>
+      <p v-if="progress.job.type === 'VIDEO'" class="charge">{{ additionCharge(progress.job.type) }}</p>
+      <p class="notice"><ReferenceIcon name="info" />关闭弹框不会中断生成，{{ isCarousel ? '整套图文' : '' }}完成后将自动加入当前计划的素材列表。</p>
     </template>
     <template #footer>
       <span v-if="!finished">可从当前商品的素材列表查看进度。</span>
@@ -78,12 +81,13 @@ const props = defineProps<{ progress: AdditionProgress; reconnecting?: boolean; 
 const emit = defineEmits<{ close: []; view: [material: CreationMaterial]; retry: [] }>();
 const imageFailed = ref(false);
 const isImage = computed(() => props.progress.job.type === 'IMAGE');
+const isCarousel = computed(() => props.progress.job.type === 'CAROUSEL');
 const failed = computed(() => props.progress.phase === 'failed');
 const finished = computed(() => props.progress.phase === 'done' || failed.value);
 const reason = computed(() => additionFailure(props.progress.job));
 const title = computed(() => failed.value ? props.progress.name + props.progress.label
   : finished.value ? props.progress.name + '已生成' : '正在生成' + props.progress.name);
-const stages = computed(() => ['商品信息已准备', isImage.value ? '当前图片生成中' : props.progress.name + '生成中', '生成完成']);
+const stages = computed(() => ['商品信息已准备', (isImage.value || isCarousel.value ? '当前' : '') + props.progress.name + '生成中', '生成完成']);
 const step = computed(() => props.progress.phase === 'queued' ? 0 : 1);
 </script>
 <style scoped>
@@ -142,12 +146,12 @@ li[aria-current] span { border: 6px solid var(--accent); }
 .finished :deep(footer .confirm:hover) { background: #4127d9; }
 .finished :deep(footer .confirm:disabled) { opacity: .55; }
 .image-ring { width: 110px; margin: auto; display: grid; place-items: center; color: var(--accent); }
-.image-ring svg { grid-area: 1 / 1; width: 100%; }
-.image-ring svg:first-child { fill: none; stroke: #eceaff; stroke-width: 8; transform: rotate(-90deg); }
+.image-ring > * { grid-area: 1 / 1; }
+.image-ring .arc { width: 100%; fill: none; stroke: #eceaff; stroke-width: 8; transform: rotate(-90deg); }
 .image-ring circle + circle { stroke: currentColor; stroke-linecap: round; }
-.image-ring svg:last-child { width: 40px; }
+.image-ring > svg:last-child { width: 40px; }
 @media (prefers-reduced-motion: no-preference) {
-  .image-ring svg:first-child { animation: spin 1.2s linear infinite; }
+  .image-ring .arc { animation: spin 1.2s linear infinite; }
 }
 .image-addition .status { margin: 16px auto 26px; }
 .image-addition .status strong { font-size: 24px; }
@@ -156,8 +160,30 @@ li[aria-current] span { border: 6px solid var(--accent); }
 .image-addition .failure b { position: absolute; left: 17px; top: 15px; width: 22px; height: 22px; border: 1.5px solid; border-radius: 50%; color: #d11229; text-align: center; }
 .image-addition .failure span { background: none; padding: 0; font-size: 16px; }
 .image-addition .failure strong { font-size: 16px; margin: 4px 0; }
-.image-addition.failed .status-icon svg { color: #e31130; }
+.failed .status-icon svg { color: #e31130; }
+.carousel-addition .status { display: grid; grid-template-columns: 122px auto; gap: 4px 24px; justify-content: center; text-align: left; margin: 22px 0 26px; }
+.carousel-addition .status strong { align-self: end; font-size: 23px; }
+.carousel-addition .image-ring { grid-row: span 2; width: 100%; }
+.carousel-addition .arc { stroke: #ded6ff; }
+.carousel-symbol { display: grid; grid-template-columns: 26px 24px; align-items: center; }
+.carousel-symbol svg:first-child { grid-column: span 2; justify-self: center; width: 38px; }
+.carousel-symbol svg:last-child { width: 24px; }
+.carousel-symbol i { width: 70%; height: 2px; background: currentColor; box-shadow: 0 -7px, 0 7px; }
+.carousel-addition ol { margin-bottom: 42px; }
+.carousel-addition .failure { margin-top: 20px; background: #fcecf1; padding: 14px 20px; border: 0; }
+.carousel-addition .failure span { font-size: 17px; background: none; padding: 0; }
+.carousel-addition .failure strong { font-size: 16px; }
+.carousel-addition .failure-cost { margin: 18px 0; }
+.carousel-addition.finished:not(.failed) :deep(.reference-modal__box) { display: flex; flex-direction: column; overflow: hidden; }
+.carousel-addition.finished:not(.failed) :deep(.reference-modal__body) { min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-bottom: 8px; }
+.carousel-addition.finished:not(.failed) :deep(footer) { flex: none; padding-top: 6px; }
+.carousel-addition.finished .notice { padding-block: 7px; }
+.carousel-addition .hint { margin-top: 6px; }
 @media (max-width: 575px) {
+  .carousel-addition .status { grid-template-columns: 80px minmax(0,1fr); column-gap: 14px; }
+  .carousel-addition .status strong { font-size: 18px; margin-top: 0; }
+  .carousel-addition .carousel-symbol { transform: scale(.74); }
+  .carousel-addition ol { margin-bottom: 20px; }
   .addition-progress { padding: 12px; grid-template-columns: minmax(0, 1fr); }
   .addition-progress :deep(.reference-modal__box) { padding: 18px 16px; }
   .product { padding: 10px; gap: 10px; }
