@@ -18,13 +18,16 @@ test('原片声音分项授权，换片、撤回授权或切到静音/创意模�
     rights: {}, referenceLinkUrl: {}, referenceSource: {}, reference: {}, bindingId: {},
     referenceLinkAssetId: {}, requestId: '', setupIssue: {},
   });
-  assert.equal(form.reuseVoice || form.reuseMusic, false);
+  assert.equal(form.reuseVoice || form.reuseMusic || form.reuseSinging, false);
   const [revoke, replace, update] = watches;
+  form.reuseSinging = true;
+  update();
+  assert.equal(form.reuseSinging, false);
   for (const reset of [() => revoke(false), replace, () => { form.audio = 'silent'; update(); },
     () => { form.audio = 'auto'; form.mode = 'idea'; update(); }]) {
-    form.reuseVoice = form.reuseMusic = true;
+    form.reuseVoice = form.reuseMusic = form.reuseSinging = true;
     reset();
-    assert.equal(form.reuseVoice || form.reuseMusic, false);
+    assert.equal(form.reuseVoice || form.reuseMusic || form.reuseSinging, false);
   }
 });
 

@@ -182,6 +182,7 @@
                 </label>
                 <div v-if="followsSource && remake.audio !== 'silent'" class="remake-wide source-sound">
                   <label><input v-model="remake.reuseMusic" type="checkbox" :disabled="busy">保留原配乐，已获剪辑及广告商用授权</label>
+                  <label v-if="remake.reuseMusic"><input v-model="remake.reuseSinging" type="checkbox" :disabled="busy">保留歌曲演唱，已获原唱录音剪辑及广告商用授权</label>
                   <label><input v-model="remake.reuseVoice" type="checkbox" :disabled="busy">沿用原片音色，已获本人授权用于声音复刻及广告投放</label>
                   <p class="remake-muted">只替换旁白内容。未勾选或无法提取的声音将按原片节奏另配。</p>
                 </div>
@@ -538,11 +539,11 @@ const useKling = computed(() => capability.value?.kling4Available === true);
 const useMuse = computed(() => capability.value?.museAvailable === true);
 const isHappyWan = computed(() => capability.value?.modelProfile === 'happywan_remake_v1');
 const remake = ref({ mode: 'auto', audio: 'auto', orientation: 'source', instruction: '',
-  reuseMusic: false, reuseVoice: false,
+  reuseMusic: false, reuseVoice: false, reuseSinging: false,
   start: '' as number | '', end: '' as number | '', seconds: '' as number | '' });
 const followsSource = computed(() => !['idea', 'montage'].includes(remake.value.mode));
 watch(rights, (allowed) => {
-  if (!allowed) remake.value.reuseMusic = remake.value.reuseVoice = false;
+  if (!allowed) remake.value.reuseMusic = remake.value.reuseVoice = remake.value.reuseSinging = false;
 }, { flush: 'sync' });
 const linkPreview = ref<string>();
 const linkBusy = ref(false);
@@ -555,10 +556,11 @@ watch([referenceLinkUrl, referenceSource, reference, bindingId], () => {
   referenceLinkAssetId.value = '';
   if (referenceSource.value === 'link') referenceMetadata.value = undefined;
   remake.value.start = remake.value.end = '';
-  remake.value.reuseMusic = remake.value.reuseVoice = false;
+  remake.value.reuseMusic = remake.value.reuseVoice = remake.value.reuseSinging = false;
 }, { flush: 'sync' });
 watch(remake, () => {
   if (!followsSource.value || remake.value.audio === 'silent') remake.value.reuseMusic = remake.value.reuseVoice = false;
+  if (!remake.value.reuseMusic) remake.value.reuseSinging = false;
   requestId = crypto.randomUUID();
   if (remake.value.mode === 'montage' && remake.value.audio === 'native') remake.value.audio = 'auto';
   if (setupIssue.value?.field === 'options') setupIssue.value = undefined;

@@ -842,8 +842,8 @@ class VideoRemakeServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"none,", "auto,false", "replace,false"})
-    void happyWanStartsWithoutMuseOrFixedDuration(String cast, Boolean preview) throws Exception {
+    @CsvSource({"none,,false", "auto,false,false", "auto,false,true", "replace,false,false"})
+    void happyWanStartsWithoutMuseOrFixedDuration(String cast, Boolean preview, boolean singing) throws Exception {
         var ref = "rpa_" + "1".repeat(32);
         var gallery = java.util.stream.IntStream.range(0, 8).mapToObj(i -> "https://example.com/" + i + ".jpg").toList();
         String portrait = "replace".equals(cast) ? "rpa_" + "2".repeat(32) : null;
@@ -859,7 +859,7 @@ class VideoRemakeServiceTest {
         var request = new VideoRemakeService.Start(ID, "binding", "douyin", "123", ref,
                 null, null, true, !"none".equals(cast), 0, portrait, true, false, portrait == null ? cast : null,
                 music || voice
-                    ? new VideoRemakeService.RemakeOptions("auto", "auto", "保留揭晓", 181d, 198d, "portrait", 47, preview, music, voice)
+                    ? new VideoRemakeService.RemakeOptions("auto", "auto", "保留揭晓", 181d, 198d, "portrait", 47, preview, music, voice, singing)
                     : new VideoRemakeService.RemakeOptions("idea", "silent", "保留揭晓", 181d, 198d, "portrait", 47, preview));
         when(store.find("tenant", ID, false)).thenReturn(Optional.empty(), Optional.empty(), Optional.of(row("CREATING")));
         service.create("tenant", "actor", request);
@@ -870,6 +870,7 @@ class VideoRemakeServiceTest {
         assertEquals(47, payload.path("duration_seconds").intValue());
         assertEquals(music || voice ? "auto" : "idea", payload.at("/remake/mode").asText());
         assertEquals(music, payload.at("/remake/reuse_music").asBoolean());
+        assertEquals(singing, payload.at("/remake/reuse_singing").asBoolean());
         assertEquals(voice, payload.at("/remake/reuse_voice").asBoolean());
         assertTrue(payload.at("/remake/preview").isBoolean());
         assertFalse(payload.at("/remake/preview").booleanValue());

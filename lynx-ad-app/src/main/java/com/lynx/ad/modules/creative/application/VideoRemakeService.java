@@ -100,10 +100,11 @@ public class VideoRemakeService {
         public LinkImport(String requestId, String url) { this(requestId, url, false, false); }
     }
     public record RemakeOptions(String mode, String audio, String instruction, Double start, Double end,
-                                String orientation, Integer seconds, Boolean preview, Boolean reuseMusic, Boolean reuseVoice) {
+                                String orientation, Integer seconds, Boolean preview, Boolean reuseMusic, Boolean reuseVoice,
+                                Boolean reuseSinging) {
         public RemakeOptions(String mode, String audio, String instruction, Double start, Double end,
                              String orientation, Integer seconds, Boolean preview) {
-            this(mode, audio, instruction, start, end, orientation, seconds, preview, false, false);
+            this(mode, audio, instruction, start, end, orientation, seconds, preview, false, false, false);
         }
     }
 
@@ -288,6 +289,10 @@ public class VideoRemakeService {
         var intent = payload.putObject("remake").put("mode", options.mode()).put("audio", options.audio())
                 .put("preview", false);
         if (Boolean.TRUE.equals(options.reuseMusic())) intent.put("reuse_music", true);
+        if (Boolean.TRUE.equals(options.reuseSinging())) {
+            if (!intent.has("reuse_music")) throw input("保留歌曲演唱需先授权原配乐");
+            intent.put("reuse_singing", true);
+        }
         if (Boolean.TRUE.equals(options.reuseVoice())) intent.put("reuse_voice", true);
         if ((intent.has("reuse_music") || intent.has("reuse_voice"))
                 && ("silent".equals(options.audio()) || Set.of("idea", "montage").contains(options.mode())))
