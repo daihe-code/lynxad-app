@@ -5,6 +5,20 @@ const state=(extra={})=>({planId:'plan',revision:1,materials:[],generationStatus
 const material=(id,status='READY',extra={})=>({id,type:'VIDEO',productId:'product',status,titles:[],...extra});
 function setup(){const shown=[];return {shown,notices:createCreationActionNotices(options=>{assert.equal(options.duration,3000);shown.push(options.message);})};}
 
+test('单张图片即时返回或轮询完成时，弹框内显示结果，收起后只提醒一次',()=>{
+  for (const immediate of [true,false]) for (const visible of ['pic','']) for (const success of [true,false]) {
+    const {shown,notices}=setup();
+    const job={id:'pic',productId:'product',type:'IMAGE',materialId:'photo'};
+    const draft={products:[{qcProductId:'product'}]};
+    const done=state({...draft,generationAdditions:[{...job,status:success?'SUCCEEDED':'FAILED'}],
+      materials:success?[material('photo','READY',{type:'IMAGE',generationRequestId:'pic'})]:[]});
+    notices.addition(immediate?done:state({...draft,generationAdditions:[{...job,status:'QUEUED'}]}),'pic',visible);
+    notices.observe(done,visible);
+    notices.observe(done,'');
+    assert.deepEqual(shown,visible?[]:[success?'图片已生成，已加入素材列表':'图片生成失败，已有素材不受影响']);
+  }
+});
+
 test('each newly added video, product card and carousel waits for readiness for library and upload',()=>{
   for(const type of ['VIDEO','IMAGE','CAROUSEL'])for(const addedVia of ['LIBRARY','UPLOAD']){
     const {shown,notices}=setup(),before=state(),waiting=state({materials:[material('new','PROCESSING',{type,addedVia})]});

@@ -80,7 +80,7 @@ export function createCreationActionNotices(show:(options:{message:CompletionMes
       for(const m of next.materials)if(!before.materials.some(old=>old.id===m.id))track(next,`files:${m.id}`,{kind:'ADD_FILES',id:m.id,ids:[m.id]});
       observe(next);
     },
-    addition(next:CreationState,id:string) {track(next,`addition:${id}`,{kind:'ADD_JOB',id});observe(next);},
+    addition(next:CreationState,id:string, visibleAdditionId?:string) {track(next,`addition:${id}`,{kind:'ADD_JOB',id});observe(next,visibleAdditionId);},
     regenerated(next:CreationState) {regeneration(next);observe(next);},
     titleGenerated(next:CreationState) {title(next);observe(next);},
     titleAdded(before:CreationState,next:CreationState,product:string,kind:TitleKind,ai:boolean) {

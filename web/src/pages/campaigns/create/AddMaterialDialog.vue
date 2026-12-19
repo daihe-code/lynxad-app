@@ -96,12 +96,12 @@ import { assetDate } from '@/features/creative/assetDates';
 import { listLibraryFull, type LibraryItemVo } from '@/features/creative/creativeApi';
 import type { CreationAdditionBody, CreationState, creationAdd } from '@/features/delivery/creationApi';
 import { materialSelectionAccepted } from '@/features/delivery/materialSelection';
-import { additionCharge, additionKinds, prepareAddition } from '@/features/delivery/materialAdditionProgress';
+import { additionCharge, additionKinds } from '@/features/delivery/materialAdditionProgress';
 import type { LocalUploadBatch, UploadBatchReceipt, UploadBatchState } from '@/features/creative/localUploadBatch';
 type Format = CreationAdditionBody['type'];
 type Source = 'AI' | 'LIBRARY' | 'UPLOAD';
-const props = defineProps<{ state: CreationState; productId: string; initialType: Format; busy: boolean; generationBusy?: boolean; generationAllowed?: boolean; submissionError?: string }>();
-const emit = defineEmits<{ close: []; generate: [body: CreationAdditionBody]; accepted: [requestId: string]; add: [body: Parameters<typeof creationAdd>[1]]; addUploads: [body: LocalUploadBatch, receipt: UploadBatchReceipt]; uploadBatchFinished: [] }>();
+const props = defineProps<{ state: CreationState; productId: string; initialType: Format; busy: boolean; generationBusy?: boolean; generationAllowed?: boolean; submissionError?: string; initialError?: string }>();
+const emit = defineEmits<{ close: []; generate: [body: Omit<CreationAdditionBody, 'requestId'>]; add: [body: Parameters<typeof creationAdd>[1]]; addUploads: [body: LocalUploadBatch, receipt: UploadBatchReceipt]; uploadBatchFinished: [] }>();
 const formats: Record<Format, string> = { VIDEO: '视频', IMAGE: '商品卡图片', CAROUSEL: '图文' };
 const sources: Record<Source, string> = { AI: '智能生成', LIBRARY: '从素材库选择', UPLOAD: '本地上传' };
 const availableSources = computed<Partial<Record<Source, string>>>(() => props.generationAllowed === false
@@ -110,7 +110,7 @@ const type = ref<Format>(props.initialType), source = ref<Source>(props.generati
 const generationUnit = computed(() => additionKinds[type.value].quantity);
 const generationCharge = computed(() => additionCharge(type.value));
 const generationButton = computed(() => ({ VIDEO: '生成 1 条视频', IMAGE: '生成 1 张图片', CAROUSEL: '生成 1 套图文' })[type.value]);
-const awaiting = ref(false), submitError = ref(''), requestId = ref(''), uploadBlocked = ref(false), uploadMounted = ref(!!props.generationBusy);
+const awaiting = ref(false), submitError = ref(props.initialError || ''), uploadBlocked = ref(false), uploadMounted = ref(!!props.generationBusy);
 const uploader = ref<InstanceType<typeof LocalMaterialUpload>>();
 const uploadUnit = computed(() => type.value === 'VIDEO' ? '个视频' : '张图片');
 const addedAssetIds = ref<string[]>([]), batchSaving = ref(false), uploadAttachError = ref(''), stoppingUploads = ref(false);
@@ -178,7 +178,7 @@ async function preview(item: LibraryItemVo) {
 }
 async function previewFailed() { const item = previewItem.value; if (item && assetPreview(item).source === 'ORIGINAL' && await resolveAssetPreview(item) && assetPreview(item).playUrl) return; previewError.value = '素材暂不可预览，请刷新后重试。'; }
 function createdDate(value: string | null) { return assetDate(value); }
-let loadNumber = 0, submissionSource: Source = 'AI', submissionKey = '';
+let loadNumber = 0;
 let submissionStarted = false;
 async function loadLibrary(keepSelection = false) {
   const number = ++loadNumber; loading.value = true; loadError.value = '';
@@ -206,15 +206,9 @@ watch([() => props.generationAllowed, locked], ([allowed, busy]) => {
   if (allowed === false && source.value === 'AI' && !busy) chooseSource('LIBRARY');
 });
 watch([() => props.state, () => props.busy, () => props.submissionError], () => {
-  if (awaiting.value && props.busy) submissionStarted = true;
-  const accepted = submissionSource === 'AI' ? props.state.generationAdditions?.some(r => r.id === requestId.value)
-    : materialSelectionAccepted(submissionStarted, props.busy, props.submissionError);
-  if (!awaiting.value && !(requestId.value && submissionSource === 'AI' && accepted)) return;
-  if (accepted) {
-    if (submissionKey) sessionStorage.removeItem(submissionKey);
-    if (submissionSource === 'AI') emit('accepted', requestId.value);
-    emit('close');
-  }
+  if (!awaiting.value || source.value === 'AI') return;
+  if (props.busy) submissionStarted = true;
+  if (materialSelectionAccepted(submissionStarted, props.busy, props.submissionError)) emit('close');
   else if (!props.busy) { awaiting.value = false; submitError.value = props.submissionError || '提交状态暂未确认，请稍后重试。已选内容会保留。'; }
 });
 function addReadyCarousel() {
@@ -229,13 +223,9 @@ watch(() => carouselForm.value.started, async () => { await nextTick(); uploader
 function close() { if (!locked.value) { if (addedAssetIds.value.length) emit('uploadBatchFinished'); emit('close'); } }
 function submit() {
   if (locked.value || !canSubmit.value) return;
-  awaiting.value = true; submitError.value = ''; submissionStarted = false; submissionSource = source.value;
+  awaiting.value = true; submitError.value = ''; submissionStarted = false;
   if (source.value === 'AI') {
-    const body = { productId: props.productId, type: type.value, description: '' };
-    const next = prepareAddition(props.state, body);
-    submissionKey = next.key;
-    requestId.value = next.requestId;
-    emit('generate', { ...body, requestId: requestId.value });
+    emit('generate', { productId: props.productId, type: type.value, description: '' });
   } else {
     const item = selected.value!;
     emit('add', { productId: props.productId, type: type.value, addedVia: source.value, ...(type.value === 'VIDEO' ? { videoAssetId: item.assetId } : type.value === 'IMAGE' ? { imageAssetIds: [item.assetId!] } : { carouselId: item.carouselId }) });

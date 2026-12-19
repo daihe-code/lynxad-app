@@ -19,8 +19,9 @@ interface SelectionState {
   generationCounts?: unknown[];
 }
 const activeGeneration = new Set(['QUEUED','SUBMITTING','SENDING','RUNNING','IMPORTING','REVISING','UNCERTAIN']);
+const activeAdditionStatuses = new Set([...activeGeneration, 'UNKNOWN', 'RESERVED', 'ACCEPTED', 'PROCESSING']);
 export function activeGenerationAddition<T extends { status: string }>(state: { generationAdditions?: T[] }): T | undefined {
-  return state.generationAdditions?.slice().reverse().find(addition => activeGeneration.has(addition.status) || addition.status === 'UNKNOWN');
+  return state.generationAdditions?.slice().reverse().find(addition => activeAdditionStatuses.has(addition.status));
 }
 export function materialRevisionProgress(state: Pick<SelectionState, 'generationStatus' | 'generationAdditions' | 'materialRevision'>) {
   const revision = state.materialRevision;
@@ -33,9 +34,9 @@ export function materialRevisionProgress(state: Pick<SelectionState, 'generation
   if (status === 'UNCERTAIN' && (phase === 'REVISING' || phase === 'UNCERTAIN')) return { sourceId, label: '本次生成结果待确认' };
   if (phase === 'REVISING' && ['RESERVED', 'SENDING', 'CONFIRMED'].includes(status)) return { sourceId, label: '正在重新生成' };
 }
-export function batchGenerationRunning(state: SelectionState): boolean {
-  // Clicking Generate can still fail preflight. Only accepted server state is progress.
-  if (state.supportRedoActive || activeGenerationAddition(state)) return false;
+export function batchGenerationRunning(state: SelectionState, localAddition = false): boolean {
+  // A single add may still be posting or showing its result while the aggregate reflects a previous batch.
+  if (localAddition || state.supportRedoActive || activeGenerationAddition(state)) return false;
   return !materialRevisionProgress(state) && activeGeneration.has(state.generationStatus) && state.generationStatus !== 'REVISING'
     && !(state.generationCounts?.length === 1 && state.materials.length > 0);
 }

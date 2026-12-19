@@ -385,7 +385,7 @@ async function generate(ids: string[], videoStyle?: api.GenerationVideoStyle, co
     schedulePoll();
   });
 }
-async function generateAddition(body: api.CreationAdditionBody) { await run(async () => { refreshInputSchedule();const next=await api.creationAddition(state.value!, body);acceptWrite(next);notices.addition(next,body.requestId);schedulePoll(); }); }
+async function generateAddition(body: api.CreationAdditionBody) { await run(async () => { refreshInputSchedule();const next=await api.creationAddition(state.value!, body);acceptWrite(next);notices.addition(next,body.requestId,additionProgressId.value);schedulePoll(); }); }
 async function addTitle(body: TitleAddition, receipt: TitleAdditionReceipt) {
   let started=false;
   await run(async()=>{

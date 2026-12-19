@@ -135,9 +135,9 @@
     </ReferenceModal>
     <MaterialVersionDialog v-if="reviewSource && (!readOnly || materialActions)" :key="reviewSource.id" :source="reviewSource" :version="pendingVersion(reviewSource.id)" :busy="busy" :material-count="state.materials.length" :failed="pendingVersion(reviewSource.id)?.material.status === 'FAILED' || state.materialRevision?.sourceId === reviewSource.id && state.materialRevision.status === 'FAILED'" @close="reviewSourceId = ''" @confirm="(id, decision) => emit('resolveVersion', id, decision)" @retry="id => emit('retrySync', id)"><p v-if="versionError" class="version-error" role="alert">{{ versionError }}</p></MaterialVersionDialog>
     <MaterialAdditionProgress v-if="additionDialog && !addOpen" :key="additionDialog.job.id" :progress="additionDialog"
-      :reconnecting="reconnecting" :editing="contentEditing" :can-retry="canRetryAddition" :retrying="!!retryRequest || busy"
+      :reconnecting="reconnecting" :editing="contentEditing" :can-retry="canRetryAddition" :retrying="!!pendingAddition || busy"
       :retry-error="retryError" @retry="retryAddition" @close="additionProgressId = ''" @view="viewAddition" />
-    <AddMaterialDialog v-if="addOpen" @accepted="id => additionProgressId = id" :state="state" :product-id="productId" :initial-type="additionPreset.type" :busy="busy" :generation-busy="running" :generation-allowed="canGenerate" :submission-error="versionError" @close="addOpen = false" @generate="body => { tab = body.type; emit('generateAddition', body); }" @add="body => { tab = body.type as 'VIDEO' | 'IMAGE' | 'CAROUSEL'; emit('add', body); }" @add-uploads="(body, receipt) => { tab = body.type; emit('addUploads', body, receipt); }" @upload-batch-finished="emit('uploadBatchFinished')" />
+    <AddMaterialDialog v-if="addOpen" :initial-error="additionPreset.error" :state="state" :product-id="productId" :initial-type="additionPreset.type" :busy="busy" :generation-busy="running" :generation-allowed="canGenerate" :submission-error="versionError" @close="addOpen = false" @generate="startAddition" @add="body => { tab = body.type as 'VIDEO' | 'IMAGE' | 'CAROUSEL'; emit('add', body); }" @add-uploads="(body, receipt) => { tab = body.type; emit('addUploads', body, receipt); }" @upload-batch-finished="emit('uploadBatchFinished')" />
   </div>
 </template>
 <script setup lang="ts">
@@ -196,15 +196,17 @@ const titleOnlyBatch = computed(() => {
 });
 const revisionProgress = computed(() => materialRevisionProgress(props.state));
 const additionProgressId = defineModel<string>('additionProgressId', { default: '' });
-const additionDialog = computed(() => additionProgress(props.state, additionProgressId.value));
-const activeAddition = computed(() => activeGenerationAddition(props.state));
+const pendingAddition = ref<{ key: string; body: CreationAdditionBody; original?: string }>();
+const additionDialog = computed(() => additionProgress(props.state, additionProgressId.value, pendingAddition.value?.body));
+const activeAddition = computed(() => activeGenerationAddition(props.state)
+  ?? additionProgress(props.state, pendingAddition.value?.body.requestId, pendingAddition.value?.body)?.job);
 const initialAddition = activeAddition.value;
 const initialRevisionSource = props.state.materials.find(m => m.id === revisionProgress.value?.sourceId
   && (!props.initialProductId || props.initialProductId === m.productId));
 const productId = ref(props.initialProductId || initialAddition?.productId || initialRevisionSource?.productId || props.state.products[0]?.qcProductId || ''),
   tab = ref<keyof typeof tabs>(props.initialTab || (initialAddition?.productId === productId.value ? initialAddition.type : undefined) || initialRevisionSource?.type || (titleOnlyBatch.value ? 'TITLE' : 'VIDEO')), selectedId = ref('');
 const currentAddition = computed(() => activeAddition.value?.productId === productId.value
-  ? additionProgress(props.state, activeAddition.value.id) : undefined);
+  ? additionProgress(props.state, activeAddition.value.id, pendingAddition.value?.body) : undefined);
 const materialList = ref<HTMLElement>();
 async function viewAddition(material: CreationMaterial) {
   additionProgressId.value = '';
@@ -301,7 +303,7 @@ async function saveComposition() {
   document.querySelector<HTMLInputElement>(`#edit-title-${issue.kind}-${issue.index}`)?.focus();
 }
 const running = computed(() => !!activeAddition.value || ['QUEUED','SUBMITTING','RUNNING','IMPORTING','REVISING','UNCERTAIN'].includes(props.state.generationStatus));
-const batchRunning = computed(() => batchGenerationRunning(props.state));
+const batchRunning = computed(() => batchGenerationRunning(props.state, !!pendingAddition.value || !!additionDialog.value));
 const showStatusNotice=computed(()=>props.reconnecting || typographyPendingCount.value>0 || props.state.publishStatus === 'FAILED');
 const statusMessage = computed(() => props.state.publishStatus === 'FAILED' ? props.state.publishError || '发布未完成，请核查投放结果。' : props.reconnecting ? '暂时无法更新进度，正在重新连接。已有结果已保留。' : running.value ? '素材准备中，任务会在后台继续，完成后可返回草稿查看。' : previewableCount.value ? '素材已准备，请预览并确认本次投放内容。后续处理问题会显示在对应素材下。' : props.state.materials.length ? '素材记录已保留，预览暂不可用，请核查处理状态。' : '请选择需要生成素材的商品，或从素材库补齐素材。');
 const visibilityValue = computed(() => props.visibilityValue ?? props.state.hideInAweme);
@@ -312,33 +314,45 @@ function selectVisibility(hideInAweme: boolean) {
 const queries = useQueryClient();
 const generationAccess = ref<GenerationAccess>();
 const canGenerate = computed(() => generationAccess.value?.enabled === true && generationAccess.value.balanceStatus !== 'EMPTY');
-const retryRequest = ref<{ key: string; requestId: string; original: string }>();
 const retryError = ref('');
 const canRetryAddition = computed(() => !props.readOnly && canGenerate.value && !running.value
   && !titlePending.value && !materialEditPending.value && additionDialog.value?.job.status === 'FAILED'
   && !props.state.materials.some(m => m.id === additionDialog.value?.job.materialId && systemSyncIssue(m)));
-function retryAddition() {
-  if (!canRetryAddition.value || props.busy || retryRequest.value || !additionDialog.value) return;
-  const job = additionDialog.value.job;
-  const body = { productId: job.productId, type: job.type, description: job.description || '' };
-  const pending = prepareAddition(props.state, body);
-  retryError.value = '';
-  retryRequest.value = { ...pending, original: job.id };
-  emit('generateAddition', { ...body, requestId: pending.requestId });
+function startAddition(input: Omit<CreationAdditionBody, 'requestId'>, original?: string) {
+  if (props.busy || pendingAddition.value) return;
+  const { key, requestId } = prepareAddition(props.state, input);
+  const body = { ...input, requestId };
+  pendingAddition.value = { key, body, original };
+  addOpen.value = false;
+  tab.value = input.type;
+  additionProgressId.value = requestId;
+  emit('generateAddition', body);
+  nextTick(resolveSubmission);
 }
-watch(additionProgressId, () => { retryError.value = ''; });
-watch([() => props.state.generationAdditions, () => props.busy], () => {
-  const pending = retryRequest.value;
+function retryAddition() {
+  if (!canRetryAddition.value || !additionDialog.value) return;
+  const job = additionDialog.value.job;
+  startAddition({ productId: job.productId, type: job.type, description: job.description || '' }, job.id);
+}
+function resolveSubmission() {
+  const pending = pendingAddition.value;
   if (!pending) return;
-  const accepted = props.state.generationAdditions?.some(job => job.id === pending.requestId);
+  const { requestId, type } = pending.body;
+  const accepted = props.state.generationAdditions?.some(job => job.id === requestId);
   if (!accepted && props.busy) return;
-  if (accepted && sessionStorage.getItem(pending.key) === pending.requestId) sessionStorage.removeItem(pending.key);
-  if (additionProgressId.value === pending.original) {
-    if (accepted) additionProgressId.value = pending.requestId;
-    else retryError.value = props.versionError || '提交状态待确认，请稍后查看素材列表。';
+  pendingAddition.value = undefined;
+  if (accepted) {
+    if (sessionStorage.getItem(pending.key) === requestId) sessionStorage.removeItem(pending.key);
+    return; // Do not reopen a dialog the user already dismissed.
   }
-  retryRequest.value = undefined;
-});
+  if (additionProgressId.value !== requestId) return;
+  const error = props.versionError || '提交状态待确认，请稍后查看素材列表。';
+  additionProgressId.value = pending.original || '';
+  if (pending.original) retryError.value = error;
+  else { additionPreset.value = { type, error }; addOpen.value = true; }
+}
+watch(additionProgressId, id => { if (!id || pendingAddition.value) retryError.value = ''; });
+watch([() => props.state.generationAdditions, () => props.busy], resolveSubmission);
 function retryFailure(issue: GenerationIssue) {
   if (!issue.slotId?.startsWith('addition:')) return emit('retryFailure', issue);
   const job = props.state.generationAdditions?.find(item => 'addition:' + item.id === issue.slotId);
@@ -415,6 +429,7 @@ const generationCountError = computed(() => {
   return '';
 });
 watch(() => props.state.planId, () => {
+  pendingAddition.value = undefined;
   additionProgressId.value = '';
   addOpen.value = false;
   generationVideoStyle.value = savedVideoStyle();
@@ -475,7 +490,7 @@ watch([() => props.state.generationStatus, () => activeAddition.value?.id], ([st
   if (titleOnlyBatch.value && ['SUCCEEDED','FAILED'].includes(status)) tab.value = 'TITLE';
 });
 const addOpen = ref(false);
-const additionPreset = ref<{ type: CreationAdditionBody['type'] }>({ type: 'VIDEO' });
+const additionPreset = ref<{ type: CreationAdditionBody['type']; error?: string }>({ type: 'VIDEO' });
 function openAddition(type: CreationAdditionBody['type'] = tab.value === 'TITLE' ? 'VIDEO' : tab.value) { additionPreset.value = { type }; addOpen.value = true; }
 watch(() => props.state.products, p => { if (!p.some(x => x.qcProductId === productId.value)) productId.value = p[0]?.qcProductId || ''; });
 // Show an actual result when a different product group finished first.

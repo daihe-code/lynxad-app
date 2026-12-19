@@ -3,7 +3,7 @@ import { materialIsReady } from './materialProcessing.ts';
 
 export const additionKinds = {
   VIDEO: { name: '视频', quantity: '1 条视频' },
-  IMAGE: { name: '商品卡图片', quantity: '1 张商品卡图片' },
+  IMAGE: { name: '图片', quantity: '1 张商品卡图片' },
   CAROUSEL: { name: '图文', quantity: '1 套图文' },
 } as const;
 
@@ -14,9 +14,12 @@ export function additionCharge(type: GenerationAddition['type']) {
 }
 
 // Always resolve by request ID. Old batch counts and other products' ready materials are unrelated.
-export function additionProgress(state: Pick<CreationState, 'generationAdditions' | 'materials' | 'products'>, id?: string) {
+export function additionProgress(state: Pick<CreationState, 'generationAdditions' | 'materials' | 'products'>,
+  id?: string, submitting?: CreationAdditionBody) {
   if (!id) return;
-  const job = state.generationAdditions?.find(item => item.id === id);
+  // A local submit is not a receipt. Only bridge the gap for the exact request being posted.
+  const job: GenerationAddition | undefined = state.generationAdditions?.find(item => item.id === id)
+    ?? (submitting?.requestId === id ? { ...submitting, id, status: 'SUBMITTING', createdAt: '' } : undefined);
   if (!job || !additionKinds[job.type]) return;
   const product = state.products.find(item => item.qcProductId === job.productId);
   if (!product) return;
@@ -66,16 +69,17 @@ export function additionFailure(job: GenerationAddition) {
   }
 }
 
-export function additionMetadata(m: CreationMaterial) {
+export function additionMetadata(m: CreationMaterial, imageSize?: { width: number; height: number }) {
   if (m.type === 'CAROUSEL') return m.imageUrls?.length ? `图文 · ${m.imageUrls.length}张图片` : '图文';
-  const w = m.width, h = m.height;
-  if (m.type === 'IMAGE') return w && h ? `商品卡图片 · ${w} × ${h}` : '商品卡图片';
-  const fields = ['视频'];
-  if (m.durationSec && m.durationSec > 0) fields.push(`${Math.round(m.durationSec * 10) / 10}秒`);
-  if (w && h && w > 0 && h > 0) {
+  const image = m.type === 'IMAGE';
+  const { width: w, height: h } = image && !(m.width && m.height) && imageSize ? imageSize : m;
+  const fields = [image ? '图片' : '视频'];
+  if (!image && m.durationSec && m.durationSec > 0) fields.push(`${Math.round(m.durationSec * 10) / 10}秒`);
+  if (w && h && w > 0 && h > 0 && Number.isInteger(w) && Number.isInteger(h)) {
     const gcd = (a: number, b: number): number => b ? gcd(b, a % b) : a;
     const unit = gcd(w, h);
-    fields.push(`${h > w ? '竖屏' : w > h ? '横屏' : '方屏'} ${w / unit}:${h / unit}`);
+    const ratio = `${w / unit}:${h / unit}`;
+    fields.push(image ? `${w} × ${h} · ${ratio}` : `${h > w ? '竖屏' : w > h ? '横屏' : '方屏'} ${ratio}`);
   }
   return fields.join(' · ');
 }

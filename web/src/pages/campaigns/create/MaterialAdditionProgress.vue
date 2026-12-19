@@ -1,14 +1,15 @@
 <template>
-  <ReferenceModal class="addition-progress" :class="{ finished, failed }" :title="title" :width="558" @close="emit('close')">
+  <ReferenceModal class="addition-progress" :class="{ finished, failed, 'image-addition': isImage }" :title="title" :width="558" @close="emit('close')">
     <template #header-extra>
       <span class="status-icon" aria-hidden="true">
-        <b v-if="failed">!</b>
+        <ReferenceIcon v-if="failed && isImage" name="close" />
+        <b v-else-if="failed">!</b>
         <ReferenceIcon v-else-if="finished" name="check" />
         <span v-else class="ring" />
       </span>
       <p class="subtitle" role="status">
         <template v-if="failed">本次未生成{{ progress.name }}，未新增素材，已有素材不受影响。</template>
-        <template v-else-if="finished">已生成 {{ progress.quantity }}，并自动添加到当前计划的素材列表。</template>
+        <template v-else-if="finished">已生成 {{ isImage ? '1 张图片' : progress.quantity }}，并自动添加到当前计划的素材列表。</template>
         <template v-else>正在为当前商品生成 {{ progress.quantity }}。</template>
       </p>
     </template>
@@ -24,6 +25,7 @@
     </template>
     <template v-else-if="failed">
       <div class="failure" role="alert">
+        <b v-if="isImage" aria-hidden="true">!</b>
         <span>{{ progress.job.status === 'CANCELLED' ? '生成已取消' : '失败原因' }}</span>
         <strong>{{ reason[0] }}</strong>
         <p>{{ reason[1] }}</p>
@@ -34,7 +36,11 @@
       <p v-else class="hint">关闭弹框后，可从当前商品的素材列表再次发起生成。</p>
     </template>
     <div v-else class="status" role="status" aria-live="polite">
-      <span class="ring" aria-hidden="true" />
+      <span v-if="isImage" class="image-ring" aria-hidden="true">
+        <svg viewBox="0 0 110 110"><circle cx="55" cy="55" r="49" /><circle cx="55" cy="55" r="49" pathLength="100" stroke-dasharray="24 76" /></svg>
+        <ReferenceIcon name="image" />
+      </span>
+      <span v-else class="ring" aria-hidden="true" />
       <strong>{{ progress.label }}</strong>
       <p>{{ reconnecting && !finished ? '进度暂未更新，正在重新连接。' : progress.detail }}</p>
     </div>
@@ -45,11 +51,11 @@
       </li>
     </ol>
     <template v-if="!finished">
-      <p class="charge">{{ additionCharge(progress.job.type) }}</p>
-      <p class="notice"><ReferenceIcon name="info" />关闭弹框不会中断生成，完成后会自动添加至当前商品。</p>
+      <p v-if="!isImage" class="charge">{{ additionCharge(progress.job.type) }}</p>
+      <p class="notice"><ReferenceIcon name="info" />关闭弹框不会中断生成，完成后将自动加入当前计划的素材列表。</p>
     </template>
     <template #footer>
-      <span v-if="!finished">可从当前商品的素材列表查看进度</span>
+      <span v-if="!finished">可从当前商品的素材列表查看进度。</span>
       <button v-if="progress.phase === 'done'" class="confirm" type="button" @click="emit('view', progress.result)">确定</button>
       <template v-else-if="failed">
         <button type="button" @click="emit('close')">关闭</button>
@@ -71,12 +77,13 @@ import MaterialAdditionResult from './MaterialAdditionResult.vue';
 const props = defineProps<{ progress: AdditionProgress; reconnecting?: boolean; editing?: boolean; canRetry?: boolean; retrying?: boolean; retryError?: string }>();
 const emit = defineEmits<{ close: []; view: [material: CreationMaterial]; retry: [] }>();
 const imageFailed = ref(false);
+const isImage = computed(() => props.progress.job.type === 'IMAGE');
 const failed = computed(() => props.progress.phase === 'failed');
 const finished = computed(() => props.progress.phase === 'done' || failed.value);
 const reason = computed(() => additionFailure(props.progress.job));
 const title = computed(() => failed.value ? props.progress.name + props.progress.label
   : finished.value ? props.progress.name + '已生成' : '正在生成' + props.progress.name);
-const stages = computed(() => ['商品信息已准备', props.progress.name + '生成中', '生成完成']);
+const stages = computed(() => ['商品信息已准备', isImage.value ? '当前图片生成中' : props.progress.name + '生成中', '生成完成']);
 const step = computed(() => props.progress.phase === 'queued' ? 0 : 1);
 </script>
 <style scoped>
@@ -134,6 +141,22 @@ li[aria-current] span { border: 6px solid var(--accent); }
 .finished :deep(footer .confirm) { color: white; background: #5135f4; border-color: transparent; min-width: 94px; }
 .finished :deep(footer .confirm:hover) { background: #4127d9; }
 .finished :deep(footer .confirm:disabled) { opacity: .55; }
+.image-ring { width: 110px; margin: auto; display: grid; place-items: center; color: var(--accent); }
+.image-ring svg { grid-area: 1 / 1; width: 100%; }
+.image-ring svg:first-child { fill: none; stroke: #eceaff; stroke-width: 8; transform: rotate(-90deg); }
+.image-ring circle + circle { stroke: currentColor; stroke-linecap: round; }
+.image-ring svg:last-child { width: 40px; }
+@media (prefers-reduced-motion: no-preference) {
+  .image-ring svg:first-child { animation: spin 1.2s linear infinite; }
+}
+.image-addition .status { margin: 16px auto 26px; }
+.image-addition .status strong { font-size: 24px; }
+.image-addition ol { margin-bottom: 22px; padding-inline: 26px; }
+.image-addition .failure { position: relative; border-color: #ffd6dc; padding: 14px 16px 14px 54px; }
+.image-addition .failure b { position: absolute; left: 17px; top: 15px; width: 22px; height: 22px; border: 1.5px solid; border-radius: 50%; color: #d11229; text-align: center; }
+.image-addition .failure span { background: none; padding: 0; font-size: 16px; }
+.image-addition .failure strong { font-size: 16px; margin: 4px 0; }
+.image-addition.failed .status-icon svg { color: #e31130; }
 @media (max-width: 575px) {
   .addition-progress { padding: 12px; grid-template-columns: minmax(0, 1fr); }
   .addition-progress :deep(.reference-modal__box) { padding: 18px 16px; }

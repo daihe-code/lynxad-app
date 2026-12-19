@@ -12,7 +12,32 @@ const state = (patch = {}, materials = []) => ({
   materials,
 });
 
-test('未获回执不显示进度，收起后轮询不自动重开，原任务仍可查', () => {
+test('单图从点击立即显示提交中，收起不重开，真实回执覆盖本地提交状态', () => {
+  const body = { productId: 'p2', type: 'IMAGE', requestId: 'pic', description: '' };
+  const draft = state({ status: 'SUCCEEDED' }, [material]);
+  draft.generationCounts.push({type:'IMAGE',completed:2,total:2});
+  assert.equal(batchGenerationRunning(draft, true), false);
+  assert.equal(batchGenerationRunning(draft, false), true);
+  assert.equal(additionProgress(draft, 'pic', body).label, '正在提交生成任务');
+  assert.equal(additionProgress(draft, '', body), undefined);
+  assert.equal(additionProgress(draft, 'other', body), undefined);
+  const image = { ...material, type: 'IMAGE', id: 'added', generationRequestId: 'pic' };
+  for (const status of ['QUEUED', 'SENDING', 'RESERVED', 'ACCEPTED', 'PROCESSING', 'RUNNING', 'IMPORTING', 'UNCERTAIN', 'UNKNOWN']) {
+    const active = state({ id: 'pic', type: 'IMAGE', status }, [material]);
+    active.generationCounts.push({type:'IMAGE',completed:2,total:2});
+    assert.equal(batchGenerationRunning(active), false);
+    assert.equal(additionProgress(active, 'pic', body).job.status, status);
+    assert.equal(additionProgress(active, '', body), undefined);
+  }
+  const receipt = { id:'pic', type:'IMAGE', status:'SUCCEEDED', materialId:'added' };
+  assert.equal(additionProgress(state(receipt,[material]), 'pic', body).phase,'importing');
+  assert.equal(additionProgress(state(receipt,[material,image]), 'pic', body).result.id,'added');
+  const failed = additionProgress(state({...receipt,status:'FAILED',error:'生成服务暂时不可用'}), 'pic', body);
+  assert.equal(failed.phase, 'failed');
+  assert.equal(additionFailure(failed.job)[0], '图片生成服务暂时不可用');
+});
+
+test('没有本地提交或回执不显示进度，收起后轮询不自动重开，原任务仍可查', () => {
   assert.equal(additionProgress(state(), 'not-submitted'), undefined);
   assert.equal(additionProgress(state(), ''), undefined);
   assert.equal(batchGenerationRunning(state()), false);
@@ -38,7 +63,7 @@ test('历史计数、其他商品、其他类型及尚未入库的素材不能�
 });
 
 test('单条视频、商品卡、图文分别使用本次类型和对应计费口径，失败不透出技术信息', () => {
-  for (const [type, name] of Object.entries({VIDEO:'视频',IMAGE:'商品卡图片',CAROUSEL:'图文'})) {
+  for (const [type, name] of Object.entries({VIDEO:'视频',IMAGE:'图片',CAROUSEL:'图文'})) {
     const view = additionProgress(state({type}), 'new');
     assert.equal(view.label, name + '生成中');
     assert.match(additionCharge(type), type === 'VIDEO' ? /按实际成片时长/ : /按实际生成张数/);
@@ -54,7 +79,9 @@ test('成功弹框只展示真实结算，时长、画幅和张数取自本次�
   assert.equal(additionMetadata({...material,width:720,height:1280,durationSec:18}), '视频 · 18秒 · 竖屏 9:16');
   assert.equal(additionMetadata({...material,width:1920,height:1080}), '视频 · 横屏 16:9');
   assert.equal(additionMetadata({...material,type:'CAROUSEL',imageUrls:['a','b']}), '图文 · 2张图片');
-  assert.equal(additionMetadata({...material,type:'IMAGE',width:1024,height:1024}), '商品卡图片 · 1024 × 1024');
+  assert.equal(additionMetadata({...material,type:'IMAGE',width:1024,height:1024}), '图片 · 1024 × 1024 · 1:1');
+  assert.equal(additionMetadata({...material,type:'IMAGE'},{width:900,height:1200}), '图片 · 900 × 1200 · 3:4');
+  assert.equal(additionMetadata({...material,type:'IMAGE'}), '图片');
   assert.deepEqual(additionBilling({...job,chargedPoints:1170,billedSeconds:18,pointsPerSecond:'65.0000'}),
     {label:'本次扣除：1,170 积分',detail:'18秒 × 65积分/秒'});
   assert.equal(additionBilling({...job,chargedPoints:100,billedSeconds:18,pointsPerSecond:'65'}).detail,'');

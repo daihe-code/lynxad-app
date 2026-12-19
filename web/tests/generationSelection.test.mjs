@@ -81,7 +81,7 @@ test('进度绑定原素材行，版本对比仍由对应素材入口打开', ()
   assert.match(step, /v-if="revisionProgress\?\.sourceId === m\.id"[^>]+role="status"[^<]+revisionProgress\.label/);
   assert.match(step, /v-else-if="pendingVersion\(m\.id\) && \(!readOnly \|\| materialActions\)"[^>]+@click="reviewSourceId = m.id"/);
   assert.doesNotMatch(step, /watch\(\(\) => props\.state\.materialRevision\?\.requestId/);
-  assert.match(step, /const batchRunning = computed\(\(\) => batchGenerationRunning\(props\.state\)\)/);
+  assert.match(step, /batchGenerationRunning\(props\.state, !!pendingAddition\.value \|\| !!additionDialog\.value\)/);
 });
 
 test('余额预检拒绝时草稿仍在素材选择；服务器确认排队后才进入生成进度', () => {
