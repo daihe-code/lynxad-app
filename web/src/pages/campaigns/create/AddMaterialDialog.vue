@@ -1,17 +1,57 @@
 <template>
-  <ReferenceModal class="add-material-dialog" :class="{ 'video-upload-dialog': source === 'UPLOAD' && type === 'VIDEO', 'carousel-upload-dialog': localCarousel }" title="新增素材" :width="868" :busy="locked" @close="close">
+  <ReferenceModal class="add-material-dialog" :class="{ 'video-upload-dialog': source === 'UPLOAD' && type === 'VIDEO', 'picker-dialog': source === 'LIBRARY' || needsUploadFile, 'carousel-upload-dialog': localCarousel }" title="新增素材" :width="970" :busy="locked" @close="close">
     <template #header-extra><div class="current-product"><img v-if="product?.imageUrl" :src="product.imageUrl" alt="" /><span>当前商品<strong>{{ product?.name }}</strong></span></div></template>
     <div class="format-tabs" role="tablist" aria-label="新增素材类型"><button v-for="(label, key) in formats" :key="key" type="button" role="tab" :aria-selected="type === key" :disabled="locked" @click="chooseType(key)">{{ label }}</button></div>
     <div v-if="!localCarousel || !carouselForm.started" class="source-row"><span>添加方式</span><div class="source-options" role="group" aria-label="素材来源"><button v-for="(label, key) in availableSources" :key="key" type="button" :aria-pressed="source === key" :disabled="locked || key === 'AI' && generationBusy" @click="chooseSource(key)"><span class="radio-dot" />{{ label }}</button></div></div>
     <div v-if="source === 'AI'" class="ai-source"><ReferenceIcon name="sparkle" /><div><strong>我会结合商品信息，为当前商品新增 {{ generationUnit }}。</strong><p>{{ generationCharge }}</p></div></div>
     <div v-if="source === 'LIBRARY'" class="library-source">
-      <form class="library-search" @submit.prevent="search"><input v-model="query" aria-label="搜索素材名称" placeholder="搜索素材名称" :disabled="locked" /><button type="submit" :disabled="locked || loading">搜索</button><select :value="scope === 'AUTO' ? 'RELATED' : scope" aria-label="商品关联范围" :disabled="locked || loading" @change="scopeChanged"><option value="RELATED">当前商品相关</option><option value="ALL">{{ allLabel }}</option></select><button type="button" :disabled="locked || loading" @click="refresh"><ReferenceIcon name="refresh" />刷新</button></form>
+      <form class="library-search" @submit.prevent="search">
+        <div class="search-field">
+          <button type="submit" :aria-label="searchLabel" :title="searchLabel" :disabled="locked || loading"><Search aria-hidden="true" /></button>
+          <input v-model="query" :aria-label="searchLabel" :placeholder="searchLabel" :disabled="locked" />
+        </div>
+        <div class="scope-field">
+          <select :value="scope === 'AUTO' ? 'RELATED' : scope" aria-label="商品关联范围" :disabled="locked || loading" @change="scopeChanged">
+            <option value="RELATED">当前商品相关</option><option value="ALL">{{ allLabel }}</option>
+          </select>
+          <ReferenceIcon name="caret" />
+        </div>
+        <button type="button" :disabled="locked || loading" @click="refresh"><ReferenceIcon name="refresh" />刷新</button>
+      </form>
       <p v-if="!loading && !loadError && items.length && relatedCount === 0 && scope === 'ALL'" class="hint">暂无明确关联当前商品的{{ kindLabel }}，可按名称搜索{{ allLabel }}。</p>
+      <p v-else-if="!loading && !loadError && items.length" class="hint">{{ libraryHint }}</p>
       <div v-if="loading" class="library-state" role="status">正在加载{{ kindLabel }}…</div>
       <div v-else-if="loadError" class="library-state" role="alert"><p>{{ loadError }}</p><button type="button" :disabled="locked" @click="loadLibrary()">重试</button></div>
       <div v-else-if="!items.length" class="library-state"><p>暂无{{ kindLabel }}，可切换至“本地上传”。</p><button v-if="scope === 'RELATED'" type="button" :disabled="locked" @click="showAll">查看{{ allLabel }}</button><button type="button" :disabled="locked" @click="chooseSource('UPLOAD')">本地上传</button></div>
-      <div v-else class="asset-grid" role="group" :aria-label="`${kindLabel}素材库`"><article v-for="item in items" :key="`${item.id}:${previewVersion}`" :class="{ selected: librarySelected?.id === item.id }"><button type="button" class="asset-select" :aria-pressed="librarySelected?.id === item.id" :aria-label="`选择 ${item.filename}`" :disabled="locked" @click="librarySelected = item"><span class="asset-preview"><AssetThumbnail :item="item" fit="contain" /></span><span class="check-mark">{{ librarySelected?.id === item.id ? '✓' : '' }}</span><strong :title="item.filename">{{ item.filename }}</strong><small>{{ materialMeta(item) }}</small><small>{{ item.source === 'UPLOAD' ? '本地上传' : item.source === 'LYNX' ? '智能生成' : '千川素材' }} · <time>{{ createdDate(item.createdAt) }}</time></small></button><button type="button" class="preview-button" :class="{ 'preview-button--carousel': type === 'CAROUSEL' }" :aria-label="`预览 ${item.filename}`" :title="type === 'VIDEO' ? '播放预览' : type === 'CAROUSEL' ? '图文预览' : '图片预览'" :disabled="locked" @click="preview(item)"><ReferenceIcon :name="type === 'VIDEO' ? 'play' : 'eye'" /></button></article></div>
-      <nav v-if="!loadError && !loading && total > 0" class="library-pager" :aria-label="`${kindLabel}分页`"><span>共 {{ total }} 条，每页 {{ pageSize }} 条</span><div><button type="button" :aria-label="`${kindLabel}上一页`" :disabled="locked || page <= 1" @click="changePage(page - 1)">上一页</button><span>第 {{ page }} / {{ totalPages }} 页</span><button type="button" :aria-label="`${kindLabel}下一页`" :disabled="locked || page >= totalPages" @click="changePage(page + 1)">下一页</button></div></nav>
+      <div v-else class="asset-grid" role="group" :aria-label="`${kindLabel}素材库`">
+        <article v-for="item in items" :key="`${item.id}:${previewVersion}`" :class="{ selected: librarySelected?.id === item.id, 'carousel-card': type === 'CAROUSEL' }">
+          <button type="button" class="asset-select" :aria-pressed="librarySelected?.id === item.id" :aria-label="`选择 ${item.filename}`" :disabled="locked" @click="librarySelected = item">
+            <span class="asset-preview">
+              <AssetThumbnail :item="item" :fit="type === 'VIDEO' ? 'contain' : 'cover'" />
+              <span v-if="librarySelected?.id === item.id" class="selected-badge">已选中</span>
+              <span class="check-mark" />
+            </span>
+            <strong :title="item.filename">{{ item.filename }}</strong>
+            <span class="asset-meta" :title="createdDate(item.createdAt)">
+              <span>{{ materialMeta(item) }}</span>
+              <span v-if="type !== 'CAROUSEL'" class="source-badge">{{ item.source === 'LYNX' ? 'AI生成' : item.source === 'UPLOAD' ? '本地上传' : '千川素材' }}</span>
+            </span>
+          </button>
+          <button type="button" class="preview-button" :aria-label="`预览 ${item.filename}`" :title="type === 'VIDEO' ? '播放预览' : type === 'CAROUSEL' ? '预览整套' : '查看大图'" :disabled="locked" @click="preview(item)">
+            <ReferenceIcon v-if="type === 'VIDEO'" name="play" />
+            <Search v-else aria-hidden="true" />
+            <span v-if="type === 'CAROUSEL'">预览整套</span>
+          </button>
+        </article>
+      </div>
+      <nav v-if="!loadError && !loading && total > 0" class="library-pager" :aria-label="`${kindLabel}分页`">
+        <span>共 {{ total }} {{ unit }} · 每页 {{ pageSize }} {{ unit }}</span>
+        <div>
+          <button type="button" :aria-label="`${kindLabel}上一页`" :disabled="locked || page <= 1" @click="changePage(page - 1)"><ReferenceIcon name="caret" /></button>
+          <span aria-live="polite"><b>{{ page }}</b> / {{ totalPages }}</span>
+          <button type="button" :aria-label="`${kindLabel}下一页`" :disabled="locked || page >= totalPages" @click="changePage(page + 1)"><ReferenceIcon name="caret" /></button>
+        </div>
+      </nav>
     </div>
     <LocalMaterialUpload v-if="uploadMounted" ref="uploader" v-show="source === 'UPLOAD'" :active="source === 'UPLOAD'" :type="type" :account-id="state.accountId" :busy="busy || awaiting || batchSaving" :added-asset-ids="addedAssetIds" :batch-saving="batchSaving" :attach-error="uploadAttachError" @upload-batch="uploadBatch = $event" @blocked="uploadBlocked = $event" @files-changed="localFileCount = $event" @carousel-state="carouselForm = $event" @select="localSelected = $event" />
     <div v-if="previewItem" ref="previewPanel" class="preview-panel"><div><strong>{{ previewItem.filename }}</strong><button type="button" aria-label="关闭素材预览" @click="previewItem = undefined">关闭预览</button></div><CarouselLibraryPreview v-if="previewItem.type === 'CAROUSEL'" :key="previewItem.id" :id="previewItem.carouselId" @ready="scrollPreview" /><video controlslist="nodownload" @contextmenu.prevent v-else-if="previewItem.type === 'VIDEO' && previewUrls?.playUrl" :key="previewItem.id" :src="assetUrl(previewUrls.playUrl)" :poster="assetUrl(previewUrls.posterUrl)" controls autoplay preload="metadata" @loadedmetadata="scrollPreview" @error="previewFailed" /><img @contextmenu.prevent v-else-if="imagePreviewUrl" :key="previewItem.id" :src="assetUrl(imagePreviewUrl)" :alt="previewItem.filename" @load="scrollPreview" /><p v-else class="hint">此素材暂不可预览，请刷新后重试。</p><p v-if="previewError" class="error">{{ previewError }}</p></div>
@@ -31,12 +71,18 @@
         <button v-else type="button" class="secondary" :class="{ 'upload-more-link': type === 'VIDEO' }" :disabled="locked || !!uploadAttachError" @click="continueUploads">继续上传</button>
         <button type="button" class="primary" :disabled="locked || stoppingUploads" @click="uploadAttachError ? retryUploadAdd() : close()">{{ batchSaving ? '添加中…' : uploadBatch.processing || stoppingUploads ? '处理中…' : uploadAttachError ? '重试添加' : '完成，返回素材列表' }}</button>
       </template>
-      <template v-else><span v-if="source !== 'AI'" class="selection-count"><template v-if="needsUploadFile">请选择要上传的{{ type === 'VIDEO' ? '视频' : '图片' }}</template><template v-else>已选 {{ selected ? 1 : 0 }} {{ type === 'IMAGE' ? '张图片' : type === 'VIDEO' ? '条视频' : '套图文' }}</template></span><button type="button" class="secondary" :disabled="locked" @click="close">取消</button><button v-if="!needsUploadFile" type="button" class="primary" :disabled="locked || !canSubmit" @click="submit">{{ busy || awaiting ? '提交中…' : source === 'AI' ? generationButton : '添加所选素材' }}</button></template>
+      <template v-else>
+        <span v-if="needsUploadFile" class="selection-count">请选择要上传的{{ kindLabel }}</span>
+        <span v-else-if="source === 'LIBRARY'" class="selection-count library-count" aria-live="polite">已选 <b>{{ selected ? 1 : 0 }}</b> {{ unit }}{{ kindLabel }}</span>
+        <button type="button" class="secondary" :disabled="locked" @click="close">取消</button>
+        <button v-if="!needsUploadFile" type="button" class="primary" :disabled="locked || !canSubmit" @click="submit">{{ busy || awaiting ? '提交中…' : source === 'AI' ? generationButton : `添加所选${kindLabel}` }}</button>
+      </template>
     </template>
   </ReferenceModal>
 </template>
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { Search } from '@element-plus/icons-vue';
 import ReferenceModal from '../reference/ReferenceModal.vue';
 import ReferenceIcon from '../reference/ReferenceIcon.vue';
 import LocalMaterialUpload from './LocalMaterialUpload.vue';
@@ -92,6 +138,13 @@ async function stopUploads() { stoppingUploads.value = true; try { await uploade
 function continueUploads() { if (!locked.value) uploader.value?.continueUploads(); }
 const product = computed(() => props.state.products.find(p => p.qcProductId === props.productId));
 const kindLabel = computed(() => ({ VIDEO: '视频', IMAGE: '图片', CAROUSEL: '图文' })[type.value]);
+const searchLabel = computed(() => `搜索${kindLabel.value}名称`);
+const unit = computed(() => ({ VIDEO: '条', IMAGE: '张', CAROUSEL: '套' })[type.value]);
+const libraryHint = computed(() => ({
+  VIDEO: '点击播放按钮可预览，选择视频后添加至当前商品。',
+  IMAGE: '点击放大镜可看大图，选择图片后添加至当前商品。',
+  CAROUSEL: '先预览整套图文，再选择添加至当前商品。',
+})[type.value]);
 const allLabel = computed(() => `全部${kindLabel.value}`);
 const query = ref(''), scope = ref<'AUTO' | 'RELATED' | 'ALL'>('AUTO'), relatedCount = ref<number>(), page = ref(1), total = ref(0), items = ref<LibraryItemVo[]>([]);
 const loading = ref(false), loadError = ref(''), librarySelected = ref<LibraryItemVo>(), localSelected = ref<LibraryItemVo>();
@@ -193,7 +246,7 @@ onUnmounted(() => { alive = false; ++loadNumber; });
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 28px 36px 24px;
+  padding: 22px 39px 14px;
   border-radius: 20px;
   font-size: 14px;
   line-height: 1.5;
@@ -202,60 +255,75 @@ onUnmounted(() => { alive = false; ++loadNumber; });
   overflow-y: auto;
   min-height: 0;
   overscroll-behavior: contain;
-  margin: 22px 0;
+  margin: 19px 0 8px;
 }
 .add-material-dialog :deep(header), .add-material-dialog :deep(footer) { flex-shrink: 0; align-items: center; }
-.add-material-dialog :deep(header) { gap: 24px; }
-.add-material-dialog :deep(header h2) { font-size: 22px; font-weight: 700; white-space: nowrap; padding: 16px 24px 16px 0; border-right: 1px solid #d9d5ff; }
+.picker-dialog :deep(.reference-modal__box) { height: min(852px, 100dvh - 48px); }
+.picker-dialog :deep(.reference-modal__body) { flex: 1; }
+.add-material-dialog :deep(header) { gap: 28px; }
+.add-material-dialog :deep(header h2) { font-size: 24px; font-weight: 700; white-space: nowrap; padding: 16px 32px 16px 0; border-right: 1px solid #d9d5ff; }
 .add-material-dialog :deep(header button) { align-self: flex-start; margin: 6px 0 0 auto; color: #625e93; }
 .add-material-dialog :deep(header button svg) { width: 22px; height: 22px; }
 .current-product { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; color: #696d88; }
-.current-product img { width: 76px; height: 70px; object-fit: contain; border: 1px solid #dedaff; border-radius: 9px; flex-shrink: 0; background: #fff; }
+.current-product img { width: 80px; height: 72px; object-fit: contain; border: 1px solid #dedaff; border-radius: 9px; flex-shrink: 0; background: #fff; }
 .current-product span { min-width: 0; }
-.current-product strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: #565180; font-weight: 500; margin-top: 4px; max-width: 400px; text-wrap: balance; }
+.current-product strong { font-size: 15px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: #565180; font-weight: 500; margin-top: 4px; max-width: 320px; text-wrap: balance; }
 
-.format-tabs { display: flex; padding: 4px; background: #f1efff; border-radius: 10px; }
-.format-tabs button { flex: 1; min-height: 40px; padding: 6px 4px; border: 1px solid transparent; border-radius: 7px; color: #565180; background: transparent; font-size: 15px; }
-.format-tabs button[aria-selected=true] { border-color: #5b48ff; background: #fff; color: #171830; font-weight: 600; box-shadow: 0 0 0 3px #fff; }
-.source-row { display: flex; align-items: center; gap: 32px; margin: 16px 0; color: #373455; font-size: 15px; }
-.source-row > span { flex-shrink: 0; width: 104px; font-weight: 600; }
+.format-tabs { display: flex; background: #f1f1fc; border-radius: 10px; }
+.format-tabs button { flex: 1; min-height: 48px; padding: 6px 4px; border: 1px solid transparent; border-radius: 7px; color: #565180; background: transparent; font-size: 15px; }
+.format-tabs button[aria-selected=true] { border-color: #5b48ff; color: #171830; font-weight: 600; }
+.source-row { display: flex; align-items: center; gap: 32px; margin: 25px 0; color: #252743; font-size: 15px; }
+.source-row > span { font-size: 16px; flex-shrink: 0; width: 100px; font-weight: 600; }
 .source-options { display: flex; flex-wrap: wrap; gap: 4px clamp(20px, 6vw, 76px); }
-.source-options button { display: inline-flex; align-items: center; gap: 9px; min-height: 36px; color: #565180; white-space: nowrap; background: none; }
+.source-options button { display: inline-flex; align-items: center; gap: 14px; min-height: 36px; color: #565180; white-space: nowrap; background: none; }
 .source-options button[aria-pressed=true] { color: #5344ff; font-weight: 600; }
-.radio-dot { width: 18px; height: 18px; border: 1.5px solid #a7a0ca; border-radius: 50%; flex-shrink: 0; }
-.source-options button[aria-pressed=true] .radio-dot { border: 5px solid #5846ff; background: white; }
+.radio-dot { width: 23px; height: 23px; border: 1.5px solid #a7a0ca; border-radius: 50%; flex-shrink: 0; }
+.source-options button[aria-pressed=true] .radio-dot { border: 6px solid #5846ff; background: white; }
 .ai-source { display: flex; align-items: center; gap: 16px; padding: 20px 24px; border-radius: 12px; background: linear-gradient(110deg,#f2f0ff,#eeecff); color: #38316a; }
 .ai-source > svg { width: 32px; height: 32px; flex-shrink: 0; color: #5b48ff; }
 .ai-source strong { font-size: 15px; font-weight: 600; line-height: 1.7; }
 .ai-source p { margin: 5px 0 0; color: #696485; line-height: 1.6; }
 
-.hint { line-height: 1.7; color: #696d88; margin: 10px 0; }
-.library-search { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-.library-search input, .library-search select { height: 36px; border: 1px solid #dedff2; border-radius: 7px; padding: 0 10px; font: inherit; color: #555978; background: white; }
-.library-search input { min-width: 0; flex: 1; }
-.library-search input::placeholder { color: #787e97; }
-.library-search button { display: flex; align-items: center; gap: 4px; min-height: 36px; white-space: nowrap; color: #5147e6; }
-.library-search svg { width: 16px; height: 16px; }
-.asset-grid { --asset-preview-height: clamp(112px, 19dvh, 164px); display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
-.asset-grid article { position: relative; min-width: 0; border: 1px solid #dedff2; border-radius: 9px; background: #fff; overflow: hidden; }
-.asset-grid article.selected { border-color: #5b55ff; background: #f6f5ff; }
-.asset-select { width: 100%; height: 100%; padding: 8px; text-align: left; color: #30344e; background: transparent; }
-.asset-preview { position: relative; display: block; height: var(--asset-preview-height); border-radius: 5px; overflow: hidden; background: #f5f5fa; }
-.asset-select strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 8px; font-weight: 600; }
-.asset-select small { display: block; font-size: inherit; color: #696d88; }
-.asset-select time { white-space: nowrap; }
-.check-mark { position: absolute; top: 12px; right: 12px; border: 1px solid #bdbfcc; border-radius: 50%; width: 16px; height: 16px; line-height: 14px; text-align: center; background: white; font-size: 12px; }
-.selected .check-mark { background: #5b55ff; border-color: #5b55ff; color: white; }
-.preview-button { position: absolute; right: 12px; top: calc(var(--asset-preview-height) - 20px); width: 24px; height: 24px; background: #30344e99; color: #fff; border-radius: 50%; display: grid; place-items: center; }
+.hint { margin: 11px 0; color: #656b92; line-height: 21px; }
+.library-search { display: flex; align-items: center; gap: 12px; color: #505683; font-size: 15px; }
+.library-search button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 0 14px; color: #5044f4; white-space: nowrap; }
+.library-search svg { width: 20px; height: 20px; }
+.search-field { display: flex; min-width: 0; flex: 1; position: relative; }
+.search-field button { position: absolute; left: 0; width: 50px; padding: 0; color: #62688f; }
+.search-field button:hover { color: #5147e6; }
+.search-field svg { width: 22px; height: 22px; }
+.search-field input, .scope-field select { width: 100%; height: 44px; padding: 0 14px; border: 1px solid #d6d9f2; border-radius: 8px; font: inherit; background: white; }
+.search-field input { min-width: 0; padding-left: 50px; }
+.search-field input::placeholder { color: #858aa6; }
+.scope-field { width: 154px; position: relative; }
+.scope-field select { padding-right: 34px; appearance: none; cursor: pointer; }
+.scope-field svg { pointer-events: none; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); }
+
+/* 两行预览平分标题、筛选栏、卡片说明与分页之外的空间。 */
+.asset-grid { --asset-preview-height: clamp(96px, calc(50dvh - 317px), 134px); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
+.asset-grid article { position: relative; min-width: 0; border: 1px solid #dee1f4; border-radius: 10px; background: white; }
+.asset-grid article.selected { border-color: #5647ff; box-shadow: inset 0 0 0 .5px #5647ff; }
+.asset-select { display: block; width: 100%; height: 100%; padding: 7px 9px; text-align: left; border-radius: inherit; color: #202342; }
+.asset-preview { position: relative; display: block; height: var(--asset-preview-height); border-radius: 6px; overflow: hidden; background: #f5f5fa; }
+.asset-select strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 6px 4px 2px; font-weight: 600; line-height: 21px; }
+.asset-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding-left: 4px; font-size: 13px; color: #626a92; line-height: 19px; }
+.source-badge { padding: 0 10px; color: #596088; background: #f1f2fb; font-size: 12px; white-space: nowrap; border-radius: 5px; }
+.check-mark { position: absolute; top: 5px; right: 5px; border: 1.5px solid #8b90b6; border-radius: 50%; width: 22px; height: 22px; background: white; }
+.selected .check-mark { border: 7px solid #5244ff; }
+.selected-badge { position: absolute; left: 5px; top: 7px; color: white; background: #5345ff; border-radius: 5px; padding: 2px 9px; font-size: 12px; line-height: 19px; }
+.preview-button { position: absolute; right: 14px; top: calc(var(--asset-preview-height) - 24px); width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; background: #171728b3; color: white; border-radius: 50%; }
 .preview-button svg { width: 16px; height: 16px; }
-.preview-button--carousel { width: 30px; height: 30px; top: calc(var(--asset-preview-height) - 26px); border: 1px solid #dcd9ff; border-radius: 7px; background: #fff; color: #5b55ff; box-shadow: 0 2px 6px #30344e1a; }
-.preview-button--carousel svg { width: 19px; height: 19px; }
+.carousel-card .preview-button { top: auto; bottom: 15px; width: auto; padding: 0 8px; gap: 5px; background: #f1f2ff; color: #484e89; border-radius: 7px; font-size: 12px; }
+.carousel-card .asset-select strong, .carousel-card .asset-meta { margin-right: 94px; }
 .library-state { min-height: 210px; display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; align-content: center; color: #696d88; }
 .library-state p { width: 100%; text-align: center; }
 .library-state button { color: #5147e6; padding: 8px; border: 1px solid #dcd9ff; border-radius: 6px; }
-.library-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; margin-top: 12px; color: #696d88; }
-.library-pager > div { display: flex; align-items: center; gap: 12px; }
-.library-pager button { min-height: 32px; color: #5147e6; }
+.library-pager { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; margin-top: 8px; color: #626a92; }
+.library-pager > div { display: flex; align-items: center; gap: 20px; }
+.library-pager b { color: #343957; font-weight: 600; }
+.library-pager button { display: grid; place-items: center; width: 34px; height: 32px; border: 1px solid #d6d9f2; border-radius: 6px; color: #545786; }
+.library-pager svg { width: 18px; height: 18px; transform: rotate(-90deg); }
+.library-pager button:first-child svg { transform: rotate(90deg); }
 .preview-panel { padding: 14px; border: 1px solid #e5e5f3; border-radius: 10px; margin-top: 16px; }
 .preview-panel > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .preview-panel strong { overflow-wrap: anywhere; }
@@ -263,30 +331,40 @@ onUnmounted(() => { alive = false; ++loadNumber; });
 .preview-panel video, .preview-panel img { display: block; width: 100%; max-height: 280px; object-fit: contain; background: #f5f5fa; margin-top: 10px; }
 .preview-panel video:fullscreen { width: 100%; height: 100%; max-height: none; margin: 0; }
 
-.video-upload-dialog :deep(footer), .carousel-upload-dialog :deep(footer) { border-top: 1px solid #dedaff; padding-top: 14px; }
+.add-material-dialog :deep(footer) { border-top: 1px solid #dedff2; padding-top: 7px; }
+.library-count { font-size: 16px; font-weight: 600; color: #202342; }
+.library-count b { color: #5144ff; font-size: 21px; }
 .selection-count, .carousel-summary { min-width: 0; margin-right: auto; color: #555978; }
 .carousel-summary { display: flex; align-items: center; gap: 8px; }
 .carousel-summary svg { width: 18px; height: 18px; flex-shrink: 0; }
 .primary, .secondary { min-height: 42px; padding: 8px 20px; border-radius: 8px; border: 1px solid #dcd8fb; font-size: 15px; flex-shrink: 0; }
 .primary { min-width: 144px; color: white; background: #5342ff; border-color: #5342ff; }
-.secondary { min-width: 88px; color: #555978; background: white; }
+.secondary { min-width: 96px; color: #555978; background: white; }
 .carousel-upload-dialog .carousel-more, .video-upload-dialog .upload-more-link { border-color: transparent; color: #5342ff; min-width: 0; }
 button:disabled { opacity: .45; cursor: not-allowed; }
 .error { color: #dc5966; line-height: 1.7; }
 input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid #8584ff; outline-offset: 2px; }
 
-@media (max-width: 760px), (max-height: 760px) {
+@media (max-width: 760px), (max-height: 830px) {
   .add-material-dialog :deep(.reference-modal__box) { padding: 20px 24px; }
-  .add-material-dialog :deep(.reference-modal__body) { margin: 16px 0; }
+  .add-material-dialog :deep(.reference-modal__body) { margin: 12px 0 8px; }
   .add-material-dialog :deep(header) { gap: 16px; }
   .add-material-dialog :deep(header h2) { font-size: 20px; padding: 12px 16px 12px 0; }
   .current-product img { width: 60px; height: 60px; }
   .source-row { gap: 18px; margin: 10px 0; }
   .source-row > span { width: auto; }
+  .hint { margin: 7px 0; }
+  .format-tabs button { min-height: 40px; }
+  .library-search button { min-height: 38px; }
+  .search-field input, .scope-field select { height: 38px; }
+  .asset-grid { --asset-preview-height: clamp(96px, calc(50dvh - 285px), 134px); }
 }
 @media (max-width: 760px) {
-  .asset-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .asset-grid { --asset-preview-height: 128px; grid-template-columns: repeat(2, minmax(0,1fr)); }
   .source-options { column-gap: 20px; }
+  .source-options button { gap: 8px; }
+  .radio-dot { width: 18px; height: 18px; }
+  .source-options button[aria-pressed=true] .radio-dot { border-width: 5px; }
   .add-material-dialog :deep(footer) { flex-wrap: wrap; }
 }
 @media (max-width: 639px) {
@@ -304,10 +382,17 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   .ai-source { padding: 14px; gap: 10px; }
   .ai-source > svg { width: 26px; height: 26px; }
   .library-search { flex-wrap: wrap; gap: 8px; }
-  .library-search input { flex-basis: calc(100% - 48px); }
-  .library-search select { flex: 1; }
+  .search-field { flex-basis: 100%; }
+  .scope-field { flex: 1; }
   .asset-grid { gap: 8px; }
-  .library-pager { justify-content: center; }
+  .asset-select { padding: 6px; }
+  .asset-meta { flex-wrap: wrap; }
+  .carousel-card .asset-select { padding-bottom: 40px; }
+  .carousel-card .asset-select strong, .carousel-card .asset-meta { margin-right: 0; }
+  .carousel-card .preview-button { bottom: 7px; left: 8px; right: 8px; }
+  .library-pager { display: flex; justify-content: space-between; flex-wrap: wrap; }
+  .library-pager > div { gap: 8px; }
+  .library-count { font-size: 14px; }
   .add-material-dialog :deep(footer) { gap: 8px; }
   .carousel-summary { flex-basis: 100%; }
   .primary, .secondary { min-width: 0; padding: 8px 12px; font-size: 14px; }

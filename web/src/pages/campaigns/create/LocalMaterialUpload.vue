@@ -1,17 +1,17 @@
 <template>
   <div class="local-material-upload">
     <template v-if="type !== 'CAROUSEL'">
-      <label v-if="!rows.length" class="aigc upload-aigc"><input v-model="aigc" type="checkbox" :disabled="blocked || busy" />包含 AI 生成内容</label>
       <input ref="input" class="sr-only" type="file" multiple :accept="policy.extensions.map(e => `.${e}`).join(',')" aria-label="选择本地素材文件" :disabled="blocked || busy" @change="changed" />
       <div v-if="!rows.length" class="drop-zone drop-zone--file" :class="{ 'drop-zone--video': type === 'VIDEO' }" role="button" tabindex="0" :aria-label="type === 'IMAGE' ? '选择图片' : '选择视频'" :aria-disabled="blocked || busy" @click="chooseFiles" @keydown.enter="chooseFiles" @keydown.space.prevent="chooseFiles" @dragover.prevent @drop.prevent="add($event.dataTransfer?.files)">
         <ReferenceIcon name="cloud-upload" />
         <strong>点击选择{{ type === 'IMAGE' ? '图片' : '视频' }}，或将文件拖到此处</strong>
-        <small v-if="type === 'IMAGE'" class="image-formats">支持 JPG / JPEG / PNG，单张不超过 10M</small>
+        <small v-if="type === 'IMAGE'" class="image-formats">支持 JPG / JPEG / PNG，单张不超过 10MB</small>
         <span class="file-select-button" aria-hidden="true">选择{{ type === 'IMAGE' ? '图片' : '视频' }}</span>
       </div>
       <template v-if="!rows.length">
         <details class="file-requirements"><summary>查看{{ type === 'IMAGE' ? '图片' : '视频' }}要求<ReferenceIcon name="caret" /></summary><p v-for="requirement in policy.requirements" :key="requirement">{{ requirement }}</p></details>
         <p class="account-note">上传后将进行检查和同步，完成后可添加至当前商品。</p>
+        <label class="aigc upload-aigc"><input v-model="aigc" type="checkbox" :disabled="blocked || busy" />包含 AI 生成内容</label>
       </template>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <LocalUploadProgress v-if="rows.length" :type="type" :rows="rows" :state="uploadBatchState" :account-id="accountId" :added-ids="addedAssetIds || []" :saving="!!batchSaving" :retrying="retrying" :disabled="blocked || busy" :phase="phase" @retry-review="retryReview" @retry-sync="retrySync" @verify-sync="verify" @retry-upload="row => start([row.key])" @remove="remove" />
@@ -129,7 +129,7 @@ function editLocalCarousel() { carouselForm.value?.edit(); }
 defineExpose({ stopUploads, continueUploads, createLocalCarousel, resetLocalCarousel, editLocalCarousel });
 </script>
 <style scoped>
-.upload-aigc { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; color: #555978; }
+.upload-aigc { display: inline-flex; align-items: center; gap: 7px; margin-top: 12px; color: #555978; }
 .upload-aigc input { width: 16px; height: 16px; accent-color: #5b55ff; }
 .account-note { color: #696d88; margin-top: 10px; }
 .error { color: #e5484d; line-height: 1.7; overflow-wrap: anywhere; }
@@ -160,4 +160,13 @@ defineExpose({ stopUploads, continueUploads, createLocalCarousel, resetLocalCaro
 .file-requirements summary svg { width: 14px; height: 14px; }
 .file-requirements[open] summary svg { transform: rotate(180deg); }
 .file-requirements p { padding: 10px 12px; margin-top: 8px; background: #f7f5ff; border: 1px solid #e5e0ff; border-radius: 8px; overflow-wrap: anywhere; }
+@media (min-width: 761px) and (min-height: 761px) {
+  .drop-zone { min-height: clamp(260px, calc(100dvh - 530px), 364px); gap: 16px; }
+  .drop-zone > svg { width: 66px; height: 66px; }
+  .drop-zone strong { font-size: 22px; }
+  .image-formats { font-size: 16px; }
+  .file-select-button { min-width: 180px; min-height: 54px; margin-top: 6px; font-size: 18px; }
+  .file-requirements { margin-top: 22px; font-size: 15px; }
+  .account-note { margin-top: 14px; }
+}
 </style>
