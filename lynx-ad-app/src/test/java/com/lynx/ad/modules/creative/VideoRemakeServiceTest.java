@@ -148,7 +148,7 @@ class VideoRemakeServiceTest {
         assertTrue(capability.sourceMatchingHd());
         assertTrue(capability.sourcePeopleSupported());
         assertTrue(capability.productPeopleSupported());
-        assertEquals(Map.of("720p", BigDecimal.valueOf(40), "1080p", BigDecimal.valueOf(60)), capability.pointsPerSecond());
+        assertEquals(Map.of("720p", BigDecimal.valueOf(120), "1080p", BigDecimal.valueOf(60)), capability.pointsPerSecond());
     }
 
     @Test
@@ -329,7 +329,7 @@ class VideoRemakeServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"720,1280,9,40,360,remake_720p_second", "1920,1080,17,60,1020,remake_1080p_second"})
+    @CsvSource({"720,1280,9,120,1080,remake_720p_second", "1920,1080,17,60,1020,remake_1080p_second"})
     void analysisQuotesMeasuredOutputAndConfirmationReservesThatAmount(int width, int height, int duration,
             long rate, long points, String kind) throws Exception {
         var review = row("REVIEW", "{\"follow_source\":true}");
@@ -360,7 +360,7 @@ class VideoRemakeServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"60,0,1260", "30,4,870"})
+    @CsvSource({"60,0,4080", "30,4,2780"})
     void remakeChargeCountsKeyframesAndGeneratedImages(int scenes, int shotImages, long points) throws Exception {
         var review = row("REVIEW", "{\"follow_source\":true}");
         var expected = BigDecimal.valueOf(points);
@@ -377,11 +377,11 @@ class VideoRemakeServiceTest {
                 """.formatted(ENGINE, scenes, scenes, shotImages)));
         when(charges.quote("tenant", "remake:" + ID)).thenReturn(
                 new GenerationCharges.Quote(null, units,
-                        Map.of("remake_720p_second", BigDecimal.valueOf(40), "image_unit", BigDecimal.valueOf(15))));
+                        Map.of("remake_720p_second", BigDecimal.valueOf(120), "image_unit", BigDecimal.valueOf(50))));
 
         var quote = service.get("tenant", "actor", ID).quote();
         assertEquals(expected, quote.points());
-        assertEquals(BigDecimal.valueOf(40), quote.pointsPerSecond());
+        assertEquals(BigDecimal.valueOf(120), quote.pointsPerSecond());
         var shots = List.of(new VideoRemakeService.ShotEdit("镜头缓慢从杯口移到杯身的把手", "新台词一", "新字幕一"),
                 new VideoRemakeService.ShotEdit("镜头转向桌面的水杯并拉近", "新台词二", "新字幕二"),
                 new VideoRemakeService.ShotEdit("镜头拉近水杯的杯身细节", "新台词三", "新字幕三"),
@@ -429,7 +429,7 @@ class VideoRemakeServiceTest {
         var planning = row("PLANNING", request);
         var review = row("REVIEW", request);
         var units = Map.of(WorkspacePricing.REMAKE_720P_SECOND, 45);
-        var points = BigDecimal.valueOf(1800);
+        var points = BigDecimal.valueOf(5400);
         when(store.due()).thenReturn(List.of(planning));
         when(store.claim(eq(planning), anyString())).thenReturn(true);
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(review));
@@ -440,7 +440,7 @@ class VideoRemakeServiceTest {
         verify(store).update(eq(planning), anyString(), eq("REVIEW"), eq(ENGINE), isNull(), eq(30L));
         verifyNoInteractions(charges);
         when(charges.quote("tenant", "remake:" + ID)).thenReturn(new GenerationCharges.Quote(null,
-                units, Map.of(WorkspacePricing.REMAKE_720P_SECOND, BigDecimal.valueOf(40))));
+                units, Map.of(WorkspacePricing.REMAKE_720P_SECOND, BigDecimal.valueOf(120))));
         service.confirm("tenant", "actor", ID, new VideoRemakeService.Confirm(null, null, true, points));
         verify(charges).beginDelivery("tenant", "remake:" + ID, "binding", "actor", units);
         var confirmation = ArgumentCaptor.forClass(String.class);
@@ -475,7 +475,7 @@ class VideoRemakeServiceTest {
         var unit = WorkspacePricing.REMAKE_720P_SECOND;
         var units = Map.of(unit, 45);
         when(charges.quote("tenant", "remake:" + ID)).thenReturn(
-                new GenerationCharges.Quote(null, units, Map.of(unit, BigDecimal.valueOf(40))));
+                new GenerationCharges.Quote(null, units, Map.of(unit, BigDecimal.valueOf(120))));
 
         service.advance();
         service.advance();

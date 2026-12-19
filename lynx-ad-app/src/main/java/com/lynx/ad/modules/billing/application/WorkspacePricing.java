@@ -13,22 +13,29 @@ import org.springframework.stereotype.Component;
 @Component
 @ConfigurationProperties(prefix = "lynx.ad.workspace-pricing")
 public class WorkspacePricing {
+    public static final String RATE_VERSION="cny-004-v4.1";
+    static long costPoints(BigDecimal billableCny){
+        if(billableCny.signum()<0)throw new IllegalArgumentException("Negative billable usage");
+        return billableCny.divide(new BigDecimal("0.004"),0,java.math.RoundingMode.CEILING).longValueExact();
+    }
+    private static final long SECOND_720=costPoints(new BigDecimal("0.48"));
+    private static final long IMAGE_PRICE=costPoints(new BigDecimal("0.20"));
     public static final String VIDEO_SECOND = "video_second";
     public static final String IMAGE_UNIT = "image_unit";
     public static final String REMAKE_720P_SECOND = "remake_720p_second";
     public static final String REMAKE_1080P_SECOND = "remake_1080p_second";
     // Stable product IDs. Only new orders use this catalog; previous orders keep their original snapshots.
     private static final List<RechargeOption> RECHARGE_OPTIONS = List.of(
-            new RechargeOption("T300",9_900,3_000,12),
-            new RechargeOption("T1000",29_900,10_000,12),
-            new RechargeOption("T3100",89_900,31_000,12));
+            new RechargeOption("TOPUP_120_V41",12_000,9_600,12),
+            new RechargeOption("TOPUP_360_V41",36_000,28_800,12),
+            new RechargeOption("TOPUP_1200_V41",120_000,96_000,12));
 
     private boolean enabled;
     private Map<String, Integer> childSeats = new LinkedHashMap<>(Map.of("trial", 2, "basic", 0, "professional", 3, "flagship", 10));
     private Map<String, Long> periodPoints = new LinkedHashMap<>(Map.of("basic", 2000L, "professional", 3000L, "flagship", 5000L));
     private Map<String, Long> generationPoints = new LinkedHashMap<>(Map.of("video", 240L, "image", 15L,
-            "native_image_text", 60L, "title", 1L, VIDEO_SECOND, 65L, IMAGE_UNIT, 15L,
-            REMAKE_720P_SECOND, 40L, REMAKE_1080P_SECOND, 60L));
+            "native_image_text", 60L, "title", 1L, VIDEO_SECOND, SECOND_720, IMAGE_UNIT, IMAGE_PRICE,
+            REMAKE_720P_SECOND, SECOND_720, REMAKE_1080P_SECOND, 60L));
 
     public record RechargeOption(String code, int priceFen, long points, int validityMonths) {}
     public boolean isEnabled() { return enabled; }
@@ -62,7 +69,7 @@ public class WorkspacePricing {
     }
 
     private static BizException invalidRecharge() {
-        return new BizException(1001,"请选择当前积分包：¥99、¥299 或 ¥899");
+        return new BizException(1001,"请选择当前积分包：¥120、¥360 或 ¥1,200");
     }
 
     long pointsForLegacyPrice(PlanCode code, int listPriceFen) {

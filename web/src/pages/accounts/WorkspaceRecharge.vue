@@ -1,5 +1,27 @@
 <template>
-  <div class="recharge-page" v-loading="loading">
+  <template v-if="embedded">
+    <UnifiedCheckout v-if="checkoutMode" :purchase="checkoutMode==='new'?purchase:undefined"
+      :existing-id="checkoutId" existing-title="增购积分" :cancel-only="checkoutMode==='cancel'"
+      @close="emit('close')" @ordered="rememberOrder" @terminal="orderTerminal">
+      <template #default="{ locked }">
+        <p>当前套餐：{{ planName }} · 可用积分 {{ balance == null ? '—' : number(balance) }}</p>
+        <el-radio-group v-model="selected" class="options" aria-label="增购档位" :disabled="locked || !!order" @change="openNew">
+            <el-radio v-for="option in options" :key="option.code" :value="option.code" border>
+              <span class="option-amount">¥{{ number(option.priceFen / 100) }}</span>
+              <span class="option-points">{{ number(option.points) }} 积分</span>
+            <small>约 {{ Math.floor(option.points/2400) }} 条视频</small>
+            </el-radio>
+          </el-radio-group>
+        <p>按基础20秒720p视频估算，仅供参考，不保证产量。</p>
+      </template>
+    </UnifiedCheckout>
+    <AccountModal v-else title="增购积分" @close="emit('close')">
+      <p v-if="loading">正在核对套餐和余额…</p>
+      <p v-else-if="loadError" role="alert">{{ loadError }} <button class="link-act" @click="load">重试</button></p>
+      <p v-else>当前无法增购。仅在有效正式订阅期内可购买和使用增购积分。</p>
+    </AccountModal>
+  </template>
+  <div v-else class="recharge-page" v-loading="loading">
     <section v-if="balance != null" class="acct-card recharge-balance" aria-label="工作空间积分余额">
       <span>可用积分</span>
       <strong>{{ number(balance) }}</strong>
@@ -34,7 +56,7 @@
           <dl aria-live="polite">
             <div><dt>应付金额</dt><dd>{{ selectedOption ? `¥${number(selectedOption.priceFen / 100)}` : '—' }}</dd></div>
             <div><dt>充值积分</dt><dd class="summary-points">{{ selectedOption ? number(selectedOption.points) : '—' }}</dd></div>
-            <div><dt>有效期</dt><dd>{{ selectedOption ? `付款成功起 ${selectedOption.validityMonths} 个自然月` : '—' }}</dd></div>
+            <div><dt>有效期</dt><dd>{{ selectedOption ? `到账起 ${selectedOption.validityMonths} 个自然月` : '—' }}</dd></div>
           </dl>
           <div class="summary-action">
             <p v-if="order" class="payment-note">请先处理上方的待支付订单。</p>
@@ -66,10 +88,12 @@ import { workspaceOverview, workspacePointHistory } from '@/features/tenant/work
 import { useQueryClient } from '@tanstack/vue-query';
 import { createRecharge, getRechargeCatalog, type OrderView, type RechargeCatalog, type RechargeOption } from '@/features/billing/billingApi';
 import type { CheckoutPurchase } from '@/features/billing/checkoutApi';
+import AccountModal from './AccountModal.vue';
 import UnifiedCheckout from '@/pages/subscription/UnifiedCheckout.vue';
 
 const options=ref<RechargeOption[]>([]),order=ref<OrderView>(),selected=ref('');
-const emit=defineEmits<{terminal:[order:OrderView]}>();
+const props=defineProps<{embedded?:boolean;planName?:string}>();
+const emit=defineEmits<{close:[];terminal:[order:OrderView]}>();
 const queries=useQueryClient();
 const availability=ref<RechargeCatalog['availability']>(),balance=ref<number>();
 const loading=ref(true),loadError=ref(''),ledgerRefresh=ref(0);
@@ -83,8 +107,8 @@ function openNew(){
   if(requestCode!==option.code)requestKey=undefined;
   requestCode=option.code;
   const key=requestKey??=crypto.randomUUID();
-  purchase.value={key,title:'积分充值',payableFen:option.priceFen,
-    details:[`购买 ${number(option.points)} 积分 · 付款成功起 ${option.validityMonths} 个自然月有效`,'不增加套餐容量。'],
+  purchase.value={key,title:'增购积分',payableFen:option.priceFen,
+    details:[`购买 ${number(option.points)} 积分 · 到账起 ${option.validityMonths} 个自然月有效`,'需有效正式订阅，停订不暂停有效期。不增加套餐容量，不延长服务期。'],
     createOrder:()=>createRecharge(option.code,key)};
   checkoutMode.value='new';checkoutId.value=undefined;
 }
@@ -115,6 +139,10 @@ async function load(){
     if(!active)return;
     availability.value=catalog.availability;options.value=catalog.options;selected.value=options.value[0]?.code||'';
     order.value=catalog.pending??undefined;
+    if(props.embedded){
+      if(order.value)openPending(false);
+      else openNew();
+    }
   } catch(error){loadError.value=requestFailure(error).message;}
   finally{loading.value=false;}
 }

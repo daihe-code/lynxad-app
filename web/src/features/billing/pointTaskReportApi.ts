@@ -1,9 +1,9 @@
 import { apiGet } from '@/api/http';
 
-export type PointTaskType = 'VIDEO' | 'IMAGE' | 'CAROUSEL' | 'TITLE' | 'REMAKE' | 'IMAGE_UNCLASSIFIED' | 'OTHER';
+export type PointTaskType = 'VIDEO' | 'IMAGE' | 'CAROUSEL' | 'TITLE' | 'REMAKE' | 'RECOMMENDATION' | 'MONITOR' | 'IMAGE_UNCLASSIFIED' | 'OTHER';
 export type PointTaskStatus = 'RUNNING' | 'REVIEW' | 'COMPLETED' | 'PARTIAL' | 'RELEASED' | 'TIMEOUT_RELEASED' | 'REFUNDED';
 export type PointTimeBasis = 'POSTED' | 'SUBMITTED' | 'UNKNOWN';
-export interface PointTaskFilters { binding?: string; actor?: string; type?: PointTaskType; status?: PointTaskStatus; from?: string; to?: string }
+export interface PointTaskFilters { serviceMonth?:boolean; binding?: string; actor?: string; type?: PointTaskType; status?: PointTaskStatus; from?: string; to?: string }
 export interface PointTaskRow {
   id: string; taskKey: string; name: string; bindingId?: string | null; account?: string | null; advertiserId?: string | null;
   actorId?: string | null; actor: string; types: PointTaskType[]; status: PointTaskStatus; basis: PointTimeBasis;
@@ -16,6 +16,8 @@ export interface PointTaskPage {
 }
 const base='/api/v1/tenant/workspaces/current/points/tasks';
 const headers={ 'X-Quiet-Request': 'true' };
+export interface UsageSummary {snapshotAt:string;from:string;scope:'TENANT'|'SELF';earliestExpiry?:string;used:string;held:string}
+export const readUsageSummary=(signal:AbortSignal)=>apiGet<UsageSummary>('/api/v1/tenant/workspaces/current/points/summary',{signal,headers});
 export const readPointTasks = (filters: PointTaskFilters,page: number,signal?: AbortSignal) =>
   apiGet<PointTaskPage>(base,{ params:{ ...filters,page,pageSize:10 },signal,headers });
 export const exportPointTasks = (filters: PointTaskFilters,signal?: AbortSignal) =>

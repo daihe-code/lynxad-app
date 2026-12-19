@@ -28,14 +28,18 @@ public class PointTaskReport {
     private final ObjectMapper json;
     public PointTaskReport(JdbcTemplate jdbc,ObjectMapper json){this.jdbc=jdbc;this.json=json;}
 
-    public enum Type { VIDEO, IMAGE, CAROUSEL, TITLE, REMAKE, IMAGE_UNCLASSIFIED, OTHER }
+    public enum Type { VIDEO, IMAGE, CAROUSEL, TITLE, REMAKE, RECOMMENDATION, MONITOR, IMAGE_UNCLASSIFIED, OTHER }
     public enum Status { RUNNING, REVIEW, COMPLETED, PARTIAL, RELEASED, TIMEOUT_RELEASED, REFUNDED }
     public enum Basis { POSTED, SUBMITTED, UNKNOWN }
-    public record Filter(String binding,String actor,Type type,Status status,LocalDate from,LocalDate to) {
+    public record Filter(String binding,String actor,Type type,Status status,LocalDate from,LocalDate to,boolean serviceMonth) {
+        public Filter(String binding,String actor,Type type,Status status,LocalDate from,LocalDate to){
+            this(binding,actor,type,status,from,to,false);
+        }
         public Filter {
             if(binding!=null&&(binding.isBlank()||binding.length()>36)||actor!=null&&(actor.isBlank()||actor.length()>36))
                 throw new BizException(1001,"广告账户或使用人无效");
             if(from!=null&&to!=null&&from.isAfter(to))throw new BizException(1001,"开始日期不能晚于结束日期");
+            if(from!=null&&to!=null&&to.toEpochDay()-from.toEpochDay()>365)throw new BizException(1001,"单次最多查询366天");
             if(invalid(from)||invalid(to))throw new BizException(1001,"日期超出可查询范围");
         }
         private static boolean invalid(LocalDate date){return date!=null&&(date.getYear()<2000||date.getYear()>9998);}
@@ -76,7 +80,34 @@ public class PointTaskReport {
         Totals result(){return new Totals(count,points(used),points(held),points(returned));}
     }
 
+    public record Summary(Instant snapshotAt,String scope,Instant from,Instant earliestExpiry,String used,String held){}
+    private Instant periodStart(String tenant,Instant at){
+        return jdbc.query("""
+            SELECT starts_at,anchor_day,term FROM billing_contract WHERE tenant_id=? AND status='ACTIVE'
+              AND starts_at<=? AND ends_at>? ORDER BY starts_at DESC LIMIT 1
+            """,(r,i)->{
+            var start=r.getTimestamp(1).toInstant();
+            int anchor=r.getInt(2);
+            int months=ContractCatalog.Term.valueOf(r.getString(3)).months;
+            return ContractCatalog.monthBoundary(start,anchor,ContractCatalog.monthIndex(start,anchor,months,at));
+        },tenant,Timestamp.from(at),Timestamp.from(at)).stream().findFirst()
+            .orElseGet(()->at.atZone(BEIJING).toLocalDate().withDayOfMonth(1).atStartOfDay(BEIJING).toInstant());
+    }
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Summary summary(Scope scope){
+        Instant now=Instant.now(),start=periodStart(scope.tenant,now);
+        var acc=new TotalsAccumulator();
+        scan(scope,new Filter(null,null,null,null,null,null,false),acc::add,start,now);
+        Timestamp expiry=jdbc.queryForObject("SELECT MIN(expires_at) FROM point_batch WHERE tenant_id=? AND available>0 AND expires_at>?",
+                Timestamp.class,scope.tenant,Timestamp.from(now));
+        return new Summary(now,scope.ownActor==null?"TENANT":"SELF",start,expiry==null?null:expiry.toInstant(),points(acc.used),points(acc.held));
+    }
     private void scan(Scope scope,Filter filter,Consumer<Row> accept){
+        Instant start=filter.serviceMonth?periodStart(scope.tenant,Instant.now()):null;
+        scan(scope,filter,accept,start,null);
+    }
+
+    private void scan(Scope scope,Filter filter,Consumer<Row> accept,Instant start,Instant snapshot){
         if(scope.ownActor!=null&&filter.actor!=null&&!scope.ownActor.equals(filter.actor))throw new BizException(403,"只能查看本人积分明细");
         var args=new ArrayList<Object>();args.add(scope.tenant);
         var sql=new StringBuilder("""
@@ -128,6 +159,8 @@ public class PointTaskReport {
                   FROM linked
                 ) SELECT * FROM inspected WHERE 1=1
                 """);
+        if(start!=null){sql.append(" AND report_at>=?");args.add(Timestamp.from(start));}
+        if(snapshot!=null){sql.append(" AND report_at<=?");args.add(Timestamp.from(snapshot));}
         if(filter.from!=null){sql.append(" AND report_at>=?");args.add(midnight(filter.from));}
         if(filter.to!=null){sql.append(" AND report_at<?");args.add(midnight(filter.to.plusDays(1)));}
         sql.append(" ORDER BY CASE WHEN report_at IS NULL THEN 1 ELSE 0 END,report_at DESC,id DESC");
@@ -146,6 +179,8 @@ public class PointTaskReport {
         String recordedTypes=rs.getString("report_types"),state=rs.getString("status");
         var types=EnumSet.noneOf(Type.class);
         if(recordedTypes!=null)for(String value:recordedTypes.split(","))addType(types,value);
+        if("recommendation".equals(tag))types.add(Type.RECOMMENDATION);
+        if("monitor".equals(tag))types.add(Type.MONITOR);
         if(tag.startsWith("remake"))types.add(Type.REMAKE);
         var creation=parse(rs.getString("creation_json"));
         var title=creation.path("titleGeneration");

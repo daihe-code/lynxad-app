@@ -27,6 +27,7 @@ public class PaymentBillQuery {
     public record Filter(Project project,Status status,LocalDate from,LocalDate to,String search) {
         public Filter {
             if(from!=null&&to!=null&&from.isAfter(to))throw new BizException(1001,"开始日期不能晚于结束日期");
+            if(from!=null&&to!=null&&to.isAfter(from.plusDays(365)))throw new BizException(1001,"单次最多查询366天");
             if(invalidDate(from)||invalidDate(to))throw new BizException(1001,"日期超出可查询范围");
             search=search==null?null:search.trim();
             if(search!=null&&search.length()>100)throw new BizException(1001,"搜索词不能超过 100 字");
@@ -54,6 +55,15 @@ public class PaymentBillQuery {
         var rows=read(query(tenant,filter),EXPORT_LIMIT+1,0);
         if(rows.size()>EXPORT_LIMIT)throw new BizException(1001,"符合条件的账单超过 10000 笔，请缩小日期范围后再导出");
         return rows;
+    }
+
+    List<Row> invoiceOrders(TenantId tenant,String orderId,String search,int page) {
+        if(page<1 || page>100000)throw new BizException(1001,"分页参数不正确");
+        var q=query(tenant,new Filter(null,null,null,null,search));
+        String sql=q.sql+" , invoice_cash AS (SELECT * FROM filtered WHERE order_status='PAID' AND paid_fen IS NOT NULL";
+        var arguments=new ArrayList<>(Arrays.asList(q.arguments));
+        if(orderId!=null) { sql+=" AND id=?"; arguments.add(orderId); }
+        return read(new Query(sql+") ",arguments.toArray()),11,(page-1L)*10,"invoice_cash");
     }
 
     private record Query(String sql,Object[] arguments) {}
@@ -118,9 +128,12 @@ public class PaymentBillQuery {
         return new Query(sql.append(") ").toString(),args.toArray());
     }
     private List<Row> read(Query query,int limit,long offset) {
+        return read(query,limit,offset,"filtered");
+    }
+    private List<Row> read(Query query,int limit,long offset,String source) {
         var args=new ArrayList<>(Arrays.asList(query.arguments));
         args.add(limit);args.add(offset);
-        return jdbc.query(query.sql+"SELECT * FROM filtered ORDER BY bill_at DESC,id DESC LIMIT ? OFFSET ?",(rs,index)->{
+        return jdbc.query(query.sql+"SELECT * FROM "+source+" ORDER BY bill_at DESC,id DESC LIMIT ? OFFSET ?",(rs,index)->{
             long paid=rs.getLong("paid_fen");
             Long knownPaid=rs.wasNull()?null:paid;
             return new Row(rs.getString("id"),rs.getString("title"),Project.valueOf(rs.getString("project")),

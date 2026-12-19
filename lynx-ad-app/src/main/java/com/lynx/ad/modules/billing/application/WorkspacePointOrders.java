@@ -63,13 +63,14 @@ public class WorkspacePointOrders {
     }
 
     public WorkspacePricing.RechargeOption quote(int amountFen) {
-        access.require(MemberRole.OWNER);
+        access.require(MemberRole.OWNER); // Price lookup only; create and payment both verify eligibility.
         if (!pricing.isEnabled()) throw new BizException(1904, "积分充值尚未开放");
         return pricing.rechargeQuote(amountFen);
     }
 
     private Optional<Subscription> effectiveSubscription(TenantId tenant) {
-        return subscriptions.effective(tenant, Instant.now());
+        return subscriptions.effective(tenant, Instant.now()).filter(s -> (s.paidFenThisPeriod()>0||"ADMIN".equals(s.payMethod()))
+                && s.planCode()!=PlanCode.P0 && (!s.planCode().contractSku()||contracts.activeSku(tenant)!=null));
     }
 
     public Subscription requireRechargeSubscription(TenantId tenant) {
@@ -108,8 +109,8 @@ public class WorkspacePointOrders {
         var order = new BillingOrder(id,tenant,subscription.planCode(),null,OrderType.POINT_RECHARGE,OrderStatus.PENDING_PAY,
                 sku.priceFen(),sku.priceFen(),"积分充值 · "+sku.points()+" 积分",Instant.now(),null);
         orders.save(order);
-        jdbc.update("INSERT INTO workspace_point_order(order_id,tenant_id,actor_user_id,sku,points,validity_months) VALUES(?,?,?,?,?,?)",
-                id,tenant.value(),owner.userId(),sku.code(),sku.points(),sku.validityMonths());
+        jdbc.update("INSERT INTO workspace_point_order(order_id,tenant_id,actor_user_id,sku,points,validity_months,terms_version) VALUES(?,?,?,?,?,?,?)",
+                id,tenant.value(),owner.userId(),sku.code(),sku.points(),sku.validityMonths(),ContractCatalog.TERMS_VERSION);
         return OrderView.from(order);
     }
 
@@ -120,10 +121,11 @@ public class WorkspacePointOrders {
 
     @Transactional
     public void settle(BillingOrder order,Instant paidAt) {
-        var record = jdbc.queryForMap("SELECT actor_user_id,points,validity_months FROM workspace_point_order WHERE order_id=? AND tenant_id=?",
+        var record = jdbc.queryForMap("SELECT actor_user_id,points,validity_months,terms_version FROM workspace_point_order WHERE order_id=? AND tenant_id=?",
                 order.id(),order.tenantId().value());
         var validity=(Number)record.get("validity_months");
-        var expires=validity==null?null:ContractCatalog.monthBoundary(paidAt,ContractCatalog.anchor(paidAt),validity.intValue());
+        var granted=ContractCatalog.TERMS_VERSION.equals(record.get("terms_version"))?Instant.now():paidAt;
+        var expires=validity==null?null:ContractCatalog.monthBoundary(granted,ContractCatalog.anchor(granted),validity.intValue());
         wallet.creditRecharge(order.tenantId().value(),"recharge:"+order.id(),BigDecimal.valueOf(((Number) record.get("points")).longValue()),
                 (String)record.get("actor_user_id"),expires);
     }

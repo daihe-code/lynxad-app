@@ -1,6 +1,6 @@
 import { apiGet, apiPost, apiPut } from '@/api/http';
 import type { OrderView } from './billingApi';
-export type ContractTerm = 'MONTH' | 'YEAR';
+export type ContractTerm = 'MONTH' | 'YEAR' | 'TRIAL';
 export type ContractSeries = 'PERSONAL' | 'TEAM';
 export interface ContractSku {
   code: string; name: string; series: ContractSeries; rank: number; monthFen: number; yearFen: number;
@@ -25,7 +25,7 @@ export interface ScheduledCancellation {
   orderId: string; requestedAt: string;
   status: 'PENDING'|'APPROVED'|'REJECTED'|'STALE'|'REFUND_PROCESSING'|'REFUND_REVIEW'|'REFUNDED';
 }
-export interface ContractState { current?: SubscriptionContract; next?: SubscriptionContract; outstanding?: ContractQuote;
+export interface ContractState { trialEligible?: boolean; current?: SubscriptionContract; next?: SubscriptionContract; outstanding?: ContractQuote;
   workspaceSeries?: ContractSeries; ownedTeamId?: string | null }
 const root = '/api/v1/billing/contracts';
 const quiet = { headers: { 'X-Quiet-Request': 'true' } };

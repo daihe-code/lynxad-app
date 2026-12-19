@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class WorkspacePricingTest {
     @ParameterizedTest
-    @CsvSource({"T300,9900,3000","T1000,29900,10000","T3100,89900,31000"})
+    @CsvSource({"TOPUP_120_V41,12000,9600","TOPUP_360_V41,36000,28800","TOPUP_1200_V41,120000,96000"})
     void quotesOnlyTheVersionedFixedRechargePacks(String code,int amountFen,long points) {
         var quote = new WorkspacePricing().rechargeQuote(amountFen);
         assertEquals(code, quote.code());
@@ -27,8 +27,8 @@ class WorkspacePricingTest {
     }
     @Test void excludesCustomAmountsAndPreviouslyOfferedPackages(){
         var pricing=new WorkspacePricing();
-        assertEquals(List.of("T300","T1000","T3100"),pricing.options().stream().map(WorkspacePricing.RechargeOption::code).toList());
-        for(int amount:List.of(9899,9901,100000,2_000_000))
+        assertEquals(List.of("TOPUP_120_V41","TOPUP_360_V41","TOPUP_1200_V41"),pricing.options().stream().map(WorkspacePricing.RechargeOption::code).toList());
+        for(int amount:List.of(9900,29900,89900,9899,9901,100000,2_000_000))
             assertEquals(1001,assertThrows(BizException.class,()->pricing.rechargeQuote(amount)).code());
     }
 

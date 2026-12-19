@@ -34,7 +34,10 @@ public class GenerationCharges {
         this.bindings = bindings; this.jdbc = jdbc; this.json = json; this.subscriptions = subscriptions;
     }
 
-    public record Quote(AccountBindingRegistry.ExecutionScope scope, Map<String,Integer> requested, Map<String,BigDecimal> rates) {
+    public record Quote(AccountBindingRegistry.ExecutionScope scope, Map<String,Integer> requested, Map<String,BigDecimal> rates,String rateVersion) {
+        public Quote(AccountBindingRegistry.ExecutionScope scope,Map<String,Integer> requested,Map<String,BigDecimal> rates){
+            this(scope,requested,rates,WorkspacePricing.RATE_VERSION);
+        }
         public BigDecimal total() { return GenerationCharges.total(this, requested); }
     }
 
@@ -138,36 +141,35 @@ public class GenerationCharges {
 
     @Transactional
     public boolean hold(String tenant,String task,String binding,String fallbackActor,Map<String,Integer> requested) {
-        return registerCurrentActor(tenant,task,binding,fallbackActor,requested,false);
+        return registerCurrentActor(tenant,task,binding,fallbackActor,requested);
     }
 
-    /** Start a metered generation job without freezing the quoted amount. */
+    /** All new jobs must fund the quote before dispatch. */
     @Transactional
     public boolean beginDelivery(String tenant,String task,String binding,String fallbackActor,Map<String,Integer> requested) {
-        return registerCurrentActor(tenant,task,binding,fallbackActor,requested,true);
+        return registerCurrentActor(tenant,task,binding,fallbackActor,requested);
     }
 
     private boolean registerCurrentActor(String tenant,String task,String binding,String fallbackActor,
-                                         Map<String,Integer> requested,boolean postpaid) {
+                                         Map<String,Integer> requested) {
         String actor = TenantContext.tenantId().filter(t -> t.value().equals(tenant))
                 .map(t -> TenantContext.userId().value()).orElse(fallbackActor);
-        return register(tenant,task,binding,actor,requested,null,postpaid);
+        return register(tenant,task,binding,actor,requested,null);
     }
 
     @Transactional
     public boolean holdPlanned(String tenant,String task,String binding,String planningActor,Map<String,Integer> requested) {
-        return register(tenant,task,binding,planningActor,requested,null,false);
+        return register(tenant,task,binding,planningActor,requested,null);
     }
 
     @Transactional
     public boolean holdAdmittedPlanned(String tenant,String task,String binding,String planningActor,
                                        Map<String,Integer> requested,String admission) {
-        return register(tenant,task,binding,planningActor,requested,java.util.Objects.requireNonNull(admission),
-                admission.startsWith(PointWalletService.POSTPAID));
+        return register(tenant,task,binding,planningActor,requested,java.util.Objects.requireNonNull(admission));
     }
 
     private boolean register(String tenant,String task,String binding,String actor,Map<String,Integer> requested,
-                             String admission,boolean postpaid) {
+                             String admission) {
         foundation.ensure(tenant);
         requireAccess(tenant);
         var scope = bindings.executionScope(tenant,binding,actor);
@@ -186,8 +188,7 @@ public class GenerationCharges {
         var quote = new Quote(scope,new TreeMap<>(requested),rates);
         BigDecimal value = quote.total();
         credits.ensureCurrentGrant(tenant);
-        if(postpaid)wallet.registerDelivery(tenant,task,binding,scope.actorUserId(),value,admission);
-        else if(admission==null)wallet.reserve(tenant,task,binding,scope.actorUserId(),value);
+        if(admission==null)wallet.reserve(tenant,task,binding,scope.actorUserId(),value);
         else wallet.reserveAdmittedPlanned(tenant,admission,task,binding,scope.actorUserId(),value);
         try { jdbc.update("INSERT INTO workspace_generation_charge(tenant_id,task_key,rates_json) VALUES(?,?,?)",tenant,task,json.writeValueAsString(quote)); }
         catch (java.io.IOException ex) { throw new IllegalStateException(ex); }
@@ -232,7 +233,7 @@ public class GenerationCharges {
         requested.keySet().forEach(key -> rates.put(key, prior.rates().get(key)));
         if (rates.values().stream().anyMatch(rate -> rate == null || rate.signum() < 0))
             throw new BizException(1902, "原积分报价缺少有效单价");
-        return new Quote(prior.scope(), requested, rates);
+        return new Quote(prior.scope(), requested, rates,prior.rateVersion());
     }
 
     @Transactional
@@ -252,7 +253,7 @@ public class GenerationCharges {
             return;
         }
         credits.ensureCurrentGrant(tenant);
-        var record = wallet.registerDelivery(tenant, continuation, binding, actor, remaining.total(), null);
+        var record = wallet.reserve(tenant, continuation, binding, actor, remaining.total());
         if (!"HELD".equals(record.status())) throw new BizException(1903, "续跑计费记录已失效");
         try {
             jdbc.update("INSERT INTO workspace_generation_charge(tenant_id,task_key,rates_json) VALUES(?,?,?)",
@@ -326,7 +327,7 @@ public class GenerationCharges {
         List<SettledItem> items = quote.requested().entrySet().stream().sorted(Map.Entry.comparingByKey())
                 .map(entry -> {
                     int quantity = Math.clamp(delivered.getOrDefault(entry.getKey(), 0), 0,
-                            billActualVideo&&measuredUnit(entry.getKey()) ? Integer.MAX_VALUE : entry.getValue());
+                            quote.rateVersion()==null&&billActualVideo&&measuredUnit(entry.getKey()) ? Integer.MAX_VALUE : entry.getValue());
                     BigDecimal rate = quote.rates().get(entry.getKey());
                     return new SettledItem(entry.getKey(), quantity, rate.toPlainString(),
                             rate.multiply(BigDecimal.valueOf(quantity)).toPlainString());
@@ -340,7 +341,7 @@ public class GenerationCharges {
             return;
         }
         var actual = items.stream().map(item -> new BigDecimal(item.points())).reduce(BigDecimal.ZERO,BigDecimal::add);
-        var result = billActualVideo&&actual.compareTo(quote.total())>0 ? wallet.settleActualVideo(tenant,task,actual)
+        var result = quote.rateVersion()==null&&billActualVideo&&actual.compareTo(quote.total())>0 ? wallet.settleActualVideo(tenant,task,actual)
                 : wallet.settle(tenant,task,actual);
         if (!"SETTLED".equals(result.status())) return;
         try {

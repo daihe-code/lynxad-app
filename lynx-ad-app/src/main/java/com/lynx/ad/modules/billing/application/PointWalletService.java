@@ -332,10 +332,13 @@ public class PointWalletService {
         validateBinding(tenant,binding,actor);
         if(jdbc.update("DELETE FROM workspace_generation_admission WHERE tenant_id=? AND admission_key=?",tenant,admissionKey)!=1)
             throw new BizException(1903,"生成任务未通过提交前的积分预估");
-        // An admitted job may proceed even if the actual plan no longer fits the current wallet.
+        // Planning admission is not permission to overdraw the wallet.
         Instant now=Instant.now();
-        var funded=plannedValue.min(expireLocked(tenant,locked,now).net().max(ZERO));
-        return createReservation(tenant,task,binding,actor,plannedValue,funded,admissionKey,now);
+        if(expireLocked(tenant,locked,now).net().compareTo(plannedValue)<0){
+            reportShortfall(tenant,plannedValue);
+            throw new BizException(1903,"可用积分不足，未启动生成");
+        }
+        return createReservation(tenant,task,binding,actor,plannedValue,plannedValue,admissionKey,now);
     }
 
     private Reservation matchingReservation(Reservation old,String admissionKey,String binding,String actor,BigDecimal value) {

@@ -1,7 +1,8 @@
 <template>
-  <section class="acct-card subscription-bills" aria-labelledby="subscription-bills-heading">
+  <InvoicePanel v-model="view" />
+  <section v-show="view==='payment'" class="acct-card subscription-bills" aria-labelledby="subscription-bills-heading">
     <div class="subscription-bills__head">
-      <h2 id="subscription-bills-heading" class="acct-card__t">账单记录</h2>
+      <h2 id="subscription-bills-heading" class="acct-card__t">支付账单</h2>
       <div class="bill-actions"><button class="link-act" type="button" :aria-expanded="filtersOpen" aria-controls="payment-bill-filters" @click="filtersOpen=!filtersOpen">{{ filtersOpen?'收起筛选':'筛选' }}</button>
       <button class="obtn subscription-bills__export" type="button" :disabled="exporting || loading || !!failure || dirty || !result?.totals.count" @click="download">
         <AccountIcon name="download" />{{ exporting ? '导出中…' : '导出账单' }}
@@ -27,7 +28,7 @@
           <tbody><tr v-for="row in result.items" :key="row.id">
             <td class="account-nowrap">{{ billTime(row.at) }}<span v-if="filtersOpen" class="btable__note">{{ row.paymentTime ? '支付' : '创建' }}</span></td>
             <td>{{ row.title }}<span v-if="filtersOpen" class="btable__note">{{ row.id }}</span></td>
-            <td>{{ money(row.paidFen) }}<span v-if="row.refundedFen" class="btable__note">已退款 {{ money(row.refundedFen) }}</span></td>
+            <td>{{ money(row.paidFen) }}<span v-if="row.status==='PENDING_PAY'" class="btable__note">应付 {{ money(row.dueFen) }}</span><span v-if="row.refundedFen" class="btable__note">已退款 {{ money(row.refundedFen) }}</span></td>
             <td><span class="bstat" :class="row.status === 'PAID' ? 'bstat--paid' : 'bstat--pending'">{{ billStatuses[row.status] }}</span></td>
             <td><div class="bill-actions">
               <button class="link-act" type="button" @click="emit('detail',row.id)">查看详情</button>
@@ -66,7 +67,9 @@ import UnifiedCheckout from './UnifiedCheckout.vue';
 
 const props=defineProps<{refreshKey?:number}>();
 const emit=defineEmits<{terminal:[order:OrderView];detail:[orderId:string]}>();
-const filtersOpen=ref(false);
+import InvoicePanel from './InvoicePanel.vue';
+const view=ref('payment');
+const filtersOpen=ref(true);
 const selected=ref<PaymentBill>(),cancelOnly=ref(false);
 const user=useUserStore();
 const defaults=() => ({ project: '' as BillProject | '', status: '' as BillStatus | '', search: '', ...defaultBillDates() });

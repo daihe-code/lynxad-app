@@ -6,6 +6,7 @@
         <AccountIcon name="download" />{{ exporting ? '导出中…' : '导出明细' }}
       </button>
     </header>
+    <p class="acct-hint">{{ applied.serviceMonth?'本服务月 · ':'' }}已完成按入账时间，未结算按提交时间。</p>
     <form class="task-filters" aria-label="积分任务筛选" @submit.prevent="search">
       <label>广告账户<select v-model="form.binding"><option value="">全部账户</option><option v-for="item in data?.accounts" :key="item.id" :value="item.id">{{ choiceLabel(item) }}</option></select></label>
       <label v-if="canChooseActor">使用人<select v-model="form.actor"><option value="">全部使用人</option><option v-for="item in data?.actors" :key="item.id" :value="item.id">{{ item.label }}</option></select></label>
@@ -54,15 +55,15 @@ import AccountIcon from './AccountIcon.vue';
 import PointBatchDetails from './PointBatchDetails.vue';
 import { csvDownload } from './accountFormat';
 
-const props=defineProps<{ owner: boolean; refreshKey: number; initialFilter?: Pick<PointTaskFilters,'binding'|'actor'|'from'|'to'> }>();
+const props=defineProps<{ owner: boolean; serviceMonth?:boolean; refreshKey: number; initialFilter?: Pick<PointTaskFilters,'binding'|'actor'|'from'|'to'> }>();
 const user=useUserStore();
 const empty=()=>({ binding:'',actor:'',type:'' as PointTaskType | '',status:'' as PointTaskStatus | '',from:'',to:'' });
 const form=reactive({...empty(),binding:props.initialFilter?.binding||'',actor:props.initialFilter?.actor||'',from:props.initialFilter?.from||'',to:props.initialFilter?.to||''}),
-  applied=ref<PointTaskFilters>(props.initialFilter||{});
+  applied=ref<PointTaskFilters>(props.initialFilter || (props.serviceMonth?{serviceMonth:true}:{}));
 const data=ref<PointTaskPage>(),page=ref(1),loading=ref(true),exporting=ref(false),failure=ref(''),filterError=ref('');
 const selectedTask=ref<PointTaskRow>();
 const canChooseActor=computed(()=>props.owner&&!data.value?.ownOnly);
-const draft=(): PointTaskFilters=>({ binding:form.binding||undefined,actor:canChooseActor.value&&form.actor||undefined,
+const draft=(): PointTaskFilters=>({ serviceMonth:props.serviceMonth&&!form.from&&!form.to||undefined,binding:form.binding||undefined,actor:canChooseActor.value&&form.actor||undefined,
   type:form.type||undefined,status:form.status||undefined,from:form.from||undefined,to:form.to||undefined });
 const dirty=computed(()=>JSON.stringify(applied.value)!==JSON.stringify(draft()));
 const principal=()=>[user.me?.tenantId,user.me?.userId,user.me?.memberRole,props.owner].join('/');

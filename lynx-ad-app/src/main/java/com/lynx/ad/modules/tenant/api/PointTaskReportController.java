@@ -25,25 +25,34 @@ public class PointTaskReportController {
         this.report=report;this.batches=batches;this.access=access;
     }
 
+    @GetMapping("/summary")
+    public ResponseEntity<ApiResponse<Summary>> summary(){
+        var member=access.current();
+        var data=report.summary(scope(member));
+        verify(member);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(data));
+    }
     @GetMapping("/tasks")
     public ResponseEntity<ApiResponse<Page>> list(@RequestParam(required=false) String binding,@RequestParam(required=false) String actor,
+            @RequestParam(defaultValue="false") boolean serviceMonth,
             @RequestParam(required=false) Type type,@RequestParam(required=false) Status status,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="10") int pageSize) {
         var member=access.current();
-        var result=report.list(scope(member),new Filter(binding,actor,type,status,from,to),page,pageSize);
+        var result=report.list(scope(member),new Filter(binding,actor,type,status,from,to,serviceMonth),page,pageSize);
         verify(member);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(result));
     }
 
     @GetMapping("/tasks/export")
     public ResponseEntity<ApiResponse<List<Row>>> export(@RequestParam(required=false) String binding,@RequestParam(required=false) String actor,
+            @RequestParam(defaultValue="false") boolean serviceMonth,
             @RequestParam(required=false) Type type,@RequestParam(required=false) Status status,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate to) {
         var member=access.current();
-        var rows=report.export(scope(member),new Filter(binding,actor,type,status,from,to));
+        var rows=report.export(scope(member),new Filter(binding,actor,type,status,from,to,serviceMonth));
         verify(member);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(rows));
     }

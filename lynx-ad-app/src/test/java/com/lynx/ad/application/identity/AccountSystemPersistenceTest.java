@@ -80,6 +80,7 @@ public class AccountSystemPersistenceTest {
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V72__point_batches.sql"),
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V80__generation_hold_deadlines.sql"),
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V82__generation_measured_usage.sql")).execute(ds);
+        jdbc.execute("ALTER TABLE workspace_point_order ADD COLUMN terms_version VARCHAR(32)");
         jdbc.execute("ALTER TABLE ad_account_binding ADD COLUMN usage_started_at TIMESTAMP");
         jdbc.execute("ALTER TABLE ad_account_binding ADD COLUMN usage_ended_at TIMESTAMP");
         var foundation=new WorkspaceFoundation(jdbc);var quotas=mock(EntitlementQueryService.class);when(quotas.adAccountLimit(any())).thenReturn(2);
@@ -228,10 +229,13 @@ public class AccountSystemPersistenceTest {
                 f.points.reserveAdmittedPlanned("a","too-much","unadmitted",null,"a",new BigDecimal("1")))).code());
         assertEquals(1903,assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->
                 f.points.reserve("a","strict",null,"a",new BigDecimal("130")))).code());
-        var hold=f.tx.execute(s->f.points.reserveAdmittedPlanned("a","allowed","production",null,"a",new BigDecimal("130")));
-        assertEquals(hold,f.tx.execute(s->f.points.reserveAdmittedPlanned("a","allowed","production",null,"a",new BigDecimal("130"))));
+        assertThrows(BizException.class,()->f.tx.execute(s->f.points.reserveAdmittedPlanned("a","allowed","production",null,"a",new BigDecimal("130"))));
+        // A pre-V4 reservation already funded only to 100 must still settle and repay once.
+        var hold=f.tx.execute(s->f.points.reserveAdmittedPlanned("a","allowed","production",null,"a",new BigDecimal("100")));
+        f.jdbc.update("UPDATE point_reservation SET amount=130 WHERE tenant_id='a' AND task_key='production'");
+
         assertEquals(0,f.jdbc.queryForObject("SELECT COUNT(*) FROM workspace_generation_admission",Integer.class));
-        assertEquals(new BigDecimal("130.0000"),hold.amount());
+
         assertEquals(new BigDecimal("100.0000"),hold.fundedAmount());
         assertEquals(0,f.points.balance("a").available().signum());
         assertEquals(new BigDecimal("100.0000"),f.points.balance("a").frozen());
@@ -274,7 +278,7 @@ public class AccountSystemPersistenceTest {
             f.tx.executeWithoutResult(s->f.points.releasePlannedAdmission("a",admissions.getFirst()));
         }
         f.tx.executeWithoutResult(s->f.points.admitPlanned("a","next",new BigDecimal("100")));
-        f.tx.executeWithoutResult(s->f.points.reserveAdmittedPlanned("a","next","unrendered",null,"a",new BigDecimal("150")));
+        f.tx.executeWithoutResult(s->f.points.reserveAdmittedPlanned("a","next","unrendered",null,"a",new BigDecimal("100")));
         f.tx.executeWithoutResult(s->f.points.release("a","unrendered"));
         assertEquals(new BigDecimal("100.0000"),f.points.balance("a").available());
         assertEquals(0,f.points.balance("a").frozen().signum());
@@ -282,19 +286,23 @@ public class AccountSystemPersistenceTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
-    void queuedAdmissionStillRunsIfAnotherConfirmedJobUsesTheRestBeforePlanningFinishes(String mode) throws Exception {
+    void queuedAdmissionRechecksBalanceBeforeRendering(String mode) throws Exception {
         var f=fixture(mode);
         f.tx.executeWithoutResult(s->{
             f.points.credit("a","recharge:opening",new BigDecimal("100"));
             f.points.admitPlanned("a","first",new BigDecimal("50"));
             f.points.admitPlanned("a","second",new BigDecimal("50"));
-            f.points.reserveAdmittedPlanned("a","first","job-one",null,"a",new BigDecimal("140"));
-            assertEquals(0,f.points.reserveAdmittedPlanned("a","second","job-two",null,"a",new BigDecimal("80")).fundedAmount().signum());
+            f.points.reserveAdmittedPlanned("a","first","job-one",null,"a",new BigDecimal("100"));
         });
-        assertEquals(0,f.points.balance("a").available().signum());
+        assertThrows(BizException.class,()->f.tx.execute(s->f.points.reserveAdmittedPlanned("a","second","job-two",null,"a",new BigDecimal("80"))));
+        f.tx.executeWithoutResult(s->{
+            f.points.release("a","job-one");
+            f.points.reserveAdmittedPlanned("a","second","job-two",null,"a",new BigDecimal("80"));
+        });
+        assertEquals(new BigDecimal("20.0000"),f.points.balance("a").available());
         f.tx.executeWithoutResult(s->{
             f.points.settle("a","job-two",new BigDecimal("75"));
-            f.points.release("a","job-one");
+
         });
         assertEquals(new BigDecimal("25.0000"),f.points.balance("a").available());
         assertEquals(new BigDecimal("75.0000"),f.points.balance("a").consumed());
@@ -531,7 +539,7 @@ public class AccountSystemPersistenceTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
-    void remakeAndMonitoringShareDebtButNotAnAdmissionOrACharge(String mode) throws Exception {
+    void remakeAndMonitoringShareBalanceButNotAnAdmissionOrACharge(String mode) throws Exception {
         var f=fixture(mode);
         bind(f,"a","x","1001","ACTIVE","a",null);
         var pricing=new WorkspacePricing();
@@ -546,15 +554,15 @@ public class AccountSystemPersistenceTest {
                 f.points,f.bindings,f.jdbc,new com.fasterxml.jackson.databind.ObjectMapper(),subscriptions);
         String admission="postpaid:remake:first", monitor="optimization:one";
         f.tx.executeWithoutResult(s->{
-            f.points.credit("a","start",BigDecimal.ONE);
+            f.points.credit("a","start",BigDecimal.valueOf(210));
             charges.admitPlanning("a",admission,"x","a");
             charges.beginDelivery("a",monitor,"x","a",Map.of(video,30));
             charges.beginDelivery("a","remake:failed","x","a",Map.of(remake,60));
             charges.finish("a","remake:failed",Map.of());
             charges.beginRemakeContinuation("a","remake:failed","remake-continuation:r","x","a",60,15,0,BigDecimal.valueOf(30));
         });
-        assertEquals(0,f.points.balance("a").frozen().signum());
-        assertEquals(1,f.points.ledger("a",1,10).size());
+        assertEquals(new BigDecimal("120.0000"),f.points.balance("a").frozen());
+        assertTrue(f.points.ledger("a",1,10).size()>1);
         assertNull(charges.receipt("a",monitor));
         assertEquals(0,charges.receipt("a","remake:failed").points().signum());
         for(int retry=0;retry<2;retry++) f.tx.executeWithoutResult(s->
@@ -564,23 +572,23 @@ public class AccountSystemPersistenceTest {
         assertEquals(0,new BigDecimal("3").compareTo(new BigDecimal(receipt.pointsPerSecond())));
         assertEquals(0,new BigDecimal("60").compareTo(receipt.points()));
         assertNull(charges.receipt("b",monitor));
-        assertEquals(new BigDecimal("-59.0000"),f.points.balance("a").available());
-        assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->charges.admitPlanning("a","postpaid:remake:new","x","a")));
-        assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->charges.beginDelivery("a","optimization:two","x","a",Map.of(video,30))));
+        assertEquals(new BigDecimal("120.0000"),f.points.balance("a").available());
+
+        assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->charges.beginDelivery("a","optimization:two","x","a",Map.of(video,41))));
         f.tx.executeWithoutResult(s->{
             charges.holdAdmittedPlanned("a","remake:first","x","a",Map.of(remake,45),admission);
             charges.validate("a","remake:first");
             charges.finishMeasured("a","remake:first",new GenerationCharges.MeasuredUsage(Map.of(remake,21),List.of()));
             charges.finishMeasured("a","remake-continuation:r",new GenerationCharges.MeasuredUsage(Map.of(remake,10),List.of()));
         });
-        assertEquals(new BigDecimal("-121.0000"),f.points.balance("a").available());
+        assertEquals(new BigDecimal("88.0000"),f.points.balance("a").available());
         f.tx.executeWithoutResult(s->f.points.creditRecharge("a","recharge:clear",BigDecimal.valueOf(122),"a",null));
-        assertEquals(new BigDecimal("1.0000"),f.points.balance("a").available());
+        assertEquals(new BigDecimal("210.0000"),f.points.balance("a").available());
         assertEquals(0,f.points.balance("a").frozen().signum());
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
-    void positiveBalanceAdmitsWholeBatchAndDebitsOnlyAtDelivery(String mode) throws Exception {
+    void requiresFullBatchAndReturnsUnusedHold(String mode) throws Exception {
         var f=fixture(mode);
         bind(f,"a","x","1001","ACTIVE","a",null);
         var pricing=new WorkspacePricing();
@@ -594,7 +602,8 @@ public class AccountSystemPersistenceTest {
                 f.points,f.bindings,f.jdbc,new com.fasterxml.jackson.databind.ObjectMapper(),subscriptions);
         var scope=Map.of(WorkspacePricing.VIDEO_SECOND,4*22,WorkspacePricing.IMAGE_UNIT,4*12);
         f.tx.executeWithoutResult(s->f.points.credit("a","first-credit",BigDecimal.ONE));
-        var opening=f.points.balance("a");
+        assertThrows(BizException.class,()->f.tx.execute(s->charges.beginDelivery("a","unfunded","x","a",scope)));
+        f.tx.executeWithoutResult(s->f.points.credit("a","extra-credit",BigDecimal.valueOf(224)));
         f.tx.executeWithoutResult(s->{
             charges.admitPlanning("a","postpaid:first","x","a");
             charges.admitPlanning("a","postpaid:queued","x","a");
@@ -603,8 +612,8 @@ public class AccountSystemPersistenceTest {
             assertTrue(charges.beginDelivery("a","failed","x","a",Map.of("title",1)));
             charges.finish("a","failed",Map.of());
         });
-        assertEquals(opening,f.points.balance("a"));
-        assertEquals(1,f.points.ledger("a",1,10).size());
+        assertEquals(new BigDecimal("224.0000"),f.points.balance("a").frozen());
+
         var delivered=new GenerationCharges.MeasuredUsage(
                 Map.of(WorkspacePricing.VIDEO_SECOND,4*22,WorkspacePricing.IMAGE_UNIT,4*5),List.of());
         assertFalse(charges.settledImagePlan("a","batch","x","a",26));
@@ -617,36 +626,15 @@ public class AccountSystemPersistenceTest {
         assertFalse(charges.settledImagePlan("a","batch","other","a",26));
         assertFalse(charges.settledImagePlan("a","batch","x","other",26));
         assertFalse(charges.settledImagePlan("a","failed","x","a",1));
-        assertEquals(new BigDecimal("-195.0000"),f.points.balance("a").available());
+        assertEquals(new BigDecimal("29.0000"),f.points.balance("a").available());
         assertEquals(new BigDecimal("196.0000"),f.points.balance("a").consumed());
         assertEquals(0,f.points.balance("a").frozen().signum());
-        assertEquals(2,f.points.ledger("a",1,10).size());
-        var blocked=assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->
-                charges.admitPlanning("a","postpaid:new","x","a")));
-        assertEquals(1903,blocked.code());
-        assertTrue(blocked.getMessage().contains("欠 195 积分"));
-        assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->
-                charges.beginDelivery("a","addition","x","a",scope)));
-        f.tx.executeWithoutResult(s->{
-            assertTrue(charges.holdAdmittedPlanned("a","queued","x","a",scope,"postpaid:queued"));
-            charges.validate("a","queued");
-            charges.finishMeasured("a","queued",new GenerationCharges.MeasuredUsage(Map.of(WorkspacePricing.IMAGE_UNIT,5),List.of()));
-            for(int retry=0;retry<2;retry++)f.points.creditRecharge("a","recharge:partial",BigDecimal.valueOf(80),"a",null);
-        });
-        assertEquals(new BigDecimal("-120.0000"),f.points.balance("a").available());
-        f.tx.executeWithoutResult(s->f.points.creditRecharge("a","recharge:even",BigDecimal.valueOf(120),"a",null));
-        assertEquals(0,f.points.balance("a").available().signum());
-        assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->charges.admitPlanning("a","postpaid:zero","x","a")));
-        f.tx.executeWithoutResult(s->{
-            f.points.creditRecharge("a","recharge:extra",BigDecimal.ONE,"a",null);
-            assertTrue(charges.beginDelivery("a","addition","x","a",scope));
-            charges.finishMeasured("a","addition",new GenerationCharges.MeasuredUsage(Map.of(WorkspacePricing.IMAGE_UNIT,2),List.of()));
-        });
-        assertEquals(new BigDecimal("-1.0000"),f.points.balance("a").available());
+        assertThrows(BizException.class,()->f.tx.execute(s->charges.holdAdmittedPlanned("a","queued","x","a",scope,"postpaid:queued")));
+
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
-    void museDeliveryCanExceedEstimateAndChargeTheActualSecondsOnce(String mode) throws Exception {
+    void museDeliveryNeverExceedsConfirmedCap(String mode) throws Exception {
         var f=fixture(mode);
         bind(f,"a","x","1001","ACTIVE","a",null);
         var pricing=new WorkspacePricing();
@@ -667,13 +655,13 @@ public class AccountSystemPersistenceTest {
             charges.finishMeasured("a","muse-v3",delivered);
             charges.finishMeasured("a","muse-v3",delivered);
         });
-        assertEquals(0,new BigDecimal("135").compareTo(f.points.balance("a").consumed()));
-        assertEquals(0,new BigDecimal("-35").compareTo(f.points.balance("a").available()));
+        assertEquals(0,new BigDecimal("61").compareTo(f.points.balance("a").consumed()));
+        assertEquals(0,new BigDecimal("39").compareTo(f.points.balance("a").available()));
         assertEquals(0,f.points.balance("a").frozen().signum());
         assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->
-                charges.hold("a","another","x","a",Map.of(WorkspacePricing.VIDEO_SECOND,1))));
+                charges.hold("a","another","x","a",Map.of(WorkspacePricing.VIDEO_SECOND,20))));
         f.tx.executeWithoutResult(s->f.points.credit("a","recharge",new BigDecimal("50")));
-        assertEquals(0,new BigDecimal("15").compareTo(f.points.balance("a").available()));
+        assertEquals(0,new BigDecimal("89").compareTo(f.points.balance("a").available()));
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
@@ -901,7 +889,7 @@ public class AccountSystemPersistenceTest {
         var recharge = new WorkspacePointOrders(pricing, access, foundation, orders, f.points, f.jdbc, subscriptions);
         var order = org.mockito.ArgumentCaptor.forClass(BillingOrder.class);
         when(orders.findById(eq(tenant), anyString())).thenReturn(Optional.empty());
-        f.tx.execute(s -> recharge.create("T300", "combined-recharge"));
+        f.tx.execute(s -> recharge.create("TOPUP_120_V41", "combined-recharge"));
         verify(orders).save(order.capture());
         order.getValue().markPaid(Instant.now());
         var auth = mock(AdminAuthService.class);
@@ -942,7 +930,7 @@ public class AccountSystemPersistenceTest {
             charges.finishMeasured("a", "child-video-one",new GenerationCharges.MeasuredUsage(Map.of("video",1),List.of()));
         });
         var shared = f.tx.execute(s -> admin.balance("child-one", "a"));
-        assertEquals(new BigDecimal("3060.0000"), shared.available());
+        assertEquals(new BigDecimal("9660.0000"), shared.available());
         assertEquals(new BigDecimal("240.0000"), shared.consumed());
         assertEquals(0, shared.frozen().signum());
         assertEquals(shared, f.tx.execute(s -> admin.balance("a", "a")));
@@ -975,8 +963,8 @@ public class AccountSystemPersistenceTest {
         assertTrue(recharge.options().isEmpty());
         assertEquals(WorkspacePointOrders.RechargeAvailability.PAID_SUBSCRIPTION_REQUIRED, recharge.catalog().availability());
         assertEquals(pricing.options(), recharge.catalog().options());
-        assertEquals(pricing.rechargeQuote(9_900), recharge.quote(9_900));
-        assertThrows(BizException.class, () -> f.tx.execute(s -> recharge.create("T300","recharge-request")));
+        assertEquals(pricing.rechargeQuote(12_000), recharge.quote(12_000));
+        assertThrows(BizException.class, () -> f.tx.execute(s -> recharge.create("TOPUP_120_V41","recharge-request")));
         when(subscriptions.effective(eq(tenant), any())).thenReturn(Optional.of(activeSubscription(tenant, 9900)));
         assertEquals(WorkspacePointOrders.RechargeAvailability.AVAILABLE, recharge.catalog().availability());
         Instant now = Instant.now();
@@ -986,10 +974,10 @@ public class AccountSystemPersistenceTest {
         assertEquals(WorkspacePointOrders.RechargeAvailability.AVAILABLE, recharge.catalog().availability());
         assertEquals(pricing.options(), recharge.options());
         assertEquals(recharge.options(), recharge.catalog().options());
-        assertEquals(pricing.rechargeQuote(89_900), recharge.quote(89_900));
+        assertEquals(pricing.rechargeQuote(120_000), recharge.quote(120_000));
         assertThrows(BizException.class, () -> f.tx.execute(s -> recharge.create("fen-9900","legacy-fresh")));
         assertThrows(BizException.class, () -> f.tx.execute(s -> recharge.create("r99","legacy-fresh")));
-        var created=f.tx.execute(s -> recharge.create("T300","recharge-request"));
+        var created=f.tx.execute(s -> recharge.create("TOPUP_120_V41","recharge-request"));
         assertNotNull(created);
         assertEquals(PlanCode.PROFESSIONAL.name(), created.planCode());
         var order=orderState.get();
@@ -999,12 +987,12 @@ public class AccountSystemPersistenceTest {
         assertEquals(WorkspacePointOrders.RechargeAvailability.DISABLED, disabledCatalog.availability());
         assertTrue(disabledCatalog.options().isEmpty());
         assertEquals(created, disabledCatalog.pending());
-        assertThrows(BizException.class, () -> recharge.quote(9_900));
+        assertThrows(BizException.class, () -> recharge.quote(12_000));
         pricing.setEnabled(true);
-        assertEquals(created,f.tx.execute(s -> recharge.create("T300","recharge-request")));
-        assertEquals(1902,assertThrows(BizException.class,()->f.tx.execute(s->recharge.create("T1000","recharge-request"))).code());
+        assertEquals(created,f.tx.execute(s -> recharge.create("TOPUP_120_V41","recharge-request")));
+        assertEquals(1902,assertThrows(BizException.class,()->f.tx.execute(s->recharge.create("TOPUP_360_V41","recharge-request"))).code());
         var payment=new BillingPayment("wechat-payment",tenant,order.id(),PayChannel.WECHAT,PaymentStatus.CREATED,
-                9900,null,null,Instant.now(),null);
+                12000,null,null,Instant.now(),null);
         when(payments.findByIdOnly(payment.id())).thenReturn(Optional.of(payment));
         var paymentGateway=mock(PaymentPort.class);
         var checkout=new PaymentCommandService(orders,payments,mock(SubscriptionRepository.class),subscriptions,
@@ -1012,19 +1000,21 @@ public class AccountSystemPersistenceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(checkout,"pointOrders",recharge);
         org.springframework.test.util.ReflectionTestUtils.setField(checkout,"foundation",foundation);
         when(paymentGateway.parseAndVerifyNotify(eq("callback"),anyMap()))
-                .thenReturn(new PaymentPort.PaymentNotify(payment.id(),true,"wechat-trade",9899));
+                .thenReturn(new PaymentPort.PaymentNotify(payment.id(),true,"wechat-trade",11999));
         assertThrows(BizException.class,() -> f.tx.execute(s -> checkout.wechatNotify("callback",Map.of())));
         assertEquals(0,f.points.balance("a").available().signum());
         Instant paidByChannel=Instant.now().minus(Duration.ofDays(12)).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         when(paymentGateway.parseAndVerifyNotify(eq("callback"),anyMap()))
-                .thenReturn(new PaymentPort.PaymentNotify(payment.id(),true,"wechat-trade",9900,paidByChannel));
+                .thenReturn(new PaymentPort.PaymentNotify(payment.id(),true,"wechat-trade",12000,paidByChannel));
         f.tx.execute(s -> checkout.wechatNotify("callback",Map.of()));
         f.tx.execute(s -> checkout.wechatNotify("callback",Map.of()));
         assertEquals(OrderStatus.PAID,order.status());
-        assertEquals(0,new BigDecimal("3000").compareTo(f.points.balance("a").available()));
-        assertEquals(paidByChannel.atZone(java.time.ZoneId.of("Asia/Shanghai")).plusMonths(12).toInstant(),
+        assertEquals(0,new BigDecimal("9600").compareTo(f.points.balance("a").available()));
+        var latest=Instant.now().atZone(java.time.ZoneId.of("Asia/Shanghai")).plusMonths(12).toInstant();
+        var expiry=
                 f.jdbc.queryForObject("SELECT expires_at FROM point_batch WHERE tenant_id='a' AND source_key=?",
-                        Timestamp.class,"recharge:"+order.id()).toInstant());
+                        Timestamp.class,"recharge:"+order.id()).toInstant();
+        assertTrue(!expiry.isAfter(latest)&&expiry.isAfter(latest.minusSeconds(60)));
         assertEquals(1,f.points.ledger("a",1,10).size());
         assertEquals(0,f.points.balance("b").available().signum());
     }

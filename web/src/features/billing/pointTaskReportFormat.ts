@@ -1,6 +1,6 @@
 import type { PointTaskRow, PointTaskStatus, PointTaskType, PointTimeBasis } from './pointTaskReportApi';
 
-export const pointTypes: Record<PointTaskType,string> = { VIDEO:'视频',IMAGE:'图片',CAROUSEL:'图文',TITLE:'标题',REMAKE:'爆款复刻',
+export const pointTypes: Record<PointTaskType,string> = { VIDEO:'视频',IMAGE:'图片',CAROUSEL:'图文',TITLE:'标题',REMAKE:'爆款复刻',RECOMMENDATION:'投流组合推荐',MONITOR:'盯盘模型分析',
   IMAGE_UNCLASSIFIED:'图片 / 图文（历史未区分）',OTHER:'未记录类型' };
 export const pointStatuses: Record<PointTaskStatus,string> = { RUNNING:'生成中',REVIEW:'结果待核对',COMPLETED:'已完成',PARTIAL:'部分完成',
   RELEASED:'已释放预占',TIMEOUT_RELEASED:'超时释放，不再扣分',REFUNDED:'已退回' };

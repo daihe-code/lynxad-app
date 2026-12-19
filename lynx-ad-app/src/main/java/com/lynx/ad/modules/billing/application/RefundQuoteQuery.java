@@ -134,9 +134,10 @@ public class RefundQuoteQuery {
                 || sku.termsVersion()==null || sku.version()==null)
             return info(id,o,k,p,0,Eligibility.MANUAL_REVIEW,"原合同月付价、实付金额或合同版本不能核对");
         int started = ContractCatalog.monthIndex(o.starts,o.anchor,12,now)+1;
-        long used=(long)started*sku.monthFen();
+        int unit=ContractCatalog.annualUnit(sku);
+        long used=(long)started*unit;
         var cutoff=ContractCatalog.monthBoundary(o.starts,o.anchor,started);
-        var terms=new ContractBasis(sku.code().name(),sku.version(),sku.termsVersion(),o.starts,o.ends,started,sku.monthFen(),used,cutoff);
+        var terms=new ContractBasis(sku.code().name(),sku.version(),sku.termsVersion(),o.starts,o.ends,started,unit,used,cutoff);
         boolean ended=!now.isBefore(o.ends)||"ENDED".equals(o.contractStatus);
         int amount=ended?0:remaining(p.paid,0,used);
         return result(id,o,k,p,0,amount,amount>0?Eligibility.AVAILABLE:Eligibility.NO_REFUND,
@@ -163,6 +164,7 @@ public class RefundQuoteQuery {
         // Availability already excludes open holds, consumption and any debt repaid by this purchase.
         // Do not subtract holds twice, count an expired lot or perform an expiry sweep.
         boolean expired=lot.expires!=null&&!now.isBefore(lot.expires);
+        if(lot.held.signum()>0)return info(id,o,k,p,0,Eligibility.MANUAL_REVIEW,"请先等待该批次的暂占任务结算");
         var eligible=expired?BigDecimal.ZERO:lot.available;
         var cumulative=jdbc.queryForObject("""
                 SELECT COALESCE(SUM(points),0),COALESCE(SUM(amount_fen),0) FROM billing_approved_refund

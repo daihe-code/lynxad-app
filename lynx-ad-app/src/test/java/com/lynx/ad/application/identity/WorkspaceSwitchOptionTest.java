@@ -70,7 +70,7 @@ class WorkspaceSwitchOptionTest {
         when(repo.findByTenant(expired)).thenReturn(Optional.of(subscription(expired,now.minusSeconds(120),now.minusSeconds(60))));
         when(contracts.activeSku(active)).thenReturn(ContractCatalog.find(PlanCode.E2));
 
-        assertEquals(new WorkspacePlan("团队高阶版",10,4),service.workspacePlan(active));
+        assertEquals(new WorkspacePlan("团队高阶版",50,4),service.workspacePlan(active));
         assertEquals(new WorkspacePlan("无有效套餐",0,0),service.workspacePlan(expired));
         verify(repo,never()).save(any());
         verify(contracts,never()).activeSku(expired);

@@ -5,7 +5,7 @@
         <div class="acct-side__brand"><span class="acct-side__ic"><AccountIcon name="grid" /></span><span class="acct-side__t">账户管理</span></div>
         <nav class="acct-menu" aria-label="账户管理导航">
           <router-link v-for="item in sideItems" :key="item.key" :to="item.to" class="acct-menu__i" :aria-current="(active === item.key || active === 'closure' && item.key === 'security') ? 'page' : undefined">
-            <AccountIcon :name="item.icon" /><span>{{ active !== 'billing' && item.key === 'workspace' ? '账户概览' : item.label }}</span>
+            <AccountIcon :name="item.icon" /><span>{{ item.key === 'workspace' ? '账户概览' : item.label }}</span>
           </router-link>
         </nav>
         <slot name="sidebar-context" :can-switch="canSwitch" :open-switch="openSwitch">
@@ -48,10 +48,7 @@ const props = defineProps<{
 const user = useUserStore();
 const isTeam = computed(() => user.me?.teamWorkspace ?? (!!user.me?.memberRole && user.me.memberRole !== 'OWNER'));
 const menus = computed(() => accountNavigationForRole(user.me?.memberRole, user.me?.memberRoles,isTeam.value));
-const billingNav: Record<string,string> = {workspace:'账户信息',billing:'订阅与套餐',oauth:'广告投放授权',logs:'操作日志'};
-const sideItems = computed(() => props.active === 'billing'
-  ? menus.value.filter(item => Object.hasOwn(billingNav,item.key)).map(item=>({ ...item,label:billingNav[item.key] }))
-  : menus.value.filter(item => item.sidebar));
+const sideItems = computed(() => menus.value.filter(item => item.sidebar));
 const current = computed(() => menus.value.find(item => item.key === props.active));
 const {canSwitch}=useAccountWorkspaces(),switching=ref(false);
 function openSwitch(){switching.value=true;}

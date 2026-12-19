@@ -9,8 +9,8 @@ export const additionKinds = {
 
 export function additionCharge(type: GenerationAddition['type']) {
   return type === 'VIDEO'
-    ? '每秒 65 积分，生成完成后按实际成片时长扣除。'
-    : '按实际生成张数结算，常规图 15 积分/张，高清图 30 积分/张。';
+    ? '基础720p视频每秒 120 积分，按实际成片时长结算，不超过确认上限。'
+    : '基础图片 50 积分/张，按实际生成张数结算。额外输入和文案以任务报价为准。';
 }
 
 // Always resolve by request ID. Old batch counts and other products' ready materials are unrelated.

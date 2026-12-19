@@ -1,7 +1,10 @@
-import { apiPost } from '@/api/http';
+import { apiPost,apiGet } from '@/api/http';
 import type { OrderView, PaymentView } from './billingApi';
 
+import type { ContractQuote } from './contractApi';
+
 export interface CheckoutPurchase {
+  quote?: ContractQuote;
   key: string;
   title: string;
   payableFen: number;
@@ -13,6 +16,9 @@ export interface CheckoutView {
   payment: PaymentView | null;
   confirming: boolean;
 }
-export const prepareCheckout = (id: string, signal: AbortSignal) =>
-  apiPost<CheckoutView>(`/api/v1/billing/checkout/orders/${encodeURIComponent(id)}/prepare`, { version: 'cashier-v1' },
+export interface Rules { version:string;digest?:string;service?:string;refund?:string;points?:string }
+export const checkoutRules = (orderId:string|undefined,signal:AbortSignal) =>
+  apiGet<Rules>('/api/v1/billing/checkout/rules',{params:{orderId},signal});
+export const prepareCheckout = (id: string, signal: AbortSignal, version:string) =>
+  apiPost<CheckoutView>(`/api/v1/billing/checkout/orders/${encodeURIComponent(id)}/prepare`, { version },
     { signal, headers: { 'X-Quiet-Request': 'true' } });

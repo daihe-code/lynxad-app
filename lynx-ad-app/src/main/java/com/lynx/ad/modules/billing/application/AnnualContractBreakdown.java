@@ -68,7 +68,7 @@ public class AnnualContractBreakdown {
                 ||old==null||old.yearFen()!=original.amount||originalPayment==null||originalPayment.paid.isAfter(now))
             return unavailable(id,"原始年费、服务归属或支付凭证未核实");
         var lines=new ArrayList<Line>();
-        lines.add(line(original,originalPayment,old,c.start,(long)started*old.monthFen()));
+        lines.add(line(original,originalPayment,old,c.start,(long)started*ContractCatalog.annualUnit(old)));
         var bySource=new HashMap<String,Charge>();
         for(var u:upgrades)if(bySource.put(u.source,u)!=null)return unavailable(id,"同一合同版本存在多笔升级记录");
         long total=original.amount;
@@ -92,6 +92,11 @@ public class AnnualContractBreakdown {
             long occupied=Duration.between(next.created,end).getSeconds()+Math.max(0,started-month-1)*duration;
             long used=BigDecimal.valueOf(newer.monthFen()-old.monthFen()).multiply(BigDecimal.valueOf(occupied))
                     .divide(BigDecimal.valueOf(duration),0,RoundingMode.CEILING).longValueExact();
+            if(ContractCatalog.VERSION.equals(newer.version())) {
+                long future=(long)(12-started)*(ContractCatalog.annualUnit(newer)-ContractCatalog.annualUnit(old));
+                used=next.amount-future;
+                if(used<0||used>next.amount)return unavailable(id,"实付分摊与历史补款不一致");
+            }
             lines.add(line(next,paid,newer,next.created,used));
             total+=next.amount;
             old=newer;

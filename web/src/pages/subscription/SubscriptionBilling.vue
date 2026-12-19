@@ -2,23 +2,28 @@
   <div v-if="loading" class="acct-card nodata" role="status">正在加载订阅信息…</div>
   <div v-else-if="loadError" class="acct-card nodata"><p class="account-error">{{ loadError }}</p><button class="obtn mt-[18px]" @click="reload">重新加载</button></div>
   <div v-else class="subscription-page">
+    <nav class="billing-tabs" aria-label="订阅与积分">
+      <button v-for="tab in tabs" :key="tab.id" type="button" :aria-current="active===tab.id?'page':undefined" @click="active=tab.id">{{ tab.label }}</button>
+    </nav>
+    <p v-if="overviewError" role="alert" class="account-error">余额与账户容量加载失败。<button class="link-act" @click="readOverview">重试</button></p>
+    <template v-if="active==='plans'">
     <section class="acct-card subscription-overview" aria-labelledby="subscription-current-heading">
       <div class="subscription-overview__strip">
         <div class="subscription-overview__identity">
           <span class="subscription-mark"><AccountIcon name="sparkle" /></span>
           <div>
             <div class="subscription-overview__eyebrow">
-              <h2 id="subscription-current-heading">当前套餐</h2>
+              <h2 id="subscription-current-heading">当前订阅</h2>
               <span v-if="currentStatus" class="subscription-status" :class="{ 'subscription-status--active': currentStatus === '使用中' }">{{ currentStatus }}</span>
             </div>
-            <p class="subscription-overview__name">{{ currentPlanName }} <small>{{ seriesLabel(workspaceSeries) }}</small></p>
-            <p v-if="currentEndsAt" class="subscription-muted">当前服务期至 {{ date(currentEndsAt) }} · {{ termLabel(currentTerm) }}</p>
+            <p class="subscription-overview__name">{{ seriesLabel(workspaceSeries) }} · {{ currentPlanName }}</p>
+            <p v-if="currentEndsAt" class="subscription-muted">{{ date(agreement.current?.startsAt || sub?.periodStart) }} 至 {{ date(currentEndsAt) }} · {{ termLabel(currentTerm) }}</p>
           </div>
         </div>
-        <div v-if="canSeeBalance" class="subscription-overview__metric">
-          <p>{{ (workspace?.wallet?.available ?? 0) < 0 ? '积分余额（欠分）' : '可用积分' }}</p>
-          <strong>{{ formatCount(workspace?.wallet?.available) }}</strong><small v-if="workspace?.wallet"> 积分</small>
-          <p class="subscription-muted"><span v-if="agreement.current?.nextGrantAt">下次发放 {{ date(agreement.current.nextGrantAt) }} · </span><button type="button" class="link-act" @click="pointsOpen=true">查看积分明细</button></p>
+        <div class="subscription-overview__metric">
+          <p>{{ (workspace?.wallet?.available ?? 0) < 0 ? '积分余额（欠分）' : '当前可用积分' }}</p>
+          <strong class="balance-number">{{ formatCount(workspace?.wallet?.available ?? workspace?.availablePoints) }}</strong><small v-if="workspace"> 积分</small>
+          <p class="subscription-muted"><span v-if="agreement.current?.nextGrantAt">下次发放 {{ date(agreement.current.nextGrantAt) }} · </span><button v-if="canManage" type="button" class="link-act" @click="batchOpen=true">积分批次与有效期 →</button><button v-else class="link-act" @click="active='points'">积分明细 →</button></p>
         </div>
         <div class="subscription-overview__metric">
           <p>可接入广告账户</p>
@@ -27,8 +32,8 @@
         </div>
         <div v-if="canManage || hasCurrentSubscription" class="subscription-overview__actions">
           <template v-if="canManage">
-            <a class="obtn" href="#subscription-recharge" @click="rechargeOpen=true">增购积分</a>
-            <a href="#subscription-plans" class="subscription-button subscription-button--primary">{{ hasCurrentSubscription ? '升级套餐' : '查看套餐' }} <span aria-hidden="true">↗</span></a>
+            <button v-if="canTopUp" class="obtn" @click="rechargeOpen=true">增购积分</button>
+            <a href="#subscription-plans" class="subscription-button subscription-button--primary">{{ trial ? '升级正式套餐' : '查看套餐' }} <span aria-hidden="true">↗</span></a>
           </template>
           <button v-if="hasCurrentSubscription" class="link-act subscription-overview__manage" type="button"
             :aria-expanded="showCurrentDetails" aria-controls="subscription-current-details" @click="showCurrentDetails=!showCurrentDetails">
@@ -36,10 +41,13 @@
           </button>
         </div>
       </div>
-      <div v-if="hasCurrentSubscription" v-show="showCurrentDetails" id="subscription-current-details" class="subscription-current-details">
+      <p class="billing-tip"><AccountIcon name="sparkle" />{{ currentHint }}</p>
+      <AccountModal v-if="hasCurrentSubscription && showCurrentDetails" :title="canManage?'管理订阅':'订阅详情'" @close="showCurrentDetails=false">
+      <div id="subscription-current-details" class="subscription-current-details">
+        <h3>{{ seriesLabel(workspaceSeries) }} · {{ currentPlanName }} · {{ termLabel(currentTerm) }}</h3>
         <dl>
           <div><dt>订阅周期</dt><dd>{{ date(agreement.current?.startsAt || sub?.periodStart) }} 至 {{ date(currentEndsAt) }}</dd></div>
-          <div><dt>套餐价格</dt><dd>{{ money(currentDisplayPrice) }} / {{ currentTerm === 'YEAR' ? '年' : '月' }}</dd></div>
+          <div><dt>套餐价格</dt><dd>{{ money(currentDisplayPrice) }} / {{ trial ? '7天' : currentTerm === 'YEAR' ? '年' : '月' }}</dd></div>
           <div v-if="sub?.hasPaidSubscription"><dt>剩余天数</dt><dd>{{ sub.remainingDays }} 天</dd></div>
           <div><dt>续订方式</dt><dd>
             <span v-if="agreement.current || sub?.payMethod==='ALIPAY'">手动续订</span>
@@ -48,9 +56,13 @@
           </dd></div>
           <div><dt>支付方式</dt><dd>{{ payMethod(sub?.payMethod) }}</dd></div>
         </dl>
-        <button v-if="canManage && agreement.current" class="subscription-button" type="button"
+        <button v-if="canManage && agreement.current && !trial" class="subscription-button" type="button"
           :disabled="busy || !!agreement.next || !!agreement.outstanding" @click="onPlan(agreement.current.sku,currentTerm)">预约续订</button>
+        <button v-if="canManage" class="link-act" type="button" @click="showCurrentDetails=false;active='bills'">订单与退款 →</button>
+        <p class="billing-tip">订阅到期不会自动停止广告投放，请在广告平台核对投放状态。</p>
       </div>
+      <template #footer><button class="btn-modal-primary" type="button" @click="showCurrentDetails=false">我知道了</button></template>
+      </AccountModal>
       <div v-if="pendingOrder" class="account-pending-order">
         <p>有一笔待支付订单，应付 {{ money(pendingOrder.payableYuan) }}</p>
         <div v-if="canManage">
@@ -62,9 +74,8 @@
     </section>
     <section id="subscription-plans" class="acct-card subscription-section" aria-labelledby="subscription-plans-heading" tabindex="-1">
       <header class="subscription-section__head">
-        <div><h2 id="subscription-plans-heading" class="acct-card__t">给现在的生意，选合适的方案</h2>
-          <p class="subscription-muted">{{ series === 'TEAM' ? '先看协作人数与账户规模，再选共享积分用量。' : '先看素材用量，再看需要接入几个广告账户。' }}</p></div>
-        <span class="subscription-shared"><AccountIcon name="sparkle" />积分与账户容量，整个订阅共享</span>
+        <div><h2 id="subscription-plans-heading" class="acct-card__t">选择适合你的服务方案</h2>
+          <p class="subscription-muted">根据广告账户数量和协作人数，按需选择套餐。</p></div>
       </header>
       <div v-if="agreement.next || agreement.outstanding" class="subscription-notice" role="status">
         <p v-if="agreement.next">已支付下期方案：{{ agreement.next.sku.name }} · {{ termLabel(agreement.next.term) }} · {{ agreement.next.status === 'BLOCKED_CAPACITY' ? '容量待调整，尚未开通' : date(agreement.next.startsAt) + ' 生效' }}</p>
@@ -94,48 +105,45 @@
         </div>
       </div>
       <div class="subscription-catalog-hint subscription-muted">
-        <span>{{ series === 'TEAM' ? '适合直营企业、代运营及多人投放团队，一套订阅共享积分与容量。' : '适合商家老板、独立投手。企业开票不要求升级团队套餐。' }}</span>
-        <span v-if="recommended" class="subscription-catalog-hint__recommend">{{ shortPlanName(recommended) }}：{{ series==='TEAM'
-          ? `${formatCount(recommended.members)} 人协作 + ${formatCount(recommended.accounts)} 个广告账户`
-          : `${formatCount(recommended.accounts)} 个广告账户 + ${formatCount(recommended.monthlyPoints)} 积分 / 月` }}</span>
+        <span>{{ series === 'TEAM' ? '适合直营企业、代运营及多人投放团队，一套订阅共享积分与容量。' : '适合商家、独立投手及企业内个人经营投放。' }}</span>
       </div>
       <div v-if="cards.length" class="subscription-catalog" :class="{ 'subscription-catalog--team': series === 'TEAM' }">
-        <article v-for="{ sku, price, isCurrentTier, isCurrent, copy, highlight } in cards" :key="sku.code" :data-plan="sku.code"
+        <article v-for="{ sku, price, isCurrent, copy, highlight } in cards" :key="sku.code" :data-plan="sku.code"
           class="subscription-plan" :class="{ 'subscription-plan--highlight': highlight }">
-          <span v-if="highlight" class="subscription-plan__ribbon">{{ sku.code==='P2'?'主推 · 双账户持续投放':sku.code==='E2'?'推荐 · 多人多账户协作':'当前档位' }}</span>
+          <span v-if="highlight" class="subscription-plan__ribbon">{{ sku.code==='P2'?'推荐·持续经营投放':'推荐·多人多账户协作' }}</span>
           <header>
             <div class="subscription-plan__head">
               <h3>{{ shortPlanName(sku) }}</h3>
-              <span class="subscription-plan__series">{{ isCurrent ? '当前使用' : seriesLabel(sku.series) }}</span>
+              <span class="subscription-plan__series">{{ sku.code==='P0' ? '7天体验' : isCurrent ? '当前使用' : seriesLabel(sku.series) }}</span>
             </div>
             <p class="subscription-muted subscription-plan__note">{{ copy?.intro || `${formatCount(sku.accounts)} 个广告账户 · ${formatCount(sku.members)} 人使用` }}</p>
           </header>
           <div class="subscription-plan__price">
-            <p class="subscription-plan__price-line"><strong>{{ price.headline }}</strong><small>/月</small><del v-if="price.comparison">原价{{ price.comparison }}/月</del></p>
+            <p class="subscription-plan__price-line"><strong>{{ price.headline }}</strong><small>{{ sku.code==='P0'?'/7天':'/月' }}</small><del v-if="price.comparison">标准价{{ price.comparison }}/月</del></p>
             <p class="subscription-muted subscription-plan__renewal">{{ price.contract }}　{{ price.renewal }}</p>
             <p class="subscription-muted subscription-plan__payment">{{ price.payment }}</p>
           </div>
           <button v-if="canManage" type="button" class="subscription-button subscription-plan__action"
-            :class="{ 'subscription-button--primary': isCurrentTier }"
-            :disabled="isCurrent || busy || (redirectTeam(sku) ? switchingTeam : !!agreement.next || !!agreement.outstanding)"
-            @click="onPlan(sku)">{{ isCurrent ? '当前套餐' : actionLabel(sku) }}</button>
+            :class="{ 'subscription-button--primary': highlight }"
+            :disabled="(sku.code==='P0' && !canTrial) || busy || (redirectTeam(sku) ? switchingTeam : !!agreement.next || !!agreement.outstanding)"
+            @click="onPlan(sku)">{{ actionLabel(sku) }}</button>
           <div class="subscription-plan__benefits">
             <div class="subscription-plan__points">
-              <div><strong>{{ formatCount(sku.monthlyPoints) }}</strong> <small>积分/月</small></div>
-              <span v-if="pointRatio(sku)" class="subscription-pill subscription-pill--ratio">↗ {{ series==='TEAM'?'标准版':'入门版' }} <b>约{{ pointRatio(sku) }}倍</b></span>
+              <div><strong>{{ formatCount(sku.monthlyPoints) }}</strong> <small>{{ sku.code==='P0'?'积分/7天':'积分/月' }}</small></div>
+              <span v-if="pointRatio(sku)" class="subscription-pill subscription-pill--ratio">↗ {{ series==='TEAM'?'标准版':'入门版' }} <b>{{ pointRatio(sku) }}倍</b></span>
               <span v-else-if="copy?.points" class="subscription-plan__points-tag">{{ copy.points }}</span>
             </div>
-            <p class="subscription-muted subscription-plan__points-note">逐服务月发放，整个订阅共享，不按账户或成员叠加</p>
+            <p class="subscription-muted subscription-plan__points-note">{{ sku.code==='P0'?'7天内统一使用，到期不结转':'逐服务月发放，当月有效' }}</p>
             <dl class="subscription-plan__limits">
               <div><dt>可接入广告账户</dt><dd>{{ formatCount(sku.accounts) }}<small> 个</small></dd></div>
               <div><dt>使用成员</dt><dd>{{ formatCount(sku.members) }}<small> 人</small></dd></div>
             </dl>
           </div>
           <ul class="subscription-plan__features">
-            <li><AccountIcon name="check" />智能素材生成、爆款复刻</li>
-            <li><AccountIcon name="check" />创建并发布广告计划</li>
-            <li :class="{ 'subscription-plan__feature--muted': !sku.monitoring }"><AccountIcon v-if="sku.monitoring" name="check" /><span v-else aria-hidden="true">—</span>{{ sku.monitoring ? '持续盯盘与投放优化' : '不含持续盯盘与自动优化' }}</li>
-            <li v-if="sku.series === 'TEAM'"><AccountIcon name="check" />{{ formatCount(sku.spaces) }} 个客户空间 · 权限与审计</li>
+            <li><AccountIcon name="check" />智能素材生成 · 爆款复刻</li>
+            <li><AccountIcon name="check" />商品投流组合推荐</li>
+            <li><AccountIcon name="check" />盯盘优化 · 授权内执行</li>
+            <li><AccountIcon name="check" />{{ sku.series==='TEAM' ? '成员协作 · 角色权限管理' : '个人经营 · 多账户管理' }}</li>
           </ul>
           <div v-if="copy" class="subscription-plan__scenario"><strong>{{ copy.title }}</strong><p>{{ copy.description }}</p></div>
           <p class="subscription-plan__fineprint">{{ sku.series==='TEAM' ? '共享积分，成员总额包含所有者' : '个人独立使用，多账户共用套餐积分' }}</p>
@@ -147,17 +155,16 @@
         <p v-if="term === 'YEAR'">包年一次支付，积分逐月发放、当月有效；套餐与广告费用分别计量，实付及续订金额以报价为准。</p>
         <p v-else>套餐按服务月计费，订阅积分当月有效。增购积分单独记录，广告费用另计。</p>
       </div>
-      <div v-if="canManage" id="subscription-recharge" class="subscription-recharge">
+      <div v-if="canTopUp" id="subscription-recharge" class="subscription-recharge">
         <span class="subscription-mark subscription-mark--small"><AccountIcon name="sparkle" /></span>
-        <div><strong>账户够用，只想增加素材额度？</strong><p class="subscription-muted">可单独增购积分，不增加账户或成员名额。</p></div>
-        <a href="#subscription-benefits" class="link-act">比较增购与升级 →</a>
+        <div><strong>账户够用，只想增加素材额度？</strong><p class="subscription-muted">{{ topUpLine }}</p></div>
+        <button class="link-act" @click="billingRulesOpen=true">查看积分规则</button>
         <button class="obtn" type="button" :aria-expanded="rechargeOpen" aria-controls="subscription-recharge-panel" @click="rechargeOpen=!rechargeOpen">{{ rechargeOpen?'收起':'增购积分' }}</button>
       </div>
-      <WorkspaceRecharge v-if="canManage && rechargeOpen" id="subscription-recharge-panel" :key="user.me?.tenantId" @terminal="orderTerminal" />
     </section>
     <section v-if="visiblePlans.length" id="subscription-benefits" class="acct-card subscription-section" aria-labelledby="subscription-benefits-heading" tabindex="-1">
       <header class="subscription-section__head">
-        <div><h2 id="subscription-benefits-heading" class="acct-card__t">权益对比</h2><p class="subscription-muted">套餐包含什么，积分用在哪里，一次看清。</p></div>
+        <div><h2 id="subscription-benefits-heading" class="acct-card__t">权益与素材参考量</h2><p class="subscription-muted">以下为全部积分用于单一用途的参考量，不可叠加，不代表保证产出。</p></div>
         <a class="link-act" href="#subscription-plans">返回选购 ↑</a>
       </header>
       <div class="subscription-table-wrap" tabindex="0" role="region" aria-label="套餐权益对比表">
@@ -169,25 +176,53 @@
           </tr></tbody>
         </table>
       </div>
-      <p class="subscription-footnote subscription-muted">账户容量与持续盯盘能力分别列示。增购积分不增加广告账户、成员或客户空间名额；已购权益按原合同执行。</p>
+      <p class="subscription-footnote subscription-muted">额外参考输入、文案和分析会使用积分，实际以任务报价为准。增购不增加账户或成员名额。</p>
     </section>
     <section id="subscription-billing-rules" class="acct-card subscription-section" aria-labelledby="subscription-faq-heading" tabindex="-1">
-      <header class="subscription-section__head"><h2 id="subscription-faq-heading" class="acct-card__t">常见问题</h2><button class="link-act" type="button" @click="billingRulesOpen=true">查看完整计费规则 ↗</button></header>
+      <header class="subscription-section__head"><h2 id="subscription-faq-heading" class="acct-card__t">购买前了解</h2><button class="link-act" type="button" @click="billingRulesOpen=true">查看完整计费规则 ↗</button></header>
       <div class="subscription-faq">
-        <details v-for="item in billingQuestions" :key="item.title">
+        <details open v-for="item in billingQuestions" :key="item.title">
           <summary>{{ item.title }} <AccountIcon name="plus" /></summary>
           <p>{{ item.answer }}</p>
         </details>
       </div>
+      <button v-if="canManage" class="link-act" @click="active='bills'">查看账单与发票 →</button>
     </section>
+    </template>
+    <template v-else-if="active==='points'">
+      <section class="acct-card usage-summary">
+        <div><span>当前可用积分</span><strong class="balance-number">{{ formatCount(workspace?.wallet?.available ?? workspace?.availablePoints) }}</strong></div>
+        <div v-if="usage"><span>{{ usage.scope==='SELF'?'本服务月本人已使用':'本服务月已使用' }}</span><strong>{{ formatCount(Number(usage.used)) }}</strong></div>
+        <div v-if="usageError" role="alert">用量加载失败 <button class="link-act" @click="readUsage">重试</button></div>
+        <div v-if="held>0"><span>任务暂占</span><strong>{{ formatCount(held) }}</strong>
+          <button class="link-act" @click="heldOpen=true">暂占是什么？</button>
+        </div>
+        <div v-if="canManage"><button class="link-act" @click="batchOpen=true">积分批次与有效期 →</button>
+          <button class="link-act" @click="pointsOpen=true">查看积分流水 →</button></div>
+        <button v-if="canTopUp" class="subscription-button subscription-button--primary" @click="rechargeOpen=true">增购积分</button>
+        <p v-if="usage" class="subscription-muted w-full">截至 {{ date(usage.snapshotAt) }} · {{ usage.scope==='SELF'?'共享余额，使用量仅统计本人':'当前服务用量' }}<span v-if="usage.earliestExpiry"> · 最早到期 {{ date(usage.earliestExpiry) }}</span></p>
+      </section>
+      <PointTaskDetails :initial-filter="initialFilter" :service-month="!initialFilter" :owner="workspaceSeries==='TEAM' && (canManage || user.me?.memberRole==='ADMIN')" :refresh-key="billRefresh" />
+    </template>
+    <template v-else>
     <PaymentBills v-if="canManage" id="subscription-bills" tabindex="-1" :key="user.me?.tenantId || ''" :refresh-key="billRefresh" @detail="viewPaymentResult" @terminal="orderTerminal" />
+    </template>
   </div>
+  <WorkspaceRecharge v-if="canManage && rechargeOpen" embedded :plan-name="currentPlanName" :key="user.me?.tenantId" @close="rechargeOpen=false" @terminal="orderTerminal" />
+  <PointBatchDetails v-if="batchOpen && canManage" @close="batchOpen=false" />
+  <AccountModal v-if="heldOpen" title="任务暂占积分" @close="heldOpen=false">
+    <p>任务开始前按确认的上限暂占积分，完成后按实际交付结算。暂占不等于实际扣费。</p>
+    <p class="billing-tip">例如：暂占 2,600 积分，实际使用 2,400 积分，剩余 200 积分退回原批次。已过期的积分不再可用。</p>
+  </AccountModal>
   <AccountModal v-if="pointsOpen && canSeeBalance" title="积分明细" expanded @close="pointsOpen=false">
     <PointLedgerTable :fetch-page="workspacePointHistory" show-date-filter />
     <template #footer><button class="av4-button" type="button" @click="pointsOpen=false">关闭</button></template>
   </AccountModal>
   <AccountModal v-if="billingRulesOpen && !loading && !loadError" title="计费规则" expanded @close="billingRulesOpen=false">
-    <dl class="billing-rules"><div v-for="item in billingQuestions" :key="item.title"><dt>{{ item.title }}</dt><dd>{{ item.answer }}</dd></div></dl>
+    <dl class="billing-rules">
+      <div><dt>基础素材如何计费？</dt><dd>基础 720p 视频每秒 120 积分，20 秒为 2,400 积分；独立图片每张 50 积分，五图图文的图片部分为 250 积分。额外输入、文案和分析以任务报价为准。</dd></div>
+      <div><dt>任务暂占等于扣费吗？</dt><dd>不是。任务开始前按上限暂占，完成后按实际用量结算，未使用的额度释放回原批次，不延长有效期。</dd></div>
+      <div v-for="item in billingQuestions" :key="item.title"><dt>{{ item.title }}</dt><dd>{{ item.answer }}</dd></div></dl>
     <template #footer><button class="av4-button" type="button" @click="billingRulesOpen=false">关闭</button></template>
   </AccountModal>
   <AccountModal v-if="detailOrder && canManage" title="订单详情" expanded @close="detailOrder=undefined">
@@ -230,7 +265,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
 import { switchWorkspace, workspaceOverview, workspacePointHistory, type WorkspaceOverview } from '@/features/tenant/workspaceApi';
-import { getSubscription, patchAutoRenew, getPendingOrder, type OrderView, type SubscriptionView } from '@/features/billing/billingApi';
+import { getSubscription, patchAutoRenew, getPendingOrder, getRechargeCatalog, type OrderView, type SubscriptionView } from '@/features/billing/billingApi';
 import { listContractSkus,getContracts,quoteContract,checkoutContract,refreshContracts,
   getRetentionOptions,getScheduledRetention,saveScheduledRetention,cancelScheduledContract,
   type ContractSku,type ContractSeries,type ContractTerm,type ContractQuote,type ContractState,
@@ -243,12 +278,19 @@ import AccountModal from '@/pages/accounts/AccountModal.vue';
 import PointLedgerTable from '@/components/PointLedgerTable.vue';
 import WorkspaceRecharge from '@/pages/accounts/WorkspaceRecharge.vue';
 import { date } from '@/pages/accounts/accountFormat';
+import {readUsageSummary,type UsageSummary} from '@/features/billing/pointTaskReportApi';
+import PointTaskDetails from '@/pages/accounts/PointTaskDetails.vue';
+import PointBatchDetails from '@/pages/accounts/PointBatchDetails.vue';
 import PaymentBills from './PaymentBills.vue';
 import PaymentResult from './PaymentResult.vue';
 import UnifiedCheckout from './UnifiedCheckout.vue';
 import RetentionPicker from './RetentionPicker.vue';
 
 const user=useUserStore(),route=useRoute(),router=useRouter();
+const { initialFilter }=defineProps<{initialFilter?:{binding?:string;actor?:string;from?:string;to?:string}}>();
+const active=ref(initialFilter?'points':route.hash==='#subscription-bills'&&user.me?.memberRole==='OWNER'?'bills':'plans');
+const topUpLine=ref('增购不增加账户或成员名额，不延长服务期。');
+const batchOpen=ref(false),heldOpen=ref(false),overviewError=ref(false);
 const pointsOpen=ref(false),rechargeOpen=ref(false),detailOrder=ref<string>();
 const billingRulesOpen=defineModel<boolean>('billingRules',{default:false});
 const sub=ref<SubscriptionView|null>(null), plans=ref<ContractSku[]>([]), workspace=ref<WorkspaceOverview>();
@@ -257,8 +299,10 @@ const workspaceSeries=computed(() => agreement.value.workspaceSeries ?? agreemen
   ?? (workspace.value?.isTeam ? 'TEAM' : 'PERSONAL'));
 const currentTerm=computed(() => agreement.value.current?.term ?? 'MONTH');
 const currentEndsAt=computed(() => agreement.value.current?.endsAt ?? sub.value?.periodEnd);
-const currentPlanName=computed(() => agreement.value.current ? shortPlanName(agreement.value.current.sku) : sub.value?.planName || '未开通套餐');
+const currentPlanName=computed(() => agreement.value.current ? shortPlanName(agreement.value.current.sku) : sub.value?.hasPaidSubscription ? sub.value.planName : expired.value ? '已到期' : '尚未开通');
 const hasCurrentSubscription=computed(() => !!agreement.value.current || !!sub.value?.hasPaidSubscription);
+const expired=computed(()=>!hasCurrentSubscription.value && !!sub.value?.periodEnd && Date.parse(sub.value.periodEnd)<=Date.now());
+const trial=computed(()=>agreement.value.current ? agreement.value.current.term==='TRIAL' : sub.value?.planCode==='P0'&&hasCurrentSubscription.value);
 const currentStatus=computed(() => hasCurrentSubscription.value ? '使用中' : undefined);
 const showCurrentDetails=ref(false);
 const currentDisplayPrice=computed(()=>agreement.value.current
@@ -267,50 +311,72 @@ const currentDisplayPrice=computed(()=>agreement.value.current
 const offer=ref<ContractQuote>(),quoting=ref(false),teamName=ref(''),switchingTeam=ref(false);
 const busy=ref(false),renewing=ref(false),loading=ref(true),loadError=ref(''),error=ref('');
 const canManage=computed(()=>user.me?.memberRole==='OWNER');
+const tabs=computed(()=>[{id:'plans',label:canManage.value?'套餐与订阅':'套餐权益'},{id:'points',label:'积分明细'},
+  ...(canManage.value?[{id:'bills',label:'账单与发票'}]:[])]);
+const canTopUp=computed(()=>canManage.value && hasCurrentSubscription.value && !trial.value);
+const canTrial=computed(()=>agreement.value.trialEligible===true && !hasCurrentSubscription.value);
+const currentHint=computed(()=>{
+  if(expired.value)return '订阅已到期，请续订后继续使用。原广告可能仍在消耗，订阅到期不会自动停投。';
+  if(!hasCurrentSubscription.value)return canTrial.value?'可购买7天体验，或直接选择正式套餐。':'选择正式套餐，开通后即可使用。';
+  if(trial.value)return '体验剩余 '+sub.value?.remainingDays+' 天，体验积分于 '+date(currentEndsAt.value)+' 到期，不结转。';
+  if(workspace.value?.wallet && workspace.value.wallet.available<=0)return '不需积分的功能仍可使用，新的计费任务需先补充积分。';
+  return '套餐积分按服务月发放，当月有效。增购积分单独计算有效期；广告投放费用另付。';
+});
 const canSeeBalance=computed(() => canManage.value || user.me?.memberRole === 'FINANCE' || user.me?.memberRoles?.includes('FINANCE'));
 const pendingOrder=ref<OrderView|null>(null),checkoutOrder=ref<string>(),checkoutCancel=ref(false),billRefresh=ref(0);
+const usage=ref<UsageSummary>(),usageError=ref(false);
+const held=computed(()=>workspace.value?.wallet?.frozen??Number(usage.value?.held||0));
+let usageRequest:AbortController|undefined;
+async function readUsage(){
+  usageRequest?.abort();
+  const req=usageRequest=new AbortController();
+  usage.value=undefined;usageError.value=false;
+  try{const data=await readUsageSummary(req.signal);if(!req.signal.aborted)usage.value=data;}
+  catch{if(!req.signal.aborted)usageError.value=true;}
+}
+watch([active,billRefresh],()=>{if(active.value==='points'){void readUsage();void readOverview();}});
 const aliases:Record<string,string>={basic:'P1',pro:'P2',flagship:'P3'};
 const visiblePlans=computed(() => seriesPlans(plans.value, series.value));
 const recommended=computed(() => visiblePlans.value.find(sku => sku.code===(series.value==='TEAM'?'E2':'P2')));
-const featuredCode=computed(() => visiblePlans.value.find(sku=>currentTier(agreement.value,sku))?.code ?? recommended.value?.code);
+const featuredCode=computed(() => recommended.value?.code);
 const savings=computed(() => annualSavings(visiblePlans.value));
 const comparison=computed(() => benefitRows(series.value, visiblePlans.value));
 const cards=computed(() => visiblePlans.value.map(sku => {
   const isCurrentTier=currentTier(agreement.value, sku);
-  return {sku, price:catalogCardPrice(sku,term.value), isCurrentTier, isCurrent:isCurrentTier && currentTerm.value===term.value,
+  return {sku, price:catalogCardPrice(sku,term.value), isCurrentTier, isCurrent:isCurrentTier && (sku.code==='P0'||currentTerm.value===term.value),
     copy:planNotes[sku.code],highlight:sku.code===featuredCode.value};
 }));
 const routePlanCode=computed(() => typeof route.query.plan === 'string' ? aliases[route.query.plan] || route.query.plan : undefined);
 const selectedPlan=computed(()=>canManage.value?plans.value.find(p=>p.code===routePlanCode.value):undefined);
-const checkoutTerm=computed(() => parseTerm(route.query.term) ?? term.value);
+const checkoutTerm=computed<ContractTerm>(() => selectedPlan.value?.code==='P0'?'TRIAL':parseTerm(route.query.term) ?? term.value);
 const newTeamCheckout=computed(()=>selectedPlan.value?.series==='TEAM'&&agreement.value.workspaceSeries==='PERSONAL');
 const downgrade=computed(()=>{
   const target=selectedPlan.value, current=agreement.value.current;
-  return !!target&&!!current&&target.series===current.sku.series&&target.rank<current.sku.rank;
+  return !!target&&target.code!=='P0'&&!!current&&target.series===current.sku.series&&target.rank<current.sku.rank;
 });
 const emptyRetention=():RetentionChoice=>({ accounts:[],members:[],spaces:[] });
 const draftOptions=ref<RetentionOptions>(), draftRetention=ref<RetentionChoice>(emptyRetention());
 const manageOpen=ref(false), manageOptions=ref<RetentionOptions>(), scheduledRetention=ref<RetentionChoice>(emptyRetention());
 const manageOrder=ref<string>(), manageError=ref(''),manageBusy=ref<'load'|'save'|'cancel'>();
 const planNotes: Record<string, {intro:string;title:string;description:string;points?:string}> = {
-  P0:{intro:'先验证素材与投放流程',title:'小成本，先跑通首投',description:'用少量素材测试商品，从准备素材、创建计划到发布，熟悉完整流程。',points:'小成本验证'},
-  P1:{intro:'单账户，轻量持续投放',title:'一个账户，从日常经营开始',description:'适合独立运营一个广告账户，用于日常更新素材和基础投放。',points:'积分基准'},
-  P2:{intro:'双账户，月用量更充裕',title:'双账户持续投放推荐',description:'适合两条业务线或多个商品并行投放，多个广告账户共同使用套餐积分。'},
-  P3:{intro:'更多素材，单人高产能',title:'多账户经营，高频更新素材',description:'适合同时管理多个广告账户，集中准备素材并开展多账户投放。'},
-  E1:{intro:'小团队，分工协作投放',title:'多人分工，从小团队开始',description:'套用按成员和广告账户授权的管理方式，小团队可在同一服务内分工。',points:'积分基准'},
-  E2:{intro:'多人协作，多业务持续投放',title:'多人、多账户协作推荐',description:'适合更多成员和广告账户协同使用，按客户空间划分业务并共享积分。'},
-  E3:{intro:'多项目团队，规模化管理客户',title:'集中管理，更清晰地交接',description:'适合多业务线与多客户场景，集中管理团队权限、账户和客户空间。'},
+  P0:{intro:'7天体验投放经营流程',title:'先体验，再决定',description:'素材、策划与其他计费任务共享体验积分。',points:'一次性体验'},
+  P1:{intro:'5个广告账户 · 个人经营投放',title:'适合持续开展投放经营',description:'日常更新素材，集中管理多个广告账户。',points:'积分基准'},
+  P2:{intro:'10个广告账户 · 个人经营投放',title:'为持续投放经营而设计',description:'多个商品并行投放，持续测试创意。'},
+  P3:{intro:'20个广告账户 · 个人经营投放',title:'适合高频开展投放经营',description:'高频更新素材，管理更多广告账户。'},
+  E1:{intro:'3人协作 · 20个广告账户',title:'适合小团队分工',description:'团队共享积分，按成员授权分工。',points:'积分基准'},
+  E2:{intro:'5人协作 · 50个广告账户',title:'适合多人多账户协作',description:'成员按角色分工，共同管理多条业务线。'},
+  E3:{intro:'10人协作 · 100个广告账户',title:'适合规模化经营',description:'集中管理团队权限和广告账户。'},
 };
-const includedFeatures = ['创建与发布广告', '智能素材生成', '爆款复刻', '积分按任务结算'];
+const includedFeatures = ['计划生成与发布', '投流组合推荐', '盯盘优化'];
 function pointRatio(sku: ContractSku) {
   const baseline=visiblePlans.value.find(plan=>plan.code===(sku.series==='TEAM'?'E1':'P1'));
   return baseline?.monthlyPoints && sku.monthlyPoints>baseline.monthlyPoints
-    ? (sku.monthlyPoints/baseline.monthlyPoints).toLocaleString('zh-CN',{maximumFractionDigits:1}) : '';
+    ? (sku.monthlyPoints/baseline.monthlyPoints).toLocaleString('zh-CN',{minimumFractionDigits:1,maximumFractionDigits:1}) : '';
 }
 const billingQuestions = [
   {title:'积分用完，小灵还会继续盯盘吗？',answer:'可用积分不足时，不会启动新的付费生成任务。盯盘和自动优化能力以当前套餐、服务状态和账户授权为准。'},
-  {title:'包年提前取消，怎么结算？',answer:'包年一次支付，套餐积分按服务月发放。是否可取消及退款金额以订单状态和适用服务规则为准。'},
-  {title:'增购积分有有效期，停订后能用吗？',answer:'增购积分的有效期以增购页为准，不延长订阅服务期。付费任务仍以当前服务是否有效为准。'},
+  {title:'包年提前取消，怎么结算？',answer:'包年一次支付，积分按服务月发放。普通取消时，未来未开始的服务月按实付金额分摊退款，不按标准月价倒扣。退款以原单核对结果为准。'},
+  {title:'增购积分有有效期，停订后能用吗？',answer:'新增购积分自到账起有效 12 个月，停订期间有效期继续计算。恢复正式订阅后，可使用仍在有效期内的积分。'},
   {title:'更换广告账户，会立即释放名额吗？',answer:'解绑保护期或交接未结束时，账户仍占用名额；释放时间以对应账户的实际状态为准。'},
 ];
 function initialRetention(value:RetentionOptions):RetentionChoice{
@@ -321,14 +387,17 @@ function initialRetention(value:RetentionOptions):RetentionChoice{
 const purchase=computed<CheckoutPurchase|undefined>(()=>{
   const q=offer.value;
   if(!q||q.sku.code!==selectedPlan.value?.code||q.term!==checkoutTerm.value||(newTeamCheckout.value&&q.newTeamName!==teamName.value.trim()))return;
-  const details=[q.term==='YEAR'?'包年 · 积分按月发放':'包月',`每服务月 ${q.sku.monthlyPoints.toLocaleString('zh-CN')} 积分`,
-    `${q.sku.accounts} 个广告账户${q.sku.series==='TEAM'?' · '+q.sku.members+' 位成员':''}`];
+  const details=[seriesLabel(q.sku.series)+' · '+termLabel(q.term)];
+  if(q.term==='MONTH' && q.sku.standardMonthFen && q.sku.monthFen<q.sku.standardMonthFen)
+    details.push('首月优惠，续月标准价 '+money(q.sku.standardMonthFen/100)+'。');
+  if(q.term==='YEAR')details.push('全年一次支付，积分逐月发放，不叠加首月优惠。');
+  if(q.term==='TRIAL')details.push('体验为连续168小时，普通取消不退款，法定例外除外。');
   if(q.newTeamName)details.push(`付款后开通独立团队「${q.newTeamName}」，套餐与积分归新团队。`);
   else if(q.action==='UPGRADE')details.push(`即时升级补差，本月补发 ${q.bonusPoints.toLocaleString('zh-CN')} 积分。原周期不变。`);
   else if(q.action==='NEXT')details.push(`从 ${date(q.startsAt)} 起生效，当前合同不变。`);
   else details.push('付款开通后开始计期。');
   if(downgrade.value)details.push('生效前须完成保留名单内的容量调整，未完成则暂不启用下期权益。');
-  return {key:q.id,title:q.sku.name,payableFen:q.amountFen,details,createOrder:()=>checkoutContract(q)};
+  return {key:q.id,quote:q,title:q.sku.name,payableFen:q.amountFen,details,createOrder:()=>checkoutContract(q)};
 });
 function money(value?:number){return value==null?'—':`¥${value.toLocaleString('zh-CN',{maximumFractionDigits:2})}`;}
 function payMethod(raw?:string|null){
@@ -337,18 +406,19 @@ function payMethod(raw?:string|null){
 }
 function redirectTeam(p:ContractSku){return p.series==='TEAM'&&agreement.value.workspaceSeries==='PERSONAL'?agreement.value.ownedTeamId:null;}
 function actionLabel(p:ContractSku){
-  if (currentTier(agreement.value,p) || redirectTeam(p)) return planAction(agreement.value,p,term.value,hasCurrentSubscription.value);
+  if(p.code==='P0')return trial.value?'当前体验中':canTrial.value?'购买7天体验':'暂不可购买';
+  if (hasCurrentSubscription.value || p.series==='TEAM'&&workspaceSeries.value==='PERSONAL') return planAction(agreement.value,p,term.value,hasCurrentSubscription.value);
   return '选择'+shortPlanName(p);
 }
 let overviewRequest: AbortController|undefined;
 async function readOverview(){
   overviewRequest?.abort();
   const request=new AbortController();
-  overviewRequest=request;
+  overviewRequest=request;overviewError.value=false;
   try {
     const snapshot=await workspaceOverview(request.signal);
     if(!request.signal.aborted&&(!user.me?.tenantId||user.me.tenantId===snapshot.tenantId))workspace.value=snapshot;
-  } catch { /* Quota and balance are optional; catalog and original orders remain usable. */ }
+  } catch { if(!request.signal.aborted){overviewError.value=true;workspace.value=undefined;} }
 }
 async function reload(){
   loading.value=true;loadError.value='';
@@ -357,15 +427,19 @@ async function reload(){
     sub.value=s;
     if(!plans.value.length){
       series.value=p.find(sku=>sku.code===routePlanCode.value)?.series??c.workspaceSeries??c.current?.sku.series??'PERSONAL';
-      term.value=parseTerm(route.query.term)??c.current?.term??'MONTH';
+      term.value=parseTerm(route.query.term)??parseTerm(c.current?.term)??'MONTH';
     }
     plans.value=p;agreement.value=c;pendingOrder.value=o;
     void readOverview();
+    if(canTopUp.value)void getRechargeCatalog().then(catalog=>{
+      if(catalog.options.length)topUpLine.value=catalog.options.map(item=>money(item.priceFen/100)+' / '+formatCount(item.points)+'积分').join('　·　');
+    }).catch(()=>{ /* The cashier has a separate retry state. */ });
     await user.loadMe();
   } catch { loadError.value='订阅与账单加载失败，请重试'; }
   finally { loading.value=false; }
 }
 async function onPlan(p:ContractSku,cycle=term.value){
+  showCurrentDetails.value=false;
   error.value='';
   const team=redirectTeam(p);
   if(!team){
@@ -379,7 +453,9 @@ async function onPlan(p:ContractSku,cycle=term.value){
     window.location.assign('/subscription?term='+cycle);
   } catch(failure){ElMessage.error(requestFailure(failure).message);switchingTeam.value=false;}
 }
+let terminalCheckout=false;
 function closeCheckout(){
+  terminalCheckout=false;
   checkoutOrder.value=undefined;checkoutCancel.value=false;
   if(route.query.plan)void router.replace({query:{...route.query,plan:undefined,term:undefined},hash:route.hash});
 }
@@ -427,6 +503,13 @@ async function requestCancellation(){
 async function orderTerminal(order:OrderView){
   if(pendingOrder.value?.orderId===order.orderId)pendingOrder.value=null;
   billRefresh.value++;
+  if(order.type!=='POINT_RECHARGE'){
+    terminalCheckout=!!(checkoutOrder.value||selectedPlan.value);
+    try {
+      plans.value=await listContractSkus();
+      if(order.status==='CLOSED')agreement.value=await getContracts();
+    } catch { loadError.value='套餐价格加载失败，请重试'; }
+  }
   if(order.status!=='PAID')return;
   if(order.type!=='POINT_RECHARGE') {
     try {
@@ -448,6 +531,7 @@ async function toggleRenew(){
 let teamQuoteRequest:AbortController|undefined;
 watch([selectedPlan,checkoutTerm,newTeamCheckout,teamName,downgrade],([plan,cycle,isNewTeam,_name,isDowngrade],_previous,onCleanup)=>{
   teamQuoteRequest?.abort();
+  if(terminalCheckout&&plan)return;
   offer.value=undefined;draftOptions.value=undefined;quoting.value=false;error.value='';
   if(!plan||pendingOrder.value||isNewTeam)return;
   const request=new AbortController();
@@ -492,8 +576,8 @@ async function reconcile(){
   try{await refreshContracts();await reload();}catch{ElMessage.error('暂时无法核对开通状态');}
   finally{busy.value=false;}
 }
-onMounted(reload);
-onBeforeUnmount(()=>{teamQuoteRequest?.abort();overviewRequest?.abort();});
+onMounted(()=>{void reload();if(active.value==='points')void readUsage();});
+onBeforeUnmount(()=>{teamQuoteRequest?.abort();overviewRequest?.abort();usageRequest?.abort();});
 </script>
 
 <style scoped>
@@ -546,7 +630,10 @@ onBeforeUnmount(()=>{teamQuoteRequest?.abort();overviewRequest?.abort();});
   background: var(--sub-selected); color: var(--sub-accent); font-size: 10px; line-height: 1.5;
 }
 .subscription-status--active { background: var(--el-color-success-light-9); color: var(--el-color-success-dark-2); }
-.subscription-current-details, .subscription-rules, .subscription-recharge { border-top: 1px solid var(--sub-line); margin-top: 14px; padding-top: 12px; }
+.subscription-current-details{--sub-muted:var(--el-text-color-secondary);display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.subscription-current-details h3{font-size:18px;margin:0}
+.subscription-current-details dl{width:100%}
+.subscription-rules, .subscription-recharge { border-top: 1px solid var(--sub-line); margin-top: 14px; padding-top: 12px; }
 .subscription-rules, .subscription-recharge { margin-top: 18px; padding-top: 14px; }
 .subscription-current-details dl { display: flex; flex-wrap: wrap; gap: 10px 24px; }
 .subscription-current-details dt { color: var(--sub-muted); font-size: 12px; }
@@ -690,4 +777,25 @@ onBeforeUnmount(()=>{teamQuoteRequest?.abort();overviewRequest?.abort();});
         padding-inline: 12px;
     }
 }
+.billing-tabs,.usage-summary,.usage-summary>div,.billing-tip{display:flex;align-items:center;flex-wrap:wrap;gap:14px}
+.billing-tabs{margin-bottom:20px;border-bottom:1px solid var(--sub-line);gap:clamp(16px,3vw,42px)}
+.billing-tabs button{border-bottom:3px solid transparent;font-weight:600;padding:10px 0 14px;font-size:clamp(14px,1.1vw,17px)}
+.billing-tabs button[aria-current],.balance-number{color:var(--sub-accent);border-color:currentColor}
+.billing-tip{margin-top:18px;background:var(--av4-soft);padding:12px 16px;border-radius:10px;font-size:13px}
+.billing-tip svg{width:16px;height:16px;color:var(--sub-accent)}
+.usage-summary{justify-content:space-between}.usage-summary>div{flex-direction:column;align-items:flex-start;gap:6px}
+.usage-summary strong{font-size:26px}.subscription-plan__action{font-size:14px;min-height:40px}
+.subscription-page :is(.link-act,.obtn,.subscription-muted,.subscription-plan__features){font-size:13px}
+.subscription-plan__ribbon,.subscription-plan__series,.subscription-plan__scenario p{font-size:12px}
+.subscription-plan__head h3{font-size:20px}
+.subscription-plan__price{margin-top:32px}
+.subscription-plan__price-line{min-height:42px}
+.subscription-plan__renewal{min-height:2.8em}
+.subscription-plan__payment{margin:0 0 18px}
+.subscription-plan__features{line-height:1.7}
+.subscription-plan__action{margin-top:0}
+.subscription-switch :deep(.el-radio-button__inner){font-size:14px}
+@container (min-width: 950px){.subscription-plan__price{min-height:128px}}
+@container (max-width: 540px){.subscription-plan__price-line,.subscription-plan__renewal{min-height:0}}
+.subscription-plan__limits dt,.subscription-plan__price small,.subscription-plan__points small,.subscription-plan__points-note{font-size:12px}
 </style>

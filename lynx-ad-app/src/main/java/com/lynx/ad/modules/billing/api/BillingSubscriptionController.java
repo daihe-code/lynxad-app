@@ -98,6 +98,10 @@ public class BillingSubscriptionController {
         return ApiResponse.ok(paymentCommandService.check(TenantContext.requireTenantId(), orderId));
     }
 
+    @GetMapping("/checkout/rules")
+    public ApiResponse<?> checkoutRules(@RequestParam(required=false) String orderId) {
+        return ApiResponse.ok(paymentCommandService.checkoutRules(TenantContext.requireTenantId(),orderId));
+    }
     public record CheckoutAgreement(String version) {}
     @PostMapping("/checkout/orders/{orderId}/prepare")
     public ResponseEntity<ApiResponse<PaymentCommandService.CheckoutView>> prepareCheckout(

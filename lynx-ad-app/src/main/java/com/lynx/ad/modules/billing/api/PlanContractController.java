@@ -21,7 +21,7 @@ public class PlanContractController {
         this.contracts=contracts;this.access=access;this.cancellation=cancellation;
     }
 
-    @GetMapping("/catalog") public ApiResponse<?> catalog(){access.current();return ApiResponse.ok(ContractCatalog.items());}
+    @GetMapping("/catalog") public ApiResponse<?> catalog(){var m=access.current();return ApiResponse.ok(contracts.catalog(TenantContext.requireTenantId(),m.role()==MemberRole.OWNER?m.userId():null));}
     @GetMapping public ApiResponse<PlanContractService.State> state(){
         var member=access.current();
         return ApiResponse.ok(contracts.state(TenantContext.requireTenantId(),member.role()==MemberRole.OWNER,member.userId()));

@@ -65,6 +65,7 @@ public class PaymentCommandService {
         checkoutTx=new TransactionTemplate(manager);
         checkoutTx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
+    @org.springframework.beans.factory.annotation.Autowired private CheckoutRules checkoutRules;
     public static final String CASHIER_AGREEMENT="cashier-v1";
     private record Cashier(String payment,String mode,int amount,Instant expires,String code,Instant codeIssued) {}
     public record CheckoutView(OrderView order,PaymentView payment,boolean confirming) {}
@@ -100,6 +101,7 @@ public class PaymentCommandService {
                 .findById(tenantId, orderId)
                 .orElseThrow(() -> new BizException(1604, "订单不存在"));
         requireRechargeOwner(order);
+        if(checkoutRules!=null&&checkoutRules.snapshot(order)!=null)throw new BizException(1603,"请从收银台确认适用协议");
         if(cashier(order)!=null)throw new BizException(1603,"请从原订单的收银台继续支付");
         requirePayable(order);
         Optional<BillingPayment> existingAlipay = alipayPayment(order);
@@ -172,17 +174,31 @@ public class PaymentCommandService {
         return issueAlipayCheckout(order, existing);
     }
 
+    @Transactional(readOnly=true)
+    public CheckoutRules.Published checkoutRules(TenantId tenant,String id){
+        workspaceAccess.require(MemberRole.OWNER);
+        if(id!=null){
+            var order=orderRepository.findById(tenant,id).orElseThrow(()->new BizException(1604,"订单不存在"));
+            if(checkoutRules.snapshot(order)==null)return new CheckoutRules.Published(CASHIER_AGREEMENT,null,null,null,null);
+        }
+        return checkoutRules.published();
+    }
+
     public CheckoutView prepareCheckout(TenantId tenant,String id,String agreement) {
-        if(!CASHIER_AGREEMENT.equals(agreement))throw new BizException(400,"请确认当前版本的付费服务协议");
-        var initialized=checkoutTx.execute(s->initializeCheckout(tenant,id));
+        var initialized=checkoutTx.execute(s->initializeCheckout(tenant,id,agreement));
         if(initialized!=null)return initialized; // A verified terminal state was committed, not rolled back as an error.
         return checkoutTx.execute(s->issueCheckout(tenant,id));
     }
 
-    private CheckoutView initializeCheckout(TenantId tenant,String id) {
+    private CheckoutView initializeCheckout(TenantId tenant,String id,String agreement) {
         var order=lockCheckoutOrder(tenant,id);
         if(order.status()!=OrderStatus.PENDING_PAY)return checkoutView(order,null,null,false);
+        var evidence=checkoutRules.evidence(order,agreement);
         var existingCashier=cashier(order);
+        if(existingCashier!=null && evidence.rules()!=null && billingJdbc.queryForObject("""
+                SELECT COUNT(*) FROM billing_checkout WHERE order_id=? AND tenant_id=? AND rules_digest=? AND quote_digest=?
+                """,Integer.class,id,tenant.value(),evidence.rules(),evidence.quote())!=1)
+            throw new BizException(409,"原订单的金额或协议已变化，请先核对并关闭原单");
         if(existingCashier!=null)return renewCheckout(order,existingCashier);
         var attempts=paymentRepository.findByOrder(tenant,id);
         if(attempts.size()>1)throw new BizException(1610,"原订单有多笔渠道记录，请先核对原单");
@@ -212,9 +228,9 @@ public class PaymentCommandService {
         if(payment.amountFen()!=order.payableFen())throw new BizException(1609,"原支付金额与确认的订单金额不一致");
         var owner=workspaceAccess.require(MemberRole.OWNER);
         billingJdbc.update("""
-                INSERT INTO billing_checkout(order_id,tenant_id,payment_id,actor_user_id,agreement_version,amount_fen,mode,accepted_at,expires_at)
-                VALUES(?,?,?,?,?,?,?,?,?)
-                """,id,tenant.value(),payment.id(),owner.userId(),CASHIER_AGREEMENT,order.payableFen(),mode,Timestamp.from(now),ts(expires));
+                INSERT INTO billing_checkout(order_id,tenant_id,payment_id,actor_user_id,agreement_version,amount_fen,mode,accepted_at,expires_at,rules_digest,quote_digest)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                """,id,tenant.value(),payment.id(),owner.userId(),evidence.version(),order.payableFen(),mode,Timestamp.from(now),ts(expires),evidence.rules(),evidence.quote());
         return null; // The channel ID and agreement are durable before calling precreate.
     }
 
