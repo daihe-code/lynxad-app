@@ -1,5 +1,5 @@
 <template>
-  <ReferenceModal class="add-material-dialog" :class="{ 'video-upload-dialog': source === 'UPLOAD' && type === 'VIDEO', 'carousel-upload-dialog': localCarousel, 'compact-upload-dialog': type === 'IMAGE' && needsUploadFile || localCarousel && !carouselForm.started }" title="新增素材" :width="1020" :busy="locked" @close="close">
+  <ReferenceModal class="add-material-dialog" :class="{ 'video-upload-dialog': source === 'UPLOAD' && type === 'VIDEO', 'carousel-upload-dialog': localCarousel }" title="新增素材" :width="868" :busy="locked" @close="close">
     <template #header-extra><div class="current-product"><img v-if="product?.imageUrl" :src="product.imageUrl" alt="" /><span>当前商品<strong>{{ product?.name }}</strong></span></div></template>
     <div class="format-tabs" role="tablist" aria-label="新增素材类型"><button v-for="(label, key) in formats" :key="key" type="button" role="tab" :aria-selected="type === key" :disabled="locked" @click="chooseType(key)">{{ label }}</button></div>
     <div v-if="!localCarousel || !carouselForm.started" class="source-row"><span>添加方式</span><div class="source-options" role="group" aria-label="素材来源"><button v-for="(label, key) in availableSources" :key="key" type="button" :aria-pressed="source === key" :disabled="locked || key === 'AI' && generationBusy" @click="chooseSource(key)"><span class="radio-dot" />{{ label }}</button></div></div>
@@ -10,7 +10,7 @@
       <div v-if="loading" class="library-state" role="status">正在加载{{ kindLabel }}…</div>
       <div v-else-if="loadError" class="library-state" role="alert"><p>{{ loadError }}</p><button type="button" :disabled="locked" @click="loadLibrary()">重试</button></div>
       <div v-else-if="!items.length" class="library-state"><p>暂无{{ kindLabel }}，可切换至“本地上传”。</p><button v-if="scope === 'RELATED'" type="button" :disabled="locked" @click="showAll">查看{{ allLabel }}</button><button type="button" :disabled="locked" @click="chooseSource('UPLOAD')">本地上传</button></div>
-      <div v-else class="asset-grid" role="group" :aria-label="`${kindLabel}素材库`"><article v-for="item in items" :key="`${item.id}:${previewVersion}`" :class="{ selected: librarySelected?.id === item.id }"><button type="button" class="asset-select" :aria-pressed="librarySelected?.id === item.id" :aria-label="`选择 ${item.filename}`" :disabled="locked" @click="librarySelected = item"><span class="asset-preview"><AssetThumbnail :item="item" fit="contain" /></span><span class="check-mark">{{ librarySelected?.id === item.id ? '✓' : '' }}</span><strong :title="item.filename">{{ item.filename }}</strong><small>{{ materialMeta(item) }}</small><small>{{ item.source === 'UPLOAD' ? '本地上传' : item.source === 'LYNX' ? '智能生成' : '千川素材' }} · {{ createdDate(item.createdAt) }}</small></button><button type="button" class="preview-button" :class="{ 'preview-button--carousel': type === 'CAROUSEL' }" :aria-label="`预览 ${item.filename}`" :title="type === 'VIDEO' ? '播放预览' : type === 'CAROUSEL' ? '图文预览' : '图片预览'" :disabled="locked" @click="preview(item)"><ReferenceIcon :name="type === 'VIDEO' ? 'play' : 'eye'" /></button></article></div>
+      <div v-else class="asset-grid" role="group" :aria-label="`${kindLabel}素材库`"><article v-for="item in items" :key="`${item.id}:${previewVersion}`" :class="{ selected: librarySelected?.id === item.id }"><button type="button" class="asset-select" :aria-pressed="librarySelected?.id === item.id" :aria-label="`选择 ${item.filename}`" :disabled="locked" @click="librarySelected = item"><span class="asset-preview"><AssetThumbnail :item="item" fit="contain" /></span><span class="check-mark">{{ librarySelected?.id === item.id ? '✓' : '' }}</span><strong :title="item.filename">{{ item.filename }}</strong><small>{{ materialMeta(item) }}</small><small>{{ item.source === 'UPLOAD' ? '本地上传' : item.source === 'LYNX' ? '智能生成' : '千川素材' }} · <time>{{ createdDate(item.createdAt) }}</time></small></button><button type="button" class="preview-button" :class="{ 'preview-button--carousel': type === 'CAROUSEL' }" :aria-label="`预览 ${item.filename}`" :title="type === 'VIDEO' ? '播放预览' : type === 'CAROUSEL' ? '图文预览' : '图片预览'" :disabled="locked" @click="preview(item)"><ReferenceIcon :name="type === 'VIDEO' ? 'play' : 'eye'" /></button></article></div>
       <nav v-if="!loadError && !loading && total > 0" class="library-pager" :aria-label="`${kindLabel}分页`"><span>共 {{ total }} 条，每页 {{ pageSize }} 条</span><div><button type="button" :aria-label="`${kindLabel}上一页`" :disabled="locked || page <= 1" @click="changePage(page - 1)">上一页</button><span>第 {{ page }} / {{ totalPages }} 页</span><button type="button" :aria-label="`${kindLabel}下一页`" :disabled="locked || page >= totalPages" @click="changePage(page + 1)">下一页</button></div></nav>
     </div>
     <LocalMaterialUpload v-if="uploadMounted" ref="uploader" v-show="source === 'UPLOAD'" :active="source === 'UPLOAD'" :type="type" :account-id="state.accountId" :busy="busy || awaiting || batchSaving" :added-asset-ids="addedAssetIds" :batch-saving="batchSaving" :attach-error="uploadAttachError" @upload-batch="uploadBatch = $event" @blocked="uploadBlocked = $event" @files-changed="localFileCount = $event" @carousel-state="carouselForm = $event" @select="localSelected = $event" />
@@ -109,7 +109,7 @@ const previewUrls = computed(() => previewItem.value ? assetPreview(previewItem.
 const imagePreviewUrl = computed(() => previewUrls.value?.posterUrl || (previewItem.value?.type === 'IMAGE' ? previewUrls.value?.playUrl : ''));
 async function scrollPreview() {
   await nextTick();
-  // Wait for the loaded media and the scaled dialog to finish their layout.
+  // Wait for the loaded media and the dialog to finish their layout.
   await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
   const panel = previewPanel.value, body = panel?.closest<HTMLElement>('.reference-modal__body');
   if (!panel || !body) return;
@@ -188,59 +188,132 @@ function submit() {
 onUnmounted(() => { alive = false; ++loadNumber; });
 </script>
 <style scoped>
-.add-material-dialog{--add-material-scale:.85}
-.video-upload-dialog :deep(footer),.carousel-upload-dialog :deep(footer){border-top:1px solid #dedaff;padding-top:16px}
-.carousel-summary{display:flex;align-items:center;gap:9px;margin-right:auto;min-width:0;font-size:12px;line-height:1.6;color:#8781aa}.carousel-summary svg{width:18px;height:18px;flex-shrink:0}.carousel-upload-dialog .primary{min-width:185px}
-.carousel-upload-dialog .carousel-more{border-color:transparent;color:#5342ff;min-width:0}
-.video-upload-dialog .upload-more-link{border-color:transparent;color:#5342ff;min-width:0}
-.add-material-dialog :deep(.reference-modal__box){zoom:var(--add-material-scale);display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;padding:38px 46px 32px;border-radius:24px}
-.video-upload-dialog :deep(.reference-modal__box),.compact-upload-dialog :deep(.reference-modal__box){max-height:calc((100dvh - 48px) / var(--add-material-scale))}
-.add-material-dialog :deep(.reference-modal__body){overflow-y:auto;min-height:0;overscroll-behavior:contain;margin:34px 0 32px}
-.add-material-dialog :deep(header),.add-material-dialog :deep(footer){flex-shrink:0}
-.add-material-dialog :deep(header){gap:34px;align-items:center}
-.add-material-dialog :deep(header h2){font-size:26px;font-weight:700;white-space:nowrap;padding:24px 34px 24px 0;border-right:1px solid #d9d5ff}
-.add-material-dialog :deep(header button){align-self:flex-start;margin:12px 0 0 auto;color:#625e93}
-.add-material-dialog :deep(header button svg){width:26px;height:26px}
-.current-product{display:flex;align-items:center;gap:20px;flex:1;min-width:0;font-size:14px;color:#8884aa}
-.current-product img{width:98px;height:90px;object-fit:contain;border:1px solid #dedaff;border-radius:10px;flex-shrink:0;background:#fff}
-.current-product span{min-width:0}.current-product strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:#565180;font-size:16px;font-weight:500;line-height:1.6;margin-top:5px;max-width:400px}
-.format-tabs{display:flex;padding:4px;background:#f1efff;border-radius:12px}
-.format-tabs button{flex:1;min-height:58px;padding:10px 5px;border:1px solid transparent;border-radius:9px;color:#565180;background:transparent;font-size:18px}
-.format-tabs button[aria-selected=true]{border-color:#5b48ff;background:#fff;color:#171830;font-weight:600;box-shadow:0 0 0 3px #fff}
-.source-row{display:flex;align-items:center;gap:44px;margin:38px 0;color:#373455;font-size:18px}
-.source-row>span{flex-shrink:0;width:126px;font-weight:600}.source-options{display:flex;align-items:center;gap:100px;flex:1}
-.source-options button{display:inline-flex;align-items:center;gap:16px;color:#565180;white-space:nowrap;background:none;font-size:18px}
-.source-options button[aria-pressed=true]{color:#5344ff;font-weight:600}.radio-dot{box-sizing:border-box;width:29px;height:29px;border:2px solid #a7a0ca;border-radius:50%;flex-shrink:0}.source-options button[aria-pressed=true] .radio-dot{border:9px solid #5846ff;background:white}
-.ai-source{display:flex;align-items:center;gap:24px;padding:24px 30px;border-radius:12px;background:linear-gradient(110deg,#f2f0ff,#eeecff);color:#38316a}
-.ai-source>svg{width:38px;height:38px;flex-shrink:0;color:#5b48ff}.ai-source strong{font-size:17px;font-weight:600;line-height:1.7}.ai-source p{margin:5px 0 0;color:#7b73a7;font-size:16px;line-height:1.6}
-.hint{font-size:12px;line-height:1.7;color:#878aa5;margin:10px 0}.library-search{display:flex;align-items:center;gap:10px;margin:12px 0}.library-search input{min-width:0;flex:1;padding:9px 12px;border:1px solid #dedff2;border-radius:7px;font:inherit;font-size:12px}.library-search select{max-width:132px;border:1px solid #dedff2;border-radius:7px;padding:8px;font:inherit;font-size:12px;color:#555978;background:white}.library-search button{display:flex;align-items:center;gap:4px;white-space:nowrap;color:#5b55ff;font-size:12px}.library-search svg{width:14px;height:14px}.asset-grid{--asset-preview-height:clamp(112px,22dvh,192px);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.asset-grid article{position:relative;min-width:0;border:1px solid #dedff2;border-radius:9px;background:#fff;overflow:hidden}.asset-grid article.selected{border-color:#5b55ff;background:#f6f5ff}.asset-select{width:100%;height:100%;padding:8px;text-align:left;color:#30344e;background:transparent}.asset-preview{position:relative;display:block;height:var(--asset-preview-height);border-radius:5px;overflow:hidden;background:#f5f5fa}.asset-select strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;margin-top:8px;line-height:20px}.asset-select small{display:block;font-size:11px;line-height:18px;color:#878aa5}.check-mark{position:absolute;top:12px;right:12px;border:1px solid #bdbfcc;border-radius:50%;width:15px;height:15px;line-height:15px;text-align:center;background:white;font-size:10px}.selected .check-mark{background:#5b55ff;border-color:#5b55ff;color:white}.preview-button{position:absolute;right:12px;top:calc(var(--asset-preview-height) - 20px);width:24px;height:24px;background:#30344e99;color:#fff;border-radius:50%;display:grid;place-items:center}.preview-button svg{width:16px;height:16px}.library-state{min-height:210px;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;align-content:center;color:#878aa5;font-size:13px}.library-state p{width:100%;text-align:center}.library-state button{color:#5b55ff;padding:8px;border:1px solid #dcd9ff;border-radius:6px}.library-pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;font-size:12px;color:#878aa5}.library-pager>div{display:flex;gap:12px}.library-pager button{color:#5b55ff}.selection-count{margin-right:auto;font-size:12px;color:#555978;align-self:center}.primary,.secondary{min-height:62px;padding:12px 34px;border-radius:11px;border:1px solid #dcd8fb;font-size:18px}.primary{min-width:200px}.secondary{min-width:130px}.primary{color:white;background:#5342ff;border-color:#5342ff}.secondary{color:#555978;background:white}button:disabled{opacity:.45;cursor:not-allowed}.error{color:#dc5966;font-size:12px;line-height:1.7}.preview-panel{padding:14px;border:1px solid #e5e5f3;border-radius:10px;margin-top:16px}.preview-panel>div{display:flex;justify-content:space-between;align-items:center;gap:12px}.preview-panel strong{font-size:12px;overflow-wrap:anywhere}.preview-panel button{flex-shrink:0;color:#5b55ff}.preview-panel video,.preview-panel img{display:block;width:100%;max-height:280px;object-fit:contain;background:#f5f5fa;margin-top:10px}input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid #8584ff;outline-offset:2px}
-.preview-button--carousel{width:30px;height:30px;top:calc(var(--asset-preview-height) - 26px);border:1px solid #dcd9ff;border-radius:7px;background:#fff;color:#5b55ff;box-shadow:0 2px 6px #30344e1a}.preview-button--carousel svg{width:19px;height:19px}
-/* Cancel inherited zoom for native video controls while preserving the visible player size. */
-.preview-panel video{zoom:calc(1 / var(--add-material-scale));max-height:calc(280px * var(--add-material-scale));margin-top:calc(10px * var(--add-material-scale))}
-.preview-panel video:fullscreen{zoom:1;width:100%;height:100%;max-height:none;margin:0}
-@media(max-width:980px){.source-options{gap:24px}.add-material-dialog :deep(header){gap:16px}.add-material-dialog :deep(header h2){font-size:20px;padding:15px 16px 15px 0}.current-product{gap:12px}.current-product img{width:64px;height:64px}.current-product strong{font-size:14px}.source-row{gap:18px;font-size:16px}.source-row>span{width:auto}.source-options button{font-size:15px;gap:8px}.radio-dot{width:22px;height:22px}.source-options button[aria-pressed=true] .radio-dot{border-width:7px}.ai-source{padding:20px;gap:14px}.ai-source strong{font-size:15px}.ai-source p{font-size:14px}.primary,.secondary{min-height:48px;min-width:0;font-size:15px}.format-tabs button{font-size:16px;min-height:48px}}
-@media(min-width:640px){
-  .compact-upload-dialog{--add-material-scale:clamp(.6,calc((100dvh - 48px) / 840px),.8)}
-  .compact-upload-dialog :deep(.reference-modal__box){padding:26px 32px 22px}
-  .compact-upload-dialog :deep(.reference-modal__body){margin:16px 0}
-  .compact-upload-dialog :deep(header){gap:24px}
-  .compact-upload-dialog :deep(header h2){padding:16px 26px 16px 0}
-  .compact-upload-dialog .current-product img{width:72px;height:66px}
-  .compact-upload-dialog .format-tabs button{min-height:50px}
-  .compact-upload-dialog .source-row{margin:16px 0}
-  .compact-upload-dialog .primary,.compact-upload-dialog .secondary{min-height:48px;padding:10px 24px}
-  .compact-upload-dialog :deep(.drop-zone--file){min-height:260px;padding:20px;gap:12px}
-  .compact-upload-dialog :deep(.drop-zone--file>svg){width:52px;height:52px}
-  .compact-upload-dialog :deep(.drop-zone--file strong){font-size:18px}
-  .compact-upload-dialog :deep(.file-select-button){min-height:44px;font-size:16px;padding:10px 22px}
-  .compact-upload-dialog :deep(.carousel-local-upload .form-field){margin-bottom:16px}
-  .compact-upload-dialog :deep(.carousel-local-upload .audio-field){margin-bottom:0}
-  .compact-upload-dialog :deep(.carousel-local-upload .field-heading){margin-bottom:8px}
-  .compact-upload-dialog :deep(.carousel-local-upload .counted-field){margin-top:8px}
-  .compact-upload-dialog :deep(.carousel-local-upload .counted-field input){height:40px}
-  .compact-upload-dialog :deep(.carousel-local-upload .counted-field textarea){height:76px;min-height:64px}
-  .compact-upload-dialog :deep(.carousel-local-upload .empty-images){height:72px}
-  .compact-upload-dialog :deep(.carousel-local-upload .requirements){margin-top:8px}
+.add-material-dialog { grid-template-columns: minmax(0, 1fr); }
+.add-material-dialog :deep(.reference-modal__box) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 28px 36px 24px;
+  border-radius: 20px;
+  font-size: 14px;
+  line-height: 1.5;
 }
-@media(max-width:639px){.carousel-upload-dialog :deep(footer){flex-wrap:wrap}.carousel-summary{flex-basis:100%;font-size:11px}.carousel-upload-dialog .primary{min-width:0}.current-product img{width:48px;height:48px}.add-material-dialog :deep(header){gap:12px;flex-wrap:wrap}.add-material-dialog :deep(header h2){border:0;padding:0}.current-product{order:3;flex-basis:100%}.add-material-dialog :deep(header button){margin:0 0 0 auto}.add-material-dialog :deep(.reference-modal__body){margin:24px 0}.source-options{justify-content:flex-start;flex-wrap:wrap}.ai-source>svg{width:28px;height:28px}.add-material-dialog :deep(.reference-modal__box){padding:20px 16px}.source-row{gap:12px;flex-wrap:wrap}.source-options{gap:15px}.library-search{flex-wrap:wrap;gap:8px}.library-search input{min-width:140px}.asset-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.library-pager{justify-content:center}.selection-count{font-size:11px}.primary,.secondary{padding:10px 12px}}
+.add-material-dialog :deep(.reference-modal__body) {
+  overflow-y: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  margin: 22px 0;
+}
+.add-material-dialog :deep(header), .add-material-dialog :deep(footer) { flex-shrink: 0; align-items: center; }
+.add-material-dialog :deep(header) { gap: 24px; }
+.add-material-dialog :deep(header h2) { font-size: 22px; font-weight: 700; white-space: nowrap; padding: 16px 24px 16px 0; border-right: 1px solid #d9d5ff; }
+.add-material-dialog :deep(header button) { align-self: flex-start; margin: 6px 0 0 auto; color: #625e93; }
+.add-material-dialog :deep(header button svg) { width: 22px; height: 22px; }
+.current-product { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; color: #696d88; }
+.current-product img { width: 76px; height: 70px; object-fit: contain; border: 1px solid #dedaff; border-radius: 9px; flex-shrink: 0; background: #fff; }
+.current-product span { min-width: 0; }
+.current-product strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: #565180; font-weight: 500; margin-top: 4px; max-width: 400px; text-wrap: balance; }
+
+.format-tabs { display: flex; padding: 4px; background: #f1efff; border-radius: 10px; }
+.format-tabs button { flex: 1; min-height: 40px; padding: 6px 4px; border: 1px solid transparent; border-radius: 7px; color: #565180; background: transparent; font-size: 15px; }
+.format-tabs button[aria-selected=true] { border-color: #5b48ff; background: #fff; color: #171830; font-weight: 600; box-shadow: 0 0 0 3px #fff; }
+.source-row { display: flex; align-items: center; gap: 32px; margin: 16px 0; color: #373455; font-size: 15px; }
+.source-row > span { flex-shrink: 0; width: 104px; font-weight: 600; }
+.source-options { display: flex; flex-wrap: wrap; gap: 4px clamp(20px, 6vw, 76px); }
+.source-options button { display: inline-flex; align-items: center; gap: 9px; min-height: 36px; color: #565180; white-space: nowrap; background: none; }
+.source-options button[aria-pressed=true] { color: #5344ff; font-weight: 600; }
+.radio-dot { width: 18px; height: 18px; border: 1.5px solid #a7a0ca; border-radius: 50%; flex-shrink: 0; }
+.source-options button[aria-pressed=true] .radio-dot { border: 5px solid #5846ff; background: white; }
+.ai-source { display: flex; align-items: center; gap: 16px; padding: 20px 24px; border-radius: 12px; background: linear-gradient(110deg,#f2f0ff,#eeecff); color: #38316a; }
+.ai-source > svg { width: 32px; height: 32px; flex-shrink: 0; color: #5b48ff; }
+.ai-source strong { font-size: 15px; font-weight: 600; line-height: 1.7; }
+.ai-source p { margin: 5px 0 0; color: #696485; line-height: 1.6; }
+
+.hint { line-height: 1.7; color: #696d88; margin: 10px 0; }
+.library-search { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.library-search input, .library-search select { height: 36px; border: 1px solid #dedff2; border-radius: 7px; padding: 0 10px; font: inherit; color: #555978; background: white; }
+.library-search input { min-width: 0; flex: 1; }
+.library-search input::placeholder { color: #787e97; }
+.library-search button { display: flex; align-items: center; gap: 4px; min-height: 36px; white-space: nowrap; color: #5147e6; }
+.library-search svg { width: 16px; height: 16px; }
+.asset-grid { --asset-preview-height: clamp(112px, 19dvh, 164px); display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
+.asset-grid article { position: relative; min-width: 0; border: 1px solid #dedff2; border-radius: 9px; background: #fff; overflow: hidden; }
+.asset-grid article.selected { border-color: #5b55ff; background: #f6f5ff; }
+.asset-select { width: 100%; height: 100%; padding: 8px; text-align: left; color: #30344e; background: transparent; }
+.asset-preview { position: relative; display: block; height: var(--asset-preview-height); border-radius: 5px; overflow: hidden; background: #f5f5fa; }
+.asset-select strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 8px; font-weight: 600; }
+.asset-select small { display: block; font-size: inherit; color: #696d88; }
+.asset-select time { white-space: nowrap; }
+.check-mark { position: absolute; top: 12px; right: 12px; border: 1px solid #bdbfcc; border-radius: 50%; width: 16px; height: 16px; line-height: 14px; text-align: center; background: white; font-size: 12px; }
+.selected .check-mark { background: #5b55ff; border-color: #5b55ff; color: white; }
+.preview-button { position: absolute; right: 12px; top: calc(var(--asset-preview-height) - 20px); width: 24px; height: 24px; background: #30344e99; color: #fff; border-radius: 50%; display: grid; place-items: center; }
+.preview-button svg { width: 16px; height: 16px; }
+.preview-button--carousel { width: 30px; height: 30px; top: calc(var(--asset-preview-height) - 26px); border: 1px solid #dcd9ff; border-radius: 7px; background: #fff; color: #5b55ff; box-shadow: 0 2px 6px #30344e1a; }
+.preview-button--carousel svg { width: 19px; height: 19px; }
+.library-state { min-height: 210px; display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; align-content: center; color: #696d88; }
+.library-state p { width: 100%; text-align: center; }
+.library-state button { color: #5147e6; padding: 8px; border: 1px solid #dcd9ff; border-radius: 6px; }
+.library-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; margin-top: 12px; color: #696d88; }
+.library-pager > div { display: flex; align-items: center; gap: 12px; }
+.library-pager button { min-height: 32px; color: #5147e6; }
+.preview-panel { padding: 14px; border: 1px solid #e5e5f3; border-radius: 10px; margin-top: 16px; }
+.preview-panel > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.preview-panel strong { overflow-wrap: anywhere; }
+.preview-panel button { flex-shrink: 0; color: #5147e6; }
+.preview-panel video, .preview-panel img { display: block; width: 100%; max-height: 280px; object-fit: contain; background: #f5f5fa; margin-top: 10px; }
+.preview-panel video:fullscreen { width: 100%; height: 100%; max-height: none; margin: 0; }
+
+.video-upload-dialog :deep(footer), .carousel-upload-dialog :deep(footer) { border-top: 1px solid #dedaff; padding-top: 14px; }
+.selection-count, .carousel-summary { min-width: 0; margin-right: auto; color: #555978; }
+.carousel-summary { display: flex; align-items: center; gap: 8px; }
+.carousel-summary svg { width: 18px; height: 18px; flex-shrink: 0; }
+.primary, .secondary { min-height: 42px; padding: 8px 20px; border-radius: 8px; border: 1px solid #dcd8fb; font-size: 15px; flex-shrink: 0; }
+.primary { min-width: 144px; color: white; background: #5342ff; border-color: #5342ff; }
+.secondary { min-width: 88px; color: #555978; background: white; }
+.carousel-upload-dialog .carousel-more, .video-upload-dialog .upload-more-link { border-color: transparent; color: #5342ff; min-width: 0; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.error { color: #dc5966; line-height: 1.7; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid #8584ff; outline-offset: 2px; }
+
+@media (max-width: 760px), (max-height: 760px) {
+  .add-material-dialog :deep(.reference-modal__box) { padding: 20px 24px; }
+  .add-material-dialog :deep(.reference-modal__body) { margin: 16px 0; }
+  .add-material-dialog :deep(header) { gap: 16px; }
+  .add-material-dialog :deep(header h2) { font-size: 20px; padding: 12px 16px 12px 0; }
+  .current-product img { width: 60px; height: 60px; }
+  .source-row { gap: 18px; margin: 10px 0; }
+  .source-row > span { width: auto; }
+}
+@media (max-width: 760px) {
+  .asset-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .source-options { column-gap: 20px; }
+  .add-material-dialog :deep(footer) { flex-wrap: wrap; }
+}
+@media (max-width: 639px) {
+  .add-material-dialog { padding: 12px; }
+  .add-material-dialog :deep(.reference-modal__box) { padding: 18px 16px; max-height: calc(100dvh - 24px); }
+  .add-material-dialog :deep(header) { gap: 10px; flex-wrap: wrap; }
+  .add-material-dialog :deep(header h2) { border: 0; padding: 0; }
+  .add-material-dialog :deep(header button) { margin: 0 0 0 auto; }
+  .current-product { order: 3; flex-basis: 100%; gap: 10px; }
+  .current-product img { width: 48px; height: 48px; }
+  .format-tabs button, .source-row { font-size: 14px; }
+  .source-row { flex-direction: column; align-items: stretch; gap: 2px; }
+  .source-options { gap: 4px 12px; }
+  .source-options button { gap: 5px; }
+  .ai-source { padding: 14px; gap: 10px; }
+  .ai-source > svg { width: 26px; height: 26px; }
+  .library-search { flex-wrap: wrap; gap: 8px; }
+  .library-search input { flex-basis: calc(100% - 48px); }
+  .library-search select { flex: 1; }
+  .asset-grid { gap: 8px; }
+  .library-pager { justify-content: center; }
+  .add-material-dialog :deep(footer) { gap: 8px; }
+  .carousel-summary { flex-basis: 100%; }
+  .primary, .secondary { min-width: 0; padding: 8px 12px; font-size: 14px; }
+}
+@media (max-width: 359px) {
+  .asset-grid { grid-template-columns: minmax(0,1fr); }
+  .selection-count { flex-basis: 100%; }
+}
 </style>
