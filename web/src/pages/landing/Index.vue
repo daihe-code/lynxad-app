@@ -45,7 +45,7 @@
         <div class="ml-auto flex items-center gap-2 sm:gap-3">
           <template v-if="verifiedLogin">
             <a class="home-workspace" href="/campaigns" :aria-busy="checkingTrial" @click.prevent="goTrial"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.7"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.7"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.7"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.7"/></svg><span>进入工作台</span></a>
-            <span class="home-account hidden sm:inline-flex"><UserMenu /></span>
+            <span class="home-account hidden sm:inline-flex"><UserMenu appearance="home" /></span>
           </template>
           <template v-else>
             <router-link class="btn btn--outline btn--md hidden sm:inline-flex" to="/login">登录</router-link>

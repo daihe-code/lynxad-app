@@ -3,8 +3,13 @@
     <span class="user-menu-hint">
   <el-popover v-model:visible="open" placement="bottom-end" :width="236" :offset="24" trigger="click" popper-class="lynx-user-popover" :show-arrow="false">
     <template #reference>
-      <button ref="trigger" type="button" class="user-menu-trigger" :class="{ 'is-open': open }" aria-label="用户菜单" aria-haspopup="menu" :aria-expanded="open" aria-controls="user-menu-panel" @keydown="triggerKey">
-        <img src="/shigexiang-logo.svg" alt="" width="36" height="36">
+      <button ref="trigger" type="button" class="user-menu-trigger" :class="{ 'is-open': open, 'user-menu-trigger--home': appearance === 'home' }" aria-label="用户菜单" aria-haspopup="menu" :aria-expanded="open" aria-controls="user-menu-panel" @keydown="triggerKey">
+        <span class="user-menu-avatar" aria-hidden="true">
+          <img v-if="avatarUrl && !avatarError" :key="avatarUrl" :src="avatarUrl" alt="" @error="avatarError=true">
+          <template v-else>{{ initial }}</template>
+        </span>
+        <span class="user-menu-name">{{ name }}</span>
+        <AccountIcon name="caret" class="um-caret" />
       </button>
     </template>
     <section id="user-menu-panel" ref="panel" class="um" role="menu" aria-label="用户菜单" @keydown="menuKey">
@@ -31,10 +36,14 @@ import { useUserStore } from '@/stores/user';
 import AccountIcon from '@/pages/accounts/AccountIcon.vue';
 import AccountWorkspaceSwitch from '@/pages/accounts/AccountWorkspaceSwitch.vue';
 
-const props = defineProps<{ fallbackName?: string }>();
+const props = defineProps<{ appearance?: 'default' | 'home'; fallbackName?: string }>();
 const user = useUserStore(), route = useRoute(), router = useRouter();
 const open = ref(false), trigger = ref<HTMLButtonElement>(), panel = ref<HTMLElement>();
-const name = computed(() => user.me?.nickname || props.fallbackName || '我的账户');
+const name = computed(() => user.me?.nickname?.trim() || props.fallbackName || '用户');
+const initial = computed(() => Array.from(name.value)[0]);
+const avatarUrl = computed(() => user.me?.avatarUrl?.trim());
+const avatarError = ref(false);
+watch(avatarUrl, () => { avatarError.value = false; });
 const {canSwitch}=useAccountWorkspaces(),switching=ref(false);
 const subtitle = computed(() => [user.me?.teamWorkspace ? teamRoleLabel(user.me.memberRole) : '个人工作',user.me?.tenantName].filter(Boolean).join(' · '));
 watch(() => route.fullPath, () => { open.value = false; });
@@ -62,9 +71,18 @@ async function logout() { open.value = false; await user.logout(); void router.p
 
 <style scoped>
 .user-menu-hint { display: inline-flex; }
-.user-menu-trigger { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
-.user-menu-trigger:hover, .user-menu-trigger.is-open { background: var(--color-primary-soft); }
+.user-menu-trigger { display: flex; align-items: center; gap: 8px; border: 0; background: transparent; border-radius: 999px; padding: 4px 12px 4px 4px; font-family: inherit; font-size: 15px; font-weight: 500; line-height: 1; color: var(--color-ink, #1a1b2e); cursor: pointer; }
+.user-menu-trigger:hover, .user-menu-trigger.is-open { background: var(--color-primary-soft, #f7f8fe); }
+.user-menu-avatar { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: none; border-radius: 50%; color: #fff; background: linear-gradient(135deg,#575cf6,#a165ef); }
+.user-menu-avatar img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.um-caret { width: 12px; height: 12px; color: var(--color-muted); }
 .um__switch { width: 100%; text-align: left; border: 0; background: transparent; font-family: inherit; cursor: pointer; }
+.user-menu-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-menu-trigger--home { height: 40px; padding: 0 14px 0 4px; background: rgb(var(--c-primary-soft,238 236 255)); }
+.user-menu-trigger--home:hover, .user-menu-trigger--home.is-open { background: rgb(var(--c-primary-soft,238 236 255)); }
+.user-menu-trigger--home .user-menu-avatar { width: 32px; height: 32px; }
+.user-menu-trigger--home .user-menu-name { font-size: 14px; max-width: 96px; }
+@media (max-width: 639px) { .user-menu-name { max-width: 70px; } }
 .um { text-align: left; color: #4e5069; }
 .um__hd { display: flex; align-items: center; gap: 9px; padding: 13px 14px; border-bottom: 1px solid #e6e8f2; }
 .um__who { min-width: 0; }

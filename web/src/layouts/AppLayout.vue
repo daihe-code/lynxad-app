@@ -127,6 +127,7 @@ const active = computed(() => {
   align-items: center;
   gap: 12px;
 }
+.campaign-list-topbar :deep(.user-menu-name) { max-width: 96px; }
 .account-context-loading { padding: 40px 24px; text-align: center; color: #7c7f99; font-size: 14px; }
 .main {
   flex: 1;
@@ -185,5 +186,7 @@ const active = computed(() => {
 @media (max-width: 639px) { .reference-header .right { gap: 4px; } }
 @media (max-width: 639px) {
   .reference-header .campaign-list-topbar .topbar-inner { padding: 0 12px; }
+  .reference-header .campaign-list-topbar :deep(.user-menu-name) { display: none; }
+  .reference-header .campaign-list-topbar :deep(.user-menu-trigger) { padding-right: 4px; }
 }
 </style>
