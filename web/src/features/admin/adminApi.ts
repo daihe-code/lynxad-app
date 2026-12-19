@@ -43,13 +43,13 @@ export async function adminLogout() { try { await post('/auth/logout', {}); } fi
 export const getAdminPhones = () => get<AdminMe[]>('/admin-phones');
 export const grantAdminPhone = (phone: string) => post<AdminMe>('/admin-phones', { phone });
 export interface AdminPage<T> { records: T[]; total: number; pageNum: number; pageSize: number }
-export interface AdminUser { id: string; phone: string; nickname?: string; email?: string; status: string; registeredAt: string; hasPassword: boolean; companyName?: string; industry?: string; tenantId?: string; tenantName?: string; memberRole?: string; packageType: string; packageStatus: string; planCode?: string; expiresAt?: string; lastLoginAt?: string; loginCount: number }
+export interface AdminUser { id: string; phone: string; nickname?: string; email?: string; status: string; registeredAt: string; hasPassword: boolean; companyName?: string; industry?: string; tenantId?: string; tenantName?: string; memberRole?: string; packageType: string; packageStatus: string; planCode?: string; expiresAt?: string; lastLoginAt?: string; loginCount: number; closureStartedAt?: string; closedAt?: string }
 export interface AdminPackage { planCode: string; status: string; startedAt: string; expiresAt: string; autoRenew?: boolean; payMethod?: string; nextPlanCode?: string; updatedAt?: string; paidThisPeriod?: boolean }
-export interface AdminUserDetail { user: AdminUser; profile?: { avatarUrl?: string; companyScale?: string; position?: string; monthlyBudget?: string; adExperience?: string; coreDemand?: string; completedAt?: string }; subscription?: AdminPackage; trial?: AdminPackage; memberCount: number; adAccounts: number; adPlans: number }
+export interface AdminUserDetail { user: AdminUser; profile?: { avatarUrl?: string; companyScale?: string; position?: string; monthlyBudget?: string; adExperience?: string; coreDemand?: string; completedAt?: string }; subscription?: AdminPackage; trial?: AdminPackage; memberCount: number; adAccounts: number; adPlans: number; formerAccounts?: { id: string; name: string; role: string }[] }
 export interface AdminLoginLog { id: string; userId?: string; phone?: string; nickname?: string; method: string; result: string; failureReason?: string; ip?: string; userAgent?: string; createdAt: string }
 export interface PackageAdjustment { requestId: string; actorName: string; userId: string; tenantId: string; type: string; planCode?: string; days: number; beforeEnd?: string; afterEnd: string; reason: string; createdAt: string }
 export interface AdminAudit { id: string; actorName: string; action: string; result: string; userId?: string; tenantId?: string; description: string; ip?: string; userAgent?: string; createdAt: string }
-export interface AdminOverview { users: number; accounts: number; activePackages: number; activeTrials: number; todayLogins: number }
+export interface AdminOverview { users: number; selfClosedUsers: number; accounts: number; activePackages: number; activeTrials: number; todayLogins: number }
 export interface ExtendPackage { requestId: string; type: 'TRIAL' | 'SUBSCRIPTION'; planCode?: string; days: number; expectedEnd: string | null; reason: string }
 export const getAdminOverview = () => get<AdminOverview>('/overview');
 export const getAdminUsers = (params: Record<string, unknown>) => get<AdminPage<AdminUser>>('/users', params);

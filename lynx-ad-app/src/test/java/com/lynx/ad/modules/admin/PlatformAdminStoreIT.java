@@ -51,7 +51,7 @@ class PlatformAdminStoreIT {
         try (var c=ds.getConnection()) {
             for (String script : List.of("V7__api_oauth_operator_audit.sql", "V16__live_qianchuan_oauth.sql",
                     "V32__platform_admin.sql", "V52__workspace_account_system.sql", "V53__workspace_team_and_points.sql",
-                    "V64__ordinary_generation_points_overage.sql", "V72__point_batches.sql")) {
+                    "V64__ordinary_generation_points_overage.sql", "V68__self_account_closure.sql", "V72__point_batches.sql")) {
                 ScriptUtils.executeSqlScript(c, new ClassPathResource("db/migration-mysql/" + script));
             }
         }

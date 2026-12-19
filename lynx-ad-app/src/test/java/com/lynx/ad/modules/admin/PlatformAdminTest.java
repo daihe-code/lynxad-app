@@ -121,7 +121,7 @@ class PlatformAdminTest {
         var points=mock(AdminPointService.class);
         when(accounts.activePhone(phone)).thenReturn(Optional.of(account));when(accounts.account(account.id())).thenReturn(Optional.of(account));when(accounts.validSession(eq(account.id()),anyString(),any())).thenReturn(true);
         when(otp.verifyAndConsumeAdminLogin(phone,"197531")).thenReturn(true);
-        when(users.overview()).thenReturn(new AdminUserQuery.Overview(1,1,1,0,1));
+        when(users.overview()).thenReturn(new AdminUserQuery.Overview(1,1,1,0,1,2));
         class Registry extends InterceptorRegistry { List<Object> all(){return getInterceptors();} }
         var registry=new Registry();new AdminAccessConfiguration(auth).addInterceptors(registry);
         var mvc=MockMvcBuilders.standaloneSetup(new PlatformAdminController(auth,users,packages),
@@ -143,6 +143,9 @@ class PlatformAdminTest {
                 .content("{\"phone\":\"" + phone.value() + "\",\"code\":\"197531\"}")).andReturn().getResponse().getContentAsString();
         String token=new ObjectMapper().readTree(raw).path("data").path("token").asText();assertFalse(token.isEmpty());
         assertTrue(mvc.perform(get("/api/v1/admin/overview").header("Authorization","Bearer "+token)).andReturn().getResponse().getContentAsString().contains("\"users\":1"));
+        mvc.perform(get("/api/v1/admin/users").header("Authorization","Bearer "+token)
+                .param("q","测试").param("accountStatus","SELF_CLOSED")).andReturn();
+        verify(users).users("测试",null,"SELF_CLOSED",1,20);
         assertTrue(mvc.perform(post("/api/v1/admin/phone-blacklist").header("Authorization","Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"phone\":\"13900009801\",\"reason\":\"test\"}"))
                 .andReturn().getResponse().getContentAsString().contains("\"code\":0"));
