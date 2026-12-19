@@ -50,7 +50,8 @@ public final class OptimizationRulesEvaluator {
             OptimizationDiagnostics.enrich(result,policy.rules(),parameters);
             // A real spend check may still run when ROI/growth data or the short window is restricted.
             result.put("effective_monitoring",result.path("effective_monitoring").asBoolean()
-                && result.path("business_ready").asBoolean() && result.path("short_window_ready").asBoolean());
+                && (result.path("business_ready").asBoolean() || result.path("sample_observation").asBoolean())
+                && result.path("short_window_ready").asBoolean());
             return result;
         }catch(java.io.IOException e){throw new IllegalArgumentException("Invalid rule observation",e);}
     }
@@ -67,8 +68,14 @@ public final class OptimizationRulesEvaluator {
         var restarted=data.hasNonNull("optimization_restarted_at")
             ?Instant.parse(data.path("optimization_restarted_at").asText()):null;
         var history=result.putArray("rule_samples");
-        boolean complete=data.path("complete").asBoolean();
-        BigDecimal spend=decimal(data,"daily_spend"),revenue=decimal(data,"daily_net_revenue");
+        // A corrected previous-day total is not evidence for today's limit or minute deltas.
+        if(data.hasNonNull("daily_spend_date") && !observed.atZoneSameInstant(ZoneId.of("Asia/Shanghai"))
+                .toLocalDate().toString().equals(data.path("daily_spend_date").asText())){
+            result.put("complete",false);
+            result.remove(List.of("daily_spend","daily_net_revenue"));
+        }
+        boolean complete=result.path("complete").asBoolean();
+        BigDecimal spend=decimal(result,"daily_spend"),revenue=decimal(result,"daily_net_revenue");
         boolean spendReady=complete && spend!=null && spend.signum()>=0;
         boolean pending=data.path("execution_pending").asBoolean();
         String platformStatus=data.path("platform_status").asText();
@@ -154,7 +161,8 @@ public final class OptimizationRulesEvaluator {
         boolean runaway=false;
         if(protection){
             var item=advice(advice,"SPEND_PROTECTION","当天消耗达到保护金额","当天消耗 ¥"+spend.toPlainString()+"，保护金额 ¥"+rules.spendProtection()+"。");
-            boolean automatic=OptimizationRules.AUTO_PAUSE.equals(rules.protectionAction());
+            boolean automatic=OptimizationRules.AUTO_PAUSE.equals(rules.protectionAction())
+                    && !data.path("write_review_required").asBoolean();
             item.put("execution_allowed",automatic);item.put("requires_confirmation",!automatic);
             item.putObject("action").put("kind","PAUSE").put("expected","DELIVERING").put("target","PAUSED").put("cause","DAILY_LIMIT");
         }else if(spend.compareTo(rules.spendReminder())>=0)advice(advice,"SPEND_REMINDER","当天消耗达到提醒金额","当天消耗 ¥"+spend.toPlainString()+"，提醒金额 ¥"+rules.spendReminder()+"。");

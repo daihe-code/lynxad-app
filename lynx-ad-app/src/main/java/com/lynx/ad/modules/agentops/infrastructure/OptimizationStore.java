@@ -21,6 +21,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Repository
 public class OptimizationStore {
     public static final String AUTHORIZATION_HOLD = "AUTHORIZATION_REQUIRED";
+    public static final String WRITE_HOLD = "WRITE_REVIEW_REQUIRED";
     public static final String SERVICE_HOLD = "SERVICE_EXPIRED";
     public static final String REVISION_HOLD = "REVISION_REQUIRED";
     public static final String TERMINAL_HOLD = "PLAN_ENDED";
@@ -29,7 +30,7 @@ public class OptimizationStore {
     private static final String MANUAL_WRITE_REFRESH = "计划已发起手动操作，等待最新投放数据后重新判断";
 
     public static boolean lifecycleHold(String reason) {
-        return AUTHORIZATION_HOLD.equals(reason) || SERVICE_HOLD.equals(reason)
+        return AUTHORIZATION_HOLD.equals(reason) || WRITE_HOLD.equals(reason) || SERVICE_HOLD.equals(reason)
             || REVISION_HOLD.equals(reason) || TERMINAL_HOLD.equals(reason) || transferHold(reason);
     }
     public static boolean transferHold(String reason) { return TRANSFER_REVIEW_HOLD.equals(reason) || TRANSFER_INACTIVE_HOLD.equals(reason); }
@@ -187,6 +188,23 @@ public class OptimizationStore {
         });
     }
 
+    public void discardPendingRules(AdPlan plan,State state,String operator) {
+        tx.executeWithoutResult(status -> {
+            lockTenant(plan);
+            var current=getLocked(state);
+            if(current==null || current.version()!=state.version() || current.pendingRules()==null)
+                throw new BizException(1804,"待生效修改已变化，请刷新详情");
+            var now=Timestamp.from(Instant.now());
+            invalidateUnsent(current,now,"待生效修改已放弃，原建议已失效",true);
+            // Never clear a user's pause, a revoked grant, or a service/transfer restriction here.
+            jdbc.update("""
+                UPDATE optimization_policy SET pending_rules_json=NULL,policy_version=policy_version+1
+                WHERE tenant_id=? AND plan_id=?
+                """,current.tenant(),current.plan());
+            if(automationStore!=null)automationStore.pendingRulesDiscarded(plan,current,operator,now.toInstant());
+        });
+    }
+
     public void deferRules(AdPlan plan,State state,OptimizationRules rules,String hold,String operator) {
         tx.executeWithoutResult(status -> {
             lockTenant(plan);
@@ -313,7 +331,13 @@ public class OptimizationStore {
                 jdbc.update("UPDATE optimization_event SET status='SKIPPED',error_message='盯盘设置或利润资料已更新',finished_at=? WHERE tenant_id=? AND status='READY'",now,plan.tenantId().value());
             }
             jdbc.update("UPDATE optimization_policy SET baseline_json=NULL,auto_paused_reason=NULL,auto_paused_at=NULL WHERE tenant_id=? AND plan_id=?",plan.tenantId().value(),plan.id().value());
-            if(policy.rules()!=null || !"AUTO_LIMITED".equals(policy.mode()))jdbc.update("UPDATE optimization_policy SET hold_reason=NULL,pending_rules_json=NULL WHERE tenant_id=? AND plan_id=?",plan.tenantId().value(),plan.id().value());
+            if(policy.rules()!=null || !"AUTO_LIMITED".equals(policy.mode())) {
+                // A local edit while paused is not proof that a separate access/review block was resolved.
+                String remainingHold=!transferReview && !policy.enabled() && policy.rules()!=null && lifecycleHold(previousHold)
+                        ?previousHold:null;
+                jdbc.update("UPDATE optimization_policy SET hold_reason=?,pending_rules_json=NULL WHERE tenant_id=? AND plan_id=?",
+                        remainingHold,plan.tenantId().value(),plan.id().value());
+            }
             int changed=jdbc.update("UPDATE optimization_policy SET enabled=?,config_json=?,next_check_at=? WHERE tenant_id=? AND plan_id=?",policy.enabled(),encode(policy.withEconomics(List.of())),now,plan.tenantId().value(),plan.id().value());
             if(changed==0)jdbc.update("INSERT INTO optimization_policy(tenant_id,plan_id,policy_version,enabled,config_json,next_check_at) VALUES(?,?,1,?,?,?)",plan.tenantId().value(),plan.id().value(),policy.enabled(),encode(policy.withEconomics(List.of())),now);
             if(ruleMetrics!=null)ruleMetrics.reset(plan.tenantId().value(),plan.id().value());

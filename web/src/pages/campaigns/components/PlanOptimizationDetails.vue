@@ -285,6 +285,10 @@
           <PlanMonitoringRuleSummary v-if="data.view.pendingRules" :rules="data.view.pendingRules"
             title="待生效修改" :version="data.revisions?.pending?.number" note="当前未生效，须重新预检并确认"
             :description="ruleDifferences(data.view.policy.rules, data.view.pendingRules).join('；') || '配置值相同，仍需核对生效条件'" />
+          <el-button v-if="data.view.pendingRules && data.operations?.configure && !transferReview && !transferInactive && !planEnded"
+            link type="primary" :disabled="refreshing || closing || resuming" :loading="discarding" @click="discardPending">
+            放弃待生效修改
+          </el-button>
         </template>
         <section v-else-if="!detail"><h3>当前规则</h3><p>尚未设置盯盘规则。</p></section>
       </template>
@@ -313,7 +317,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { Clock, CircleCheck, Document, InfoFilled, Warning, Check, Setting, Files, DataAnalysis, VideoPlay, Histogram, Coin } from '@element-plus/icons-vue';
 import { ruleDifferences, checkRows, checkTime, monitoringFocus, monitoringTodos, patrolSummary } from '@/features/delivery/monitoringPresentation';
 import PlanOptimizationReviews from './PlanOptimizationReviews.vue';
@@ -323,7 +327,7 @@ import PlanOptimizationPauseDialog from './PlanOptimizationPauseDialog.vue';
 import PlanOptimizationResumeDialog from './PlanOptimizationResumeDialog.vue';
 import PlanOptimizationAuthorizationRecovery from './PlanOptimizationAuthorizationRecovery.vue';
 import { requestFailure } from '@/api/apiErrors';
-import { previewOptimizationDecision, confirmOptimizationDecision, startOptimizationReview, type DecisionPreview, type MonitoringRecommendation, getOptimizationDetails, recheckOptimization, pauseOptimizationRules, type OptimizationDetails, type OptimizationEvent, getOptimizationResumePreview, confirmOptimizationResume, type OptimizationResumePreview } from '@/features/delivery/optimizationApi';
+import { previewOptimizationDecision, confirmOptimizationDecision, startOptimizationReview, type DecisionPreview, type MonitoringRecommendation, getOptimizationDetails, recheckOptimization, pauseOptimizationRules, discardPendingOptimizationRules, type OptimizationDetails, type OptimizationEvent, getOptimizationResumePreview, confirmOptimizationResume, type OptimizationResumePreview } from '@/features/delivery/optimizationApi';
 import { isOptimizationPlanEnded, isPausedPlanResume, monitoringDuration, optimizationDetailState } from '@/features/delivery/optimizationDetails';
 import { isOptimizationConfigHold } from '@/features/delivery/optimizationRules';
 import { planStatusDisplay } from '@/features/delivery/planStatus';
@@ -372,7 +376,7 @@ const ruleSummaryNote = computed(() => planEnded.value || transferInactive.value
   transferReview.value ? '待核对' : paused.value ? '已暂停' : data.value?.view.holdReason ? state.value.label : '');
 const reviewingConfig = computed(() => !!data.value?.view.policy.rules && data.value.view.policy.enabled && isOptimizationConfigHold(data.value.view.holdReason));
 const canResume = computed(() => !planEnded.value && !transferReview.value && !transferInactive.value && (paused.value || !!data.value?.view.pendingRules ||
-  ['AUTHORIZATION_REQUIRED', 'SERVICE_EXPIRED', 'REVISION_REQUIRED'].includes(data.value?.view.holdReason || '')));
+  ['AUTHORIZATION_REQUIRED', 'SERVICE_EXPIRED', 'WRITE_REVIEW_REQUIRED', 'REVISION_REQUIRED'].includes(data.value?.view.holdReason || '')));
 const accountStatus = computed(() => data.value?.accountStatus || props.account?.status);
 const recoveryBlocked = computed(() => canResume.value && !!authorizationRecovery.value);
 const canCheckRecovery = computed(() => accountStatus.value === 'ACTIVE' && authorizationRecovery.value !== 'reauthorize');
@@ -479,6 +483,8 @@ function historyItem(event: OptimizationEvent) {
   entry.tag = report?.operator || '';
   const config = isSave(event) ? '规则 V' + event.version : '盯盘规则';
   switch (report?.activity) {
+    case 'DISCARD_PENDING':
+      return { ...entry, title: '已放弃待生效修改', subtitle: '原有暂停和执行限制保持不变' };
     case 'EDIT_PENDING':
       return { ...entry, title: '已保存待生效修改', subtitle: [config, '保存时未生效', ...ruleDifferences(report.previous_rules, rules)].join(' · ') };
     case 'TRANSFER_REVIEW_REQUIRED':
@@ -668,6 +674,30 @@ function openPauseConfirmation() {
   void loadTasks();
 }
 function showControlTasks() { if (closing.value) return; pauseConfirmOpen.value = false; emit('data', 'controls'); }
+const discarding = ref(false);
+async function discardPending() {
+  const current = data.value;
+  if (discarding.value || !current?.operations?.configure || !current.view.pendingRules) return;
+  const plan = props.planId, version = current.view.version;
+  discarding.value = true;
+  try {
+    await ElMessageBox.confirm('只放弃尚未生效的修改。已暂停的规则不会恢复，已撤销的自动执行授权不会重新生效。', '放弃待生效修改？',
+      { confirmButtonText: '确认放弃', cancelButtonText: '取消' });
+    if (disposed || props.planId !== plan || !data.value?.operations?.configure) return;
+    if (data.value.view.version !== version) return ElMessage.warning('规则已变化，请重新核对');
+    await discardPendingOptimizationRules(plan, version);
+    if (disposed || props.planId !== plan) return;
+    emit('saved');
+    await load();
+    ElMessage.success('已放弃待生效修改，原有暂停和执行限制保持不变');
+  } catch (cause) {
+    if (cause === 'cancel' || cause === 'close' || disposed || props.planId !== plan) return;
+    ElMessage.error(requestFailure(cause, { method: 'POST' }).message);
+    await load();
+  } finally {
+    discarding.value = false;
+  }
+}
 async function pauseOptimization() {
   if (planEnded.value || !data.value?.view.policy.enabled || closing.value) return;
   closing.value = true;
@@ -720,7 +750,8 @@ async function resumeOptimization() {
     if (isPausedPlanResume(preview)) tab.value = 'current';
     emit('saved');
     await load();
-    if (preview.outcome !== 'LIMIT_PAUSE') ElMessage.success('盯盘优化已恢复');
+    if (data.value?.view.holdReason === 'WRITE_REVIEW_REQUIRED') ElMessage.warning('平台拒绝写入，自动执行已暂停，请检查广告账户写权限');
+    else if (preview.outcome !== 'LIMIT_PAUSE') ElMessage.success('盯盘优化已恢复');
     else if (result.pauseStatus === 'SUCCEEDED') ElMessage.success('盯盘优化已恢复，广告计划已暂停');
     else if (result.pauseStatus === 'SKIPPED') ElMessage.warning('盯盘优化已恢复，本次暂停未执行');
     else ElMessage.info('盯盘优化已恢复，暂停结果待核实');

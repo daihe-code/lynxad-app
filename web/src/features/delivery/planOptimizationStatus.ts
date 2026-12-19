@@ -30,6 +30,7 @@ export function planOptimizationPresentation(plan: OptimizationPlan, state: Plan
   if (!state.enabled) return state.ruleBased ? { label: '已暂停', tone: 'warning', action } : { label: '已关闭', tone: 'muted', action };
   if (state.holdReason === 'AUTHORIZATION_REQUIRED') return { label: '待核对授权', tone: 'warning', action };
   if (state.holdReason === 'SERVICE_EXPIRED') return { label: '服务到期', tone: 'warning', action };
+  if (state.holdReason === 'WRITE_REVIEW_REQUIRED') return { label: '自动执行已暂停', tone: 'warning', action };
   if (state.holdReason === 'REVISION_REQUIRED') return { label: '规则待生效', tone: 'warning', action };
   if (state.holdReason) return { label: '需核对配置', tone: 'warning', action: planOptimizationEntryTab(plan, state) === 'optimization-review' ? '核对盯盘规则' : action };
   if (status.detail === 'TIME_NO_REACH' || ['PENDING_AUDIT', 'AUDIT', 'REAUDIT'].includes(status.group) || plan.qcStatus === 'PRE_ONLINE') return { label: '待投放生效', tone: 'muted', action };

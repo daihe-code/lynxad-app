@@ -57,9 +57,14 @@ public final class OptimizationDiagnostics {
         boolean sampleReady=recent!=null&&recent.cost.compareTo(strategy.minSpend())>=0;
         boolean contextReady=report.path("diagnostic_context").path("complete").asBoolean();
         boolean diagnosticsReady=strategy.approved() && sampleReady && ready;
-        boolean growthReady=diagnosticsReady && report.path("complete").asBoolean() && contextReady && strategy.riskModelApproved() && report.path("diagnostic_context").path("ledger_verified").asBoolean();
+        boolean dependenciesReady=strategy.approved() && ready && recent!=null && report.path("complete").asBoolean()
+                && contextReady && strategy.riskModelApproved() && report.path("diagnostic_context").path("ledger_verified").asBoolean();
+        boolean growthReady=diagnosticsReady && dependenciesReady;
+        // Small but complete samples are valid observation time, never permission for a growth decision.
+        report.put("sample_observation",dependenciesReady && !sampleReady);
         report.put("diagnostics_ready",diagnosticsReady).put("growth_ready",growthReady).put("business_ready",diagnosticsReady&&growthReady);
-        if(!growthReady)coverage.add("新增投入账本、独立任务风险或预算瓶颈尚未完整核实");
+        if(!dependenciesReady)coverage.add("新增投入账本、独立任务风险或预算瓶颈尚未完整核实");
+        else if(!sampleReady)coverage.add("样本较少，继续收集数据，暂不提出新增投入建议");
         var allAdvice=(ArrayNode)report.path("recommendations");
         for(int i=allAdvice.size()-1;i>=0;i--)if(allAdvice.get(i).path("type").asText().equals("ROI_PROTECTION")&&(!strategy.approved()||!sampleReady))allAdvice.remove(i);
         var grouped=new LinkedHashMap<String,ObjectNode>();

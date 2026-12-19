@@ -38,7 +38,8 @@ public final class OptimizationPatrol {
             check("ROI","目标ROI保护",businessStop,!frozen && mature?planAt:null,null,null,mature?"CHECKED":"WAITING",
                 mature?"已取得可判断的成熟净成交ROI窗口":"样本或成交回传尚不足以判断，继续观察"),
             check("GROWTH","增长机会洞察",businessStop,!frozen && growth?planAt:null,null,null,
-                growth?"CHECKED":"WAITING",growth?"已检查增长条件；新增投入仍须逐次确认":"依赖数据或风险账本尚未核齐，暂不放行新增投入")
+                growth?"CHECKED":"WAITING",growth?"已检查增长条件；新增投入仍须逐次确认":
+                    r.path("sample_observation").asBoolean()?"样本较少，继续观察，暂不新增投入":"依赖数据或风险账本尚未核齐，暂不放行新增投入")
         );
     }
 

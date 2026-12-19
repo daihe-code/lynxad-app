@@ -142,6 +142,17 @@ public class OptimizationRuleResumeService {
         if((state==null?0:state.version())!=version)throw changed();
     }
 
+    public void discardPending(TenantId tenant,PlanId id,long version,String operator) {
+        var plan=gateway.rulePlan(tenant.value(),id.value());
+        gateway.requireRuleOperator(plan);
+        var state=store.get(tenant,id).orElseThrow(this::changed);
+        requireVersion(state,version);
+        if(state.policy().rules()==null || state.pendingRules()==null || OptimizationMonitoringService.rulePlanEnded(plan)
+                || OptimizationStore.TERMINAL_HOLD.equals(state.holdReason()) || OptimizationStore.transferHold(state.holdReason()))
+            throw changed();
+        store.discardPendingRules(plan,state,operator);
+    }
+
     public void pause(TenantId tenant,PlanId id,long version,String operator) {
         var plan=gateway.rulePlan(tenant.value(),id.value());
         gateway.requireRuleOperator(plan);

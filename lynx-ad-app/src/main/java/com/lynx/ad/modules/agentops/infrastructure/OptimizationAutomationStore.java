@@ -192,6 +192,12 @@ public class OptimizationAutomationStore {
         }
         if(policy.enabled()||previouslyEnabled)notice(p.tenantId().value(),p.id().value(),"OPTIMIZATION_RULES",title,p.name().text()+"："+body);
     }
+    void pendingRulesDiscarded(AdPlan plan,OptimizationStore.State prior,String operator,Instant at) {
+        var report=json.createObjectNode().put("activity","DISCARD_PENDING").put("operator",operator);
+        report.set("rules",json.valueToTree(prior.pendingRules()));
+        ruleEntry(plan,prior.version()+1,"已放弃待生效修改","原有暂停和执行限制保持不变。",report,at);
+    }
+
     void ruleDeferred(AdPlan plan,OptimizationStore.State prior,com.lynx.ad.modules.agentops.application.OptimizationRules rules,String operator,Instant at) {
         var report=json.createObjectNode().put("activity","EDIT_PENDING").put("operator",operator);
         report.set("rules",json.valueToTree(rules));
@@ -288,11 +294,12 @@ public class OptimizationAutomationStore {
     void ruleSuspended(AdPlan plan,long version,String reason,Instant at) {
         String body=switch(reason) {
             case OptimizationStore.AUTHORIZATION_HOLD -> "广告账户授权不可用，恢复后请重新核对盯盘规则。";
+            case OptimizationStore.WRITE_HOLD -> "平台拒绝写入，可读数据继续检查并提醒。恢复写权限后请重新核对自动保护。";
             case OptimizationStore.SERVICE_HOLD -> "盯盘服务已到期，续订后请重新核对盯盘规则。";
             default -> "广告计划已结束，历史记录仍可查看。";
         };
         var report=json.createObjectNode().put("activity","SUSPENDED").put("operator","系统").put("reason",reason);
-        ruleEntry(plan,version,"盯盘优化已停止",body,report,at);
+        ruleEntry(plan,version,OptimizationStore.WRITE_HOLD.equals(reason)?"自动执行已暂停":"盯盘优化已停止",body,report,at);
         boolean accountIssue=OptimizationStore.AUTHORIZATION_HOLD.equals(reason);
         if(!accountIssue && !OptimizationStore.SERVICE_HOLD.equals(reason))return;
         String tenant=plan.tenantId().value();

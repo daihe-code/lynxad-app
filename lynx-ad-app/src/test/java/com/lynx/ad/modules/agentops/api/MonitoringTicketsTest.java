@@ -67,4 +67,32 @@ class MonitoringTicketsTest {
         assertEquals(binding("12"),binding("12.00"));
         assertNotEquals(binding("12"),binding("12.01"));
     }
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="LYNXAD_MONITOR_REDIS_PORT",matches="56379")
+    void localRedisConsumesExactlyOnceAcrossIndependentClients() throws Exception {
+        var config=new org.springframework.data.redis.connection.RedisStandaloneConfiguration("127.0.0.1",56379);
+        config.setPassword(java.util.Objects.requireNonNull(System.getenv("LYNXAD_MONITOR_TEST_PASSWORD")));
+        var left=new org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory(config);
+        var right=new org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory(config);
+        try(var executor=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()){
+            left.afterPropertiesSet();right.afterPropertiesSet();
+            var redis1=new StringRedisTemplate(left);
+            var client1=new MonitoringTickets(redis1,gateway);
+            var client2=new MonitoringTickets(new StringRedisTemplate(right),gateway);
+            var token=client1.issue("tenant:operator:account:plan:version");
+            assertTrue(redis1.getExpire("monitor:confirm:"+token)>0);
+            assertThrows(BizException.class,()->client2.consume(token,"another-user"));
+            var ready=new java.util.concurrent.CyclicBarrier(2);
+            var attempts=List.of(client1,client2).stream().map(client->executor.submit(()->{
+                ready.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                try{client.consume(token,"tenant:operator:account:plan:version");return 1;}
+                catch(BizException ex){assertEquals(1804,ex.code());return 0;}
+            })).toList();
+            assertEquals(1,attempts.get(0).get()+attempts.get(1).get());
+            assertFalse(redis1.hasKey("monitor:confirm:"+token));
+            var expired=client1.issue("expired-scope");
+            assertTrue(redis1.expire("monitor:confirm:"+expired,Duration.ZERO));
+            assertEquals(1804,assertThrows(BizException.class,()->client2.consume(expired,"expired-scope")).code());
+        }finally{left.destroy();right.destroy();}
+    }
 }

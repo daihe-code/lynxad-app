@@ -56,10 +56,11 @@ public class OptimizationRuleDetailsService {
         if(stopped!=null)limits.add(stopped);
         if(OptimizationStore.SERVICE_HOLD.equals(view.holdReason()))limits.add("服务已停止");
         if(account==null || !"ACTIVE".equals(account.status()) || OptimizationStore.AUTHORIZATION_HOLD.equals(view.holdReason()))limits.add("授权不可用");
+        if(OptimizationStore.WRITE_HOLD.equals(view.holdReason()))limits.add("平台拒绝写入，自动执行已暂停。请检查账户写权限，恢复后重新核对规则。");
         if(transfer)limits.add("转投后须核对规则");
         if(!enabled && view.policy().rules()!=null)limits.add("经营规则已暂停，广告状态不变");
         if(view.pendingRules()!=null)limits.add("待生效修改未应用，需重新核对");
-        var checks=OptimizationPatrol.checks(view.result(),stopped,!enabled || OptimizationStore.lifecycleHold(view.holdReason()));
+        var checks=OptimizationPatrol.checks(view.result(),stopped,!enabled || OptimizationStore.lifecycleHold(view.holdReason()) && !OptimizationStore.WRITE_HOLD.equals(view.holdReason()));
         for(var c:checks){
             if(c.code().equals("SPEND") && c.status().equals("PARTIAL"))limits.add("缺少可靠分钟消耗，跑飞判断不可用；当天金额保护独立检查");
             if(c.code().equals("SPEND") && c.status().equals("WAITING"))limits.add("当天实际消耗待核实，不能据此自动暂停");

@@ -91,7 +91,8 @@ public class OptimizationExecutionService {
             journal.rememberBefore(event,facts);
             if(!journal.dispatch(event,owner))throw new BizException(1803,"授权或执行租约已变化");
             dispatched=true;
-            if(prepared!=null){journal.intent(event,intent);gateway.tactics().write(p,event.proposal(),prepared);}else gateway.write(p,event.proposal());var actual=actionFacts(gateway,p,event);
+            if(prepared!=null){journal.intent(event,intent);gateway.tactics().write(p,event.proposal(),prepared);}else if(!writePlan(p,state,event))return;
+            var actual=actionFacts(gateway,p,event);
             if(intent!=null){((com.fasterxml.jackson.databind.node.ObjectNode)actual).set("operation",intent);((com.fasterxml.jackson.databind.node.ObjectNode)actual).put("actionConfirmed",gateway.tactics().matches(p,event.proposal(),intent));}
             if(matches(event,actual)){gateway.sync(p,actual);journal.succeeded(event,actual);reviewApplied(event,actual);gateway.unlock(p,event.id());}
             else journal.finish(event,"VERIFY_PENDING","平台暂未返回目标值，继续只读核查",actual);
@@ -101,6 +102,20 @@ public class OptimizationExecutionService {
         }finally{journal.releaseAccount(event.tenant(),event.accountId(),owner);}
     }
     private BigDecimal currentSpend(AdPlan p,boolean rules){var today=LocalDate.now(ZONE);var data=insights.data(p.tenantId(),p.id(),new PlanStatisticsRange(today,today),true);if(data.fetchedAt()==null || data.fetchedAt().plusSeconds(rules?120:600).isBefore(Instant.now()) || data.fetchedAt().isAfter(Instant.now().plusSeconds(30)) || !today.equals(LocalDate.now(ZONE)) || (rules && !today.equals(data.fetchedAt().atZone(ZONE).toLocalDate())) || data.summary().get("cost")==null || data.summary().get("cost").signum()<0)throw new BizException(1803,"当日风险报表不完整或已过期");return data.summary().get("cost");}
+    private boolean writePlan(AdPlan plan,OptimizationStore.State state,Event event) {
+        try {
+            gateway.write(plan,event.proposal());
+            return true;
+        } catch(BizException denied) {
+            // Only a definite rejection at the write boundary. A timeout or failed readback stays pending.
+            if(denied.code()!=403 || state.policy().rules()==null)throw denied;
+            policies.suspend(plan,state,OptimizationStore.WRITE_HOLD);
+            journal.finish(event,"SKIPPED","平台拒绝写入，请检查广告账户写权限并重新核对自动保护",null);
+            gateway.unlock(plan,event.id());
+            return false;
+        }
+    }
+
     private void processConfirmed(Event original,String owner){
         var approval=confirmations.find(original.tenant(),original.id()).orElseThrow();boolean dispatched=false;AdPlan p=null;
         try{
@@ -119,7 +134,9 @@ public class OptimizationExecutionService {
             gateway.lock(p,event.id());
             journal.rememberBefore(event,facts);
             if(!facts.equals(actionFacts(gateway,p,event))||policies.deliveryChangedSinceReport(state)||!journal.dispatch(event,owner))throw new BizException(1803,"发出前平台事实或规则已变化");
-            dispatched=true;confirmations.dispatched(approval);gateway.write(p,event.proposal());var actual=actionFacts(gateway,p,event);
+            dispatched=true;confirmations.dispatched(approval);
+            if(!writePlan(p,state,event))return;
+            var actual=actionFacts(gateway,p,event);
             if(matches(event,actual)){gateway.sync(p,actual);journal.succeeded(event,actual);reviewApplied(event,actual);gateway.unlock(p,event.id());}
             else journal.finish(event,"VERIFY_PENDING","操作已提交，继续核实平台结果",actual);
         }catch(RuntimeException e){

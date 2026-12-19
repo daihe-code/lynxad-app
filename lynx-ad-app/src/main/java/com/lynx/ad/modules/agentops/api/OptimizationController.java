@@ -74,6 +74,15 @@ public class OptimizationController {
         resume.pause(tenant,plan,body.expectedVersion(),operatorName());
         return ApiResponse.ok(service.rulesView(tenant,plan));
     }
+    @PostMapping("/rules/discard/intent") public ApiResponse<Intent> discardIntent(@PathVariable String id,@RequestBody RulesPause body) {
+        return ApiResponse.ok(new Intent(tickets.issue(tickets.scope(id,"discard:"+body.expectedVersion()))));
+    }
+    @PostMapping("/rules/discard") public ApiResponse<OptimizationMonitoringService.View> discard(@PathVariable String id,@RequestBody RulesPause body) {
+        var tenant=TenantContext.requireTenantId();var plan=new PlanId(id);
+        tickets.consume(body.ticket(),tickets.scope(id,"discard:"+body.expectedVersion()));
+        resume.discardPending(tenant,plan,body.expectedVersion(),operatorName());
+        return ApiResponse.ok(service.rulesView(tenant,plan));
+    }
     @PostMapping("/rules/resume") public ApiResponse<OptimizationRuleResumeService.Result> resume(@PathVariable String id,@RequestBody Checked body){
         tickets.consume(body.ticket(),tickets.scope(id,"resume")+body.confirmation());
         return ApiResponse.ok(resume.resume(TenantContext.requireTenantId(),new PlanId(id),body.confirmation(),operatorName()));

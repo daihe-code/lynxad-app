@@ -26,8 +26,29 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 class OptimizationDecisionPersistenceTest {
     final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
     JdbcTemplate jdbc;OptimizationStore store;OptimizationAutomationStore journal;OptimizationConfirmationStore confirmations;OptimizationReviewStore reviews;OptimizationStore.State state;AdPlan plan;AdPlanRepository repo;
+    private JdbcTemplate scratch;
+    private String schema;
+
+    // Only a disposable local MySQL instance can opt into the same suite as H2.
+    private DriverManagerDataSource database() {
+        if(!"true".equals(System.getenv("LYNXAD_MONITOR_LOCAL_MYSQL")))
+            return new DriverManagerDataSource("jdbc:h2:mem:monitor_"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE","sa","");
+        String url="jdbc:mysql://127.0.0.1:55406/";
+        String options="?allowPublicKeyRetrieval=true&useSSL=false&connectionTimeZone=Asia/Shanghai";
+        String password=Objects.requireNonNull(System.getenv("LYNXAD_MONITOR_TEST_PASSWORD"));
+        scratch=new JdbcTemplate(new DriverManagerDataSource(url+options,"root",password));
+        String unique="lynxad_monitor_verify_"+UUID.randomUUID().toString().replace("-","");
+        scratch.execute("CREATE DATABASE "+unique);
+        schema=unique;
+        return new DriverManagerDataSource(url+schema+options,"root",password);
+    }
+    @AfterEach void releaseLocalTestSchema(){
+        if(schema!=null && schema.matches("lynxad_monitor_verify_[a-f0-9]{32}"))
+            scratch.execute("DROP DATABASE "+schema);
+    }
+
     @BeforeEach void setup()throws Exception{
-        var ds=new DriverManagerDataSource("jdbc:h2:mem:monitor_"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE","sa","");jdbc=new JdbcTemplate(ds);var tx=new DataSourceTransactionManager(ds);
+        var ds=database();jdbc=new JdbcTemplate(ds);var tx=new DataSourceTransactionManager(ds);
         try(var c=ds.getConnection()){for(String migration:List.of("V22__plan_transfer.sql","V28__optimization_monitor.sql","V29__optimization_execution.sql","V50__optimization_rule_details.sql","V51__optimization_decision_reviews.sql","V55__optimization_rule_lifecycle.sql"))ScriptUtils.executeSqlScript(c,new ClassPathResource("db/migration-mysql/"+migration));}
         jdbc.execute("CREATE TABLE sys_tenant(id VARCHAR(64) PRIMARY KEY)");jdbc.update("INSERT INTO sys_tenant VALUES('tenant')");jdbc.execute("CREATE TABLE notification(id VARCHAR(36) PRIMARY KEY,tenant_id VARCHAR(64),channel VARCHAR(20),title VARCHAR(255),body TEXT,biz_type VARCHAR(64),biz_id VARCHAR(64),sent_at TIMESTAMP)");
         jdbc.execute("CREATE TABLE agent_action(id VARCHAR(36),tenant_id VARCHAR(64),ad_plan_id VARCHAR(64),action_type VARCHAR(32),result VARCHAR(16),snapshot_ts TIMESTAMP(3))");
@@ -129,7 +150,7 @@ class OptimizationDecisionPersistenceTest {
         var next=mock(AdPlan.class);
         when(next.id()).thenReturn(target);when(next.tenantId()).thenReturn(tenant);when(next.accountId()).thenReturn(new AccountId("account"));
         when(next.name()).thenReturn(new PlanName("转投后的计划"));when(next.status()).thenReturn(PlanStatus.PAUSED);
-        when(next.qcPlanId()).thenReturn(Optional.of(new QcPlanId("123")));
+        when(next.qcPlanId()).thenReturn(Optional.of(new QcPlanId("456")));
         when(next.setting()).thenReturn(new DeliverySetting(SmartBidType.CONSERVATIVE,null,Optional.empty(),null,null));
         when(repo.findById(tenant,target)).thenReturn(Optional.of(next));
         if(!targetEnabled)store.save(next,before.policy(false),0);
@@ -174,8 +195,13 @@ class OptimizationDecisionPersistenceTest {
         var service=new OptimizationRuleResumeService(store,journal,gateway,insights,confirmations,execution,json);
         when(gateway.rulePlan(tenant.value(),target.value())).thenReturn(next);
         when(gateway.ready()).thenReturn(true);
+        when(gateway.readPlanFacts(next,false)).thenReturn(planFacts("PAUSED","DISABLE"));
+        assertEquals(1803,assertThrows(BizException.class,
+                ()->service.configure(tenant,target,automatic,true,review.version(),null,"测试操作人",true)).code());
+        assertEquals(OptimizationStore.TRANSFER_REVIEW_HOLD,store.get(tenant,target).orElseThrow().holdReason());
+        verifyNoInteractions(insights);
         var fresh=planFacts("PAUSED","DISABLE");
-        ((ObjectNode)fresh.facts()).put("bidType","CONSERVATIVE");
+        ((ObjectNode)fresh.facts()).put("qcId","456").put("bidType","CONSERVATIVE");
         when(gateway.readPlanFacts(next,false)).thenReturn(fresh);
         when(insights.data(eq(tenant),eq(target),any(),eq(true)))
                 .thenReturn(new PlanInsightsService.Statistics(Map.of(),List.of(),null,Instant.now(),null),spend("520"));
@@ -186,7 +212,7 @@ class OptimizationDecisionPersistenceTest {
         assertEquals(OptimizationStore.TRANSFER_REVIEW_HOLD,store.get(tenant,target).orElseThrow().holdReason());
         if(review.enabled()) {
             var delivering=planFacts("DELIVERING","ENABLE");
-            ((ObjectNode)delivering.facts()).put("bidType","CONSERVATIVE");
+            ((ObjectNode)delivering.facts()).put("qcId","456").put("bidType","CONSERVATIVE");
             when(gateway.readPlanFacts(next,false)).thenReturn(delivering);
             assertEquals(1815,assertThrows(BizException.class,
                 ()->service.configure(tenant,target,automatic,true,review.version(),null,"测试操作人",true)).code());
@@ -304,6 +330,40 @@ class OptimizationDecisionPersistenceTest {
         assertNull(revisions.pending().effectiveAt());
         verify(gateway,never()).writable(any());
         verifyNoInteractions(insights,execution);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"SERVICE_EXPIRED","AUTHORIZATION_REQUIRED","REVISION_REQUIRED"})
+    void editingPausedRulesMustNotResolveAnIndependentHold(String hold){
+        store.automationStore(journal);
+        var rules=state.policy().rules();
+        store.deferRules(plan,state,rules,hold,"first");
+        var blocked=store.get(plan.tenantId(),plan.id()).orElseThrow();
+        var gateway=mock(OptimizationExecutionGateway.class);
+        when(gateway.rulePlan("tenant","plan")).thenReturn(plan);
+        var service=new OptimizationRuleResumeService(store,journal,gateway,null,confirmations,null,json);
+        service.pause(plan.tenantId(),plan.id(),blocked.version(),"first");
+        var paused=store.get(plan.tenantId(),plan.id()).orElseThrow();
+        var revised=new OptimizationRules(BigDecimal.ONE,new BigDecimal("300"),new BigDecimal("450"),
+                "CONFIRM",5,new BigDecimal("100"),new BigDecimal("100"),new BigDecimal("200"));
+        service.configure(plan.tenantId(),plan.id(),revised,false,paused.version(),null,"second");
+        var saved=store.get(plan.tenantId(),plan.id()).orElseThrow();
+        assertFalse(saved.enabled());
+        assertEquals(hold,saved.holdReason());
+        assertNull(saved.pendingRules());
+        assertEquals(revised,saved.policy().rules());
+        verify(gateway,never()).writable(any());
+    }
+
+    @Test void unpublishedDraftAndRejectedPlanCannotBeMonitored(){
+        var gateway=new OptimizationExecutionGateway(repo,null,null,null,null,null,null,null,null,json,
+                new DataSourceTransactionManager(jdbc.getDataSource()));
+        when(plan.qcPlanId()).thenReturn(Optional.empty());
+        for(var status:List.of(PlanStatus.DRAFT,PlanStatus.REJECTED)){
+            when(plan.status()).thenReturn(status);
+            assertEquals(1405,assertThrows(BizException.class,()->gateway.rulePlan("tenant","plan")).code());
+            assertEquals(1405,assertThrows(BizException.class,()->gateway.plan("tenant","plan")).code());
+        }
     }
 
     @Test void historicalManualHoldClearsOnlyAfterUpdatedPlanStatusIsVerified() {
@@ -452,7 +512,10 @@ class OptimizationDecisionPersistenceTest {
         assertTrue(journal.lastRulePause("other","plan",3).isEmpty());
         assertFalse(store.get(plan.tenantId(),plan.id()).orElseThrow().enabled());
     }
-    @Test void resumeRechecksSpendAndRequiresConfirmationForTheNewOutcome(){
+    @ParameterizedTest @CsvSource({"SUCCEEDED","VERIFY_PENDING","SKIPPED"})
+    void resumeRechecksSpendAndRequiresConfirmationForTheNewOutcome(String expected){
+        boolean timeout=expected.equals("VERIFY_PENDING");
+        boolean forbidden=expected.equals("SKIPPED");
         store.automationStore(journal);
         var rules=state.policy().rules();
         var automatic=new OptimizationRules(rules.roiFloor(),rules.spendReminder(),rules.spendProtection(),
@@ -470,7 +533,11 @@ class OptimizationDecisionPersistenceTest {
         when(gateway.ready()).thenReturn(true);
         var platformStatus=new java.util.concurrent.atomic.AtomicReference<>("DELIVERING");
         when(gateway.readPlanFacts(plan,false)).thenAnswer(call->planFacts(platformStatus.get(), "PAUSED".equals(platformStatus.get())?"DISABLE":"DELIVERY_OK"));
-        doAnswer(call->{platformStatus.set("PAUSED");return null;}).when(gateway).write(eq(plan),any());
+        doAnswer(call->{
+            if(timeout)throw new IllegalStateException("模拟平台提交超时");
+            if(forbidden)throw new BizException(403,"模拟平台拒绝写入");
+            platformStatus.set("PAUSED");return null;
+        }).when(gateway).write(eq(plan),any());
         when(insights.data(eq(new TenantId("tenant")),eq(new PlanId("plan")),any(),eq(true)))
             .thenReturn(spend("320"),spend("480"),spend("480"),spend("520"));
         var service=new OptimizationRuleResumeService(store,journal,gateway,insights,confirmations,execution,json);
@@ -482,14 +549,46 @@ class OptimizationDecisionPersistenceTest {
         verify(gateway,never()).write(any(),any());
         var over=service.preview(plan.tenantId(),plan.id());
         assertEquals(OptimizationRuleResumeService.Outcome.LIMIT_PAUSE,over.outcome());
-        assertEquals("SUCCEEDED",service.resume(plan.tenantId(),plan.id(),confirm(over),"测试操作人").pauseStatus());
+        assertEquals(expected,service.resume(plan.tenantId(),plan.id(),confirm(over),"测试操作人").pauseStatus());
         var saved=store.get(plan.tenantId(),plan.id()).orElseThrow();
         assertTrue(saved.enabled());
         assertEquals(automatic,saved.policy().rules());
         var pause=journal.ruleHistory("tenant","plan","RISK",1,1,20).records().getFirst();
         assertEquals("PAUSE",pause.kind());
         assertEquals("520",pause.report().path("daily_spend").asText());
-        assertEquals("PAUSED",pause.actual().path("status").asText());
+        if(forbidden){
+            assertEquals(OptimizationStore.WRITE_HOLD,saved.holdReason());
+            assertTrue(journal.rulePending("tenant","plan").isEmpty());
+            assertEquals(0,journal.ruleSummary("tenant","plan",false).completed());
+            assertTrue(store.claim(saved,"readonly",Instant.now()));
+            var input=json.createObjectNode().put("observed_at",OffsetDateTime.now(ZoneId.of("Asia/Shanghai")).toString())
+                    .put("plan_status","DELIVERING").put("daily_spend","525").put("complete",true)
+                    .put("write_review_required",true);
+            var report=OptimizationRulesEvaluator.evaluate(input,null,saved.policy());
+            assertFalse(report.path("recommendations").get(0).path("execution_allowed").asBoolean(true));
+            journal.recordAdvice(saved,report);
+            assertEquals("RECOMMENDED",journal.ruleActions("tenant","plan",saved.version()).getFirst().status());
+            store.release(saved,"readonly",null);
+            assertThrows(BizException.class,()->service.resume(plan.tenantId(),plan.id(),confirm(over),"重复提交"));
+            var next=service.preview(plan.tenantId(),plan.id());
+            assertEquals(OptimizationStore.WRITE_HOLD,store.get(plan.tenantId(),plan.id()).orElseThrow().holdReason());
+            service.pause(plan.tenantId(),plan.id(),saved.version(),"暂停");
+            assertThrows(BizException.class,()->service.resume(plan.tenantId(),plan.id(),confirm(next),"旧确认"));
+            assertFalse(store.get(plan.tenantId(),plan.id()).orElseThrow().enabled());
+            verify(gateway,times(1)).write(eq(plan),any());
+            return;
+        }
+        if(timeout){
+            assertEquals(0,journal.ruleSummary("tenant","plan",false).completed());
+            assertFalse(journal.rulePending("tenant","plan").isEmpty());
+            execution.verify(pause,true);
+            assertEquals(0,journal.ruleSummary("tenant","plan",false).completed());
+            platformStatus.set("PAUSED");
+            execution.verify(journal.event("tenant",pause.id()).orElseThrow(),true);
+            assertEquals(1,journal.ruleSummary("tenant","plan",false).completed());
+            assertTrue(journal.rulePending("tenant","plan").isEmpty());
+        }
+        assertEquals("PAUSED",journal.event("tenant",pause.id()).orElseThrow().actual().path("status").asText());
         assertThrows(BizException.class,()->service.resume(plan.tenantId(),plan.id(),confirm(over),"测试操作人"));
         var records=journal.ruleHistory("tenant","plan","RULES",1,1,20).records();
         assertEquals(List.of("RESUME","RESUME_CHECK","PAUSE"),records.stream().map(e->e.report().path("activity").asText()).toList());
@@ -734,7 +833,38 @@ class OptimizationDecisionPersistenceTest {
         assertEquals(old,held.pendingRules());
         assertFalse(journal.dispatch(unsent,"owner"));
         assertEquals("VERIFY_PENDING",journal.event("tenant",sent.id()).orElseThrow().status());
+        assertThrows(BizException.class,()->service.discardPending(plan.tenantId(),plan.id(),1,"过期确认"));
+        service.discardPending(plan.tenantId(),plan.id(),held.version(),"测试操作人");
+        var discarded=store.get(plan.tenantId(),plan.id()).orElseThrow();
+        assertEquals(OptimizationStore.REVISION_HOLD,discarded.holdReason());
+        assertNull(discarded.pendingRules());
+        assertEquals(held.version()+1,discarded.version());
+        assertFalse(store.claim(discarded,"cannot-restart",Instant.now()));
+        assertFalse(journal.dispatch(unsent,"owner"));
+        assertEquals("VERIFY_PENDING",journal.event("tenant",sent.id()).orElseThrow().status());
+        assertThrows(BizException.class,()->service.discardPending(plan.tenantId(),plan.id(),held.version(),"重复提交"));
+        assertEquals(1,journal.ruleHistory("tenant","plan","RULES",7,1,20).records().stream()
+                .filter(entry->"DISCARD_PENDING".equals(entry.report().path("activity").asText())).count());
         verify(gateway,never()).readPlanFacts(any(),anyBoolean());
+    }
+
+    @Test void discardRechecksTheOperatorAndCannotUndoPauseOrServiceExpiry(){
+        store.automationStore(journal);
+        var gateway=mock(OptimizationExecutionGateway.class);
+        when(gateway.rulePlan("tenant","plan")).thenReturn(plan);
+        var service=new OptimizationRuleResumeService(store,journal,gateway,null,confirmations,null,json);
+        store.deferRules(plan,state,state.policy().rules(),OptimizationStore.SERVICE_HOLD,"first");
+        service.pause(plan.tenantId(),plan.id(),state.version()+1,"first");
+        var paused=store.get(plan.tenantId(),plan.id()).orElseThrow();
+        doThrow(new BizException(403,"只读")).doNothing().when(gateway).requireRuleOperator(plan);
+        assertEquals(403,assertThrows(BizException.class,()->service.discardPending(plan.tenantId(),plan.id(),paused.version(),"viewer")).code());
+        assertNotNull(store.get(plan.tenantId(),plan.id()).orElseThrow().pendingRules());
+        service.discardPending(plan.tenantId(),plan.id(),paused.version(),"first");
+        var saved=store.get(plan.tenantId(),plan.id()).orElseThrow();
+        assertNull(saved.pendingRules());
+        assertFalse(saved.enabled());
+        assertEquals(OptimizationStore.SERVICE_HOLD,saved.holdReason());
+        verify(gateway,never()).write(any(),any());
     }
 
     @Test void sameAccountAuthorizationHoldMergesInboxButPreservesEachPlanHistory(){
@@ -768,10 +898,77 @@ class OptimizationDecisionPersistenceTest {
     }
     @Test void notificationFailureCannotLeaveRulesSilentlySaved(){
         store.automationStore(journal);jdbc.execute("ALTER TABLE notification ADD CONSTRAINT reject_rules CHECK (biz_type<>'OPTIMIZATION_RULES')");
-        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->store.save(plan,policy(false),1));
+        var failure=assertThrows(org.springframework.dao.DataAccessException.class,()->store.save(plan,policy(false),1));
+        var cause=assertInstanceOf(java.sql.SQLException.class,failure.getMostSpecificCause());
+        if(scratch!=null)assertEquals(3819,cause.getErrorCode());
+        else assertInstanceOf(org.springframework.dao.DataIntegrityViolationException.class,failure);
         var actual=store.get(plan.tenantId(),plan.id()).orElseThrow();assertEquals(1,actual.version());assertTrue(actual.enabled());
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM optimization_event",Integer.class));
     }
+    @Test void midnightSeparatesCommitmentsWithoutForgettingUnresolvedDispatches(){
+        var sent=create("yesterday");
+        assertTrue(journal.claimAccount("tenant","account","owner"));
+        approve(sent,new BigDecimal("150"));
+        assertTrue(journal.dispatch(sent,"owner"));
+        var approval=confirmations.find("tenant",sent.id()).orElseThrow();
+        confirmations.dispatched(approval);
+        String previous=LocalDate.parse(approval.day()).minusDays(1).toString();
+        jdbc.update("UPDATE optimization_confirmation SET day_key=? WHERE event_id=?",previous,sent.id());
+        assertEquals(0,confirmations.committed("tenant","plan",approval.day()).signum());
+        var next=create("today");
+        approve(next,new BigDecimal("80"));
+        assertTrue(journal.dispatch(next,"owner"));
+        confirmations.dispatched(confirmations.find("tenant",next.id()).orElseThrow());
+        store.pauseConfiguredRules(plan,state,"user");
+        assertEquals("EXECUTING",journal.event("tenant",sent.id()).orElseThrow().status());
+        assertEquals("EXECUTING",journal.event("tenant",next.id()).orElseThrow().status());
+        assertEquals(new BigDecimal("150.00"),confirmations.committed("tenant","plan",previous));
+        assertEquals(new BigDecimal("80.00"),confirmations.committed("tenant","plan",approval.day()));
+    }
+
+    @Test void concurrentRuleEditsCannotOverwriteTheWinningVersion() throws Exception {
+        var gate=new java.util.concurrent.CyclicBarrier(2);
+        try(var pool=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()){
+            var results=List.of("450","550").stream().map(limit->pool.submit(()->{
+                var db=new JdbcTemplate(jdbc.getDataSource());
+                var client=new OptimizationStore(db,json,new DataSourceTransactionManager(db.getDataSource()));
+                var rules=new OptimizationRules(BigDecimal.ONE,new BigDecimal("300"),new BigDecimal(limit),
+                        "CONFIRM",5,new BigDecimal("100"),new BigDecimal("100"),new BigDecimal("200"));
+                gate.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                try{
+                    client.save(plan,rules.policy(false),state.version(),"editor-"+limit);
+                    return rules;
+                }catch(BizException ex){assertEquals(1804,ex.code());return null;}
+            })).toList();
+            var a=results.get(0).get();var b=results.get(1).get();
+            assertNotEquals(a==null,b==null);
+            var winner=store.get(plan.tenantId(),plan.id()).orElseThrow();
+            assertEquals(state.version()+1,winner.version());
+            assertEquals(a==null?b:a,winner.policy().rules());
+        }
+    }
+
+    @Test void concurrentApprovalsCannotSpendTheSameRemainingLimitTwice() throws Exception {
+        var a=create("first");var b=create("second");
+        assertTrue(journal.claimAccount("tenant","account","owner"));
+        var gate=new java.util.concurrent.CyclicBarrier(2);
+        try(var pool=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()){
+            var results=List.of(a,b).stream().map(event->pool.submit(()->{
+                var db=new JdbcTemplate(jdbc.getDataSource());
+                var client=new OptimizationConfirmationStore(db,json,new DataSourceTransactionManager(db.getDataSource()));
+                gate.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                try{
+                    client.approve(event,event.id(),json.createObjectNode(),event.proposal(),event.report(),
+                            new BigDecimal("150"),new BigDecimal("200"),"owner");
+                    return true;
+                }catch(BizException ex){assertEquals(1803,ex.code());return false;}
+            })).toList();
+            assertNotEquals(results.get(0).get(),results.get(1).get());
+        }
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM optimization_confirmation",Integer.class));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM optimization_event WHERE status='READY'",Integer.class));
+    }
+
     @Test void repeatedPollUpdatesOneIssueAndOneNotification(){journal.recordAdvice(state,report("object"));journal.recordAdvice(state,report("object"));assertEquals(1,journal.ruleActions("tenant","plan",state.version()).size());assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM notification",Integer.class));assertTrue(journal.ruleActions("other","plan",state.version()).isEmpty());}
     @Test void deliveryRestartExpiresUnsentAdviceButKeepsDispatchedAllowance() {
         var sent=create("dispatched");

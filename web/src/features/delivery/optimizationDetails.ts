@@ -14,6 +14,8 @@ export function optimizationDetailState(data: OptimizationDetails, planStatus?: 
   if (data.view.holdReason === 'TRANSFER_REVIEW') return { label: '规则待核对', tone: 'warning', reason: '投放方式已变更，旧自动执行授权已冻结。' };
   if (!data.view.policy.enabled) return { label: '尚未开启', tone: 'muted', reason: '尚未开启经营规则。' };
   if (data.view.holdReason === 'AUTHORIZATION_REQUIRED') return { label: '待核对授权', tone: 'warning', reason: '请确认广告账户授权，再核对并恢复本计划的规则。' };
+  if (data.view.holdReason === 'WRITE_REVIEW_REQUIRED') return { label: '自动执行已暂停', tone: 'warning', reason: '平台拒绝写入，可读数据继续检查并提醒。恢复写权限后，请重新核对自动保护。' };
+  if (data.view.holdReason === 'REVISION_REQUIRED' && !data.view.pendingRules) return { label: '需重新核对', tone: 'warning', reason: '没有待生效修改，自动执行仍受限。请重新核对规则和授权。' };
   if (data.view.holdReason === 'REVISION_REQUIRED' || data.view.pendingRules) return { label: '规则待生效', tone: 'warning', reason: '已保存新规则，核对当天消耗后生效。' };
   if (planStatus === 'PAUSED') return runningTasks ? { label: '部分生效', tone: 'warning', reason: '主计划已暂停，独立调控任务仍需核对。' } : { label: '等待投放', tone: 'muted', reason: '规则已开启，广告恢复投放后继续经营判断。' };
   if (['AUDIT','REAUDIT','PENDING_AUDIT','WAIT_START'].includes(planStatus || '')) return { label: '等待投放', tone: 'muted', reason: '规则已开启，计划尚未开始投放。' };

@@ -68,6 +68,27 @@ test('reliable spend stays available when business data is limited; stale or mis
     assert.equal(optimizationDetailState(data, 'DELIVERING', 'EXPIRED').label, '授权失效');
   }
 });
+test('discarding a pending revision is not a grant and no longer advertises a pending change', () => {
+  const data = fixture();
+  data.view.holdReason = 'REVISION_REQUIRED';
+  data.view.pendingRules = {};
+  assert.equal(optimizationDetailState(data, 'DELIVERING', 'ACTIVE').label, '规则待生效');
+  data.view.pendingRules = null;
+  assert.equal(optimizationDetailState(data, 'DELIVERING', 'ACTIVE').label, '需重新核对');
+});
+
+test('a rejected write keeps reminders visible and cannot override pause or loss of read access', () => {
+  const data = fixture();
+  data.view.holdReason = 'WRITE_REVIEW_REQUIRED';
+  data.view.policy.rules = {};
+  const detail = optimizationDetailState(data, 'DELIVERING', 'ACTIVE');
+  assert.equal(detail.label, '自动执行已暂停');
+  assert.match(detail.reason, /提醒.*重新核对/);
+  assert.equal(optimizationDetailState(data, 'DELIVERING', 'EXPIRED').label, '授权失效');
+  data.view.policy.enabled = false;
+  assert.equal(optimizationDetailState(data, 'DELIVERING', 'ACTIVE').label, '已暂停');
+});
+
 test('a later service or authorization block does not erase transfer review or independent user pause', () => {
   const data = fixture();
   data.view.holdReason = 'TRANSFER_REVIEW';

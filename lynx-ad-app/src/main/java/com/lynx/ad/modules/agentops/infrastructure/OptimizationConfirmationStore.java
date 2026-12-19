@@ -23,9 +23,10 @@ public class OptimizationConfirmationStore {
     public BigDecimal committed(String tenant,String plan,String day){return jdbc.queryForObject("SELECT COALESCE(SUM(addition),0) FROM optimization_confirmation WHERE tenant_id=? AND plan_id=? AND day_key=? AND status<>'NOT_SENT'",BigDecimal.class,tenant,plan,day);}
     public void approve(OptimizationAutomationStore.Event event,String actor,JsonNode facts,JsonNode action,JsonNode report,BigDecimal addition,BigDecimal dailyLimit,String owner){tx.executeWithoutResult(s->{
         if(addition==null||addition.signum()<0||addition.stripTrailingZeros().scale()>2||dailyLimit==null||dailyLimit.signum()<0)throw new BizException(1802,"新增投入金额不正确");
-        if(find(event.tenant(),event.id()).isPresent())return;
+        // A consistent read before the account lock would freeze a stale InnoDB snapshot while waiting.
         var now=Instant.now();String day=now.atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString();
         if(jdbc.queryForList("SELECT account_id FROM optimization_account_guard WHERE tenant_id=? AND account_id=? AND lease_owner=? AND lease_until>? FOR UPDATE",event.tenant(),event.accountId(),owner,Timestamp.from(now)).isEmpty())throw new BizException(1803,"确认租约已变化");
+        if(find(event.tenant(),event.id()).isPresent())return;
         if(committed(event.tenant(),event.planId(),day).add(addition).compareTo(dailyLimit)>0)throw new BizException(1803,"本日新增预算承诺已达上限");
         if(jdbc.queryForList("SELECT plan_id FROM optimization_policy WHERE tenant_id=? AND plan_id=? AND policy_version=? AND enabled=TRUE AND hold_reason IS NULL FOR UPDATE",event.tenant(),event.planId(),event.version()).isEmpty())throw new BizException(1803,"盯盘规则已变化，请重新确认");
         var evidence=report.deepCopy();

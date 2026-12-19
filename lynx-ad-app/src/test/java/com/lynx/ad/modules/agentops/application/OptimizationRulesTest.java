@@ -132,6 +132,37 @@ class OptimizationRulesTest {
         assertEquals("DELIVERY_BLOCKED",report.path("recommendations").get(0).path("type").asText());
         assertEquals("456",report.path("recommendations").get(0).path("object_id").asText());
     }
+    @Test void platformBlocksAndSingleObjectWarningsRemainScopedAndReadOnly(){
+        for(var status:List.of("AWEME_ACCOUNT_DISABLED","OFFLINE_BALANCE","OFFLINE_SHARED_WALLET_BALANCE")){
+            var input=data("2","0").put("platform_status",status).put("plan_status","PAUSED");
+            var warnings=OptimizationRulesEvaluator.evaluate(input,null,policy("AUTO_PAUSE")).path("recommendations");
+            assertEquals(1,warnings.size());
+            assertEquals("DELIVERY_BLOCKED",warnings.get(0).path("type").asText());
+            assertFalse(warnings.get(0).path("execution_allowed").asBoolean(true));
+            assertEquals("data",warnings.get(0).path("workflow").asText());
+        }
+        var input=data("2","0");
+        input.putObject("diagnostic_context").putArray("delivery_issues").addObject()
+                .put("title","商品缺货").put("object_type","PRODUCT").put("object_id","101");
+        var warnings=OptimizationRulesEvaluator.evaluate(input,null,policy("AUTO_PAUSE")).path("recommendations");
+        assertEquals(1,warnings.size());
+        assertEquals("101",warnings.get(0).path("object_id").asText());
+        assertFalse(warnings.get(0).path("execution_allowed").asBoolean(true));
+    }
+
+    @Test void yesterdayCorrectionCannotTriggerTodaysProtectionOrBecomeAMinuteSample(){
+        var stale=data("500","0").put("daily_spend_date",now.toLocalDate().minusDays(1).toString());
+        var result=OptimizationRulesEvaluator.evaluate(stale,null,policy("AUTO_PAUSE"));
+        assertTrue(result.path("recommendations").isEmpty());
+        assertTrue(result.path("rule_samples").isEmpty());
+        assertFalse(result.path("complete").asBoolean());
+        assertFalse(result.hasNonNull("daily_spend"));
+        var today=data("5","0").put("daily_spend_date",now.toLocalDate().toString());
+        var fresh=OptimizationRulesEvaluator.evaluate(today,result,policy("AUTO_PAUSE"));
+        assertTrue(fresh.path("recommendations").isEmpty());
+        assertEquals(1,fresh.path("rule_samples").size());
+    }
+
     @Test void restartedMonitoringUsesNewWindowsButKeepsDailySpendProtection() {
         var prior=data("320","900");
         prior.putArray("rule_samples").addObject().put("at",now.minusMinutes(5).toString()).put("spend","320");

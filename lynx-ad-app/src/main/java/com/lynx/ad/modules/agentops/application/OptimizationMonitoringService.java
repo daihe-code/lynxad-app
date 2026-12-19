@@ -271,6 +271,7 @@ public class OptimizationMonitoringService {
             }
         }
         if(reportFailure!=null && !platformIssue && !objectIssue)throw reportFailure;
+        if(OptimizationStore.WRITE_HOLD.equals(state.holdReason()))data.put("write_review_required",true);
         data.put("execution_pending",journal!=null && !journal.rulePending(p.tenantId().value(),p.id().value()).isEmpty());
         return data;
     }

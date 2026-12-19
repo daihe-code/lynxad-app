@@ -37,7 +37,7 @@ export interface DecisionPreview { eventId: string; version: number; hash: strin
 export interface MonitoringReport {
   strategy_approved?: boolean; diagnostics_ready?: boolean; business_ready?: boolean; coverage_gaps?: string[];
   rules?: OptimizationRules;
-  activity?: 'EDIT_PENDING' | 'ENABLE' | 'PAUSE' | 'EDIT' | 'RESUME_CHECK' | 'RESUME' | 'ADVICE_EXPIRED' | 'TRANSFER_REVIEW_CONFIRMED' | 'TRANSFER_REVIEW_REQUIRED' | 'PATROL';
+  activity?: 'EDIT_PENDING' | 'DISCARD_PENDING' | 'ENABLE' | 'PAUSE' | 'EDIT' | 'RESUME_CHECK' | 'RESUME' | 'ADVICE_EXPIRED' | 'TRANSFER_REVIEW_CONFIRMED' | 'TRANSFER_REVIEW_REQUIRED' | 'PATROL';
   patrol?: MonitoringCoverage[];
   check_count?: number;
   confirmed_at?: string;
@@ -142,6 +142,11 @@ export interface OptimizationResumePreview {
 export const getOptimizationResumePreview = (id: string) => apiGet<OptimizationResumePreview>(
   `${path(id)}/rules/resume-preview`, { headers: { 'X-Quiet-Request': 'true' } },
 );
+export async function discardPendingOptimizationRules(id: string, expectedVersion: number) {
+  const options = { headers: { 'X-Quiet-Request': 'true' } };
+  const { ticket } = await apiPost<{ticket: string}>(`${path(id)}/rules/discard/intent`, { expectedVersion }, options);
+  return apiPost<OptimizationView>(`${path(id)}/rules/discard`, { expectedVersion, ticket }, options);
+}
 export async function pauseOptimizationRules(id: string, expectedVersion: number) {
   const { ticket } = await apiPost<{ticket: string}>(`${path(id)}/rules/pause/intent`, { expectedVersion }, { headers: { 'X-Quiet-Request': 'true' } });
   const value = await apiPost<OptimizationView>(`${path(id)}/rules/pause`, { expectedVersion, ticket }, { headers: { 'X-Quiet-Request': 'true' } });

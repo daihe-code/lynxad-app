@@ -36,7 +36,7 @@ test('only already configured, enabled rules with a configuration hold open the 
   assert.equal(planOptimizationEntryTab(plan, { ...held, enabled: false }), 'optimization');
   assert.equal(planOptimizationEntryTab({ ...plan, status: 'FINISHED' }, held), 'optimization');
   for (const [holdReason, label] of [['AUTHORIZATION_REQUIRED', '待核对授权'], ['SERVICE_EXPIRED', '服务到期'],
-    ['REVISION_REQUIRED', '规则待生效'], ['PLAN_ENDED', '已结束']]) {
+    ['WRITE_REVIEW_REQUIRED', '自动执行已暂停'], ['REVISION_REQUIRED', '规则待生效'], ['PLAN_ENDED', '已结束']]) {
     const lifecycle = { ...held, holdReason };
     assert.equal(planOptimizationEntryTab(plan, lifecycle), 'optimization');
     assert.equal(present(plan, lifecycle).label, label);

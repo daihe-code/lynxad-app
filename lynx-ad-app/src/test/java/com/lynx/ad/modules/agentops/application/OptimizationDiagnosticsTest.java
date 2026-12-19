@@ -78,4 +78,21 @@ class OptimizationDiagnosticsTest {
         assertThrows(IllegalArgumentException.class,()->new MonitoringStrategy(json,"{bad"));
         var s=MonitoringStrategy.Parameters.shadow();assertThrows(IllegalArgumentException.class,()->new MonitoringStrategy.Parameters("test",false,3,60,BigDecimal.TEN,1000,50,3,s.declineRatio(),3,72,true));
     }
+    @Test void completeLowSampleWindowsCountOnlyAsObservation() throws Exception {
+        var d=report("0");
+        ((ObjectNode)d.path("diagnostic_context")).put("ledger_verified",true);
+        for(var row:d.path("observations"))((ObjectNode)row.path("metrics")).put("spend","1").put("orders","0");
+        var previous=fixture.matureDelivery(d);
+        var history=previous.putArray("rule_samples");
+        for(int m=5;m>0;m--)history.addObject().put("at",fixture.now.minusMinutes(m).toString()).put("spend",120-m);
+        var observation=OptimizationRulesEvaluator.evaluate(json.writeValueAsString(d),previous,fixture.policy("CONFIRM"),approved());
+        assertTrue(observation.path("short_window_ready").asBoolean());
+        assertTrue(observation.path("effective_monitoring").asBoolean());
+        assertFalse(observation.path("growth_ready").asBoolean());
+        assertFalse(observation.path("diagnostics_ready").asBoolean());
+        assertFalse(observation.path("recommendations").toString().contains("ROI_PROTECTION"));
+        ((ObjectNode)d.path("diagnostic_context")).put("ledger_verified",false);
+        var limited=OptimizationRulesEvaluator.evaluate(json.writeValueAsString(d),previous,fixture.policy("CONFIRM"),approved());
+        assertFalse(limited.path("effective_monitoring").asBoolean());
+    }
 }
