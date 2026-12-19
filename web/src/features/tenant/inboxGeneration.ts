@@ -12,6 +12,9 @@ export function generationNotice(item: InboxMessage) {
     return { title: kind + (failed ? '生成失败' : '已生成'), planName, outcome, action: '查看素材结果',
       body: failed ? `本次未新增${kind}，已有素材不受影响。` : `新增${kind}已加入素材列表。` };
   }
+  if (outcome === 'FAILED' && item.result?.operationId?.startsWith('revision:')) {
+    return { title: '素材重新生成失败', planName, outcome, action: '查看原素材', body: '原素材已保留，可在原素材下查看失败原因。' };
+  }
   const title = outcome === 'FAILED' ? '素材生成失败' : outcome === 'PARTIAL' ? '部分素材生成完成' : outcome === 'NEW_VERSION' ? '新版本已生成，待确认' : '素材生成完成';
   const body = outcome === 'FAILED' ? '本次未生成素材。'
     : outcome === 'PARTIAL' ? `已生成${Number.isFinite(produced) ? ` ${produced} 条` : '部分'}素材，部分素材生成失败。`
@@ -25,7 +28,8 @@ export function unreadAdditionResults(inbox: InboxMessage[]) {
   const seen = new Set<string>();
   const results = new Map<string, { title: string; failed: boolean; item: InboxMessage }>();
   for (const item of inbox) {
-    if (!item.bizId || seen.has(item.bizId) || !item.result?.operationId?.startsWith('addition:')) continue;
+    if (!item.bizId || seen.has(item.bizId)) continue;
+    if (item.result?.outcome !== 'NEW_VERSION' && !/^(addition|revision):/.test(item.result?.operationId ?? '')) continue;
     const notice = generationNotice(item);
     if (!notice) continue;
     seen.add(item.bizId);

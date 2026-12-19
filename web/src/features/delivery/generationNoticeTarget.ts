@@ -11,7 +11,14 @@ export function generationNoticeTarget(state: CreationState, message: InboxMessa
     return { materialId: material?.id, productId: job.productId, type: job.type,
       reasons: result.outcome === 'FAILED' ? ['生成失败'] : [], note: '素材当前状态请在下方查看。' };
   }
-  const operation = state.generationRetry?.requestId || state.regeneration?.requestId || 'batch';
+  if (result?.operationId?.startsWith('revision:')) {
+    const receipt = state.materialRevision;
+    const source = state.materials.find(m => m.id === result.materialId);
+    if (!source || receipt?.sourceId !== source.id || 'revision:' + receipt.requestId !== result.operationId) return null;
+    return { materialId: source.id, failedRevision: true, productId: source.productId, type: source.type,
+      reasons: ['生成失败'], note: '原素材已保留。' };
+  }
+  const operation = state.materialRevision?.requestId || state.generationRetry?.requestId || 'batch';
   const current = !!result?.jobId && result.jobId === state.engineJobId && (!result.operationId || result.operationId === operation);
   const allMaterials = [...state.materials, ...(state.materialVersions || []).map(v => v.material)];
   const material = result?.materialId ? allMaterials.find(m => m.id === result.materialId) : current ? allMaterials.find(m => m.engineJobId === result.jobId) : undefined;

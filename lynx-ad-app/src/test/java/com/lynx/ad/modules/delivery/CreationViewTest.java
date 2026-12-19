@@ -15,6 +15,19 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class CreationViewTest {
+    @Test void revisionFailureOnlyShowsTheMatchingSafeReasonAndActualSettlement() {
+        var s=new CreationState();
+        var r=s.regeneration=new CreationState.Regeneration();
+        r.requestId="current";r.sourceId="source";r.status="FAILED";r.chargeKey="internal-charge";
+        s.generationIssues.add(new CreationState.GenerationIssue("p","商品","余额不足","VIDEO",null,"旧版本","revision:old"));
+        s.generationIssues.add(new CreationState.GenerationIssue("p","商品","生成服务暂时不可用 (ReadError)","VIDEO",null,"新版本","revision:current"));
+        var view=CreationView.of(s).materialRevision();
+        assertEquals("生成服务暂时不可用",view.error());
+        assertNull(view.chargedPoints());
+        r.chargedPoints=BigDecimal.ZERO;
+        assertEquals(BigDecimal.ZERO,CreationView.of(s).materialRevision().chargedPoints());
+        assertFalse(new ObjectMapper().valueToTree(view).has("chargeKey"));
+    }
     @Test void retiredAnalysisDoesNotHideTheBasicEligibilityCheck() throws Exception {
         var json=new ObjectMapper();var state=new CreationState();state.analysisStatus="SUCCEEDED";
         state.products.add(ProductBasicAnalysisTest.valid("123"));

@@ -62,7 +62,7 @@ public record CreationView(
                 contentEdit(s),s.publishedEditDraftId,
                 com.lynx.ad.modules.delivery.domain.service.CreationProductSelection.locked(s),
                 s.materials.stream().filter(CreationState.Material::pendingVersion).map(m->new MaterialVersionView(m.reviewSourceId,MaterialView.of(m,names.get(m.id),s),m.versionDecision)).toList(),
-                s.regeneration==null?null:new RevisionView(s.regeneration.requestId,s.regeneration.sourceId,s.regeneration.resultMaterialId,s.regeneration.status),
+                RevisionView.of(s),
                 s.titleGeneration==null?null:new TitleGenerationView(s.titleGeneration.status,
                         "FAILED".equals(s.titleGeneration.status)?GENERATION_FAILED:s.titleGeneration.message,
                         s.titleGeneration.requestId,s.titleGeneration.productId,s.titleGeneration.kind,s.titleGeneration.addition,s.titleGeneration.addition?null:s.titleGeneration.original),outcome(s),s.publishedMaterialsCurrent,s.generationVideoStyle,s.generationRequestedCounts,
@@ -92,7 +92,16 @@ public record CreationView(
                 s.materials.stream().anyMatch(m->!m.pendingVersion()&&m.excludedFromDelivery&&(m.engineMaterialId!=null||"LYNX".equals(m.source))));
     }
     public record MaterialVersionView(String sourceId,MaterialView material,String decision) {}
-    public record RevisionView(String requestId,String sourceId,String materialId,String status) {}
+    public record RevisionView(String requestId,String sourceId,String materialId,String status,java.math.BigDecimal chargedPoints,String error) {
+        static RevisionView of(CreationState state) {
+            var r=state.regeneration;
+            if(r==null)return null;
+            String error="FAILED".equals(r.status)?state.generationIssues.stream()
+                    .filter(issue->("revision:"+r.requestId).equals(issue.slotId()))
+                    .map(issue->AdditionView.failureReason(issue.message())).findFirst().orElse(GENERATION_FAILED):null;
+            return new RevisionView(r.requestId,r.sourceId,r.resultMaterialId,r.status,r.chargedPoints,error);
+        }
+    }
     public record ContentEditView(String targetPlanId,String status,String message,String planStatus,
                                   java.util.Set<String> retainedMaterialIds,List<PublishedEditTitles.Issue> titleIssues) {}
     private static ContentEditView contentEdit(CreationState s) {

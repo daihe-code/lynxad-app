@@ -32,7 +32,10 @@ export function productHasFailure(state: CreationState, productId: string, type?
 }
 
 export function generationFailureRows(state: CreationState, productId: string, type: string) {
+  const revision = state.materialRevision;
+  const attached = revision?.status === 'FAILED' && state.materials.some(m => m.id === revision.sourceId);
   return activeGenerationIssues(state).filter(i => i.productId === productId && i.type === type
+    && !(attached && i.slotId === 'revision:' + revision.requestId)
     && !state.materials.some(m => m.id === i.materialId));
 }
 

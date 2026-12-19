@@ -14,7 +14,15 @@ final class CreationRegeneration {
     private final CreationStore store;private final CreationEngineClient engine;
     private com.lynx.ad.modules.billing.application.GenerationCharges charges;
     void generationCharges(com.lynx.ad.modules.billing.application.GenerationCharges value){charges=value;}
-    private void release(CreationState s){if(charges!=null&&s.generationChargeKey!=null){charges.finish(s.tenantId,s.generationChargeKey,Map.of());s.generationChargeKey=null;s.generationChargeBaseline=new ArrayList<>();}}
+    private GenerationResultNotice notices;
+    void generationNotices(GenerationResultNotice value){notices=value;}
+    private void release(CreationState s){
+        if(charges!=null&&s.generationChargeKey!=null){
+            charges.finish(s.tenantId,s.generationChargeKey,Map.of());
+            s.generationChargeKey=null;s.generationChargeBaseline=new ArrayList<>();
+        }
+        if(notices!=null)notices.generated(s);
+    }
     CreationRegeneration(CreationStore store,CreationEngineClient engine){this.store=store;this.engine=engine;}
     private static boolean owns(CreationState s,String request){return s.regeneration!=null&&request.equals(s.regeneration.requestId)&&"REVISING".equals(s.generationStatus);}
     private void update(CreationState s,String request,Consumer<CreationState> change){store.mutate(s.tenantId,s.planId,null,current->{if(owns(current,request))change.accept(current);});}

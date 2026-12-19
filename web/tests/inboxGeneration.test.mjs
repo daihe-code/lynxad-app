@@ -17,6 +17,17 @@ test('单条新增消息按请求定位失败商品，不依赖上游任务号�
   assert.equal(unreadAdditionResults([failed]).get('plan').failed,true);
   assert.equal(unreadAdditionResults([legacy(4)]).size,0);
 });
+test('重新生成的成功和失败均可从计划列表进入，旧失败不指向同一素材的新任务',()=>{
+  const failed={...legacy(0),unread:true,result:{outcome:'FAILED',operationId:'revision:r1',materialId:'source',creationPlanId:'plan',produced:0}};
+  const done={...failed,id:'next',result:{...failed.result,outcome:'NEW_VERSION',operationId:'r2',materialId:'new',produced:1}};
+  const state={planId:'plan',materials:[{id:'source',type:'IMAGE',productId:'bag'}],materialRevision:{sourceId:'source',requestId:'r1'}};
+  assert.equal(generationNoticeTarget(state,failed).failedRevision,true);
+  assert.equal(unreadAdditionResults([failed]).get('plan').title,'素材重新生成失败');
+  state.materialRevision.requestId='r2';
+  assert.equal(generationNoticeTarget(state,failed),null);
+  assert.equal(unreadAdditionResults([done,failed]).get('plan').title,'新版本已生成，待确认');
+  assert.equal(unreadAdditionResults([{...done,unread:false},failed]).size,0);
+});
 test('历史0产出消息改为失败，部分结果只保留一份计划摘要和短说明',()=>{
   const zero=generationNotice(legacy(0));assert.equal(zero.title,'素材生成失败');assert.equal(zero.action,'查看素材结果');assert.equal(zero.planName,'旧计划');assert.equal(zero.body,'本次未生成素材。');
   const partial=generationNotice(legacy(4));assert.equal(partial.title,'部分素材生成完成');assert.equal(partial.action,'查看素材结果');assert.match(partial.body,/4 条素材/);assert.doesNotMatch(partial.body,/旧计划|返回本计划/);

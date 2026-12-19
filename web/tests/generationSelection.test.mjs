@@ -78,8 +78,8 @@ test('回执待确认不切换页面，完成的修订不干扰新批次、追�
 
 test('进度绑定原素材行，版本对比仍由对应素材入口打开', () => {
   const step=readFileSync(new URL('../src/pages/campaigns/create/CreateMaterialsStep.vue',import.meta.url),'utf8');
-  assert.match(step, /v-if="revisionProgress\?\.sourceId === m\.id"[^>]+role="status"[^<]+revisionProgress\.label/);
-  assert.match(step, /v-else-if="pendingVersion\(m\.id\) && \(!readOnly \|\| materialActions\)"[^>]+@click="reviewSourceId = m.id"/);
+  assert.match(step, /v-if="revisions.get\(m.id\)"[^>]+role="status"/);
+  assert.match(step, /class="revision-badge"[^>]+@click="reviewSourceId = m.id"/);
   assert.doesNotMatch(step, /watch\(\(\) => props\.state\.materialRevision\?\.requestId/);
   assert.match(step, /batchGenerationRunning\(props\.state, !!pendingAddition\.value \|\| !!additionDialog\.value\)/);
 });

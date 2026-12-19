@@ -59,7 +59,7 @@ export function additionBilling(job: GenerationAddition) {
   return { label: `本次扣除：${points.toLocaleString('zh-CN', { maximumFractionDigits: 8 })} 积分`, detail };
 }
 
-export function additionFailure(job: GenerationAddition) {
+export function additionFailure(job: Pick<GenerationAddition, 'type' | 'status' | 'error'>) {
   if (job.status === 'CANCELLED') return ['本次生成已取消', '可重新发起生成。'];
   switch (job.error) {
     case '可用积分不足': return [job.error, '请补充积分后重新生成。'];

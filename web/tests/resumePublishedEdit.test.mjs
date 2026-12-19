@@ -40,7 +40,8 @@ test('使用既有素材编辑器的新增、删除、重生成操作，打开�
   assert.doesNotMatch(load,/beginContentEdit\(|verifyContentEdit\(|creationFeedback\(|creationAddition\(/);
   assert.match(workspace,/<Create v-if="contentDraftId && \(step === 1 \|\| step === 3\)"[^\n]*:initial-plan-id="contentDraftId"/);
   assert.match(create,/<LiveMaterialsStep[^\n]*@generate-addition="generateAddition"[^\n]*@action="openAction"/);
-  assert.match(create,/creationFeedback\(state\.value!,a\.id!,a\.kind,body\)/);
+  assert.match(create,/creationFeedback\(state\.value!, id, 'delete', body\)/);
+  assert.match(create,/submitRevision\(state\.value!, id, body, next =>/);
   assert.match(create,/function openAction\(kind: 'regenerate'\|'delete', id: string\)/);
 });
 

@@ -66,10 +66,24 @@ class GenerationResultNoticeTest {
         s.regeneration=new CreationState.Regeneration();s.regeneration.requestId="revision-request";s.regeneration.resultMaterialId="new-video";s.regeneration.sourceId="old-video";
         s.publishedEdit=new CreationState.PublishedEdit();s.publishedEdit.targetPlanId="published-plan";
         var old=new CreationState.Material();old.id="old-video";old.type="VIDEO";s.materials.add(old);
+        var candidate=new CreationState.Material();candidate.id="new-video";candidate.reviewSourceId=old.id;
+        candidate.versionDecision="PENDING";candidate.status="PROCESSING";s.materials.add(candidate);
+        notice.generated(s);verifyNoInteractions(outbox);
+        candidate.status="READY";
         notice.generated(s);
         var ref=ArgumentCaptor.forClass(BizRef.class);
         verify(outbox).enqueue(any(),anyString(),eq("新版本已生成，待确认"),contains("请预览后确认使用"),ref.capture(),any());
         assertEquals("published-plan",ref.getValue().bizId());
         var result=ref.getValue().result();assertEquals("working-draft",result.creationPlanId());assertEquals("new-video",result.materialId());assertEquals("VIDEO",result.materialType());assertEquals("revision-request",result.operationId());
+    }
+    @Test void rejectedRevisionReportsFailureWithoutWaitingForOldJobOrCountingOldMaterials() {
+        var outbox=mock(InboxOutboxStore.class);var notice=new GenerationResultNotice(outbox);
+        var s=new CreationState();s.planId="draft";s.tenantId="tenant";s.engineJobId="original";
+        s.generationCounts.add(new CreationState.GenerationCount("IMAGE",4,4));
+        s.regeneration=new CreationState.Regeneration();s.regeneration.requestId="request";s.regeneration.sourceId="original-image";
+        s.regeneration.status="UNCERTAIN";notice.generated(s);verifyNoInteractions(outbox);
+        s.regeneration.status="FAILED";notice.generated(s);
+        verify(outbox).enqueue(any(),any(),eq("素材重新生成失败"),contains("原素材已保留"),
+            argThat(ref->ref.result().produced()==0&&"original-image".equals(ref.result().materialId())),any());
     }
 }

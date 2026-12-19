@@ -1,8 +1,9 @@
 import type { CreationMaterial, CreationState } from './creationApi';
 import { productTitleValues, type TitleKind } from './productTitles.ts';
 import { additionKinds, additionProgress } from './materialAdditionProgress.ts';
+import { revisionFor } from './materialRevision.ts';
 
-export type CompletionMessage = '新增完成' | '素材生成成功' | '删除成功' | `${string}已生成，已加入素材列表` | `${string}生成失败，已有素材不受影响`;
+export type CompletionMessage = '新版本已生成，请在原素材下查看' | '重新生成失败，原素材已保留' | '新增完成' | '素材生成成功' | '删除成功' | `${string}已生成，已加入素材列表` | `${string}生成失败，已有素材不受影响`;
 type Pending = { kind:'ADD_FILES'|'ADD_JOB'|'REGENERATE'|'TITLE'|'DELETE'; id:string; ids?:string[] };
 const active = new Set(['QUEUED','SUBMITTING','SENDING','RESERVED','ACCEPTED','RUNNING','IMPORTING','PROCESSING','UNCERTAIN']);
 const ready = (m?:CreationMaterial) => !!m && m.status==='READY' && (!m.processing || m.processing.stage==='READY');
@@ -31,12 +32,13 @@ export function createCreationActionNotices(show:(options:{message:CompletionMes
     const task=s.materialRevision;
     if(task?.requestId)track(s,`regenerate:${task.requestId}`,{kind:'REGENERATE',id:task.requestId});
   }
-  function observe(s?:CreationState, visibleAdditionId?:string) {
+  function observe(s?:CreationState, visibleAdditionId?:string, visibleRevisionSourceId?:string) {
     if(!s)return;
     // Resume only unfinished work on entry; old completed work must stay quiet.
     for(const job of s.generationAdditions || [])if(active.has(job.status)||job.status==='UNKNOWN')track(s,`addition:${job.id}`,{kind:'ADD_JOB',id:job.id});
     if(s.titleGeneration && active.has(s.titleGeneration.status))title(s);
-    if(s.generationStatus==='REVISING' || s.materialVersions?.some(v=>v.material.status==='PROCESSING'))regeneration(s);
+    const revision=s.materialRevision && revisionFor(s,s.materialRevision.sourceId);
+    if(revision?.phase==='running')regeneration(s);
     for(const m of s.materials)if(m.status==='PROCESSING' && ['UPLOAD','LIBRARY'].includes(m.addedVia || ''))
       track(s,`files:${m.id}`,{kind:'ADD_FILES',id:m.id,ids:[m.id]});
     const tasks=pending.get(s.planId);if(!tasks)return;
@@ -57,8 +59,9 @@ export function createCreationActionNotices(show:(options:{message:CompletionMes
         else failed=!job || ['FAILED','CANCELLED'].includes(job.status);
       }else if(task.kind==='REGENERATE') {
         const receipt=s.materialRevision;
-        if(receipt?.requestId===task.id && receipt.status!=='FAILED' && receipt.materialId && receipt.materialId!==receipt.sourceId && ready(find(s,receipt.materialId)))message='素材生成成功';
-        else failed=receipt?.requestId!==task.id || receipt.status==='FAILED';
+        if(receipt?.requestId!==task.id)failed=true;
+        else if(revision?.phase==='ready')message='新版本已生成，请在原素材下查看';
+        else if(revision?.phase==='failed'){message='重新生成失败，原素材已保留';failed=true;}
       }else if(task.kind==='TITLE') {
         const receipt=s.titleGeneration;
         if(receipt?.requestId===task.id && receipt.status==='SUCCEEDED')message=receipt.addition?'新增完成':'素材生成成功';
@@ -68,7 +71,9 @@ export function createCreationActionNotices(show:(options:{message:CompletionMes
         if(!failed && !find(s,task.id))message='删除成功';
       }
       if(message || failed)tasks.delete(key);
-      if(message)complete(s.planId,key,message,task.kind==='ADD_JOB'&&task.id===visibleAdditionId,failed);
+      const muted=task.kind==='ADD_JOB'&&task.id===visibleAdditionId ||
+        task.kind==='REGENERATE'&&!!visibleRevisionSourceId&&s.materialRevision?.sourceId===visibleRevisionSourceId;
+      if(message)complete(s.planId,key,message,muted,failed);
     }
     if(!tasks.size)pending.delete(s.planId);
   }
@@ -81,7 +86,7 @@ export function createCreationActionNotices(show:(options:{message:CompletionMes
       observe(next);
     },
     addition(next:CreationState,id:string, visibleAdditionId?:string) {track(next,`addition:${id}`,{kind:'ADD_JOB',id});observe(next,visibleAdditionId);},
-    regenerated(next:CreationState) {regeneration(next);observe(next);},
+    regenerated(next:CreationState, visibleSourceId?:string) {regeneration(next);observe(next,undefined,visibleSourceId);},
     titleGenerated(next:CreationState) {title(next);observe(next);},
     titleAdded(before:CreationState,next:CreationState,product:string,kind:TitleKind,ai:boolean) {
       if(ai){title(next);observe(next);return;}

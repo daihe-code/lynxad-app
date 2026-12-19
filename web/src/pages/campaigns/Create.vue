@@ -9,7 +9,7 @@
     <RequestFailureNotice :failure="pollFailure" context="状态暂未刷新，当前展示上次查询结果。" :busy="polling" @retry="poll" />
     <CreateProductsStep ref="productStep" @adjust-confirmed="adjustmentAcknowledged = true; operationFailure = undefined" :plan-name="name" :draft-save-disabled="!canSaveDraft" @save-draft="saveDraft" v-model:tip-dismissed="productTipDismissed" :draft-id="state?.planId" :selection-failure="inlineSelectionFailure ? operationFailure : undefined" @recover-selection="recoverOperation" :plan-status="state?.contentEdit?.planStatus" :content-editing="contentEditing" :reached-step="reachedStep" :max-step="maxStep" @navigate="goToStep" v-if="step === 1" :key="accountKey" :initial-query="query" :pagination="productPagination" :cursor-history="productCursors" :products="products" :selection-locked="selectionLocked" :selected="selected" :loaded="loaded" :load-error="loadError" :load-failure="productFailure" :saving="busy || contentLocked || draftRestoring || draftUnresolved" :total="total" :basic-analysis="sameSelection ? state?.basicAnalysis : undefined" :account="account" :accounts="contentEditing ? [] : accountOptions" :account-chips="accountChips" @select="toggle" @remove="remove" @account="chooseAccount" @query="changeQuery" @catalog="ensureProductCatalog" @retry="loadProducts()" @next="nextGoal" @cancel="cancel" />
     <CreateGoalStep :read-only="contentEditing" @roi-input="editRoi" :plan-name="name" :draft-save-disabled="!canSaveDraft" @save-draft="saveDraft" :plan-status="state?.contentEdit?.planStatus" :content-editing="contentEditing" :reached-step="reachedStep" :max-step="maxStep" @navigate="goToStep" v-else-if="step === 2" v-model:budget="budget" v-model:roi="roi" v-model:duration="duration" v-model:start="start" v-model:end="end" :mode="mode === 'CUSTOM' ? 'SMART_BID_CUSTOM' : 'SMART_BID_CONSERVATIVE'" :saving="busy || contentLocked || draftRestoring || draftUnresolved" :budget-error="budgetError" budget-warn="" :roi-error="roiError" :date-error="dateError" :budget-hint="budgetHint" :roi-hint="roiHint" :estimate-roi-hint="estimateRoiHint" :estimate-orders-hint="estimateOrdersHint" :estimate-status="estimateStatus" :budget-options="budgetOptions" :order-lo="0" :order-hi="0" selection-warning="" :demo-mode="false" :account="account" :accounts="contentEditing ? [] : accountOptions" :account-chips="accountChips" @mode="changeMode" @account="chooseAccount" @prev="goToStep(1)" @next="saveGoal" @cancel="cancel" />
-    <LiveMaterialsStep v-model:addition-progress-id="additionProgressId" :initial-product-id="initialMaterialProduct" :initial-tab="initialMaterialTab" :title-rewrite-start="titleRewriteStart" @regenerate-title="regenerateTitle" :draft-save-disabled="!canSaveDraft" @save-draft="saveDraft" :plan-status="state?.contentEdit?.planStatus" :content-editing="contentEditing" :reached-step="reachedStep" :max-step="maxStep" @navigate="goToStep" v-else-if="step === 3 && state" v-model:plan-name="name" :state="state" :busy="busy || contentLocked || draftRestoring || draftUnresolved" :account="account" :accounts="contentEditing ? [] : accountOptions" @account="chooseAccount" :account-chips="accountChips" :reconnecting="!!pollFailure" @prev="goToStep(2)" @generate="generate" @generate-addition="generateAddition" @add="add" @add-uploads="addUploadBatch" @action="openAction" @resolve-version="resolveVersion" :version-error="operationFailure?.message" @titles="editTitles" :visibility-value="visibilityValue" :visibility-error="visibilityError" :visibility-disabled="requestBusy || contentLocked || draftRestoring || draftUnresolved || recovering" @visibility="setVisibility" @retry-visibility="visibility.retry" @recheck="recheck" @retry-sync="retrySync" @verify-sync="verifySync" @refresh-status="poll" @typography="repairTypography" @context="analyzeContext" @product-titles="editProductTitles" @add-title="addTitle" @retry-generation="retryGeneration" @retry-failure="retryFailure" @delete-failure="deleteFailure" @publish="publish" @cancel="cancel" />
+    <LiveMaterialsStep v-model:revision-source-id="revisionSourceId" :revision-submission="revisionSubmission" v-model:addition-progress-id="additionProgressId" :initial-product-id="initialMaterialProduct" :initial-tab="initialMaterialTab" :title-rewrite-start="titleRewriteStart" @regenerate-title="regenerateTitle" :draft-save-disabled="!canSaveDraft" @save-draft="saveDraft" :plan-status="state?.contentEdit?.planStatus" :content-editing="contentEditing" :reached-step="reachedStep" :max-step="maxStep" @navigate="goToStep" v-else-if="step === 3 && state" v-model:plan-name="name" :state="state" :busy="busy || contentLocked || draftRestoring || draftUnresolved" :account="account" :accounts="contentEditing ? [] : accountOptions" @account="chooseAccount" :account-chips="accountChips" :reconnecting="!!pollFailure" @prev="goToStep(2)" @generate="generate" @generate-addition="generateAddition" @add="add" @add-uploads="addUploadBatch" @action="openAction" @resolve-version="resolveVersion" :version-error="operationFailure?.message" @titles="editTitles" :visibility-value="visibilityValue" :visibility-error="visibilityError" :visibility-disabled="requestBusy || contentLocked || draftRestoring || draftUnresolved || recovering" @visibility="setVisibility" @retry-visibility="visibility.retry" @recheck="recheck" @retry-sync="retrySync" @verify-sync="verifySync" @refresh-status="poll" @typography="repairTypography" @context="analyzeContext" @product-titles="editProductTitles" @add-title="addTitle" @retry-generation="retryGeneration" @retry-failure="retryFailure" @delete-failure="deleteFailure" @publish="publish" @cancel="cancel" />
     <PlanResult v-else-if="state?.publishStatus === 'CREATED'" :plan-id="state.planId" />
     <div v-else-if="step === 4 && state" class="submit-result campaign-result ad-step3 ad-step4">
       <CreationFrame :step="4" :account="account" :account-chips="accountChips" :result-state="state.publishStatus === 'FAILED' ? 'warning' : undefined" />
@@ -29,6 +29,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { useRevisionDialog } from '@/features/delivery/useRevisionDialog';
 import { useCreationActionNotices } from '@/features/delivery/useCreationActionNotices';
 import { useCreationVisibility } from '@/features/delivery/useCreationVisibility';
 import { addProductTitle, type TitleAddition, type TitleAdditionReceipt } from '@/features/delivery/titleAddition';
@@ -78,7 +79,9 @@ const titleRewriteStart = ref<api.TitleRewriteTarget>();
 const additionProgressId = ref(props.initialAdditionId || '');
 const busy = computed(() => requestBusy.value || visibilitySaving.value);
 const state = ref<api.CreationState>(), step = ref(1), loaded = ref(false), loadError = ref(false);
-const notices=useCreationActionNotices(state,computed(() => step.value === 3 ? additionProgressId.value : ''));
+const { revisionSourceId, revisionSubmission, submitRevision } = useRevisionDialog();
+const notices=useCreationActionNotices(state,computed(() => step.value === 3 ? additionProgressId.value : ''),revisionSourceId);
+watch(step, value => { if (value !== 3) revisionSourceId.value = ''; });
 const productStep = ref<InstanceType<typeof CreateProductsStep>>();
 const adjustmentAcknowledged = ref(!!props.adjustProductsOnOpen);
 const contentEditing=computed(()=>!!props.publishedEditTarget || !!state.value?.contentEdit);
@@ -466,7 +469,25 @@ async function addUploadBatch(body: LocalUploadBatch, receipt: UploadBatchReceip
 }
 function openAction(kind: 'regenerate'|'delete', id: string) { if (!busy.value) action.value = { kind, id }; }
 async function resolveVersion(id: string, decision: 'REPLACE' | 'KEEP_BOTH' | 'DISCARD') { await run(async () => { const next=await api.creationResolveVersion(state.value!,id,decision);acceptWrite(next);if(decision==='DISCARD')notices.deleted(next,id);schedulePoll(); }); }
-async function feedback(body: MaterialFeedback) { const a = action.value; if (!a?.id) return; await run(async () => { const next=await api.creationFeedback(state.value!,a.id!,a.kind,body);acceptWrite(next);if(a.kind==='delete')notices.deleted(next,a.id!);else notices.regenerated(next);action.value=null;schedulePoll(); }); }
+async function feedback(body: MaterialFeedback) {
+  const a = action.value, id = a?.id;
+  if (!a || !id || a.kind === 'cancel') return;
+  await run(async () => {
+    if (a.kind === 'regenerate') {
+      action.value = null;
+      await submitRevision(state.value!, id, body, next => {
+        acceptWrite(next);
+        notices.regenerated(next, revisionSourceId.value);
+      });
+    } else {
+      const next = await api.creationFeedback(state.value!, id, 'delete', body);
+      acceptWrite(next);
+      notices.deleted(next, id);
+      action.value = null;
+    }
+    schedulePoll();
+  });
+}
 async function recoverPublishFailure(choice: PublishFailureTarget) {
   if (!state.value || state.value.publishStatus !== 'FAILED' || busy.value || initializing.value || draftRestoring.value || draftUnresolved.value) return;
   const recovery = planPublishFailure(state.value.publishRecovery, state.value.publishError);

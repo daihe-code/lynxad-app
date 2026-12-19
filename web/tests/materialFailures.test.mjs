@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { activeGenerationIssues, generationFailureRows, materialFailed, materialFailureReason, productHasFailure } from '../src/features/delivery/materialFailures.ts';
 
+test('已挂在原素材的重新生成失败不再单列为批量失败，其他失败项保留',()=>{
+  const s={materials:[{id:'old',productId:'bag',type:'VIDEO',status:'READY'}],
+    materialRevision:{sourceId:'old',requestId:'r1',status:'FAILED'},
+    generationIssues:['revision:r1','batch-video'].map(slotId=>({slotId,productId:'bag',type:'VIDEO'}))};
+  assert.deepEqual(generationFailureRows(s,'bag','VIDEO').map(i=>i.slotId),['batch-video']);
+  assert.equal(productHasFailure(s,'bag','VIDEO'),true);
+  s.materials=[];
+  assert.equal(generationFailureRows(s,'bag','VIDEO').length,2);
+});
+
 const state=()=>({materials:[],generationIssues:[{productId:'p2',type:'VIDEO',slotId:'video-2',message:'视频服务超时',title:'户外通勤视频'}]});
 test('音轨待复核可预览但不是生成失败，也不增加投放素材',()=>{
   const s=state();s.generationIssues[0]={...s.generationIssues[0],materialId:'preview',previewOnly:true,message:'音轨待复核'};

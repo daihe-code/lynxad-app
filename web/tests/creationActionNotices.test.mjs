@@ -85,11 +85,24 @@ test('regeneration waits for the new version, not the original, and does not wai
   notices.regenerated(state({materialRevision:receipt,materials:[material('old')]}));assert.deepEqual(shown,[]);
   notices.observe(state({materialRevision:receipt,materials:[material('old')],materialVersions:[{sourceId:'old',material:material('new','PROCESSING')}]}));assert.deepEqual(shown,[]);
   const done=state({materialRevision:receipt,materials:[material('old')],materialVersions:[{sourceId:'old',material:material('new'),decision:'PENDING'}]});notices.observe(done);notices.regenerated(done);
-  assert.deepEqual(shown,['素材生成成功']);
+  assert.deepEqual(shown,['新版本已生成，请在原素材下查看']);
 });
 test('failed regeneration and receipts pointing to the original never report success',()=>{
   for(const receipt of [{requestId:'bad',sourceId:'old',materialId:'old',status:'ACCEPTED'},{requestId:'bad',sourceId:'old',materialId:'new',status:'FAILED'}]){
-    const {shown,notices}=setup();notices.regenerated(state({materialRevision:receipt,materials:[material('old'),material('new')]}));assert.deepEqual(shown,[]);
+    const {shown,notices}=setup();notices.regenerated(state({materialRevision:receipt,materials:[material('old'),material('new')]}));
+    assert.deepEqual(shown,receipt.status==='FAILED'?['重新生成失败，原素材已保留']:[]);
+  }
+});
+test('重新生成：同步期间恢复跟踪；未收起时只在弹框展示，收起后只通知一次',()=>{
+  for(const type of ['VIDEO','IMAGE','CAROUSEL'])for(const visible of ['old','', 'another'])for(const success of [true,false]){
+    const {shown,notices}=setup();
+    const draft={materials:[material('old','READY',{type})],materialRevision:{requestId:'rev',sourceId:'old',status:'SUCCEEDED',materialId:'new'}};
+    notices.observe(state({...draft,generationStatus:'IMPORTING'}),undefined,visible);
+    assert.deepEqual(shown,[]);
+    const done=state({...draft,materialVersions:[{sourceId:'old',material:material('new',success?'READY':'FAILED',{type})}]});
+    notices.observe(done,undefined,visible);
+    notices.observe(done);
+    assert.deepEqual(shown,visible==='old'?[]:[success?'新版本已生成，请在原素材下查看':'重新生成失败，原素材已保留']);
   }
 });
 test('manual and AI titles and product card titles use the same completion text',()=>{

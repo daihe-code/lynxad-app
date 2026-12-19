@@ -33,7 +33,7 @@
           @mode="changeTransferMode" @retry-estimate="transferQuoteVersion++"
         />
         <template v-else-if="step === 3">
-          <CreateMaterialsStep v-if="materialState" v-model:addition-progress-id="contentAdditionId" v-model:plan-name="name" :state="materialState" :busy="saving || materialBusy" :account="account" :account-chips="accountChips" read-only :addition-actions="productAdjustmentAvailable && !settingsBlocked && !selectionLocked" @add="addPublishedMaterial" @add-uploads="addPublishedUploads" @upload-batch-finished="finishPublishedUploads" @generate-addition="generatePublishedAddition" :material-actions="editing && !transferring && !archivedPlan && canEdit" :title-actions="productAdjustmentAvailable && (titleRewriteStart != null || !settingsBlocked && !selectionLocked)" @product-titles="saveProductTitles" @add-title="addPublishedTitle" :title-rewrite-start="titleRewriteStart" @regenerate-title="regenerateProductTitle" embedded @action="openMaterialAction" @resolve-version="resolveMaterialVersion" @retry-sync="retryVersionSync" :version-error="mediaFailure?.message" />
+          <CreateMaterialsStep v-if="materialState" v-model:revision-source-id="revisionSourceId" :revision-submission="revisionSubmission" v-model:addition-progress-id="contentAdditionId" v-model:plan-name="name" :state="materialState" :busy="saving || materialBusy" :account="account" :account-chips="accountChips" read-only :addition-actions="productAdjustmentAvailable && !settingsBlocked && !selectionLocked" @add="addPublishedMaterial" @add-uploads="addPublishedUploads" @upload-batch-finished="finishPublishedUploads" @generate-addition="generatePublishedAddition" :material-actions="editing && !transferring && !archivedPlan && canEdit" :title-actions="productAdjustmentAvailable && (titleRewriteStart != null || !settingsBlocked && !selectionLocked)" @product-titles="saveProductTitles" @add-title="addPublishedTitle" :title-rewrite-start="titleRewriteStart" @regenerate-title="regenerateProductTitle" embedded @action="openMaterialAction" @resolve-version="resolveMaterialVersion" @retry-sync="retryVersionSync" :version-error="mediaFailure?.message" />
           <PublishedPlanMaterials v-else-if="plan.qcPlanId || archivedPlan" :key="plan.planId" :plan="plan" :products="products" :account="account" />
           <main v-else class="ad-main"><div class="container-page"><section class="panel"><div class="panel__pad"><h2 class="panel__title">投放素材</h2><p class="workspace-empty">当前计划暂无已保存的素材。</p></div></section></div></main>
           <main class="ad-main workspace-plan-settings"><div class="container-page"><section class="panel"><div class="panel__pad"><label for="workspace-plan-name">{{ transferring ? '转投计划名称' : '投放计划名称' }}</label><input id="workspace-plan-name" v-model="name" maxlength="30" :disabled="saving || !editing || !canEdit" aria-label="计划名称" /><p v-if="nameError || settingsFieldErrors.name" class="workspace-error" role="alert">{{ nameError || settingsFieldErrors.name }}</p></div></section></div></main>
@@ -79,6 +79,7 @@ import { addProductTitle, type TitleAddition, type TitleAdditionReceipt } from '
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { persistUploadBatch, localUploadSelection, type LocalUploadBatch, type UploadBatchReceipt } from '@/features/creative/localUploadBatch';
 import { useRoute, useRouter } from 'vue-router';
+import { useRevisionDialog } from '@/features/delivery/useRevisionDialog';
 import { useCreationActionNotices } from '@/features/delivery/useCreationActionNotices';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { canRebasePlan, rebasePlanInputs, type PlanEditInputs } from '@/features/delivery/planEditConflict';
@@ -197,7 +198,8 @@ async function regenerateProductTitle(product:string,kind:'CUSTOM'|'CARD',index:
   finally {titleRewriteStart.value=undefined;}
 }
 const plan = ref<PlanVo>(), creation = ref<CreationState>(), accounts = ref<AccountVo[]>([]);
-const notices=useCreationActionNotices(creation);
+const { revisionSourceId, revisionSubmission, submitRevision } = useRevisionDialog();
+const notices=useCreationActionNotices(creation,undefined,revisionSourceId);
 const auditResult = computed(() => hasPlanAuditResult(plan.value));
 const deliveryResult = computed(() => hasPlanDeliveryResult(plan.value));
 const pausedResult = computed(() => hasPlanPausedResult(plan.value));
@@ -232,7 +234,23 @@ async function submitMaterialAction(feedback:MaterialFeedback) {
   const action=materialAction.value,s=creation.value,p=plan.value;
   if(!action||!s||!p||!editing.value||!canEdit.value||materialBusy.value||saving.value||materialPending.value)return;
   const version=loadNumber;materialBusy.value=true;mediaFailure.value=undefined;
-  try {const updated=await creationFeedback({...s,planId:p.planId},action.id,action.kind,feedback);if(version===loadNumber){creation.value=updated;if(action.kind==='delete')notices.deleted(updated,action.id);else notices.regenerated(updated);materialAction.value=undefined;}}
+  try {
+    const state = {...s, planId:p.planId};
+    if (action.kind === 'regenerate') {
+      materialAction.value = undefined;
+      await submitRevision(state, action.id, feedback, updated => {
+        if (version !== loadNumber) return;
+        creation.value = updated;
+        notices.regenerated(updated, revisionSourceId.value);
+      });
+    } else {
+      const updated = await creationFeedback(state, action.id, 'delete', feedback);
+      if (version !== loadNumber) return;
+      creation.value = updated;
+      notices.deleted(updated, action.id);
+      materialAction.value = undefined;
+    }
+  }
   catch(error){if(version===loadNumber)mediaFailure.value=requestFailure(error,{method:action.kind==='delete'?'DELETE':'POST'});}
   finally{if(version===loadNumber){materialBusy.value=false;scheduleMaterialPoll();}}
 }
@@ -364,6 +382,7 @@ function resetForm() {
   }
 }
 async function load() {
+  revisionSourceId.value='';revisionSubmission.value=undefined;
   clearTimeout(materialTimer);contentEditor=undefined;pendingUploadDraft=undefined;materialAction.value=undefined;materialBusy.value=false;contentTitleEditing.value=false;contentDraftId.value='';adjustProductsOnOpen.value=false;
   resumedContentStep.value=undefined;
   transferResult.value = undefined;

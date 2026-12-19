@@ -85,6 +85,8 @@ public class CreationState {
     public static class Regeneration {
         public String requestId,sourceId,parentId,jobId,planTaskId,groupId,target,instruction;
         public String status="RESERVED",revisionId,executionJobId,resultMaterialId;
+        public String chargeKey;
+        public transient BigDecimal chargedPoints;
         public long sentAt;
     }
     public int generationReconciliationAttempts;

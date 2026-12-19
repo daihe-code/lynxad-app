@@ -51,8 +51,6 @@
                 <p v-if="materialFailed(m) || activeGenerationIssues(state).some(issue => issue.materialId === m.id)" class="material-failure-reason" role="alert"><span class="material-failure-badge" aria-hidden="true">!</span><span v-if="materialFailureReason(m, state) === '生成失败'">生成失败</span><span v-else>失败原因：{{ materialFailureReason(m, state) }}</span></p>
                 <div class="material-actions">
                 <button v-if="canPreviewWhileSyncing(m) && (!materialDisplayIsReady(m) || !materialHasPreview(m))" class="sync-retry" type="button" @click="openSyncPreview(m)">预览素材</button>
-                <span v-if="revisionProgress?.sourceId === m.id" class="material-revision-progress" role="status">{{ revisionProgress.label }}</span>
-                <button v-else-if="pendingVersion(m.id) && (!readOnly || materialActions)" class="sync-retry" type="button" :disabled="busy" @click="reviewSourceId = m.id">{{ pendingVersion(m.id)?.material.status === 'READY' ? '新版本待处理' : '查看新版本' }}</button>
                 <span v-if="!readOnly || materialActions" class="matrow__ops">
                   <template v-if="!readOnly">
                   <button v-if="materialIsReady(m) && !materialHasPreview(m)" class="sync-retry" type="button" :disabled="busy" @click="emit('refreshStatus')">刷新预览</button>
@@ -61,6 +59,13 @@
                   <el-tooltip v-if="canGenerate" content="重新生成" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action" type="button" :disabled="busy || running || materialEditPending || !m.engineMaterialId || regenerationWaitSeconds > 0" aria-label="重新生成素材" @click="pendingVersion(m.id) ? reviewSourceId = m.id : emit('action', 'regenerate', m.id)"><ReferenceIcon name="refresh" /></button></span></el-tooltip>
                   <el-tooltip :content="pendingVersion(m.id) ? '请先处理新版本' : '删除'" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action material-action--delete" type="button" :disabled="busy || running || materialEditPending || !!pendingVersion(m.id)" aria-label="删除素材" @click="emit('action', 'delete', m.id)"><ReferenceIcon name="trash" /></button></span></el-tooltip>
                 </span>
+                </div>
+                <div v-if="revisions.get(m.id)" class="revision-line" role="status">
+                  <button type="button" class="revision-badge" :class="revisions.get(m.id)?.phase"
+                    :disabled="readOnly && !materialActions" @click="reviewSourceId = m.id">
+                    <span v-if="revisions.get(m.id)?.phase === 'running'" class="revision-spinner" aria-hidden="true" />
+                    {{ revisions.get(m.id)?.label }}<span v-if="!readOnly || materialActions" aria-hidden="true">›</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -133,7 +138,13 @@
         </template>
       </div>
     </ReferenceModal>
-    <MaterialVersionDialog v-if="reviewSource && (!readOnly || materialActions)" :key="reviewSource.id" :source="reviewSource" :version="pendingVersion(reviewSource.id)" :busy="busy" :material-count="state.materials.length" :failed="pendingVersion(reviewSource.id)?.material.status === 'FAILED' || state.materialRevision?.sourceId === reviewSource.id && state.materialRevision.status === 'FAILED'" @close="reviewSourceId = ''" @confirm="(id, decision) => emit('resolveVersion', id, decision)" @retry="id => emit('retrySync', id)"><p v-if="versionError" class="version-error" role="alert">{{ versionError }}</p></MaterialVersionDialog>
+    <MaterialVersionDialog v-if="reviewSource && reviewProgress && (!readOnly || materialActions)" :key="reviewSource.id"
+      :source="reviewSource" :progress="reviewProgress" :busy="busy" :material-count="state.materials.length"
+      :published="readOnly || contentEditing" :can-retry="canGenerate && !running && !materialEditPending && !!reviewSource.engineMaterialId"
+      @close="reviewSourceId = ''" @confirm="(id, decision) => emit('resolveVersion', id, decision)"
+      @retry="retryRevision" @retry-sync="id => emit('retrySync', id)">
+      <p v-if="versionError && reviewProgress.phase !== 'running'" class="version-error" role="alert">{{ versionError }}</p>
+    </MaterialVersionDialog>
     <MaterialAdditionProgress v-if="additionDialog && !addOpen" :key="additionDialog.job.id" :progress="additionDialog"
       :reconnecting="reconnecting" :editing="contentEditing" :can-retry="canRetryAddition" :retrying="!!pendingAddition || busy"
       :retry-error="retryError" @retry="retryAddition" @close="additionProgressId = ''" @view="viewAddition" />
@@ -158,6 +169,7 @@ import AddMaterialDialog from './AddMaterialDialog.vue';
 import MaterialAdditionProgress from './MaterialAdditionProgress.vue';
 import { additionProgress, prepareAddition } from '@/features/delivery/materialAdditionProgress';
 import type { LocalUploadBatch, UploadBatchReceipt } from '@/features/creative/localUploadBatch';
+import { revisionFor, type RevisionSubmission } from '@/features/delivery/materialRevision';
 import MaterialVersionDialog from './MaterialVersionDialog.vue';
 import '../reference/creative-workspace.css';
 import { creationGenerationPreview, type GenerationPreview } from '@/features/delivery/creationApi';
@@ -169,7 +181,7 @@ import { activeGenerationIssues, generationFailureRows, materialFailed, material
 import { hasVideoMetadata, videoMetadataLabel, readVideoMetadata } from '@/features/delivery/videoMetadata';
 import { activeGenerationAddition, batchGenerationRunning, generationPromptProductIds, hasGenerationDecision, materialRevisionProgress, shouldPromptGeneration, selectedGenerationProducts } from '@/features/delivery/generationSelection';
 import { activeTitleRewrite } from '@/features/delivery/productTitles';
-const props = withDefaults(defineProps<{ state: CreationState; busy: boolean; titleRewriteStart?: import('@/features/delivery/creationApi').TitleRewriteTarget; visibilityValue?:boolean; visibilityError?:string; visibilityDisabled?:boolean; versionError?: string; account?: { key?: string; awemeName: string; awemeId: string; avatar?: string }; accounts?: { key: string; awemeName: string; awemeId: string }[]; accountChips: string[]; readOnly?: boolean; contentEditing?:boolean; planStatus?:string; materialActions?: boolean; additionActions?:boolean; titleActions?:boolean; initialProductId?:string; initialTab?:'VIDEO'|'IMAGE'|'CAROUSEL'|'TITLE'; embedded?: boolean; reconnecting?: boolean; maxStep?: number; reachedStep?: number; draftSaveDisabled?: boolean }>(), { visibilityValue: undefined, visibilityDisabled: undefined });
+const props = withDefaults(defineProps<{ state: CreationState; busy: boolean; titleRewriteStart?: import('@/features/delivery/creationApi').TitleRewriteTarget; visibilityValue?:boolean; visibilityError?:string; visibilityDisabled?:boolean; versionError?: string; revisionSubmission?: RevisionSubmission; account?: { key?: string; awemeName: string; awemeId: string; avatar?: string }; accounts?: { key: string; awemeName: string; awemeId: string }[]; accountChips: string[]; readOnly?: boolean; contentEditing?:boolean; planStatus?:string; materialActions?: boolean; additionActions?:boolean; titleActions?:boolean; initialProductId?:string; initialTab?:'VIDEO'|'IMAGE'|'CAROUSEL'|'TITLE'; embedded?: boolean; reconnecting?: boolean; maxStep?: number; reachedStep?: number; draftSaveDisabled?: boolean }>(), { visibilityValue: undefined, visibilityDisabled: undefined });
 const titlePending=computed(()=>!!props.state.titleGeneration && ['SENDING','PROCESSING'].includes(props.state.titleGeneration.status));
 const titleRewrite=computed(()=>props.titleRewriteStart || activeTitleRewrite(props.state.titleGeneration));
 const materialEditPending = computed(() => !!props.state.materialEdit && !['SUCCEEDED','FAILED'].includes(props.state.materialEdit.status));
@@ -220,13 +232,28 @@ async function viewAddition(material: CreationMaterial) {
 function focusNotice(target: NonNullable<ReturnType<typeof generationNoticeTarget>>) {
   if (target.productId && props.state.products.some(p => p.qcProductId === target.productId)) productId.value = target.productId;
   if (target.type && target.type in tabs) tab.value = target.type as keyof typeof tabs;
-  if (target.materialId) { selectedId.value = target.materialId; const version = props.state.materialVersions?.find(v => v.material.id === target.materialId); if (version) reviewSourceId.value = version.sourceId; }
+  if (target.materialId) {
+    const version = props.state.materialVersions?.find(v => v.material.id === target.materialId);
+    selectedId.value = version?.sourceId || target.materialId;
+    if (version || target.failedRevision) reviewSourceId.value = selectedId.value;
+  }
 }
-const reviewSourceId = ref('');
+const reviewSourceId = defineModel<string>('revisionSourceId', { default: '' });
 useGenerationNoticeFocus(() => props.state, focusNotice);
 const pendingVersion = (id: string) => props.state.materialVersions?.find(v => v.sourceId === id);
 const reviewSource = computed(() => props.state.materials.find(m => m.id === reviewSourceId.value));
-watch(() => [props.state.materialVersions?.map(v => v.material.id).join(','), props.busy], () => { if (!props.busy && reviewSourceId.value && !pendingVersion(reviewSourceId.value) && !running.value) reviewSourceId.value = ''; });
+const revisions = computed(() => new Map(props.state.materials.map(m =>
+  [m.id, revisionFor(props.state, m.id, props.revisionSubmission)] as const)));
+const reviewProgress = computed(() => revisions.value.get(reviewSourceId.value));
+watch([reviewProgress, () => props.busy], ([progress, busy]) => {
+  if (!busy && !progress) reviewSourceId.value = '';
+});
+function retryRevision() {
+  const source = reviewSource.value;
+  if (!source || !canGenerate.value || props.busy || running.value || materialEditPending.value || pendingVersion(source.id)) return;
+  reviewSourceId.value = '';
+  emit('action', 'regenerate', source.id);
+}
 const materials = computed(() => props.state.materials.filter(m => m.productId === productId.value));
 const visible = computed(() => materials.value.filter(m => m.type === tab.value));
 const failureRows = computed(() => generationFailureRows(props.state, productId.value, tab.value));
@@ -480,7 +507,7 @@ watch(() => props.busy, busy => {
 });
 watch([() => props.state.generationStatus, () => activeAddition.value?.id], ([status, additionId], [, previousAdditionId]) => {
   // Completing an addition must not reopen the batch picker or change a tab the user switched to.
-  if (additionId || previousAdditionId) return;
+  if (additionId || previousAdditionId || props.state.materialRevision) return;
   if (['QUEUED','SUBMITTING','RUNNING','IMPORTING','REVISING','UNCERTAIN'].includes(status)) {
     generationOpen.value = false;
     generationSubmitting.value = false;
@@ -595,7 +622,14 @@ watch(productId, () => { selectedId.value = ''; const first = materials.value[0]
 .material-outcome { margin: 12px 0 20px; color: #8588a5; font-size: 13px; line-height: 1.7; }
 .material-status { display: block; margin-top: 5px; color: #8588a5; font-size: 11px; line-height: 1.5; }
 .material-status--error { color: #e6535c; }
-.material-revision-progress { color: var(--primary); font-size: 12px; line-height: 1.5; }
+.revision-line { flex:1 0 100%; padding-left:60px; margin-top:4px; }
+.revision-badge { display:inline-flex; gap:6px; align-items:center; padding:3px 9px; border-radius:6px; background:#eeedff; color:#5146e5; font-size:13px; line-height:1.5; font-weight:600; }
+.revision-badge.ready { background:#e6f9ed; color:#147a3e; }
+.revision-badge.failed { background:#ffebee; color:#bf2840; }
+.revision-badge:not(:disabled):hover { text-decoration:underline; }
+.revision-spinner { width:13px; height:13px; border-radius:50%; border:2px solid currentColor; border-left-color:transparent; animation:revision-spin 1s linear infinite; }
+@keyframes revision-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce){ .revision-spinner { animation:none; } }
 .matrow button:focus-visible { outline: 2px solid #575cf6; outline-offset: 3px; }
 .empty { padding: 32px 12px; text-align: center; color: #8588a5; font-size: 13px; }
 .addrow:not(:disabled) { color: #575cf6; border-color: #d5d1ff; }

@@ -177,7 +177,10 @@ public class CreationWorkflowService {
     private MaterialCreativeContextService creativeContexts;
     private AssetSyncReconciliationService assetReconciliation;
     private GenerationResultNotice generationNotices;
-    @org.springframework.beans.factory.annotation.Autowired public void generationNotices(GenerationResultNotice value){generationNotices=value;}
+    @org.springframework.beans.factory.annotation.Autowired public void generationNotices(GenerationResultNotice value){
+        generationNotices=value;
+        regeneration.generationNotices(value);
+    }
     private com.lynx.ad.modules.identity.application.AuthorizationCapabilityService authorizationCapabilities;
     @org.springframework.beans.factory.annotation.Autowired public void authorizationCapabilities(com.lynx.ad.modules.identity.application.AuthorizationCapabilityService value){authorizationCapabilities=value;}
     private com.lynx.ad.modules.delivery.infrastructure.persistence.DraftProductStore draftProducts;
@@ -284,6 +287,10 @@ public class CreationWorkflowService {
         }
         if(creativeContexts!=null)creativeContexts.hydrate(s);
         if(publishedPreview!=null)publishedPreview.project(tenant,requestedId,s,assetDetails);
+        if(charges!=null&&s.regeneration!=null&&s.regeneration.chargeKey!=null&&"FAILED".equals(s.generationStatus)) {
+            var receipt=charges.receipt(tenant.value(),s.regeneration.chargeKey);
+            if(receipt!=null)s.regeneration.chargedPoints=receipt.points();
+        }
         if(charges!=null&&!s.generationAdditions.isEmpty()) {
             var last=s.generationAdditions.getLast();
             if("SUCCEEDED".equals(last.status)||"FAILED".equals(last.status)) {
@@ -1072,6 +1079,7 @@ public class CreationWorkflowService {
             if(published)publishedMaterials.reserve(tenant,requestedId,state,m,"regenerate");
             recordFeedback(state,material,"regenerate",feedback);
             var r=new CreationState.Regeneration();r.requestId=UUID.randomUUID().toString();r.sourceId=m.id;r.parentId=m.engineMaterialId;r.jobId=m.engineJobId;r.planTaskId=materialPlan;r.groupId=m.groupId;r.target=additionTarget(m.type);r.instruction=instruction;
+            r.chargeKey=state.generationChargeKey;
             state.enginePlanId=materialPlan;state.generationGroupProducts.clear();state.generationGroupProducts.put(m.groupId,m.productId);
             state.productRuns.clear();state.productBatchKey=null;
             state.regeneration=r;state.engineJobId=m.engineJobId;state.engineTerminalStatus=null;state.engineTerminalJobId=null;state.pendingRegenerationId=m.id;
@@ -1555,6 +1563,7 @@ public class CreationWorkflowService {
             boolean completeCounts=s.generationCounts.stream().allMatch(c->c.total()==null||c.completed()>=c.total());
             boolean succeeded=all&&replacement&&completeCounts&&(titlesOnly||!media.isEmpty()&&media.stream().allMatch(m->"READY".equals(m.status)))&&"succeeded".equals(s.engineTerminalStatus);
             s.generationStatus=succeeded?"SUCCEEDED":"FAILED";s.progress=succeeded?100:Math.max(s.progress,80);
+            if(s.regeneration!=null&&generationNotices!=null)generationNotices.generated(s);
             boolean audioPending=!s.generationIssues.isEmpty()&&s.generationIssues.stream().allMatch(CreationState.GenerationIssue::previewOnly)
                     &&media.stream().noneMatch(m->"FAILED".equals(m.status));
             s.generationMessage=succeeded?(titlesOnly?"标题已生成":"素材已就绪"):audioPending?
