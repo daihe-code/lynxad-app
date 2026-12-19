@@ -440,7 +440,8 @@ async function onResetPassword() {
   finally { loading.value = false; }
 }
 async function afterLogin() {
-  const destination = await user.entryPath();
+  // Only the service plans link can override the default entry. Route guards still enforce onboarding and roles.
+  const destination = !invitation && route.query.redirect === "/subscription" ? "/subscription" : await user.entryPath();
   if (!disposed) await router.replace(destination);
 }
 </script>

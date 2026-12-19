@@ -47,7 +47,7 @@
           </template>
           <template v-else>
             <router-link class="btn btn--outline btn--md hidden sm:inline-flex" to="/login">登录</router-link>
-            <a class="btn btn--primary btn--md" href="#cta" :aria-busy="checkingTrial" @click.prevent="goTrial">免费试用</a>
+            <router-link class="btn btn--primary btn--md" to="/login" @click="menuOpen = false">开始使用</router-link>
           </template>
 
           <button class="btn btn--outline btn--md home-nav-toggle lg:hidden" type="button"
@@ -68,104 +68,100 @@
 
     <main id="top">
 
-    <section class="bg-hero">
-      <div class="container-page flex items-center py-16 lg:min-h-hero lg:py-0">
-        <div class="grid w-full items-center gap-14 lg:grid-cols-[minmax(0,580px)_minmax(0,540px)] lg:justify-between lg:gap-8">
+    <section class="bg-hero" aria-labelledby="hero-title">
+      <div class="hero-layout">
+        <div class="hero-copy text-center">
+          <span class="badge-pill hero-badge">
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-sparkles"/></svg>
+            懂生意、能执行的 AI 广告投放助手
+          </span>
 
-          <div class="mx-auto max-w-[580px] text-center">
-            <span class="badge-pill bg-white text-primary-ink shadow-[0_2px_10px_-4px_rgba(87,92,246,.35)]">
-              <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-sparkles"/></svg>
-              你的智能广告投放专家
+          <h1 id="hero-title" class="hero-title">
+            拾个向，让每一位商家<br><span>都能获取专家级广告投放效果</span>
+          </h1>
+
+          <p class="hero-description">
+            结合你的商品与经营目标，制定并执行投放策略；<br class="hidden sm:block">
+            从选品、创意到持续优化，帮助减少无效投入，放大有效投放。
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn btn--primary hero-start" :href="verifiedLogin ? '/campaigns' : '/login'" :aria-busy="checkingTrial" @click.prevent="goTrial">开始使用</a>
+            <router-link class="hero-plans" :to="verifiedLogin ? '/subscription' : { path: '/login', query: { redirect: '/subscription' } }">
+              {{ verifiedLogin ? '查看服务套餐' : '登录后查看服务套餐' }}
+            </router-link>
+          </div>
+
+          <p class="hero-platforms">当前支持 · 巨量引擎／巨量千川</p>
+          <dl class="hero-features" aria-label="产品核心功能">
+            <div>
+              <dt>智能素材生成</dt>
+              <dd>商品卖点<br>转为投放创意</dd>
+            </div>
+            <div>
+              <dt>行业爆款复刻</dt>
+              <dd>爆款思路<br>适配你的商品</dd>
+            </div>
+            <div>
+              <dt>智能盯盘优化</dt>
+              <dd>控制消耗风险<br>发现增长机会</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="hero-preview relative">
+          <div class="h-full w-full rounded-[22px] bg-dark p-[11px] shadow-device">
+            <div class="flex h-full w-full flex-col overflow-hidden rounded-[14px] bg-white">
+
+              <div class="flex shrink-0 items-center gap-1.5 px-3 py-2.5">
+                <span class="h-2 w-2 rounded-full bg-[#FF5F57]"></span>
+                <span class="h-2 w-2 rounded-full bg-[#FEBC2E]"></span>
+                <span class="h-2 w-2 rounded-full bg-[#28C840]"></span>
+              </div>
+
+              <div class="hero-examples grid flex-1 grid-cols-2 gap-x-3 gap-y-2 px-3 pb-3.5">
+                <figure class="flex min-h-0 flex-col">
+                  <img class="min-h-0 w-full flex-1 rounded-[8px] object-cover" :src="hero1" alt="手冲咖啡与甜点素材示例" loading="lazy" decoding="async">
+                  <figcaption class="mt-1.5 flex items-center justify-between text-[9px] leading-none text-ink-3"><span>食品饮料</span><span class="tnum font-medium text-primary-ink">CTR XX.XX%</span></figcaption>
+                </figure>
+                <figure class="flex min-h-0 flex-col">
+                  <img class="min-h-0 w-full flex-1 rounded-[8px] object-cover" :src="hero2" alt="行李箱出行场景素材示例" loading="lazy" decoding="async">
+                  <figcaption class="mt-1.5 flex items-center justify-between text-[9px] leading-none text-ink-3"><span>箱包出行</span><span class="tnum font-medium text-primary-ink">CTR XX.XX%</span></figcaption>
+                </figure>
+                <figure class="flex min-h-0 flex-col">
+                  <img class="min-h-0 w-full flex-1 rounded-[8px] object-cover" :src="hero3" alt="复古汽车素材示例" loading="lazy" decoding="async">
+                  <figcaption class="mt-1.5 flex items-center justify-between text-[9px] leading-none text-ink-3"><span>汽车用品</span><span class="tnum font-medium text-primary-ink">CTR XX.XX%</span></figcaption>
+                </figure>
+                <figure class="flex min-h-0 flex-col">
+                  <img class="min-h-0 w-full flex-1 rounded-[8px] object-cover" :src="hero4" alt="服装挂架素材示例" loading="lazy" decoding="async">
+                  <figcaption class="mt-1.5 flex items-center justify-between text-[9px] leading-none text-ink-3"><span>服饰鞋包</span><span class="tnum font-medium text-primary-ink">CTR XX.XX%</span></figcaption>
+                </figure>
+              </div>
+            </div>
+          </div>
+
+          <div class="hero-efficiency absolute flex items-center gap-2 rounded-[14px] border border-line/70 bg-white shadow-float">
+            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#7C6CF7] to-[#575CF6] text-white">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-sparkles"/></svg>
             </span>
-
-            <h1 class="mt-5 text-[34px] font-bold leading-[1.24] tracking-tight text-ink sm:text-[44px] xl:text-[52px]">
-              拾个向，让每一位商家<br><span class="text-primary">获得专家级投放效果</span>
-            </h1>
-
-            <p class="mt-5 text-[16px] leading-[1.75] text-ink-2">
-              拾个向智能完成选品推荐、素材生成与投放管理，持续盯盘、优化策略。<br class="hidden sm:block">
-              让日常投放更高效，让商家更专注收益增长。
-            </p>
-
-            <div class="mt-9 flex justify-center">
-              <a class="btn btn--primary btn--lg px-10" href="#cta" :aria-busy="checkingTrial" @click.prevent="goTrial">免费试用 3 天</a>
-            </div>
-
-            <p class="mt-3 text-[12px] text-ink-3">平台服务免费体验，广告费仍由各媒体平台收取</p>
-            <dl class="hero-assurances" aria-label="平台服务特点">
-              <div>
-                <dt>预算由你掌控</dt>
-                <dd>投入多少，你来决定</dd>
-              </div>
-              <div>
-                <dt>关键操作先确认</dt>
-                <dd>调整有依据，过程可查看</dd>
-              </div>
-              <div>
-                <dt>官方接口接入</dt>
-                <dd>账户授权可随时取消</dd>
-              </div>
-            </dl>
+            <span class="block">
+              <span class="block text-[9px] leading-none text-ink-3">AI 优化效率</span>
+              <span class="tnum mt-1 block text-[14px] font-bold leading-none text-ink">+XX.XX%</span>
+            </span>
           </div>
 
-          <div class="relative mx-auto w-full max-w-[540px]">
-            <div class="relative ml-auto aspect-[540/660] w-full max-w-[540px]">
-
-              <div class="h-full w-full rounded-[22px] bg-dark p-[11px] shadow-device">
-                <div class="flex h-full w-full flex-col overflow-hidden rounded-[14px] bg-white">
-
-                  <div class="flex shrink-0 items-center gap-1.5 px-3.5 py-3">
-                    <span class="h-2 w-2 rounded-full bg-[#FF5F57]"></span>
-                    <span class="h-2 w-2 rounded-full bg-[#FEBC2E]"></span>
-                    <span class="h-2 w-2 rounded-full bg-[#28C840]"></span>
-                  </div>
-
-                  <div class="grid flex-1 grid-cols-2 gap-x-3 gap-y-2 px-3.5 pb-3.5">
-                    <figure class="flex min-h-0 flex-col">
-                      <img class="min-h-0 w-full flex-1 rounded-[8px] object-cover" :src="hero1" alt="手冲咖啡与甜点素材示例" loading="lazy" decoding="async">
-                      <figcaption class="mt-1.5 flex items-center justify-between text-[9px] leading-none text-ink-3"><span>食品饮料</span><span class="tnum font-medium text-primary-ink">CTR XX.XX%</span></figcaption>
-                    </figure>
-                    <figure class="flex min-h-0 flex-col">
-                      <img class="min-h-0 w-full flex-1 rounded-[8px] object-cover" :src="hero2" alt="行李箱出行场景素材示例" loading="lazy" decoding="async">
-                      <figcaption class="mt-1.5 flex items-center justify-between text-[9px] leading-none text-ink-3"><span>箱包出行</span><span class="tnum font-medium text-primary-ink">CTR XX.XX%</span></figcaption>
-                    </figure>
-                    <figure class="flex min-h-0 flex-col">
-                      <img class="min-h-0 w-full flex-1 rounded-[8px] object-cover" :src="hero3" alt="复古汽车素材示例" loading="lazy" decoding="async">
-                      <figcaption class="mt-1.5 flex items-center justify-between text-[9px] leading-none text-ink-3"><span>汽车用品</span><span class="tnum font-medium text-primary-ink">CTR XX.XX%</span></figcaption>
-                    </figure>
-                    <figure class="flex min-h-0 flex-col">
-                      <img class="min-h-0 w-full flex-1 rounded-[8px] object-cover" :src="hero4" alt="服装挂架素材示例" loading="lazy" decoding="async">
-                      <figcaption class="mt-1.5 flex items-center justify-between text-[9px] leading-none text-ink-3"><span>服饰鞋包</span><span class="tnum font-medium text-primary-ink">CTR XX.XX%</span></figcaption>
-                    </figure>
-                  </div>
-                </div>
+          <div class="hero-metrics absolute rounded-[16px] border border-line/70 bg-white p-3 shadow-float">
+            <div class="text-[10px] leading-none text-ink-3">今日消耗 / 成交</div>
+            <div class="mt-1.5 flex items-end justify-between gap-2">
+              <div>
+                <div class="tnum text-[18px] font-bold leading-none text-success">¥XX.XX</div>
+                <div class="tnum mt-1 text-[9px] leading-none text-ink-3">ROI XX.XX · 成交 XX 单</div>
               </div>
-
-              <div class="absolute -top-5 -right-3 flex items-center gap-2.5 rounded-[14px] border border-line/70 bg-white py-2.5 pl-2.5 pr-4 shadow-float">
-                <span class="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#7C6CF7] to-[#575CF6] text-white">
-                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-sparkles"/></svg>
-                </span>
-                <span class="block">
-                  <span class="block text-[10px] leading-none text-ink-3">AI 优化效率</span>
-                  <span class="tnum mt-1.5 block text-[16px] font-bold leading-none text-ink">+XX.XX%</span>
-                </span>
-              </div>
-
-              <div class="absolute -bottom-6 -left-5 w-[62%] max-w-[300px] rounded-[16px] border border-line/70 bg-white p-3.5 shadow-float">
-                <div class="text-[10px] leading-none text-ink-3">今日消耗 / 成交</div>
-                <div class="mt-2 flex items-end justify-between gap-2">
-                  <div>
-                    <div class="tnum text-[21px] font-bold leading-none text-success">¥XX.XX</div>
-                    <div class="tnum mt-1.5 text-[10px] leading-none text-ink-3">ROI XX.XX · 成交 XX 单</div>
-                  </div>
-                  <span class="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] bg-dark text-white">
-                    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-pause"/></svg>
-                  </span>
-                </div>
-              </div>
+              <span class="grid h-7 w-7 shrink-0 place-items-center rounded-[8px] bg-dark text-white">
+                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-pause"/></svg>
+              </span>
             </div>
           </div>
-
         </div>
       </div>
     </section>
@@ -668,11 +664,6 @@ async function goTrial() {
   }
 }
 
-function goSubscription() {
-  menuOpen.value = false;
-  router.push(user.isLoggedIn ? "/subscription" : { path: "/login", query: { redirect: "/subscription" } });
-}
-
 async function openContact() {
   menuOpen.value = false;
   const session = ++contactSession;
@@ -746,7 +737,7 @@ onMounted(async () => {
     ownsDescription = true;
   }
   previousDescription = description.getAttribute("content");
-  description.content = "拾个向智能完成选品推荐、素材生成与投放管理，持续盯盘、优化策略。让日常投放更高效，让商家更专注收益增长。";
+  description.content = "结合你的商品与经营目标，制定并执行投放策略；从选品、创意到持续优化，帮助减少无效投入，放大有效投放。";
   document.addEventListener("keydown", handleKeydown);
   if (user.isLoggedIn && !user.me) {
     try {
