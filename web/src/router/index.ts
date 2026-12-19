@@ -9,7 +9,7 @@ const router = createRouter({
     if (savedPosition) return savedPosition;
     if (to.path === '/campaigns' && from.path === '/campaigns') return false;
     if (to.hash) {
-      const top = to.path === "/" && to.hash === "#features"
+      const top = to.path === "/" && (to.hash === "#features" || to.hash === "#industries")
         ? document.querySelector(".home-page > header")?.getBoundingClientRect().height
         : undefined;
       return { el: to.hash, top, behavior: "smooth" };

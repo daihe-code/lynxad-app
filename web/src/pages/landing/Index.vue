@@ -23,8 +23,9 @@
       <symbol id="ic-x" viewBox="0 0 24 24"><path d="M6.2 6.2l11.6 11.6M17.8 6.2L6.2 17.8"/></symbol>
       <symbol id="ic-chevron" viewBox="0 0 24 24"><path d="M6.4 9.4l5.6 5.6 5.6-5.6"/></symbol>
       <symbol id="ic-phone" viewBox="0 0 24 24"><path d="M21 16.5v2.8a1.9 1.9 0 0 1-2.1 1.9 18.6 18.6 0 0 1-8.1-2.9 18.3 18.3 0 0 1-5.6-5.6A18.6 18.6 0 0 1 2.3 4.5 1.9 1.9 0 0 1 4.2 2.4h2.8a1.9 1.9 0 0 1 1.9 1.6c.1.9.3 1.8.6 2.7a1.9 1.9 0 0 1-.4 2l-1.2 1.2a15 15 0 0 0 5.6 5.6l1.2-1.2a1.9 1.9 0 0 1 2-.4c.9.3 1.8.5 2.7.6a1.9 1.9 0 0 1 1.6 1.9z"/></symbol>
-      <symbol id="ic-shop" viewBox="0 0 24 24"><path d="M4.4 10v9.1a1.4 1.4 0 0 0 1.4 1.4h12.4a1.4 1.4 0 0 0 1.4-1.4V10"/><path d="M2.9 6.4 4 3.9a1.1 1.1 0 0 1 1-.7h14a1.1 1.1 0 0 1 1 .7l1.1 2.5a2.5 2.5 0 0 1-4.4 1.3 2.5 2.5 0 0 1-4.4 0 2.5 2.5 0 0 1-4.4 0 2.5 2.5 0 0 1-4.5-1.3z"/><path d="M9.6 20.5v-4.9a1.1 1.1 0 0 1 1.1-1.1h2.6a1.1 1.1 0 0 1 1.1 1.1v4.9"/></symbol>
-      <symbol id="ic-home" viewBox="0 0 24 24"><path d="M3.6 10.4 12 3.6l8.4 6.8"/><path d="M5.6 9.4V19a1.4 1.4 0 0 0 1.4 1.4h10a1.4 1.4 0 0 0 1.4-1.4V9.4"/><path d="M9.7 20.4v-4.6a1.1 1.1 0 0 1 1.1-1.1h2.4a1.1 1.1 0 0 1 1.1 1.1v4.6"/></symbol>
+      <symbol id="ic-shop" viewBox="0 0 24 24"><path d="M4 10v10a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 20V10M2 7.2l2-4.4h16l2 4.4a2.6 2.6 0 0 1-5 1 2.6 2.6 0 0 1-5 0 2.6 2.6 0 0 1-5 0 2.6 2.6 0 0 1-5-1ZM9.5 21v-4.5a2.5 2.5 0 1 1 5 0V21"/></symbol>
+      <symbol id="ic-storefront" viewBox="0 0 24 24"><path d="M4 12v8a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 20v-8M2 7.5l2-5h16l2 5a3.4 3.4 0 0 1-6.67 0 3.4 3.4 0 0 1-6.66 0 3.4 3.4 0 0 1-6.67 0ZM13 21l1-4h4l2-2"/></symbol>
+      <symbol id="ic-ad-specialist" viewBox="0 0 24 24"><circle cx="9" cy="6" r="4"/><path d="M1.5 17a7.5 7.5 0 0 1 13.8-4M7 22l6-6 3.5 3.5 6-7M18 12.5h4.5V17"/></symbol>
       <symbol id="ic-mail" viewBox="0 0 24 24"><rect x="2.6" y="5" width="18.8" height="14" rx="2.6"/><path d="M3.4 6.6l8.6 6.2 8.6-6.2"/></symbol>
     </svg>
 
@@ -231,52 +232,33 @@
       </div>
     </section>
 
-    <section id="industries" class="bg-white pt-[64px] pb-[80px]">
+    <section id="industries" class="audiences bg-white" aria-labelledby="audiences-title">
       <div class="container-page">
         <div class="text-center">
-          <span class="badge-pill bg-[rgb(var(--a-sky-bg))] text-[rgb(var(--a-sky))]">行业方案</span>
-          <h2 class="sec-title mt-4">懂你的行业<br>更懂你的生意</h2>
-          <p class="sec-sub mt-3">针对不同行业特性，提供定制化的投放策略和解决方案</p>
+          <span class="badge-pill bg-tint-sky">适合谁用</span>
+          <h2 id="audiences-title" class="sec-title">懂你的行业<br>更懂你的生意</h2>
+          <p class="sec-sub">面向电商商家、本地生活商家与独立投手，让素材制作、投放执行和持续优化更省心</p>
         </div>
 
-        <div class="mt-[56px] grid gap-5 lg:grid-cols-2">
-
-          <article class="rounded-panel bg-[rgb(var(--c-ind-1-bg))] p-9">
-            <div class="flex items-center gap-3.5">
-              <span class="icon-tile h-11 w-11 rounded-[12px] bg-[rgb(var(--c-ind-1-chip))] text-[rgb(var(--c-ind-1-ink))]">
-                <svg class="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-shop"/></svg>
+        <div class="audience-grid grid lg:grid-cols-3">
+          <article v-for="audience in audiences" :key="audience.title" :class="audience.theme">
+            <div class="audience-heading">
+              <span class="icon-tile">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><use :href="audience.icon"/></svg>
               </span>
-              <h3 class="text-[20px] font-semibold text-ink">成长型电商</h3>
+              <div>
+                <h3>{{ audience.title }}</h3>
+                <span v-if="audience.status" class="audience-status">{{ audience.status }}</span>
+              </div>
             </div>
-            <p class="mt-5 text-[15px] leading-[1.75] text-ink-2">面向中小电商商家，智能选品、素材生成、全域投放一体化，低成本获取精准流量；<br>从日销百元到万元的成长路径清晰可见；</p>
-            <div class="mt-6 flex flex-wrap gap-2.5">
-              <span class="rounded-full bg-white px-3.5 py-1.5 text-[13px] font-medium text-[rgb(var(--c-ind-1-ink))] shadow-[0_1px_2px_rgba(26,27,46,.05)]">智能选品</span>
-              <span class="rounded-full bg-white px-3.5 py-1.5 text-[13px] font-medium text-[rgb(var(--c-ind-1-ink))] shadow-[0_1px_2px_rgba(26,27,46,.05)]">素材工厂</span>
-              <span class="rounded-full bg-white px-3.5 py-1.5 text-[13px] font-medium text-[rgb(var(--c-ind-1-ink))] shadow-[0_1px_2px_rgba(26,27,46,.05)]">全域投放</span>
-            </div>
-            <p class="mt-7 text-[14px] text-ink-3">历史平均 ROI 提升
-              <span class="tnum ml-2.5 align-middle text-[32px] font-bold leading-none text-[rgb(var(--c-ind-1-ink))]">38%</span>
-            </p>
-          </article>
-
-          <article class="rounded-panel bg-[rgb(var(--c-ind-2-bg))] p-9">
-            <div class="flex items-center gap-3.5">
-              <span class="icon-tile h-11 w-11 rounded-[12px] bg-[rgb(var(--c-ind-2-chip))] text-[rgb(var(--c-ind-2-ink))]">
-                <svg class="h-[22px] w-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-home"/></svg>
-              </span>
-              <h3 class="text-[20px] font-semibold text-ink">本地生活</h3>
-            </div>
-            <p class="mt-5 text-[15px] leading-[1.75] text-ink-2">面向餐饮、烘焙、美容等本地商家，基于 LBS 精准触达周边 3-5 公里客群，提升到店转化；<br>团购核销、到店引流一站式搞定；</p>
-            <div class="mt-6 flex flex-wrap gap-2.5">
-              <span class="rounded-full bg-white px-3.5 py-1.5 text-[13px] font-medium text-[rgb(var(--c-ind-2-ink))] shadow-[0_1px_2px_rgba(26,27,46,.05)]">LBS 定向</span>
-              <span class="rounded-full bg-white px-3.5 py-1.5 text-[13px] font-medium text-[rgb(var(--c-ind-2-ink))] shadow-[0_1px_2px_rgba(26,27,46,.05)]">到店核销</span>
-              <span class="rounded-full bg-white px-3.5 py-1.5 text-[13px] font-medium text-[rgb(var(--c-ind-2-ink))] shadow-[0_1px_2px_rgba(26,27,46,.05)]">团购优化</span>
-            </div>
-            <p class="mt-7 text-[14px] text-ink-3">历史平均 ROI 提升
-              <span class="tnum ml-2.5 align-middle text-[32px] font-bold leading-none text-[rgb(var(--c-ind-2-ink))]">52%</span>
-            </p>
+            <p>{{ audience.description }}</p>
+            <ul class="audience-tags">
+              <li v-for="tag in audience.tags" :key="tag">{{ tag }}</li>
+            </ul>
           </article>
         </div>
+
+        <p class="audience-coverage text-center">当前投放支持巨量引擎·巨量千川，覆盖商品全域投放与直播全域投放。</p>
       </div>
     </section>
 
@@ -626,6 +608,25 @@ const productFeatures = [
     title: "投放归因与复盘",
     benefit: "看清表现，把每次投放的经验留下来",
     description: "结合素材、消耗、成交与操作记录，分析变化及可能原因，积累后续可用的经验。",
+  },
+];
+
+const audiences = [
+  {
+    title: "电商商家", icon: "#ic-shop", theme: "audience-commerce",
+    description: "想把商品卖出去，却缺专业人手和精力。从选品分析、素材制作到投放优化，拾个向持续协助，让你更专注商品与生意。",
+    tags: ["选品有参考", "素材跟得上", "投放有人盯"],
+  },
+  {
+    title: "本地生活商家", icon: "#ic-storefront", theme: "audience-local",
+    status: "投放接入筹备中",
+    description: "想让更多顾客了解门店，却头疼内容怎么做、广告怎么投。围绕门店特色与消费场景，借助AI准备推广内容，降低日常获客的操作门槛。",
+    tags: ["突出门店特色", "减轻内容负担", "推广更省心"],
+  },
+  {
+    title: "独立投手", icon: "#ic-ad-specialist", theme: "audience-specialist",
+    description: "做素材、管计划、盯数据，样样都要兼顾。让AI协助素材生产、持续监控与数据复盘，腾出精力做策略判断和关键调整。",
+    tags: ["提高素材产能", "减轻盯盘负担", "积累投放经验"],
   },
 ];
 
