@@ -384,30 +384,29 @@
       </div>
     </section>
 
-    <section class="bg-deep pt-[86px] pb-[100px]">
+    <section class="why-choose bg-deep" aria-labelledby="why-choose-title">
       <div class="container-page">
         <div class="text-center">
-          <h2 class="text-[30px] font-bold leading-[1.22] tracking-tight text-white sm:text-[38px]">为什么选择拾个向？</h2>
-          <p class="mt-3 text-[16px] leading-[1.75] text-white/60">无需承诺，试试就知道值不值</p>
+          <h2 id="why-choose-title" class="text-white font-bold">为什么选择拾个向？</h2>
+          <p>无需承诺，试试就知道值不值</p>
         </div>
 
-        <div class="mt-[60px] grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          <article class="rounded-card bg-deep-card p-8">
-            <h3 class="text-gradient-1 text-[18px] font-semibold">{{ verifiedLogin ? '继续投放' : '3 天免费试用' }}</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-white/60">{{ verifiedLogin ? '进入工作台，继续查看投放计划、素材与投放效果。' : '注册可免费试用 3 天，体验盯盘优化、本地上传和素材库。' }}</p>
-            <router-link v-if="verifiedLogin" class="mt-3 inline-block text-[14px] text-white" to="/campaigns">进入工作台</router-link>
+        <div class="reason-grid grid sm:grid-cols-2 lg:grid-cols-4">
+          <article class="bg-deep-card">
+            <h3 class="reason-assistant">您在AI时代的<br>专属投流助手</h3>
+            <p>集选品分析、素材制作、广告投放与数据复盘于一体，让一个人也能拥有团队般的投放<span>能力。</span></p>
           </article>
-          <article class="rounded-card bg-deep-card p-8">
-            <h3 class="text-gradient-2 text-[18px] font-semibold">效果看得见</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-white/60">消耗、成交、ROI 全程透明，每一笔变化都能追溯到具体计划与素材，效果不靠感觉判断。</p>
+          <article class="bg-deep-card">
+            <h3 class="reason-creative">创意素材“不限量”</h3>
+            <p>围绕商品卖点，持续生成视频、图片与图文，多种创意反复尝试，让素材跟得上投放，不再为缺素材发愁。</p>
           </article>
-          <article class="rounded-card bg-deep-card p-8">
-            <h3 class="text-gradient-3 text-[18px] font-semibold">安全合规</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-white/60">官方接口授权，账户信息加密存储，素材先审核后投放，全程不接触你的账号密码。</p>
+          <article class="bg-deep-card">
+            <h3 class="reason-security">安全合规</h3>
+            <p>通过官方接口授权接入，按授权范围使用账户数据，投放前检查素材风险，关键操作有记录、可查看。</p>
           </article>
-          <article class="rounded-card bg-deep-card p-8">
-            <h3 class="text-gradient-4 text-[18px] font-semibold">不满意随时退</h3>
-            <p class="mt-3 text-[14px] leading-[1.7] text-white/60">试用期内如果不满意，按剩余天数无条件退款，不设任何门槛和附加条件。</p>
+          <article class="bg-deep-card">
+            <h3 class="reason-refund">不满意随时退</h3>
+            <p>服务不合适，可申请退订退款，适用套餐、退款范围与计算方式清晰展示，让你选择前明白，使用后放心。</p>
           </article>
         </div>
       </div>
