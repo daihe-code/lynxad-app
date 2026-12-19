@@ -22,6 +22,7 @@ function details() {
 
 test('广告手动暂停不等于盯盘暂停；缺少分钟数据不影响当天消耗检查', () => {
   const data = details();
+  data.view.result.delivery_pause_source = 'MANUAL';
   const focus = monitoringFocus(data, manual, state, true);
   assert.equal(focus.manual, true);
   assert.equal(focus.frozenDuration, true);
@@ -62,7 +63,16 @@ test('巡检从历史快照展示首末累计消耗和次数，旧快照不补�
     first_daily_spend:'0', daily_spend:'99.5', check_count:17, patrol:details().coverage };
   const event = { report, version:2, finishedAt:time };
   const item = patrolSummary(event);
-  assert.match(item.title, /手动暂停/);
+  assert.match(item.title, /已暂停/);
+  assert.doesNotMatch(item.title, /手动/);
+  report.delivery_pause_source = 'PROTECTION';
+  assert.match(patrolSummary(event).title, /消耗保护/);
+  const data = details();
+  data.view.result = report;
+  assert.equal(monitoringFocus(data, manual, state, true).manual, false);
+  assert.match(monitoringFocus(data, manual, state, true).headline, /消耗保护/);
+  report.delivery_pause_source = 'MANUAL';
+  assert.match(patrolSummary(event).title, /手动暂停/);
   assert.match(item.description, /¥0 → ¥99.5/);
   assert.match(item.subtitle, /检查 17 次/);
   const old = patrolSummary({ ...event, report:{patrol:report.patrol,plan_status:'PAUSED'} });

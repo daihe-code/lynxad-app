@@ -13,7 +13,7 @@
       <div class="plan" :class="{ 'plan-recovery': recoveryBlocked }">
         <div><RouterLink v-if="dataLink" :title="planName" class="plan-name-link" :to="dataLink" target="_blank" rel="noopener">{{ planName }} ↗</RouterLink><strong v-else>{{ planName }}</strong><small>{{ data?.accountName || account?.accountName || data?.view.accountId || '—' }}<template v-if="plan?.qcPlanId || data?.view.result?.plan_id"> · 计划ID：{{ plan?.qcPlanId || data?.view.result?.plan_id }}</template></small></div>
         <div class="plan-links">
-          <span class="badge" :class="verifiedDelivery === 'DELIVERING' ? 'success' : 'muted'">广告：{{ planEnded ? planDisplay.label : verifiedDelivery ? planDisplay.label : '状态待核实' }}</span>
+          <span class="badge" :class="verifiedDelivery === 'DELIVERING' ? 'success' : 'muted'">广告：{{ planEnded ? planDisplay.label : verifiedDelivery ? monitoringPlanLabel(planDisplay, data?.view.result) : '状态待核实' }}</span>
           <RouterLink v-if="dataLink" :to="dataLink" target="_blank" rel="noopener">查看投放数据 ↗</RouterLink>
         </div>
       </div>
@@ -136,7 +136,7 @@
             <div v-else-if="!todoCount" class="zero-todo">
               <el-icon><Check /></el-icon>
               <strong>{{ data.operations?.manage ? '当前无需处理' : '当前为只读访问' }}</strong>
-              <p>{{ focus.manual ? '广告已手动暂停，拾个向不会自动恢复广告。' : focus.waiting ? '计划尚未投放，拾个向不会自动启动广告。' : data.pending.length ? '已提交操作正在核实，无需重复提交。' : '暂无需要您确认的操作。' }}</p>
+              <p>{{ focus.paused ? '广告已暂停，拾个向不会自动恢复广告。' : focus.waiting ? '计划尚未投放，拾个向不会自动启动广告。' : data.pending.length ? '已提交操作正在核实，无需重复提交。' : '暂无需要您确认的操作。' }}</p>
               <RouterLink v-if="focus.waiting && plan?.canEdit && data.operations?.manage" class="settings-link" :to="{path: '/campaigns/' + planId + '/edit', query: {step:'2'}}">查看投放设置 ↗</RouterLink>
             </div>
             <ul v-else class="todos">
@@ -319,7 +319,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Clock, CircleCheck, Document, InfoFilled, Warning, Check, Setting, Files, DataAnalysis, VideoPlay, Histogram, Coin } from '@element-plus/icons-vue';
-import { ruleDifferences, checkRows, checkTime, monitoringFocus, monitoringTodos, patrolSummary } from '@/features/delivery/monitoringPresentation';
+import { ruleDifferences, checkRows, checkTime, monitoringFocus, monitoringPlanLabel, monitoringTodos, patrolSummary } from '@/features/delivery/monitoringPresentation';
 import PlanOptimizationReviews from './PlanOptimizationReviews.vue';
 import PlanMonitoringCoverage from './PlanMonitoringCoverage.vue';
 import PlanMonitoringRuleSummary from './PlanMonitoringRuleSummary.vue';
@@ -333,10 +333,10 @@ import { isOptimizationConfigHold } from '@/features/delivery/optimizationRules'
 import { planStatusDisplay } from '@/features/delivery/planStatus';
 import { listControlTasks, type ControlTask, type PlanListVo } from '@/features/delivery/deliveryApi';
 import type { AccountVo } from '@/features/identity/oauthApi';
-const props = defineProps<{ editing?: boolean; planId: string; plan?: PlanListVo; account?: AccountVo; startInHistory?: boolean; startInCurrent?: boolean; historyDays?: number }>();
+const props = defineProps<{ editing?: boolean; planId: string; plan?: PlanListVo; account?: AccountVo; startInHistory?: boolean | 'KEY'; startInCurrent?: boolean; historyDays?: number }>();
 const emit = defineEmits<{ edit: []; close: []; saved: []; data: [tab: string] }>();
 const authorizationRecovery = defineModel<'recheck' | 'reauthorize' | 'opened'>('authorizationRecovery');
-const router = useRouter(), tab = ref(props.startInHistory ? 'history' : props.startInCurrent ? 'current' : 'overview'), today = ref(false), category = ref('ALL'), days = ref(props.historyDays ?? 7), page = ref(1);
+const router = useRouter(), tab = ref(props.startInHistory ? 'history' : props.startInCurrent ? 'current' : 'overview'), today = ref(false), category = ref(props.startInHistory === 'KEY' ? 'KEY' : 'ALL'), days = ref(props.historyDays ?? 7), page = ref(1);
 const lastReliable = ref<string>();
 const todoUnavailable = computed(() => data.value?.unreadable?.some(s => ['待办建议','操作核实'].includes(s)));
 const categories = [{ value: 'ALL', label: '全部' }, { value: 'KEY', label: '关键事件' }, { value: 'PATROL', label: '巡检摘要' }, { value: 'RULES', label: '规则变更' }];

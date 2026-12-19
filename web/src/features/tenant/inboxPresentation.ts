@@ -65,10 +65,13 @@ export function optimizationInboxRoute(item: InboxMessage) {
   // Inbox bizId identifies a plan, not an action. Reload its current permissions and facts.
   if (['OPTIMIZATION_ADVICE', 'OPTIMIZATION_ERROR', 'OPTIMIZATION_ACCOUNT_HOLD', 'OPTIMIZATION_TAKEOVER'].includes(item.bizType))
     return { path: '/campaigns', query: { plan, tab: 'optimization-current' } };
+  if (item.bizType === 'OPTIMIZATION_RECOVERED' && item.title === '盯盘采集已恢复')
+    return { path: '/campaigns', query: { plan, tab: 'optimization-current' } };
   if (['OPTIMIZATION_EXECUTION', 'OPTIMIZATION_RECOVERED'].includes(item.bizType)) {
     const age = (Date.now() - Date.parse(item.sentAt)) / 86400000;
     const historyDays = age >= 29 ? '180' : age >= 6 ? '30' : undefined;
-    return { path: '/campaigns', query: { plan, tab: 'optimization-history', historyDays } };
+    const tab = item.bizType === 'OPTIMIZATION_EXECUTION' ? 'optimization-events' : 'optimization-history';
+    return { path: '/campaigns', query: { plan, tab, historyDays } };
   }
   return { path: '/campaigns', query: { plan, tab: 'optimization' } };
 }

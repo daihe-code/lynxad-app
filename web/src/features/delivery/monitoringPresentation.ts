@@ -59,12 +59,21 @@ export function checkRows(checks: MonitoringCoverage[], report?: MonitoringRepor
   });
 }
 
+export function monitoringPlanLabel(plan: PlanStatusDisplay, report?: MonitoringReport | null) {
+  if (plan.group !== 'PAUSED' || plan.detail !== 'DISABLE') return plan.label;
+  if (report?.delivery_pause_source === 'MANUAL') return '手动暂停';
+  if (report?.delivery_pause_source === 'PROTECTION') return '消耗保护已暂停投放';
+  return '已暂停';
+}
+
 export function monitoringFocus(data: OptimizationDetails, plan: PlanStatusDisplay, state: { label: string; reason: string }, verified: boolean) {
   const { view, coverage = [] } = data;
   const active = verified && view.policy.enabled && !view.holdReason && (!view.pendingRules || !!view.policy.rules) && !view.stale && !view.error
     && !['服务已停止', '授权失效', '已结束'].includes(state.label);
   const waiting = active && (plan.group === 'PAUSED' || state.label === '等待投放');
-  const manual = waiting && plan.detail === 'DISABLE';
+  const paused = waiting && plan.group === 'PAUSED';
+  const manual = paused && plan.detail === 'DISABLE' && view.result?.delivery_pause_source === 'MANUAL';
+  const protectedPause = paused && plan.detail === 'DISABLE' && view.result?.delivery_pause_source === 'PROTECTION';
   const spend = coverage.find(c => c.code === 'SPEND');
   const minutesMissing = active && spend?.status === 'PARTIAL';
   const salesMissing = active && coverage.some(c => c.code === 'DATA' && c.status === 'PARTIAL')
@@ -79,6 +88,7 @@ export function monitoringFocus(data: OptimizationDetails, plan: PlanStatusDispl
     conditions.push({ title: '成熟成交窗口', description: '样本和成交回传满足条件后再判断目标ROI' });
   const hasIssue = basic?.status === 'ISSUE';
   const headline = manual ? '广告已手动暂停，盯盘规则保持开启'
+    : protectedPause ? '广告已因消耗保护暂停，盯盘规则保持开启'
     : waiting ? '广告' + (plan.group === 'PAUSED' ? '已暂停' : '等待投放') + '，盯盘规则保持开启'
     : active ? '规则开启 · ' + state.label : state.label;
   const description = waiting ? (hasIssue ? basic.result + '。' : state.label === '部分生效' ? '独立调控任务仍在运行，需单独核对。' : '当前等待投放，继续可用的基础检查与操作结果核实，') + '不会自动恢复广告。'
@@ -86,7 +96,7 @@ export function monitoringFocus(data: OptimizationDetails, plan: PlanStatusDispl
   const follow = !active ? (basic?.status === 'STOPPED' ? basic.result : state.reason)
     : basic?.status === 'PARTIAL' ? '仅运行当前可用的检查，关联信息仍待核实' : basic?.result;
   return {
-    active, waiting, manual, headline, description, conditions, follow,
+    active, waiting, paused, manual, headline, description, conditions, follow,
     warning: minutesMissing ? '跑飞判断暂不可用：缺少可靠的分钟消耗数据，当天金额保护的数据检查仍可继续。' : '',
     frozenDuration: waiting || !active || view.result?.effective_monitoring === false,
     ruleNote: active ? [waiting ? '当前等待投放' : '', minutesMissing ? '跑飞判断受限' : '',
@@ -117,7 +127,7 @@ export function patrolSummary(event: OptimizationEvent) {
   const issue = checks.find(c => c.status === 'ISSUE');
   const spend = checks.find(c => c.code === 'SPEND');
   const data = checks.find(c => c.code === 'DATA');
-  const title = [report?.basic_only ? '基础巡检' : '巡检', report?.plan_status && status.label].filter(Boolean).join(' · ');
+  const title = [report?.basic_only ? '基础巡检' : '巡检', report?.plan_status && monitoringPlanLabel(status, report)].filter(Boolean).join(' · ');
   const tag = issue ? '发现异常' : report?.basic_only ? '仅基础检查'
     : checks.some(c => c.status !== 'CHECKED') ? '部分受限' : checks.length ? '已检查' : '历史摘要';
   const description = [

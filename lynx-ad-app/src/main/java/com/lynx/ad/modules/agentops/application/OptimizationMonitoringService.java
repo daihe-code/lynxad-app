@@ -217,7 +217,9 @@ public class OptimizationMonitoringService {
             var manual=store.deliveryChange(state.tenant(),state.plan(),priorCheck).orElse(null);
             if(manual!=null && (manual.at().isAfter(checkedAt) || "MANUAL_DISABLE".equals(manual.type()) && "DELIVERING".equals(facts.status())))
                 throw new BizException(1803,"投放状态正在核对");
-            boolean previouslyPaused="PAUSED".equals(previousReport.path("plan_status").asText()) || previousReport.path("delivery_paused").asBoolean();
+            boolean verifiedPause=OptimizationStore.predatesVerifiedPause(state,priorCheck);
+            boolean previouslyPaused=verifiedPause
+                    || "PAUSED".equals(previousReport.path("plan_status").asText()) || previousReport.path("delivery_paused").asBoolean();
             if("DELIVERING".equals(facts.status())) {
                 if(previouslyPaused || manual!=null && "MANUAL_ENABLE".equals(manual.type()))
                     data.put("optimization_restarted_at",checkedAt.toString());
@@ -225,6 +227,17 @@ public class OptimizationMonitoringService {
                     data.put("optimization_restarted_at",previousReport.path("optimization_restarted_at").asText());
             } else if(previouslyPaused || "PAUSED".equals(facts.status()) || manual!=null) {
                 data.put("delivery_paused",true);
+                // DISABLE is shared by manual and automatic pauses. Keep only evidence for this delivery stage.
+                if("PAUSED".equals(facts.status()) && "DISABLE".equals(facts.qcStatus())) {
+                    if(verifiedPause && (manual==null || manual.at().isBefore(state.autoPausedAt())))
+                        data.put("delivery_pause_source","PROTECTION");
+                    else if(manual!=null && "MANUAL_DISABLE".equals(manual.type()))
+                        data.put("delivery_pause_source","MANUAL");
+                    else if(manual==null && "PAUSED".equals(previousReport.path("plan_status").asText())
+                            && "DISABLE".equals(previousReport.path("platform_status").asText())
+                            && previousReport.hasNonNull("delivery_pause_source"))
+                        data.put("delivery_pause_source",previousReport.path("delivery_pause_source").asText());
+                }
             } else if(previousReport.hasNonNull("optimization_restarted_at")) {
                 data.put("optimization_restarted_at",previousReport.path("optimization_restarted_at").asText());
             }

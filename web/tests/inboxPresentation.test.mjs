@@ -34,8 +34,11 @@ test('monitoring notices open a read-only destination, never an old decision or 
     const sentAt = new Date(Date.now() - days * 86400000).toISOString();
     const old = { ...message('old', 'OPTIMIZATION_EXECUTION'), bizId: 'plan-1', sentAt };
     assert.deepEqual(presentation.optimizationInboxRoute(old),
-      { path: '/campaigns', query: { plan: 'plan-1', tab: 'optimization-history', historyDays } });
+      { path: '/campaigns', query: { plan: 'plan-1', tab: 'optimization-events', historyDays } });
   }
+  const recovered = { ...message('old', 'OPTIMIZATION_RECOVERED'), bizId: 'plan-1' };
+  assert.equal(presentation.optimizationInboxRoute({ ...recovered, title: '盯盘采集已恢复' }).query.tab, 'optimization-current');
+  assert.equal(presentation.optimizationInboxRoute({ ...recovered, title: '自动调控授权已恢复' }).query.tab, 'optimization-history');
   assert.deepEqual(presentation.optimizationInboxRoute(message('expired', 'OPTIMIZATION_SERVICE_HOLD')), { path: '/subscription' });
   assert.deepEqual(presentation.optimizationInboxRoute({ ...message('old', 'OPTIMIZATION_EXECUTION'), bizId: '  ' }), { path: '/campaigns' });
 });

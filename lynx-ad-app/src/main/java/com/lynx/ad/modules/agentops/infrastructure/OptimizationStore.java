@@ -131,10 +131,16 @@ public class OptimizationStore {
             """,(r,n)->new DeliveryChange(r.getString("action_type"),time(r,"snapshot_ts")),tenant,plan,Timestamp.from(after))
             .stream().findFirst();
     }
+    // A verified system pause is a delivery boundary, not a manual action.
+    public static boolean predatesVerifiedPause(State state,Instant checkedAt) {
+        return state.autoPausedAt()!=null && !checkedAt.isAfter(state.autoPausedAt());
+    }
     public boolean deliveryChangedSinceReport(State state) {
         if(state.policy().rules()==null || state.result()==null)return false;
         String checked=state.result().path("plan_checked_at").asText(state.result().path("observed_at").asText());
-        return !checked.isBlank() && deliveryChange(state.tenant(),state.plan(),OffsetDateTime.parse(checked).toInstant()).isPresent();
+        if(checked.isBlank())return false;
+        var checkedAt=OffsetDateTime.parse(checked).toInstant();
+        return predatesVerifiedPause(state,checkedAt) || deliveryChange(state.tenant(),state.plan(),checkedAt).isPresent();
     }
     public List<State> forTenant(TenantId tenant){return jdbc.query("SELECT * FROM optimization_policy WHERE tenant_id=?",this::row,tenant.value());}
     public List<State> forPlans(TenantId tenant,List<String> ids){
@@ -394,8 +400,9 @@ public class OptimizationStore {
             if(state.policy().rules()!=null && result.hasNonNull("plan_checked_at")) {
                 var checkedAt=Instant.parse(result.path("plan_checked_at").asText());
                 // Compare under the lease lock: the caller's snapshot can predate another completed check.
-                if(prior!=null && prior.hasNonNull("plan_checked_at")
-                        && !checkedAt.isAfter(Instant.parse(prior.path("plan_checked_at").asText()))) {
+                if(predatesVerifiedPause(locked,checkedAt)
+                        || (prior!=null && prior.hasNonNull("plan_checked_at")
+                            && !checkedAt.isAfter(Instant.parse(prior.path("plan_checked_at").asText())))) {
                     discard(state,pending.id());
                     return;
                 }

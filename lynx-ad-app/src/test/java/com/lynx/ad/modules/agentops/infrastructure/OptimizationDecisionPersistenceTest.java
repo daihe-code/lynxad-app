@@ -288,6 +288,40 @@ class OptimizationDecisionPersistenceTest {
         assertEquals(new OptimizationAutomationStore.RuleSummary(0,0,0),journal.ruleSummary("tenant","plan",false));
     }
 
+    @Test void lateObservationFromBeforeVerifiedProtectionCannotQueueASecondPause(){
+        store.automationStore(journal);
+        var rules=new OptimizationRules(BigDecimal.ONE,new BigDecimal("400"),new BigDecimal("480"),"AUTO_PAUSE",
+            5,new BigDecimal("100"),new BigDecimal("100"),new BigDecimal("200"));
+        store.save(plan,rules.policy(true),state.version(),"operator");
+        state=store.get(plan.tenantId(),plan.id()).orElseThrow();
+        assertTrue(store.claim(state,"watch",Instant.now()));
+        assertTrue(journal.claimAccount("tenant","account","verify"));
+        // Three archived DAILY_LIMIT receipts took ~3s. Inject a poll begun while the pause was in flight.
+        var start=Instant.now().minusSeconds(3);
+        for(int offset:List.of(0,2)){
+            var at=start.plusSeconds(offset).toString();
+            var raw=Map.<String,Object>of("request_id","inflight-"+offset,"plan_id","123","plan_checked_at",at,
+                "observed_at",at,"plan_status","DELIVERING","platform_status","DELIVERY_OK","daily_spend","485.70","complete",true);
+            var pending=store.enqueue(state,"watch",raw);
+            var report=OptimizationRulesEvaluator.evaluate(pending.payload(),state.result(),state.policy());
+            store.complete(state,"watch",pending,report);
+            if(offset==0){
+                var event=journal.ruleActions("tenant","plan",state.version()).getFirst();
+                assertEquals("DAILY_LIMIT",event.proposal().path("cause").asText());
+                assertTrue(journal.dispatch(event,"verify"));
+                var facts=json.createObjectNode().put("status","PAUSED").put("qcStatus","DISABLE").put("qcId","123");
+                journal.succeeded(event,facts);
+                journal.succeeded(event,facts);
+            }
+        }
+        assertTrue(journal.ruleActions("tenant","plan",state.version()).isEmpty(),"pre-receipt poll reopened protection");
+        assertEquals("CANCELLED",jdbc.queryForObject("SELECT status FROM optimization_outbox WHERE id='inflight-2'",String.class));
+        assertEquals(1,journal.ruleSummary("tenant","plan",false).protectedCount());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE biz_type='OPTIMIZATION_EXECUTION'",Integer.class));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM agent_action",Integer.class));
+        assertTrue(store.deliveryChangedSinceReport(store.get(plan.tenantId(),plan.id()).orElseThrow()));
+    }
+
     @ParameterizedTest @CsvSource({"AUTO_PAUSE,READY","CONFIRM,RECOMMENDED"})
     void confirmedPauseAndLaterDeliveryStartANewProtectionStage(String mode,String expected){
         store.automationStore(journal);
@@ -305,14 +339,18 @@ class OptimizationDecisionPersistenceTest {
         journal.succeeded(submitted,receipt);
         assertEquals(1,journal.ruleSummary("tenant","plan",false).protectedCount());
         assertTrue(store.claim(state,"watch",Instant.now()));
-        // Replay the archived pause interval. Recovery, receipts, authorizations and costs are simulated.
+        // Shift the same-day pair to a test day. A manual enable is followed by a verified restart,
+        // then a fresh protection check 17s later. CONFIRM is the counterfactual permission control.
         var start=LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(1).atTime(12,0).atZone(ZoneId.of("Asia/Shanghai")).toInstant();
-        var restart=start.plusSeconds(700);
-        for(int offset:List.of(0,637,700,760)){
+        jdbc.update("UPDATE optimization_policy SET auto_paused_at=? WHERE tenant_id='tenant' AND plan_id='plan'",Timestamp.from(start));
+        var restart=start.plusSeconds(9499);
+        for(int offset:List.of(1,638,9516,9576)){
             var at=start.plusSeconds(offset);
+            if(offset==9516)jdbc.update("INSERT INTO agent_action VALUES('manual','tenant','plan','MANUAL_ENABLE','DONE',?)",
+                Timestamp.from(restart.minusMillis(1400)));
             var input=json.createObjectNode().put("plan_id","123").put("observed_at",at.toString())
                 .put("plan_checked_at",at.toString()).put("plan_status",at.isBefore(restart)?"PAUSED":"DELIVERING")
-                .put("complete",true).put("daily_spend","500").put("request_id","check-"+offset);
+                .put("complete",true).put("daily_spend",at.isBefore(restart)?"485.70":"486.30").put("request_id","check-"+offset);
             if(!at.isBefore(restart))input.put("optimization_restarted_at",restart.toString());
             state=store.get(plan.tenantId(),plan.id()).orElseThrow();
             var pending=store.enqueue(state,"watch",json.convertValue(input,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){}));
@@ -326,7 +364,49 @@ class OptimizationDecisionPersistenceTest {
         assertEquals(expected,current.getFirst().status());
         assertEquals(1,journal.ruleSummary("tenant","plan",false).protectedCount());
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE biz_type='OPTIMIZATION_EXECUTION'",Integer.class));
-        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM agent_action",Integer.class));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM agent_action WHERE action_type='MANUAL_ENABLE'",Integer.class));
+    }
+
+    @Test void archivedExecutionNoticesReachAllVerifiedPausesDespiteLaterPatrols(){
+        // Preserve counts, relative order, and the gap between manual recovery and the third receipt.
+        var start=LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(25).atTime(1,0).atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+        var events=new ArrayList<Object[]>();
+        var types=List.of("MANUAL_ENABLE","RULES_CHANGE","RULES_CHANGE","RULE_SPEND_REMINDER","PAUSE",
+            "MANUAL_ENABLE","MANUAL_ENABLE","MANUAL_ENABLE","RULE_RUNAWAY_CHECK","RULES_CHANGE","PAUSE",
+            "MANUAL_ENABLE","PAUSE","RULES_CHANGE");
+        long[] offsets={0,1124,12999,13145,14885,143727,143787,145028,153139,155655,155742,165242,165260,2087966};
+        for(int i=0;i<types.size();i++){
+            var at=start.plusSeconds(offsets[i]);
+            var type=types.get(i);
+            String id="event-"+i;
+            if(type.equals("MANUAL_ENABLE")){
+                jdbc.update("INSERT INTO agent_action VALUES(?,'tenant','plan','MANUAL_ENABLE','DONE',?)",id,Timestamp.from(at));
+                continue;
+            }
+            boolean pause=type.equals("PAUSE");
+            String status=!pause && !type.equals("RULES_CHANGE")?"RESOLVED":"SUCCEEDED";
+            events.add(new Object[]{id,id,type,status,Timestamp.from(at),Timestamp.from(pause?at.plusSeconds(3):at)});
+        }
+        for(int i=0;i<319;i++){
+            var time=Timestamp.from(start.plus(Duration.ofDays(14)).plusSeconds(2400L*i));
+            events.add(new Object[]{"check-"+i,"check-"+i,"PATROL","SUCCEEDED",time,time});
+        }
+        jdbc.batchUpdate("""
+            INSERT INTO optimization_event(id,tenant_id,plan_id,account_id,plan_name,fingerprint,policy_version,
+                kind,title,report_json,status,created_at,finished_at)
+            VALUES(?,'tenant','plan','account','测试计划',?,1,?,'测试记录','{}',?,?,?)
+            """,events);
+        var all=journal.ruleHistory("tenant","plan","ALL",30,1,20);
+        assertEquals(333,all.total());
+        assertTrue(all.records().stream().noneMatch(e->"PAUSE".equals(e.kind())));
+        var key=journal.ruleHistory("tenant","plan","KEY",30,1,20);
+        assertEquals(10,key.total());
+        assertEquals(List.of("event-12","event-10","event-4"),key.records().stream()
+            .filter(e->"PAUSE".equals(e.kind())).map(OptimizationAutomationStore.Event::id).toList());
+        assertEquals(5,key.records().stream().filter(e->"EXTERNAL".equals(e.kind())).count());
+        assertEquals(3,journal.ruleSummary("tenant","plan",false).completed());
+        assertEquals(3,journal.ruleSummary("tenant","plan",false).protectedCount());
+        assertEquals(0,journal.ruleHistory("other","plan","KEY",30,1,20).total());
     }
 
     @Test void repeatedPauseSnapshotsCannotBeReplacedByAnOlderDeliveryCheck(){
@@ -538,6 +618,23 @@ class OptimizationDecisionPersistenceTest {
         assertEquals(first, journal.firstRuleEnabledAt("tenant", "plan"));
         assertNull(journal.firstRuleEnabledAt("other", "plan"));
         assertNull(journal.firstRuleEnabledAt("tenant", "another-plan"));
+    }
+
+    @Test void legacyDisableWithoutActorOrSnapshotIsNotPermissionToResume() {
+        store.automationStore(journal);
+        store.save(plan,policy(false),1);
+        var legacy=json.createObjectNode().put("enabled",false);
+        legacy.set("rules",json.valueToTree(state.policy().rules()));
+        assertEquals(1,jdbc.update("UPDATE optimization_event SET title='盯盘优化已关闭',report_json=? " +
+            "WHERE kind='RULES_CHANGE' AND policy_version=2",legacy.toString()));
+
+        var paused=store.get(plan.tenantId(),plan.id()).orElseThrow();
+        assertFalse(paused.enabled());
+        assertTrue(paused.basicOnly());
+        assertNull(journal.lastRulePause("tenant","plan",paused.version()).orElseThrow().snapshot());
+        assertTrue(journal.lastRulePause("other","plan",paused.version()).isEmpty());
+        assertThrows(BizException.class,()->store.save(plan,policy(true),paused.version(),"operator"));
+        assertTrue(journal.ruleActions("tenant","plan",paused.version()).isEmpty());
     }
 
     @Test void firstRuleStartReadsHistoricalActivationRecordedAsAnUpdate() {
@@ -964,7 +1061,8 @@ class OptimizationDecisionPersistenceTest {
         verify(gateway,never()).write(any(),any());
     }
 
-    @Test void sameAccountAuthorizationHoldMergesInboxButPreservesEachPlanHistory(){
+    @ParameterizedTest @CsvSource({"AUTHORIZATION_REQUIRED,OPTIMIZATION_ACCOUNT_HOLD","SERVICE_EXPIRED,OPTIMIZATION_SERVICE_HOLD"})
+    void sameScopeHoldMergesInboxButPreservesEachPlanHistory(String hold,String notice){
         store.automationStore(journal);
         var secondId=new PlanId("second");
         var second=mock(AdPlan.class);
@@ -973,12 +1071,17 @@ class OptimizationDecisionPersistenceTest {
         when(second.id()).thenReturn(secondId);
         when(second.name()).thenReturn(new PlanName("第二个计划"));
         store.save(second,policy(true),0);
-        store.suspend(plan,state,OptimizationStore.AUTHORIZATION_HOLD);
-        store.suspend(second,store.get(plan.tenantId(),secondId).orElseThrow(),OptimizationStore.AUTHORIZATION_HOLD);
-        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE biz_type='OPTIMIZATION_ACCOUNT_HOLD'",Integer.class));
+        store.suspend(plan,state,hold);
+        store.suspend(second,store.get(plan.tenantId(),secondId).orElseThrow(),hold);
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE biz_type=?",Integer.class,notice));
+        if(OptimizationStore.SERVICE_HOLD.equals(hold))
+            assertNull(jdbc.queryForObject("SELECT biz_id FROM notification WHERE biz_type=?",String.class,notice));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM agent_action",Integer.class));
         for(var id:List.of(plan.id(),secondId)) {
             var held=store.get(plan.tenantId(),id).orElseThrow();
-            assertEquals(OptimizationStore.AUTHORIZATION_HOLD,held.holdReason());
+            assertEquals(hold,held.holdReason());
+            assertTrue(held.enabled());
+            assertEquals(hold,journal.ruleHistory("tenant",id.value(),"RULES",7,1,20).records().getFirst().report().path("reason").asText());
             assertEquals("SUSPENDED",journal.ruleHistory("tenant",id.value(),"RULES",7,1,20).records().getFirst().report().path("activity").asText());
             assertFalse(store.claim(held,"poll",Instant.now()));
         }

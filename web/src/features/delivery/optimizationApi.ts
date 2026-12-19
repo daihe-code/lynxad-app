@@ -69,6 +69,7 @@ export interface MonitoringReport {
   plan_id?: string;
   plan_status?: string;
   platform_status?: string | null;
+  delivery_pause_source?: 'MANUAL' | 'PROTECTION' | null;
   optimization_restarted_at?: string;
   state: 'READY' | 'WAITING_DATA' | 'PAUSED' | 'NO_DELIVERY' | 'BASIC_ONLY';
   observed_at: string;

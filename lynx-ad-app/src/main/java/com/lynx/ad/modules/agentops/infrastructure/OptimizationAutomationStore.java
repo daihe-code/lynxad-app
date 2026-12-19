@@ -246,14 +246,14 @@ public class OptimizationAutomationStore {
         if(status.isBlank() || "UNKNOWN".equals(status))return;
         var at=Instant.parse(result.path("plan_checked_at").asText());
         var checks=com.lynx.ad.modules.agentops.application.OptimizationPatrol.checks(result,null,state.basicOnly());
-        var signature=hash(encode(List.of(status,result.path("platform_status").asText(),state.basicOnly(),
+        var signature=hash(encode(List.of(status,result.path("platform_status").asText(),state.basicOnly(),result.path("delivery_pause_source").asText(),
             checks.stream().map(c->List.of(c.code(),c.status(),c.result())).toList())));
         var report=json.createObjectNode().put("activity","PATROL").put("signature",signature)
             .put("checked_at",at.toString()).put("basic_only",state.basicOnly()).put("plan_status",status);
         // Keep only evidence for this interval, never the full diagnostic payload or today's live view.
         report.put("check_count",1);
         report.set("rules",json.valueToTree(state.policy().rules()));
-        for(String field:List.of("platform_status","source_as_of","fetched_at","effective_monitoring"))
+        for(String field:List.of("platform_status","delivery_pause_source","source_as_of","fetched_at","effective_monitoring"))
             if(result.hasNonNull(field))report.set(field,result.get(field));
         if(result.path("complete").asBoolean() && result.hasNonNull("daily_spend") && result.hasNonNull("fetched_at")) {
             report.put("complete",true).put("daily_spend",result.get("daily_spend").asText())

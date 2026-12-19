@@ -176,13 +176,13 @@ const optimizationPanel = ref<InstanceType<typeof PlanOptimization>>();
 async function guardOptimizationClose() {
   if (await optimizationPanel.value?.canDiscard() !== false) closeInsights();
 }
-const startInOptimizationHistory = computed(() => route.query.tab === 'optimization-history');
+const startInOptimizationHistory = computed(() => route.query.tab === 'optimization-events' ? 'KEY' : route.query.tab === 'optimization-history');
 const startInOptimizationCurrent = computed(() => route.query.tab === 'optimization-current');
 const historyDays = computed(() => startInOptimizationHistory.value &&
   (route.query.historyDays === '30' || route.query.historyDays === '180') ? Number(route.query.historyDays) : 7);
 const startInOptimizationReview = computed(() => route.query.tab === 'optimization-review');
 const startInOptimizationSetup = computed(() => route.query.tab === 'optimization-setup');
-const showOptimization = computed(() => route.query.tab === 'optimization' || startInOptimizationHistory.value || startInOptimizationCurrent.value || startInOptimizationReview.value || startInOptimizationSetup.value);
+const showOptimization = computed(() => route.query.tab === 'optimization' || !!startInOptimizationHistory.value || startInOptimizationCurrent.value || startInOptimizationReview.value || startInOptimizationSetup.value);
 const insightsPlanId = computed(() => !showOptimization.value && typeof route.query.plan === 'string' ? route.query.plan : '');
 const optimizationPlanId = computed(() => showOptimization.value && typeof route.query.plan === 'string' ? route.query.plan : '');
 const optimizationPlan = computed(() => records.value.find(row => row.planId === optimizationPlanId.value));

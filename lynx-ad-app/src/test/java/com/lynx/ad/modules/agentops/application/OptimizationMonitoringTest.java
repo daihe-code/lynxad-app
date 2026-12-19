@@ -128,6 +128,31 @@ class OptimizationMonitoringTest {
         var result=service.collectRules(plan,s);
         assertEquals("320",result.get("daily_spend"));
         assertNotNull(result.get("optimization_restarted_at"));
+        // A system pause may have been verified between polls: the previous report still says delivering.
+        previous.put("plan_status","DELIVERING");
+        var checked=new OptimizationStore.State("a","p",2,true,s.policy(),null,null,null,previous,
+            null,null,null,"DAILY_LIMIT",Instant.now().minusSeconds(20));
+        assertNotNull(service.collectRules(plan,checked).get("optimization_restarted_at"));
+    }
+    @Test void disableNeedsEvidenceForTheSameStageBeforeNamingTheActor() {
+        var at=Instant.now().minusSeconds(80);
+        String qc="1878663839175696";
+        var prior=new ObjectMapper().createObjectNode().put("plan_id",qc).put("observed_at",at.toString())
+            .put("plan_status","DELIVERING").put("platform_status","DELIVERY_OK");
+        var unknown=new OptimizationStore.State("a","p",2,true,rulesState().policy(),null,null,null,prior);
+        var protectedPlan=new OptimizationStore.State("a","p",2,true,rulesState().policy(),null,null,null,prior,
+            null,null,null,"DAILY_LIMIT",at.plusSeconds(3));
+        when(management.monitoringFacts(tenant,id,false)).thenReturn(
+            new PlanManagementService.MonitoringFacts(qc,"PAUSED","CUSTOM",BigDecimal.valueOf(400),null,List.of("item"),null,"DISABLE"));
+        assertFalse(service.collectRules(plan,unknown).containsKey("delivery_pause_source"));
+        assertEquals("PROTECTION",service.collectRules(plan,protectedPlan).get("delivery_pause_source"));
+        when(store.deliveryChange("a","p",at)).thenReturn(
+            Optional.of(new OptimizationStore.DeliveryChange("MANUAL_DISABLE",at.plusSeconds(4))),
+            Optional.of(new OptimizationStore.DeliveryChange("MANUAL_ENABLE",at.plusSeconds(5))));
+        assertEquals("MANUAL",service.collectRules(plan,protectedPlan).get("delivery_pause_source"));
+        assertFalse(service.collectRules(plan,protectedPlan).containsKey("delivery_pause_source"));
+        prior.put("plan_id","other");
+        assertFalse(service.collectRules(plan,protectedPlan).containsKey("delivery_pause_source"));
     }
     @Test void ruleObservationOlderThanTwoMinutesIsRecollected() {
         var s=rulesState();when(store.claim(eq(s),anyString(),any())).thenReturn(true);

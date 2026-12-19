@@ -36,6 +36,24 @@ class OptimizationRuleDetailsTest {
         verify(journal).ruleHistory("tenant","plan","ALL",7,1,20);
     }
 
+    @Test void oldNoticeDoesNotHideConcurrentServiceAndAccountRestrictions(){
+        var monitor=mock(OptimizationMonitoringService.class);
+        var tenant=new TenantId("tenant");var id=new PlanId("plan");
+        var view=mock(OptimizationMonitoringService.View.class);
+        when(view.policy()).thenReturn(OptimizationPolicy.defaults());
+        when(view.accountId()).thenReturn("acct");
+        when(view.holdReason()).thenReturn(OptimizationStore.SERVICE_HOLD);
+        when(view.available()).thenReturn(true);
+        when(monitor.rulesView(tenant,id)).thenReturn(view);
+        var service=new OptimizationRuleDetailsService(monitor,mock(OptimizationAutomationStore.class),
+            mock(OptimizationRuleMetricsStore.class),mock(OauthAccountRepository.class));
+        var details=service.details(tenant,id,false,"KEY",30,1,20);
+        assertTrue(details.limitations().containsAll(java.util.List.of("服务已停止","授权不可用")));
+        assertFalse(details.operations().decide());
+        assertFalse(details.operations().manage());
+        assertTrue(details.actions().isEmpty());
+    }
+
     @Test void aTransferredPlanRetainsConfigurationRightsButCannotDispatchAsAnActivePlan(){
         var monitor=mock(OptimizationMonitoringService.class);
         var tenant=new TenantId("tenant");var id=new PlanId("plan");
