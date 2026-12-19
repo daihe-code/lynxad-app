@@ -125,11 +125,12 @@
     <CampaignPlanActionDialog v-model="confirmOpen" :plan="confirmPlan" :action="confirmPlan?.status === 'DELIVERING' ? 'pause' : 'restore'" :as-transfer="confirmMode === 'switch'" :resume-for-transfer="confirmMode === 'resume-for-transfer'" :busy="!!actingId" :blocked-reason="confirmPlan?.status === 'PAUSED' ? restoreBlockedReason : ''" :verification="restorePending" :error="restoreError" @confirm="confirmAction" @verify="verifyRestore" />
     <CampaignPlanActionDialog v-model="deleteOpen" :plan="deleteTarget" action="delete" :busy="!!deletingId" @confirm="confirmDelete" />
     <ControlTaskReport v-model="quickReportOpen" :plan-id="quickReportPlan?.planId || ''" :plan-name="quickReportPlan?.name" :task="quickReportTask" :tasks="quickReportTasks" :tasks-loading="quickReportLoading" :tasks-error="quickReportError" :kind="quickReportKind" :initial-range="quickReportRange" @select-task="selectQuickReportTask" @reload-tasks="loadQuickReportTasks" />
-    <el-drawer :model-value="!!insightsPlanId" :with-header="false" size="min(1180px, 80vw)" class="plan-insights-drawer" destroy-on-close @update:model-value="onInsightsVisible">
+    <!-- Only user dismissals clear the route. A drawer also emits update:modelValue after leaving for its sibling. -->
+    <el-drawer :model-value="!!insightsPlanId" :with-header="false" size="min(1180px, 80vw)" class="plan-insights-drawer" destroy-on-close :before-close="closeInsights">
       <button type="button" class="insights-close" aria-label="关闭计划运营面板" @click="closeInsights">×</button>
       <PlanInsights v-if="insightsPlanId" :key="insightsPlanId" :plan-id="insightsPlanId" :tab="insightsTab" :initial-range="insightsRange" @tab="setInsightsTab" @range="setInsightsRange" @changed="load()" />
     </el-drawer>
-    <el-drawer :model-value="!!optimizationPlanId" :with-header="false" size="min(760px, 100vw)" class="optimization-drawer" destroy-on-close @update:model-value="onInsightsVisible">
+    <el-drawer :model-value="!!optimizationPlanId" :with-header="false" size="min(760px, 100vw)" class="optimization-drawer" destroy-on-close :before-close="closeInsights">
       <PlanOptimization v-if="optimizationPlanId" :key="`${optimizationPlanId}:${route.query.tab}`" :plan-id="optimizationPlanId" :plan="optimizationPlan" :account="accounts.find(account => account.accountId === optimizationPlan?.accountId)" :start-in-setup="startInOptimizationSetup" :start-in-history="startInOptimizationHistory" :start-in-rule-review="startInOptimizationReview" @saved="loadOptimizationStatuses(records)" @close="closeInsights" @data="setInsightsTab($event)" />
     </el-drawer>
   </div>
@@ -182,7 +183,6 @@ const insightsTab = computed(() => typeof route.query.tab === 'string' ? route.q
 const insightsRange = computed<StatisticsRange>(() => typeof route.query.planStart === 'string' && typeof route.query.planEnd === 'string' ? [route.query.planStart, route.query.planEnd] : [...displayedRange.value]);
 function insightsLink(id: string, tab = 'data') { return { path: '/campaigns', query: { ...route.query, plan: id, tab, planStart: displayedRange.value[0], planEnd: displayedRange.value[1] } }; }
 function closeInsights() { const { plan, tab, planStart, planEnd, ...query } = route.query; void router.replace({ path: '/campaigns', query }); }
-function onInsightsVisible(value: boolean) { if (!value) closeInsights(); }
 function setInsightsTab(tab: string) { void router.replace({ query: { ...route.query, tab } }); }
 function setInsightsRange(range: StatisticsRange) { void router.replace({ query: { ...route.query, planStart: range[0], planEnd: range[1] } }); }
 function startCreate() {

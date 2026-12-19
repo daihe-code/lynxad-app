@@ -11,7 +11,7 @@
         <button class="close" aria-label="关闭盯盘详情" @click="emit('close')">×</button>
       </div>
       <div class="plan" :class="{ 'plan-recovery': recoveryBlocked }">
-        <div><RouterLink v-if="dataLink" class="plan-name-link" :to="dataLink" replace>{{ planName }} ↗</RouterLink><strong v-else>{{ planName }}</strong><small>{{ data?.accountName || account?.accountName || data?.view.accountId || '—' }}<template v-if="plan?.qcPlanId || data?.view.result?.plan_id"> · 计划ID：{{ plan?.qcPlanId || data?.view.result?.plan_id }}</template></small></div>
+        <div><RouterLink v-if="data" class="plan-name-link" :to="'/campaigns/' + encodeURIComponent(planId)">{{ planName }} ↗</RouterLink><strong v-else>{{ planName }}</strong><small>{{ data?.accountName || account?.accountName || data?.view.accountId || '—' }}<template v-if="plan?.qcPlanId || data?.view.result?.plan_id"> · 计划ID：{{ plan?.qcPlanId || data?.view.result?.plan_id }}</template></small></div>
         <div class="plan-links">
           <span class="badge" :class="verifiedDelivery === 'DELIVERING' ? 'success' : 'muted'">广告：{{ planEnded ? planDisplay.label : verifiedDelivery ? planDisplay.label : '状态待核实' }}</span>
           <RouterLink v-if="dataLink" :to="dataLink" replace>查看投放数据 ↗</RouterLink>
