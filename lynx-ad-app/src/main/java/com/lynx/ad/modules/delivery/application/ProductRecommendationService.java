@@ -68,7 +68,17 @@ public class ProductRecommendationService {
         }
         // Never cache draft occupancy: another API/user can reserve a product between requests.
         var available=drafts.decorate(tenant.value(),account,draft,pool.products()).stream().filter(product->!excluded.contains(product.qcProductId())&&ProductRecommendationPolicy.eligible(product)).toList();
-        var ranked=combinations.recommend(tenant,account,aweme,selected,available,refresh);
+        List<ProductRecommendationPolicy.Suggestion> ranked;
+        String fallback=null;
+        try { ranked=combinations.recommend(tenant,account,aweme,selected,available,refresh); }
+        catch(BizException denied) {
+            if(denied.code()!=1903 && denied.code()!=1904)throw denied;
+            fallback=denied.getMessage()+"。当前仅按相同类目筛选，未调用收费模型。";
+            ranked=available.stream().filter(p->p.category()!=null && !p.category().isBlank())
+                    .map(p->new ProductRecommendationPolicy.Suggestion(p,List.of("同类目商品"),
+                            selected.stream().filter(seed->p.category().equals(seed.category())).map(Product::qcProductId).toList()))
+                    .filter(s->!s.matchedProductIds().isEmpty()).limit(6).toList();
+        }
         // Candidate scans omit SKU-price queries. Enrich only the final recommendations,
         // including cached rankings, without caching price-less products in the response.
         var quotes=new HashMap<String,Product>();
@@ -77,10 +87,11 @@ public class ProductRecommendationService {
         var suggestions=ranked.stream().map(s->new ProductRecommendationPolicy.Suggestion(
                 quotes.getOrDefault(s.product().qcProductId(),s.product()),s.reasons(),s.matchedProductIds())).toList();
         String message="AI根据组合售卖、用途互补和共同场景推荐；ROI接近仅依据既有计划目标，缺少数据不推断ROI。是否适合组合投放需实际测试。";
+        if(fallback!=null)message=fallback;
         if(pool.partial())message+=" 本次仅评估已取得的 "+pool.products().size()+" 个候选商品。";
         if(pool.warning()!=null)message+=" "+pool.warning();
         return new Result(account,aweme,List.copyOf(ids),suggestions,pool.products().size(),pool.total(),pool.partial(),hit,
-                pool.fetchedAt().toString(),"AI_COMBINATION_V1",message);
+                pool.fetchedAt().toString(),fallback==null?"AI_COMBINATION_V1":"CATEGORY",message);
     }
     private Pool scan(TenantId tenant,String account,String aweme){
         var products=new LinkedHashMap<String,Product>();long total=0;boolean partial=false;String warning=null;

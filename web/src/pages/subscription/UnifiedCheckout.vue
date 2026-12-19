@@ -4,7 +4,7 @@
       <section class="cashier-order">
         <span v-if="workspace" class="cashier-scope">{{ workspace }}</span>
         <h3>{{ title }}</h3>
-        <slot v-if="!existingId && !order" :locked="busy || agreed" />
+        <slot v-if="!existingId && (!order || purchase?.rechargePoints)" :locked="busy || agreed || !!order" />
         <div v-if="quote" class="cashier-benefits">
           <div><small>广告账户</small><strong>{{ quote.sku.accounts }} 个</strong></div>
           <div><small>成员名额</small><strong>{{ quote.sku.members }} 人</strong></div>
@@ -20,7 +20,17 @@
       </section>
       <section class="cashier-payment" aria-label="付款方式">
         <div><small>本次应付</small><p class="cashier-amount">{{ amount }}</p></div>
-        <div v-if="phase==='paid'" role="status">支付成功，已确认收款。请查看原单核对权益到账状态。</div>
+        <div v-if="phase==='paid'" role="status" class="cashier-outcome">
+          <strong>支付成功</strong>
+          <template v-if="order?.type==='POINT_RECHARGE'">
+            <p v-if="credited">积分已到账<span v-if="purchase?.rechargePoints && purchase.payableFen===order.payableFen"> · +{{ purchase.rechargePoints.toLocaleString('zh-CN') }} 积分</span></p>
+            <template v-else>
+              <p>已确认收款，积分到账状态待核对。请勿重复支付。</p>
+              <button type="button" class="link-act" :disabled="checkingCredit" @click="verifyCredit(order)">{{ checkingCredit?'正在核对…':'刷新到账状态' }}</button>
+            </template>
+          </template>
+          <p v-else>已确认收款。请查看原单核对权益到账状态。</p>
+        </div>
         <div v-else-if="phase==='closed'" role="status">订单已关闭</div>
         <div v-else-if="canceling && order && checked" class="cashier-info">取消前会再次核对渠道。已收款的订单不会被取消。</div>
         <div v-else-if="phase==='confirming'" class="cashier-info" role="status">渠道正在确认付款，请勿重复支付。</div>
@@ -67,7 +77,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
 import { listWorkspaces } from '@/features/tenant/workspaceApi';
-import { alipayGatewayUrl, checkOrderPayment, closeOrder, closeRecharge, mockComplete, type OrderView, type PaymentView } from '@/features/billing/billingApi';
+import { paymentAfterSales, alipayGatewayUrl, checkOrderPayment, closeOrder, closeRecharge, mockComplete, type OrderView, type PaymentView } from '@/features/billing/billingApi';
 import { getContractOrder, type ContractQuote } from '@/features/billing/contractApi';
 import { checkoutRules,type Rules,prepareCheckout, type CheckoutPurchase } from '@/features/billing/checkoutApi';
 import AccountModal from '@/pages/accounts/AccountModal.vue';
@@ -79,6 +89,17 @@ const scope=[user.me?.tenantId,user.me?.userId].join('/');
 const lifetime=new AbortController();
 const active=()=>!lifetime.signal.aborted&&scope===[user.me?.tenantId,user.me?.userId].join('/');
 const order=ref<OrderView>(), contract=ref<ContractQuote>(), payment=ref<PaymentView>();
+const credited=ref(false), checkingCredit=ref(false);
+async function verifyCredit(paid:OrderView){
+  if(checkingCredit.value || paid.type!=='POINT_RECHARGE' || paid.status!=='PAID')return;
+  checkingCredit.value=true;
+  try {
+    const receipt=await paymentAfterSales(paid.orderId,lifetime.signal);
+    if(active() && receipt.orderId===order.value?.orderId && receipt.orderId===paid.orderId)
+      credited.value=receipt.fulfillment==='FULFILLED';
+  } catch { /* 收款回执不能代替积分入账凭证。 */ }
+  finally {checkingCredit.value=false;}
+}
 const workspace=ref(''), agreed=ref(false), busy=ref(false), checked=ref(false), canceling=ref(!!props.cancelOnly);
 const error=ref(''), qr=ref(''), expired=ref(false), phase=ref<'waiting'|'confirming'|'paid'|'closed'>('waiting');
 let pollTimer:number|undefined, expiryTimer:number|undefined, pollCount=0;
@@ -139,6 +160,7 @@ function finish(next:OrderView) {
     payment.value=undefined;qr.value='';expired.value=false;
     phase.value=next.status==='PAID'?'paid':'closed';
     emit('terminal',next);
+    void verifyCredit(next);
     return;
   }
   const expiry=Date.parse(next.paymentExpiresAt??'');
@@ -246,6 +268,9 @@ onBeforeUnmount(()=>{
 </script>
 
 <style scoped>
+.cashier-outcome {text-align:center;line-height:1.6}
+.cashier-outcome strong {font-size:18px;color:#18825a}
+.cashier-outcome p {margin-top:8px}
 .cashier{display:grid;grid-template-columns:minmax(0,1fr) minmax(218px,.64fr);gap:24px}
 .cashier-order{background:var(--el-color-primary-light-9);border-radius:14px;padding:18px;min-width:0;line-height:1.65}
 .cashier-notice{font-size:13px;color:var(--el-text-color-regular)}

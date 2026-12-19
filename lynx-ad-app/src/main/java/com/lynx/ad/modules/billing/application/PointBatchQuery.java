@@ -23,12 +23,15 @@ public class PointBatchQuery {
     public record WalletBatches(String available,String held,String debt,String heldWithoutBatch,List<Batch> batches) {}
     public record Split(String batchId,Source source,Instant expiresAt,String held,String charged,String expiredReturn,boolean repayment) {}
     public record TaskBatches(String taskId,String taskKey,String state,String held,String charged,String debt,
-                              String heldWithoutBatch,String chargedWithoutBatch,boolean legacy,List<Split> batches) {}
+                              String heldWithoutBatch,String chargedWithoutBatch,boolean legacy,List<Split> batches,String quoted,String reserved,String released,
+                              String rateVersion,List<GenerationCharges.SettledItem> items) {}
 
     private record Position(BigDecimal grossAvailable,BigDecimal frozen,BigDecimal debt) {}
-    private record Reservation(String key,String state,BigDecimal funded,BigDecimal charged,BigDecimal debt,boolean legacy) {}
+    private record Reservation(String key,String state,BigDecimal funded,BigDecimal charged,BigDecimal debt,boolean legacy,
+                               BigDecimal quoted,String quote,String settlement) {}
     private final JdbcTemplate jdbc;
-    public PointBatchQuery(JdbcTemplate jdbc){this.jdbc=jdbc;}
+    private final com.fasterxml.jackson.databind.ObjectMapper json;
+    public PointBatchQuery(JdbcTemplate jdbc,com.fasterxml.jackson.databind.ObjectMapper json){this.jdbc=jdbc;this.json=json;}
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public WalletBatches wallet(String tenant) {
@@ -66,11 +69,12 @@ public class PointBatchQuery {
         var actorCheck=scope.ownActor()==null?"":" AND r.actor_user_id=?";
         if(scope.ownActor()!=null)args.add(scope.ownActor());
         var reservation=jdbc.query("""
-                SELECT r.task_key,r.status,COALESCE(r.funded_amount,r.amount) AS funded,r.settled,r.open_debt,r.lot_accounted
+                SELECT r.task_key,r.status,COALESCE(r.funded_amount,r.amount) AS funded,r.settled,r.open_debt,r.lot_accounted,
+                       r.amount,g.rates_json,g.settlement_json
                 FROM point_reservation r JOIN workspace_generation_charge g ON g.tenant_id=r.tenant_id AND g.task_key=r.task_key
                 WHERE r.tenant_id=? AND r.id=?
                 """+actorCheck,(rs,i)->new Reservation(rs.getString(1),rs.getString(2),rs.getBigDecimal(3),
-                    rs.getBigDecimal(4),rs.getBigDecimal(5),!rs.getBoolean(6)),args.toArray()).stream().findFirst().orElseThrow(PointBatchQuery::notFound);
+                    rs.getBigDecimal(4),rs.getBigDecimal(5),!rs.getBoolean(6),rs.getBigDecimal(7),rs.getString(8),rs.getString(9)),args.toArray()).stream().findFirst().orElseThrow(PointBatchQuery::notFound);
         boolean active="HELD".equals(reservation.state);
         var splits=jdbc.query("""
                 SELECT b.id,b.source_type,b.expires_at,a.spend_order,a.held,a.charged,a.expired_return
@@ -85,8 +89,18 @@ public class PointBatchQuery {
         var charged=splits.stream().map(s->new BigDecimal(s.charged())).reduce(ZERO,BigDecimal::add);
         var activeHold=active?reservation.funded:ZERO;
         var absent=reservation.charged==null?null:reservation.charged.subtract(charged).subtract(reservation.debt).max(ZERO);
+        String version=null;
+        List<GenerationCharges.SettledItem> items=List.of();
+        try {
+            if(reservation.quote!=null)version=json.readTree(reservation.quote).path("rateVersion").textValue();
+            if(reservation.settlement!=null)items=List.of(json.readValue(reservation.settlement,GenerationCharges.SettledItem[].class));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+            // Historical orders without structured breakdown still have a valid wallet entry.
+        }
+        var released=active?ZERO:reservation.funded.subtract(reservation.charged==null?ZERO:reservation.charged).max(ZERO);
         return new TaskBatches(id,reservation.key,reservation.state,points(activeHold),points(reservation.charged),points(reservation.debt),
-                points(activeHold.subtract(held).max(ZERO)),points(absent),reservation.legacy,splits);
+                points(activeHold.subtract(held).max(ZERO)),points(absent),reservation.legacy,splits,points(reservation.quoted),
+                points(reservation.funded),points(released),version,items);
     }
 
     private static BizException notFound(){return new BizException(404,"积分任务不存在或无权查看");}

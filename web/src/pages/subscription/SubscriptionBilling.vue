@@ -61,7 +61,7 @@
         <button v-if="canManage" class="link-act" type="button" @click="showCurrentDetails=false;active='bills'">订单与退款 →</button>
         <p class="billing-tip">订阅到期不会自动停止广告投放，请在广告平台核对投放状态。</p>
       </div>
-      <template #footer><button class="btn-modal-primary" type="button" @click="showCurrentDetails=false">我知道了</button></template>
+      <template #footer><a v-if="canManage" href="#subscription-plans" class="btn-modal-ghost" @click="showCurrentDetails=false">变更套餐</a><button class="btn-modal-primary" type="button" @click="showCurrentDetails=false">我知道了</button></template>
       </AccountModal>
       <div v-if="pendingOrder" class="account-pending-order">
         <p>有一笔待支付订单，应付 {{ money(pendingOrder.payableYuan) }}</p>
@@ -202,17 +202,30 @@
         <button v-if="canTopUp" class="subscription-button subscription-button--primary" @click="rechargeOpen=true">增购积分</button>
         <p v-if="usage" class="subscription-muted w-full">截至 {{ date(usage.snapshotAt) }} · {{ usage.scope==='SELF'?'共享余额，使用量仅统计本人':'当前服务用量' }}<span v-if="usage.earliestExpiry"> · 最早到期 {{ date(usage.earliestExpiry) }}</span></p>
       </section>
+      <WorkflowBudgets v-if="canManage" :key="user.me?.tenantId" />
       <PointTaskDetails :initial-filter="initialFilter" :service-month="!initialFilter" :owner="workspaceSeries==='TEAM' && (canManage || user.me?.memberRole==='ADMIN')" :refresh-key="billRefresh" />
     </template>
     <template v-else>
     <PaymentBills v-if="canManage" id="subscription-bills" tabindex="-1" :key="user.me?.tenantId || ''" :refresh-key="billRefresh" @detail="viewPaymentResult" @terminal="orderTerminal" />
     </template>
   </div>
+  <AccountModal v-if="canManage && rechargeOpen && !canTopUp" title="增购需要有效正式订阅" @close="rechargeOpen=false">
+    <p>{{ trial?'体验期间不能增购积分。':'当前没有有效的正式订阅。' }}开通正式套餐后可增购，增购不会延长服务期。</p>
+    <template #footer><a href="#subscription-plans" class="btn-modal-primary" @click="rechargeOpen=false;active='plans'">查看套餐</a></template>
+  </AccountModal>
+  <template v-else-if="canTopUp">
   <WorkspaceRecharge v-if="canManage && rechargeOpen" embedded :plan-name="currentPlanName" :key="user.me?.tenantId" @close="rechargeOpen=false" @terminal="orderTerminal" />
+  </template>
   <PointBatchDetails v-if="batchOpen && canManage" @close="batchOpen=false" />
   <AccountModal v-if="heldOpen" title="任务暂占积分" @close="heldOpen=false">
     <p>任务开始前按确认的上限暂占积分，完成后按实际交付结算。暂占不等于实际扣费。</p>
+    <dl class="billing-rules">
+      <div><dt>1 · 开始任务</dt><dd>预留本次最高预算，避免同一笔积分被重复使用。</dd></div>
+      <div><dt>2 · 核对交付</dt><dd>以实际交付和核实的用量结算。结果不确定时，暂占会保留到核对结束或超时释放。</dd></div>
+      <div><dt>3 · 释放余额</dt><dd>未用完的积分按原批次释放，有效期不延长。</dd></div>
+    </dl>
     <p class="billing-tip">例如：暂占 2,600 积分，实际使用 2,400 积分，剩余 200 积分退回原批次。已过期的积分不再可用。</p>
+    <template #footer><button type="button" class="btn-modal-primary" @click="heldOpen=false">我知道了</button></template>
   </AccountModal>
   <AccountModal v-if="pointsOpen && canSeeBalance" title="积分明细" expanded @close="pointsOpen=false">
     <PointLedgerTable :fetch-page="workspacePointHistory" show-date-filter />
@@ -279,6 +292,7 @@ import PointLedgerTable from '@/components/PointLedgerTable.vue';
 import WorkspaceRecharge from '@/pages/accounts/WorkspaceRecharge.vue';
 import { date } from '@/pages/accounts/accountFormat';
 import {readUsageSummary,type UsageSummary} from '@/features/billing/pointTaskReportApi';
+import WorkflowBudgets from './WorkflowBudgets.vue';
 import PointTaskDetails from '@/pages/accounts/PointTaskDetails.vue';
 import PointBatchDetails from '@/pages/accounts/PointBatchDetails.vue';
 import PaymentBills from './PaymentBills.vue';
@@ -429,6 +443,7 @@ async function reload(){
       series.value=p.find(sku=>sku.code===routePlanCode.value)?.series??c.workspaceSeries??c.current?.sku.series??'PERSONAL';
       term.value=parseTerm(route.query.term)??parseTerm(c.current?.term)??'MONTH';
     }
+    if(!plans.value.length && !routePlanCode.value && route.query.recharge==='1' && canManage.value)rechargeOpen.value=true;
     plans.value=p;agreement.value=c;pendingOrder.value=o;
     void readOverview();
     if(canTopUp.value)void getRechargeCatalog().then(catalog=>{

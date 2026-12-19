@@ -5,6 +5,7 @@ import type { ContractQuote } from './contractApi';
 
 export interface CheckoutPurchase {
   quote?: ContractQuote;
+  rechargePoints?: number;
   key: string;
   title: string;
   payableFen: number;

@@ -1,6 +1,7 @@
 package com.lynx.ad.modules.delivery.application;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lynx.ad.modules.billing.application.RecommendationMeter;
 import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient;
@@ -17,6 +18,7 @@ import org.springframework.stereotype.Service;
 /** Uses the same managed perception model as product analysis; never falls back to lexical similarity. */
 @Service
 public class ProductCombinationService {
+    @org.springframework.beans.factory.annotation.Autowired private RecommendationMeter meter;
     private final CreationEngineClient engine; private final ProductCombinationFactsStore facts; private final ObjectMapper json;
     private static final int MAX_ENTRIES=1024;
     private static final Duration CACHE_TTL=Duration.ofMinutes(10);
@@ -45,7 +47,13 @@ public class ProductCombinationService {
         synchronized(cache){if(!cache.containsKey(fingerprint)&&cache.size()>=MAX_ENTRIES)cache.remove(cache.keySet().iterator().next());entry=cache.computeIfAbsent(fingerprint,key->new Entry());}
         synchronized(entry){
             if(!refresh&&entry.expires.isAfter(clock.instant()))return currentProducts(entry.items,candidates);
-            var response=engine.post("/api/v1/capabilities/perception/products/combinations",payload);
+            var request=new LinkedHashMap<String,Object>(payload);
+            var route=meter==null?null:meter.begin(tenant.value(),account);
+            if(route!=null)request.put("meter",route);
+            com.fasterxml.jackson.databind.JsonNode response=null;
+            boolean delivered=false;
+            try {
+            response=engine.post("/api/v1/capabilities/perception/products/combinations",request);
             if(response==null||!"AI_COMBINATION_V1".equals(response.path("method").asText())||!response.path("items").isArray())throw new BizException(8002,"AI未返回有效的商品组合推荐，请重试");
             var byId=new HashMap<String,Product>();candidates.forEach(p->byId.put(p.qcProductId(),p));var anchors=new HashSet<String>();selected.forEach(p->anchors.add(p.qcProductId()));
             var seen=new HashSet<String>();var result=new ArrayList<Ranked>();
@@ -56,7 +64,11 @@ public class ProductCombinationService {
                 if(!matched.isEmpty()&&!reasons.isEmpty())result.add(new Ranked(id,List.copyOf(reasons),List.copyOf(matched)));
                 if(result.size()==6)break;
             }
+            delivered=!result.isEmpty();
             entry.expires=clock.instant().plus(CACHE_TTL);entry.items=List.copyOf(result);return currentProducts(entry.items,candidates);
+            } finally {
+                if(route!=null) meter.finish(tenant.value(),route,response==null?null:response.path("meter"),delivered);
+            }
         }
     }
     private static List<Suggestion> currentProducts(List<Ranked> ranking,List<Product> candidates){

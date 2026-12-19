@@ -107,7 +107,7 @@ function openNew(){
   if(requestCode!==option.code)requestKey=undefined;
   requestCode=option.code;
   const key=requestKey??=crypto.randomUUID();
-  purchase.value={key,title:'增购积分',payableFen:option.priceFen,
+  purchase.value={key,rechargePoints:option.points,title:'增购积分',payableFen:option.priceFen,
     details:[`购买 ${number(option.points)} 积分 · 到账起 ${option.validityMonths} 个自然月有效`,'需有效正式订阅，停订不暂停有效期。不增加套餐容量，不延长服务期。'],
     createOrder:()=>createRecharge(option.code,key)};
   checkoutMode.value='new';checkoutId.value=undefined;

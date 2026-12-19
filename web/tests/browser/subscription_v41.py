@@ -1,0 +1,173 @@
+"""Offline visual regression: run after npm run build. No external requests are allowed."""
+from playwright.sync_api import sync_playwright
+from pathlib import Path
+from urllib.parse import urlparse
+import sys, os
+DIST = Path("dist").resolve()
+OUT = Path(sys.argv[1])
+OUT.mkdir(exist_ok=True,parents=True)
+assert (DIST/'index.html').is_file(), "Run npm run build first"
+FAILED=[]
+EXPECTED={
+    1:'个人工作',2:'包年一次支付',3:'团队标准版',4:'包年一次支付',5:'¥799.00',6:'¥1,599.00',7:'¥20,389.80',
+    8:'¥4,999.00',9:'¥99.00',10:'确认协议后显示付款码',11:'购买 28,800 积分',12:'购买 96,000 积分',
+    13:'20 秒商品视频',14:'全部使用人',15:'20 秒视频 × 120 积分 = 2400 积分',16:'暂占不等于实际扣费',17:'支付账单',
+    18:'修改或删除资料不会改变已提交的开票申请',19:'申请开票',20:'渠道正在确认付款',21:'积分已到账 · +28,800 积分',
+    22:'¥1,600.00',23:'增购需要有效正式订阅',24:'任务暂占等于扣费吗',25:'变更套餐',26:'20 秒商品视频',
+    27:'选择适合你的服务方案',28:'个人工作',29:'包年一次支付',30:'团队标准版',31:'包年一次支付',
+    32:'确认自动扣分预算',33:'原票号 BLUE-1',34:'积分到账状态待核对'
+}
+NOW = "2026-12-20T01:00:00Z"
+END = "2031-01-20T01:00:00Z"
+
+def sku(code, name, standard, first, points, accounts, members=1):
+    return dict(code=code, name=name, standardMonthFen=standard*100, monthFen=first*100,
+                yearFen=standard*1020 if code!='P0' else 0, monthlyPoints=points, accounts=accounts,
+                members=members, rank=int(code[1])+int(code[0]=='P'), monitoring=True, spaces=1,
+                series='PERSONAL' if code.startswith('P') else 'TEAM', version='v4.1', termsVersion='subscription-terms-v4.1')
+
+plans=[sku('P0','个人体验版',99,99,7500,2),sku('P1','个人入门版',899,799,20000,5),
+       sku('P2','个人专业版',1999,1599,96000,10),sku('P3','个人高阶版',5999,4999,408000,20),
+       sku('E1','团队标准版',2999,2499,120000,20,3),sku('E2','团队高阶版',5999,4999,288000,50,5),
+       sku('E3','团队尊享版',11999,9999,600000,100,10)]
+def fixture(p, req, scene, mode):
+    team = scene in (3,4,8,14,30,31)
+    active = scene not in (5,6,7,8,9)
+    code = 'E1' if team else 'P0' if scene==23 else 'P2'
+    plan = next(x for x in plans if x['code']==code)
+    tenant = '示例协作团队' if team else '示例用户的个人服务'
+    me=dict(tenantId='sample',userId='owner',nickname='示例用户',tenantName=tenant,teamWorkspace=team,
+            memberRole='OWNER',displayPlanName=plan['name'],subscriptionPlanCode=code if active else None,
+            subscriptionStatus='ACTIVE' if active else 'NONE',periodStart=NOW,periodEnd=END)
+    summary=dict(name=tenant,tenantId='sample',role='OWNER',accountLimit=10,accountsUsed=2,isTeam=team,
+                 wallet=dict(available=17820,frozen=2600,consumed=2400))
+    if p.endswith('/me'): return me
+    if p.endswith('/welcome'):return dict(acknowledged=True)
+    if p.endswith('/workspaces'):return [summary]
+    if p.endswith('/current'):return summary
+    if p.endswith('/subscription'):return dict(hasPaidSubscription=active,planName=plan['name'],planCode=code if active else None,
+        remainingDays=7 if scene==23 else 21,periodStart=NOW,periodEnd=END,status='ACTIVE' if active else 'NONE')
+    if p.endswith('/contracts/catalog'):return plans
+    if p.endswith(('/contracts','/contracts/refresh')):return dict(trialEligible=not active,workspaceSeries=plan['series'],
+        current=dict(sku=plan,term='TRIAL' if code=='P0' else 'MONTH',startsAt=NOW,endsAt=END,monthsGranted=1,status='ACTIVE',id='c') if active else None)
+    if p.endswith('/orders/pending'):return None
+    if p.endswith('/contracts/quotes'):
+        q=req.post_data_json
+        target=next(x for x in plans if x['code']==q['planCode'])
+        mode['price']=target['yearFen' if q['term']=='YEAR' else 'monthFen']
+        if scene==22:mode['price']=160000
+        return dict(id='offer',sku=target,term=q['term'],action='UPGRADE' if scene==22 else 'START',amountFen=mode['price'],bonusPoints=124800 if scene==22 else 0,
+                    startsAt=NOW,endsAt=END,expiresAt=END,status='QUOTE')
+    recharge = scene in (11,12,20,21,34)
+    if p.endswith('/points/orders'):mode['price']=(1200 if scene==12 else 360)*100
+    order=dict(orderId='order',status='PENDING_PAY',type='POINT_RECHARGE' if recharge else 'SUBSCRIPTION',
+               planCode='TOPUP_360_V41' if recharge else 'P2',payableFen=mode.get('price',0),payableYuan=mode.get('price',0)/100)
+    if p.endswith(('/checkout','/check-payment','/points/orders')):return order
+    if p.endswith('/prepare'):
+        if scene in (21,34):order['status']='PAID'
+        return dict(order=order,confirming=scene==20,payment=None if scene in (20,21,34) else
+               dict(channel='WECHAT',codeUrl='weixin://wxpay/offline-fixture-only',mockReady=False))
+    if p.endswith('/after-sales'):return dict(orderId='order',fulfillment='FULFILLED' if scene==21 else 'RECORDED',cases=[])
+    if p.endswith('/tasks/task/batches'):
+        return dict(taskKey='video:1',taskId='task',state='SETTLED',charged='2400',held='0',debt='0',heldWithoutBatch='0',chargedWithoutBatch='0',legacy=False,
+                    quoted='2600',reserved='2600',released='200',rateVersion='cny-004-v4.1',
+                    items=[dict(unit='video_second',quantity=20,unitPoints='120',points='2400')],
+                    batches=[dict(batchId='monthly',source='SUBSCRIPTION',expiresAt=END,held='0',charged='2400',expiredReturn='0',repayment=False)])
+    if p.endswith('/checkout/rules'):return dict(version='subscription-terms-v4.1',digest='a'*64,service='本地测试协议',refund='本地退款条款',points='本地积分条款')
+    if p.endswith('/recharge-catalog'):return dict(availability='AVAILABLE',options=[dict(code='TOPUP_'+str(n)+'_V41',priceFen=n*100,points=n*80,validityMonths=12) for n in (120,360,1200)])
+    if p.endswith('/points/summary'):return dict(scope='TENANT',held='2600',used='2400',snapshotAt=NOW,earliestExpiry=END)
+    if p.endswith('/workflow-budgets'):return [dict(perTaskCap=10,scope='选品 · 智能组合推荐',workflow='RECOMMENDATION',month='2026-12',enabled=True,limitPoints=0,held=0,spent=0,revision=0,tariff='local')]
+    if p.endswith('/points/tasks'):
+        row=dict(id='task',taskKey='video:1',name='20 秒商品视频',bindingId='example',account='示例店铺',actor='示例用户',types=['VIDEO'],
+                 status='COMPLETED',basis='POSTED',reportAt=NOW,postedAt=NOW,submittedAt=NOW,used='2400',held='0',returned='200')
+        return dict(items=[row],page=1,pageSize=10,accounts=[],actors=[],ownOnly=False,totals=dict(count=1,used='2400',held='0',returned='200'))
+    bill=dict(id='order',title='个人专业版',project='SUBSCRIPTION',status='PAID',method='WECHAT',at=NOW,
+              paymentTime=True,dueFen=159900,paidFen=159900,refundedFen=0,refundPendingFen=0)
+    if p.endswith('/bills/history'):return dict(items=[bill],page=1,pageSize=10,totals=dict(count=1,netFen=159900,paidFen=159900,refundedFen=0,refundPendingFen=0))
+    if p.endswith('/invoices/history'):return [
+        dict(id='red',operation='REVERSE',status='SUCCESS',amountFen=30000,documentNo='RED-1',originalNo='BLUE-1',createdAt=NOW),
+        dict(id='blue',operation='ISSUE',status='SUCCESS',amountFen=159900,documentNo='BLUE-1',createdAt=NOW)]
+    if scene==33:
+        bill['refundedFen']=30000
+        if p.endswith('/invoices'):return dict(items=[dict(order=bill,invoice=dict(status='已开票',issuedFen=129900,pendingFen=0,availableFen=0))],profiles=[],enabled=True,more=False)
+    if p.endswith('/invoices'):return dict(items=[dict(order=bill,invoice=dict(status='未申请',issuedFen=0,pendingFen=0,availableFen=159900))],
+        profiles=[dict(id='p',kind='PERSONAL',title='示例用户',taxNo='',email='local@example.invalid',preferred=True,revision=1)],enabled=True,more=False)
+    return []
+
+def run(browser,n):
+    mobile=n in (26,27)
+    page=browser.new_page(viewport=dict(width=390,height=844) if mobile else dict(width=1440,height=1000),timezone_id="Asia/Shanghai",locale="zh-CN",service_workers='block')
+    page.set_default_timeout(5000)
+    errors=[]
+    calls=[]
+    mode={}
+    def route(r):
+        parsed=urlparse(r.request.url)
+        if parsed.hostname!='local.test':
+            r.abort()
+            return
+        p=parsed.path
+        if '/api/' in p:
+            calls.append(p)
+            result=fixture(p,r.request,n,mode)
+            r.fulfill(json={'code':0,'data':result})
+        elif (DIST/p.lstrip('/')).is_file():
+            asset=(DIST/p.lstrip('/')).resolve()
+            if not asset.is_relative_to(DIST):return r.abort()
+            r.fulfill(path=asset)
+        else:r.fulfill(path=DIST/'index.html')
+    page.context.route('**/*',route)
+    page.add_init_script("localStorage.setItem('lynx.token','fixture');")
+    page.on('pageerror',lambda e:errors.append(str(e)[:90]))
+    product={5:'P1',6:'P2',7:'P2',8:'E2',9:'P0',22:'P3'}
+    def click(t):page.get_by_text(t,exact=True).first.click()
+    try:
+        params='?plan='+product[n] if n in product else '?recharge=1' if n==23 else '?source=test'
+        page.goto('https://local.test/subscription'+params+'&term='+('YEAR' if n in (2,4,7,29,31) else 'MONTH'))
+        page.locator('.billing-tabs').wait_for()
+        page.wait_for_timeout(270)
+        if n in (10,11,12,13,14,15,16,20,21,26,32,34):
+            page.locator('.billing-tabs').get_by_text('积分明细').click()
+            if n in (10,11,12,20,21,34):
+                page.locator('.usage-summary').get_by_text('增购积分').click()
+                page.locator('.options .el-radio').nth(2 if n==12 else 1).click()
+            if n==16:click('暂占是什么？')
+            if n==15:click('20 秒商品视频')
+            if n==32:click('设置预算')
+        if n in (17,18,19,33):
+            click('账单与发票')
+            if n==18:click('管理开票资料')
+            if n in (19,33):click('发票管理')
+            if n==33:page.get_by_role('button',name='查看详情',exact=True).last.click()
+        if n in (6,7,8,9,11,12,20,21,22,34):page.locator('input[type=checkbox]:visible').last.check()
+        if n==25:click('管理订阅')
+        if n==24:page.get_by_text('查看计费规则').first.click()
+        if n in (27,28,29,30,31):page.locator('#subscription-plans').evaluate('el=>el.scrollIntoView()')
+        page.get_by_text(EXPECTED[n]).last.wait_for(state='attached')
+        if n==15:page.get_by_text('0 / 200 积分').wait_for()
+        if n in (6,7,8,9,11,12,22):page.locator('.cashier-code img').wait_for()
+        page.wait_for_timeout(360)
+    except Exception as e:errors.append(str(e)[:96])
+    content=page.locator('body').inner_text()
+    if EXPECTED[n] not in content:errors.append('missing '+EXPECTED[n])
+    if n in (5,10,23) and any(p.endswith(('/checkout','/prepare','/points/orders')) for p in calls):errors.append('premature checkout')
+    if n==34 and '积分已到账' in content:errors.append('premature credit')
+    if n==23 and page.get_by_role('button',name='增购积分',exact=True).count():errors.append('trial topup')
+    if n in (20,21,34) and sum(p.endswith('/points/orders') for p in calls)!=1:errors.append('invalid order count')
+    if 'NaN' in content or 'undefined' in content:errors.append('invalid text')
+    width=page.locator('body').evaluate('(el)=>el.scrollWidth - window.innerWidth')
+    if width>1:errors.append('overflow '+str(width))
+    (OUT/f'{n}.txt').write_text(content+'\n'+str(calls),encoding='utf-8')
+    region=page.locator('#subscription-plans') if 28<=n<=31 else page
+    if region!=page and not region.count():region=page
+    if region==page:page.screenshot(path=OUT/f'{n}.png',full_page=n in (1,2,3,4,13,14,17,19,26,27),animations='disabled')
+    else:region.screenshot(path=OUT/f'{n}.png',animations='disabled')
+    if errors:FAILED.append(n)
+    print(n,errors or 'OK',flush=True)
+    page.close()
+
+with sync_playwright() as engine:
+    browser=engine.chromium.launch(headless=True,executable_path=os.getenv('BROWSER_EXECUTABLE'))
+    for n in (list(map(int,sys.argv[2:])) or range(1,35)):run(browser,n)
+    browser.close()
+    if FAILED:raise SystemExit('Failed: '+str(FAILED))

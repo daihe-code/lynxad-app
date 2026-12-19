@@ -20,10 +20,29 @@
       </section>
     </div>
     <template v-else-if="detail">
-      <p v-if="task">{{ task.name }} <span class="btable__note task-ref">{{ detail.taskKey }}</span></p>
+      <template v-if="task">
+        <h3>{{ task.name }} · {{ pointTaskTypes(task) }}</h3>
+        <small class="btable__note task-ref">{{ detail.taskKey }}</small>
+        <dl class="point-facts">
+          <div><dt>广告账户</dt><dd>{{ pointTaskAccount(task) }}</dd></div>
+          <div><dt>使用人</dt><dd>{{ task.actor }}</dd></div>
+          <div v-if="detail.quoted"><dt>原报价上限</dt><dd>{{ detail.quoted }} 积分</dd></div>
+          <div v-if="detail.reserved"><dt>开始时暂占</dt><dd>{{ detail.reserved }} 积分</dd></div>
+          <div><dt>当前暂占 / 已释放</dt><dd>{{ detail.held }} / {{ detail.released ?? '—' }} 积分</dd></div>
+          <div v-if="detail.rateVersion"><dt>费率版本</dt><dd :title="detail.rateVersion">{{ detail.rateVersion.slice(0,16) }}</dd></div>
+        </dl>
+        <p v-if="detail.items?.length" class="point-breakdown">
+          <span v-for="item in detail.items" :key="item.unit">{{ item.quantity }} {{ units[item.unit] || '单位' }} × {{ item.unitPoints }} 积分 = {{ item.points }} 积分</span>
+        </p>
+      </template>
       <p v-if="detail.state==='HELD'">当前暂占 {{ detail.held }}</p>
       <p v-else-if="detail.state==='RELEASED'">已释放暂占，未扣分。</p>
       <p v-else>{{ detail.state==='REFUNDED'?'原入账（已退回）':'实际入账' }} {{ detail.charged ?? '未记录' }}<span v-if="detail.debt!=='0'"> · 尚欠 {{ detail.debt }}</span></p>
+      <div v-if="task" class="task-times">
+        <p v-if="task.submittedAt">提交 · {{ pointTaskTime(task.submittedAt) }}</p>
+        <p v-if="task.postedAt">入账 · {{ pointTaskTime(task.postedAt) }}</p>
+        <p>释放暂占不等于退款。过期批次的释放金额不会再计入可用积分。</p>
+      </div>
       <p v-if="detail.legacy" class="acct-hint">这条历史任务原扣分没有完整的批次记录，只显示账本中可查的分摊。</p>
       <p v-if="detail.heldWithoutBatch!=='0'" class="acct-hint">{{ detail.heldWithoutBatch }} 积分暂占未记录批次。</p>
       <p v-if="detail.chargedWithoutBatch && detail.chargedWithoutBatch!=='0'" class="acct-hint">{{ detail.chargedWithoutBatch }} 积分没有对应的批次记录。</p>
@@ -51,7 +70,11 @@ import { taskPointBatches,walletPointBatches,type PointTaskBatches,type WalletBa
 import { pointBatchExpiry,pointBatchGroups,pointBatchSources,pointSplitOrder } from '@/features/billing/pointBatchFormat';
 import AccountModal from './AccountModal.vue';
 
-const props=defineProps<{ task?: { id: string; name: string }; focusBatch?: string }>();
+import type { PointTaskRow } from '@/features/billing/pointTaskReportApi';
+import { pointTaskAccount,pointTaskTime,pointTaskTypes } from '@/features/billing/pointTaskReportFormat';
+
+const units:Record<string,string>={video_second:'秒视频',image_unit:'张图片',remake_720p_second:'秒 720p 复刻',remake_1080p_second:'秒 1080p 复刻',recommendation:'次组合推荐',title:'条标题'};
+const props=defineProps<{ task?: PointTaskRow; focusBatch?: string }>();
 const emit=defineEmits<{ close: [] }>();
 const user=useUserStore();
 const principal=()=>[user.me?.tenantId,user.me?.userId,user.me?.memberRole,user.me?.memberRoles?.join(',')].join('/');
@@ -85,6 +108,12 @@ onBeforeUnmount(()=>active?.abort());
 </script>
 
 <style scoped>
+.point-facts{margin:14px 0;padding:12px 16px;border-radius:10px;background:var(--el-fill-color-light);font-size:14px}
+.point-facts div{display:flex;justify-content:space-between;gap:16px;padding:5px 0}
+.point-facts dt,.task-times{color:var(--el-text-color-secondary)}
+.point-facts dd{overflow-wrap:anywhere;text-align:right}
+.point-breakdown span{display:block;color:var(--el-color-primary);margin:5px 0}
+.task-times{font-size:13px;margin-top:10px;line-height:1.8}
 .point-batch-group{margin:16px 0}.point-batch-group h3{font-weight:600;margin:0 0 6px}.point-batch-group table{width:100%}.task-ref{overflow-wrap:anywhere}
 .point-batch-highlight{background:var(--el-color-warning-light-9)}
 </style>

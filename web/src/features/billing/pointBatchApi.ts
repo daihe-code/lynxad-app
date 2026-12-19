@@ -11,6 +11,8 @@ export interface PointBatchSplit {
   batchId: string; source: PointBatchSource; expiresAt?: string | null; held: string; charged: string; expiredReturn: string; repayment: boolean;
 }
 export interface PointTaskBatches {
+  quoted?: string; reserved?: string; released?: string; rateVersion?: string | null;
+  items?: Array<{unit:string;quantity:number;unitPoints:string;points:string}>;
   taskId: string; taskKey: string; state: 'HELD' | 'SETTLED' | 'RELEASED' | 'REFUNDED'; held: string;
   charged?: string | null; debt: string; heldWithoutBatch: string; chargedWithoutBatch?: string | null; legacy: boolean; batches: PointBatchSplit[];
 }

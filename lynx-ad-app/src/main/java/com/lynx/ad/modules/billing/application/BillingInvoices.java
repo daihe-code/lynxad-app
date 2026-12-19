@@ -99,7 +99,7 @@ public class BillingInvoices {
     }
     private Balance balance(String tenant,PaymentBillQuery.Row row){
         return db.queryForObject("""
-            SELECT COALESCE(SUM(CASE WHEN status IN ('ISSUED','REVERSING','REVERSED') THEN amount_fen-reversed_fen ELSE 0 END),0),
+            SELECT COALESCE(SUM(CASE WHEN status IN ('ISSUED','REVERSING','REVERSED','REVIEW') THEN amount_fen-reversed_fen ELSE 0 END),0),
                    COALESCE(SUM(CASE WHEN status IN ('PENDING','PROCESSING') THEN amount_fen ELSE 0 END),0),
                    COALESCE(SUM(reversed_fen),0),COUNT(CASE WHEN status='FAILED' THEN 1 END)
             FROM billing_invoice_request WHERE tenant_id=? AND order_id=?

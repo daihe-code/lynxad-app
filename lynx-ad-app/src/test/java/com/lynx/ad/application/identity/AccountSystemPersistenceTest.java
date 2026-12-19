@@ -539,6 +539,60 @@ public class AccountSystemPersistenceTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void recommendationSettlesTrustedReceiptOnceAndLeavesMissingFactsForReview(String mode) throws Exception {
+        var f=fixture(mode);
+        bind(f,"a","x","1001","ACTIVE","a",null);
+        var dir="db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/";
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new ClassPathResource(dir+"V76__point_task_report_metadata.sql"),
+                new ClassPathResource(dir+"V99__workflow_point_budget.sql")).execute(f.jdbc.getDataSource());
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        var pricing=new WorkspacePricing();
+        pricing.setEnabled(true);
+        var tariff=new SupplierTariff(json,pricing,"""
+                {"version":"test","provider":"provider","model":"model","fxVersion":"fx","cnyPerUnit":1,
+                 "input":10,"cached":0,"output":20,"cap":10}
+                """);
+        var tenant=new TenantId("a");
+        var subscriptions=mock(SubscriptionSupport.class);
+        when(subscriptions.effective(eq(tenant),any())).thenReturn(Optional.of(activeSubscription(tenant,9900)));
+        var charges=new GenerationCharges(pricing,mock(WorkspacePointOrders.class),new WorkspaceFoundation(f.jdbc),
+                f.points,f.bindings,f.jdbc,json,subscriptions);
+        var budgets=new WorkflowBudgets(f.jdbc,new WorkspaceAccess(f.jdbc),tariff);
+        var meter=new RecommendationMeter(budgets,tariff,f.points,charges,f.bindings,f.jdbc,json);
+        var owner=com.lynx.ad.common.security.MemberRole.OWNER;
+        com.lynx.ad.common.security.TenantContext.set(new com.lynx.ad.common.security.TenantPrincipal(
+                new com.lynx.ad.common.domain.Ids.UserId("a"),Optional.of(tenant),Optional.of(owner),com.lynx.ad.common.security.SysRole.USER));
+        try {
+            f.tx.executeWithoutResult(s->f.points.credit("a","start",BigDecimal.valueOf(100)));
+            var policy=budgets.list().stream().filter(b->b.workflow()==WorkflowBudgets.Flow.RECOMMENDATION).findFirst().orElseThrow();
+            f.tx.executeWithoutResult(s->budgets.change(policy.workflow(),new WorkflowBudgets.Change(
+                    policy.month(),policy.revision(),50,policy.tariff(),true)));
+            for(int i=0;i<4;i++) {
+                var route=f.tx.execute(s->meter.begin("a","x"));
+                var receipt=json.createObjectNode().put("task",route.task());
+                if(i<2)receipt.putObject("usage").put("provider","provider").put("model","model")
+                        .put("requestId","same-request").put("inputTokens",1000).put("cachedTokens",100).put("outputTokens",100);
+                boolean delivered=i!=2;
+                f.tx.executeWithoutResult(s->meter.finish("a",route,receipt,delivered));
+                f.tx.executeWithoutResult(s->meter.finish("a",route,receipt,delivered));
+                assertEquals(List.of("SETTLED","DUPLICATE","UNDELIVERED","REVIEW").get(i),f.jdbc.queryForObject(
+                    "SELECT status FROM point_supplier_usage WHERE task_key=?",String.class,route.task()));
+            }
+            assertEquals(new BigDecimal("3.0000"),f.points.balance("a").consumed());
+            assertEquals(new BigDecimal("10.0000"),f.points.balance("a").frozen());
+            assertEquals(new BigDecimal("87.0000"),f.points.balance("a").available());
+            var batchQuery=new PointBatchQuery(f.jdbc,json);
+            var id=f.jdbc.queryForObject("SELECT id FROM point_reservation WHERE status='SETTLED'",String.class);
+            var detail=batchQuery.task(new PointTaskReport.Scope("a","a"),id);
+            assertEquals("10",detail.quoted());
+            assertEquals("7",detail.released());
+            assertEquals("3",detail.items().getFirst().points());
+            assertThrows(BizException.class,()->batchQuery.task(new PointTaskReport.Scope("a","b"),id));
+        } finally { com.lynx.ad.common.security.TenantContext.clear(); }
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void remakeAndMonitoringShareBalanceButNotAnAdmissionOrACharge(String mode) throws Exception {
         var f=fixture(mode);
         bind(f,"a","x","1001","ACTIVE","a",null);
@@ -553,8 +607,20 @@ public class AccountSystemPersistenceTest {
         var charges=new GenerationCharges(pricing,mock(WorkspacePointOrders.class),new WorkspaceFoundation(f.jdbc),
                 f.points,f.bindings,f.jdbc,new com.fasterxml.jackson.databind.ObjectMapper(),subscriptions);
         String admission="postpaid:remake:first", monitor="optimization:one";
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V99__workflow_point_budget.sql"))
+                .execute(f.jdbc.getDataSource());
+        var access=mock(WorkspaceAccess.class);
+        when(access.require(com.lynx.ad.common.security.MemberRole.OWNER)).thenReturn(new WorkspaceAccess(f.jdbc).member("a","a"));
+        var budgets=new WorkflowBudgets(f.jdbc,access,new SupplierTariff(new com.fasterxml.jackson.databind.ObjectMapper(),pricing,""));
+        org.springframework.test.util.ReflectionTestUtils.setField(charges,"budgets",budgets);
+        f.tx.executeWithoutResult(s->f.points.credit("a","start",BigDecimal.valueOf(210)));
+        assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->charges.beginDelivery("a",monitor,"x","a",Map.of(video,30))));
+        assertEquals(0,f.points.balance("a").frozen().signum());
+        var policy=budgets.list().stream().filter(b->b.workflow()==WorkflowBudgets.Flow.MONITORING).findFirst().orElseThrow();
+        f.tx.executeWithoutResult(s->budgets.change(policy.workflow(),new WorkflowBudgets.Change(
+                policy.month(),policy.revision(),500,policy.tariff(),true)));
         f.tx.executeWithoutResult(s->{
-            f.points.credit("a","start",BigDecimal.valueOf(210));
             charges.admitPlanning("a",admission,"x","a");
             charges.beginDelivery("a",monitor,"x","a",Map.of(video,30));
             charges.beginDelivery("a","remake:failed","x","a",Map.of(remake,60));

@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** The app owns charging; provider retries never create another customer reservation. */
 @Service
 public class GenerationCharges {
+    @org.springframework.beans.factory.annotation.Autowired private WorkflowBudgets budgets;
     private final WorkspacePricing pricing;
     private final WorkspacePointOrders credits;
     private final WorkspaceFoundation foundation;
@@ -190,6 +191,10 @@ public class GenerationCharges {
         credits.ensureCurrentGrant(tenant);
         if(admission==null)wallet.reserve(tenant,task,binding,scope.actorUserId(),value);
         else wallet.reserveAdmittedPlanned(tenant,admission,task,binding,scope.actorUserId(),value);
+        if(task.startsWith("optimization:")) {
+            if(budgets==null)throw new BizException(1904,"请先确认盯盘自动积分预算");
+            budgets.attach(tenant,task,WorkflowBudgets.Flow.MONITORING,value);
+        }
         try { jdbc.update("INSERT INTO workspace_generation_charge(tenant_id,task_key,rates_json) VALUES(?,?,?)",tenant,task,json.writeValueAsString(quote)); }
         catch (java.io.IOException ex) { throw new IllegalStateException(ex); }
         return true;

@@ -61,6 +61,22 @@
       <p>{{ item.order.title }} · {{ item.invoice.status }}</p>
       <p>实付 {{ money(item.order.paidFen!) }} · 已退 {{ money(item.order.refundedFen) }} · 退款中 {{ money(item.order.refundPendingFen) }}</p>
       <p>已开净额 {{ money(item.invoice.issuedFen) }} · 申请占额 {{ money(item.invoice.pendingFen) }}</p>
+      <div v-for="entry in history" :key="entry.id" class="ticket">
+        <div><strong>{{ entry.operation==='REVERSE'?'红冲':'开票' }} · {{ money(entry.amountFen) }}</strong>
+          <small>{{ billTime(entry.createdAt) }} {{ entry.documentNo?' · '+entry.documentNo:'' }}{{ entry.originalNo?' · 原票号 '+entry.originalNo:'' }}</small>
+        </div>
+        <template v-if="entry.status==='SUCCESS'">
+          <button class="link-act" @click="download(entry.id)">下载票据</button>
+          <button class="link-act" :disabled="sending" @click="recipient='';mailId=entry.id;mailNotice=''">重发邮件</button>
+          <form v-if="mailId===entry.id" class="finance-tools" @submit.prevent="resend(entry.id)">
+            <el-input v-model="recipient" type="email" autocomplete="off" maxlength="254" placeholder="请输入申请时的原收票邮箱" />
+            <el-button native-type="submit" :loading="sending" :disabled="!recipient.trim()">确认重发</el-button>
+            <el-button :disabled="sending" @click="mailId=''">取消</el-button>
+          </form>
+        </template>
+        <span v-else>{{ entry.status==='FAILED'?'失败，请联系客服核实':entry.status==='ACTION_REQUIRED'?'请联系收票方确认':'渠道处理中' }}</span>
+      </div>
+      <p v-if="mailNotice" role="status">{{ mailNotice }}</p>
       <strong>可开余额 {{ money(item.invoice.availableFen) }}</strong>
       <template v-if="data?.enabled && item.invoice.availableFen>0 && !item.invoice.pendingFen">
         <el-select v-model="profileId" placeholder="选择发票抬头"><el-option v-for="p in data.profiles" :key="p.id" :value="p.id!" :label="p.title"/></el-select>
@@ -101,9 +117,40 @@ async function read(n:number){
   finally{if(!controller.signal.aborted)loading.value=false;}
 }
 function openProfiles(){drawer.value=true;void read(page.value);}
-function inspect(row:Item){
+interface Ticket {id:string; operation:string; status:string; amountFen:number; documentNo?:string; originalNo?:string; createdAt:string}
+const history=ref<Ticket[]>([]);
+const mailId=ref(''),recipient=ref(''),mailNotice=ref(''),sending=ref(false);
+async function resend(id:string){
+  if(sending.value || id!==mailId.value)return;
+  const current=key.value;
+  sending.value=true;mailNotice.value='';
+  try{
+    await apiPost(base+'/documents/'+encodeURIComponent(id)+'/resend',{email:recipient.value.trim()});
+    if(alive && current===key.value){
+      mailNotice.value='重发请求已受理，请留意原收票邮箱。';
+      mailId.value='';recipient.value='';
+    }
+  }catch(e){if(alive && current===key.value)mailNotice.value=requestFailure(e).message;}
+  finally{sending.value=false;}
+}
+async function download(id:string){
+  const current=key.value;
+  try{
+    const url=await apiPost<string>(base+'/documents/'+encodeURIComponent(id),{});
+    if(alive && item.value && current===key.value && new URL(url).protocol==='https:'){
+      const link=document.createElement('a');
+      link.href=url;link.rel='noopener noreferrer';link.target='_blank';link.click();
+    }
+  }catch(e){if(current===key.value)error.value=requestFailure(e).message;}
+}
+async function inspect(row:Item){
   error.value='';item.value=row;profileId.value=data.value?.profiles.find(p=>p.preferred)?.id??'';
-  key.value=crypto.randomUUID();
+  const current=key.value=crypto.randomUUID();
+  history.value=[];recipient.value='';mailId.value='';mailNotice.value='';
+  try{
+    const entries=await apiGet<Ticket[]>(base+'/history',{params:{orderId:row.order.id}});
+    if(alive && key.value===current)history.value=entries;
+  }catch(e){if(key.value===current)error.value=requestFailure(e).message;}
 }
 async function mutate(action:()=>Promise<unknown>){
   if(saving.value||!alive)return;
@@ -125,6 +172,9 @@ watch(view,v=>{if(v==='invoice')void read(1);},{immediate:true});
 onBeforeUnmount(()=>{alive=false;request?.abort();});
 </script>
 <style scoped>
+.ticket{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 0;border-block-start:1px solid var(--el-border-color-lighter);overflow-wrap:anywhere}
+.ticket small{display:block;color:var(--el-text-color-secondary);margin-top:4px}
+.ticket button{flex-shrink:0}
 .finance-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}
 .finance-tools strong{margin-right:auto}.finance-tools small{font-weight:400;color:var(--el-text-color-secondary);margin-left:10px}
 .profile-form,.profile-form label{display:grid;gap:12px}
