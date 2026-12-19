@@ -21,16 +21,14 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { CreationState } from '@/features/delivery/creationApi';
-import { activeGenerationAddition } from '@/features/delivery/generationSelection';
 import { materialGenerationProgress } from '@/features/delivery/materialGenerationProgress';
 const props = defineProps<{ state: CreationState; compact?: boolean; reconnecting?: boolean; busy?: boolean; canRetry?: boolean }>();
 const emit=defineEmits<{retry:[type:'VIDEO'|'IMAGE'|'CAROUSEL']}>();
 const preparingResults = computed(() => props.state.generationStatus === 'IMPORTING');
-const addition = computed(() => activeGenerationAddition(props.state));
 const cards = computed(() => ([
   { type: 'VIDEO', label: '短视频', icon: 'video' }, { type: 'IMAGE', label: '商品卡片', icon: 'image' },
   { type: 'CAROUSEL', label: '图文', icon: 'article' }, { type: 'TITLE', label: '标题', icon: 'article' },
-] as const).filter(card => !addition.value || card.type === addition.value.type).map(card => {
+] as const).map(card => {
   const count = props.state.generationCounts?.find(c => c.type === card.type);
   const completed = count?.completed ?? 0, total = count?.total ?? null;
   return { ...card, completed, total, failed:count?.failed || 0, done: total !== null && completed >= total,

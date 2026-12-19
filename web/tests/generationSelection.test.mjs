@@ -34,9 +34,9 @@ test('五条视频完成两条时保持进度页，整批结束后才展示结�
   assert.equal(batchGenerationRunning({...state,generationStatus:'SUCCEEDED'}),false);
 });
 
-test('新增素材进入生成页，已有素材的版本修订继续使用原来的修订界面', () => {
+test('新增素材与版本修订都留在素材列表，不进入整批进度页', () => {
   const existing={...draft(),generationStatus:'RUNNING',materials:[{status:'READY'}]};
-  assert.equal(batchGenerationRunning({...existing,generationAdditions:[{status:'RUNNING'}]}),true);
+  assert.equal(batchGenerationRunning({...existing,generationAdditions:[{status:'RUNNING'}]}),false);
   assert.equal(batchGenerationRunning({...existing,generationStatus:'REVISING'}),false);
   assert.equal(batchGenerationRunning({...existing,generationCounts:[{}]}),false);
 });
@@ -70,7 +70,7 @@ test('回执待确认不切换页面，完成的修订不干扰新批次、追�
   assert.equal(batchGenerationRunning({...done,generationStatus:'IMPORTING',materialRevision:null}),true);
   const adding={...done,generationStatus:'IMPORTING',generationAdditions:[{type:'VIDEO',status:'IMPORTING'}]};
   assert.equal(materialRevisionProgress(adding),undefined);
-  assert.equal(batchGenerationRunning(adding),true);
+  assert.equal(batchGenerationRunning(adding),false);
   const newBatch={...done,generationStatus:'RUNNING',materialRevision:{...done.materialRevision,status:'FAILED'}};
   assert.equal(materialRevisionProgress(newBatch),undefined);
   assert.equal(batchGenerationRunning(newBatch),true);
@@ -91,12 +91,14 @@ test('余额预检拒绝时草稿仍在素材选择；服务器确认排队后�
   assert.equal(batchGenerationRunning({...before,generationStatus:'QUEUED'}),true);
   assert.equal(shouldPromptGeneration({...before,generationStatus:'QUEUED'}),false);
 });
-test('新增素材从排队到同步完成前一直显示生成页，重新进入也恢复本次进度', () => {
+test('单条新增在排队、生成、导入、回执不明和重新进入时仅恢复列表进度', () => {
   const existing={...draft(),generationStatus:'SUCCEEDED',generationCounts:[{type:'VIDEO',completed:0,total:1}],materials:[{status:'READY'}]};
-  for(const status of ['QUEUED','SUBMITTING','SENDING','RUNNING','IMPORTING','UNCERTAIN']) {
-    const state={...existing,generationAdditions:[{id:'old',status:'SUCCEEDED',type:'IMAGE'},{id:'current',status,type:'VIDEO'}]};
-    assert.equal(batchGenerationRunning(state),true);
-    assert.equal(batchGenerationRunning(JSON.parse(JSON.stringify(state))),true);
+  for(const status of ['QUEUED','SUBMITTING','SENDING','RUNNING','IMPORTING','UNCERTAIN','UNKNOWN']) {
+    const state={...existing,generationStatus:'RUNNING',generationCounts:[{},{},{}],generationAdditions:[{id:'old',status:'SUCCEEDED',type:'IMAGE'},{id:'current',status,type:'VIDEO'}]};
+    assert.equal(batchGenerationRunning(state),false);
+    assert.equal(batchGenerationRunning(JSON.parse(JSON.stringify(state))),false);
+    assert.equal(batchGenerationRunning({...state,materials:[]}),false);
+    assert.equal(productSelectionLocked(state),true);
     assert.equal(activeGenerationAddition(state).id,'current');
   }
   for(const status of ['SUCCEEDED','FAILED','CANCELLED']) {

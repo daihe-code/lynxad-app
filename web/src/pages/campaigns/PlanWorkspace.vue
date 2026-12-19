@@ -11,7 +11,7 @@
       </div>
 
       <KeepAlive v-if="contentDraftId" :max="1">
-        <Create v-if="contentDraftId && (step === 1 || step === 3)" :key="contentDraftId" :ref="rememberContentEditor" :initial-plan-id="contentDraftId" :published-edit-target="plan.planId" :initial-step="step" :initial-material-product="contentTitleProduct" :initial-material-tab="contentTitleEditing ? contentMaterialTab : undefined" :adjust-products-on-open="adjustProductsOnOpen" published-workspace :on-published-saved="finishContentSave" @navigate="navigate" />
+        <Create v-if="contentDraftId && (step === 1 || step === 3)" :key="contentDraftId" :ref="rememberContentEditor" :initial-plan-id="contentDraftId" :published-edit-target="plan.planId" :initial-step="step" :initial-material-product="contentTitleProduct" :initial-addition-id="contentAdditionId" :initial-material-tab="contentTitleEditing ? contentMaterialTab : undefined" :adjust-products-on-open="adjustProductsOnOpen" published-workspace :on-published-saved="finishContentSave" @navigate="navigate" />
       </KeepAlive>
       <Create v-if="draftEditor" :key="plan.planId" :initial-plan-id="plan.planId" :initial-step="draftInitialStep" />
       <template v-else-if="showWorkspaceFrame">
@@ -131,8 +131,10 @@ import './create/create-theme.css';
 const props = defineProps<{ mode: 'view' | 'edit' | 'transfer' }>();
 const route = useRoute(), router = useRouter(), user = useUserStore();
 const contentTitleEditing=ref(false), contentTitleProduct=ref('');
+const contentAdditionId = ref('');
 const contentMaterialTab=ref<'VIDEO'|'IMAGE'|'CAROUSEL'|'TITLE'>('TITLE');
 const contentDraftId=ref(''), adjustProductsOnOpen=ref(false);
+watch(contentDraftId, id => { if (!id) contentAdditionId.value = ''; });
 const titleRewriteStart=ref<import('@/features/delivery/creationApi').TitleRewriteTarget>();
 const resumedContentStep=ref<1 | 3>();
 let contentEditor: {savePublished:()=>Promise<boolean>} | undefined;
@@ -165,7 +167,15 @@ function finishPublishedUploads() {
   contentTitleEditing.value = true; adjustProductsOnOpen.value = false;
   contentDraftId.value = pendingUploadDraft.planId; pendingUploadDraft = undefined;
 }
-function generatePublishedAddition(body:CreationAdditionBody) {return editProductCopy(body.productId,async s=>{const next=await creationAddition(s,body);notices.addition(next,body.requestId);return next;},body.type);}
+function generatePublishedAddition(body: CreationAdditionBody) {
+  return editProductCopy(body.productId, async s => {
+    const next = await creationAddition(s, body);
+    notices.addition(next, body.requestId);
+    // The published view hands off to a new editor after the write.
+    contentAdditionId.value = body.requestId;
+    return next;
+  }, body.type);
+}
 async function addPublishedTitle(body:TitleAddition,receipt:TitleAdditionReceipt) {
   if(!plan.value||!productAdjustmentAvailable.value||settingsBlocked.value||selectionLocked.value||saving.value||materialBusy.value){receipt.done('暂时无法新增标题，请稍后重试。');return;}
   materialBusy.value=true;mediaFailure.value=undefined;

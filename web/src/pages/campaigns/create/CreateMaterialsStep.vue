@@ -16,7 +16,7 @@
       </template>
       <template v-else>
       <div v-if="showStatusNotice" class="tip" role="status"><ReferenceIcon class="tip__icon" name="tipmark" /><p class="tip__text">{{ statusMessage }}<span v-if="typographyPendingCount"> 有 {{ typographyPendingCount }} 条素材的文字待完善，现有画面已保留。</span></p></div>
-      <p v-if="running" class="material-processing-message" role="status">正在为所选商品生成或处理素材，已有素材仍可预览；任务会在后台继续。</p>
+      <p v-if="running && currentAddition?.job.type !== tab" class="material-processing-message" role="status">正在为所选商品生成或处理素材，已有素材仍可预览；任务会在后台继续。</p>
       <p v-if="state.materialEdit && state.materialEdit.status !== 'SUCCEEDED'" class="material-processing-message" role="status">{{ state.materialEdit.message }}</p>
       <div class="srow"><p class="srow__label">素材可见性<el-tooltip effect="light" placement="top" :trigger="['hover', 'focus']" :show-after="150" popper-class="material-visibility-tooltip"><template #content><p>选择“抖音主页单次可见”后，用户可通过内容推荐看到相关视频与创意；仅当用户在信息流中刷到该视频时，当次进入主页可看到该视频，其他情况主页不展示该视频。</p><p class="material-visibility-tooltip__note">注意：计划下自动生成的视频创意、采纳使用的 AI 修复视频、AIGC 动态创意视频将默认设为单次可见，不跟随设置变化；原抖音主页视频的公开状态不受影响。</p></template><button class="visibility-help" type="button" aria-label="素材可见性说明"><ReferenceIcon name="help-fill" /></button></el-tooltip></p><div class="srow__body">
         <div class="seg seg--lg visibility-switch" :class="{'visibility-switch--always': !visibilityValue}" role="group" aria-label="素材可见性">
@@ -39,7 +39,10 @@
             <MaterialTitleList ref="titleEditor" :key="productId" :product-id="productId" :rewrite="titleRewrite" :materials="materials" :pool="state.titlePools?.[productId]" :issues="state.contentEdit?.titleIssues" :busy="(busy && !titleRewriteStart) || running || (titlePending && !titleRewrite) || materialEditPending" :generation="state.titleGeneration" :generation-allowed="canGenerate" :read-only="readOnly && !titleActions" @save="(kind, values) => emit('productTitles', productId, kind, values)" @regenerate="(kind,index,text) => emit('regenerateTitle',productId,kind,index,text)" @add="(kind,source,text,receipt) => emit('addTitle',{productId,kind,source,text},receipt)" />
           </template>
           <template v-else>
-            <div class="matlist" role="list">
+            <button v-if="currentAddition?.job.type === tab" class="addition-row" type="button" @click="additionProgressId = currentAddition.job.id">
+              <span aria-hidden="true" />{{ currentAddition.label }}<b>查看进度</b>
+            </button>
+            <div ref="materialList" class="matlist" role="list">
               <div v-for="m in visible" :key="m.id" class="matrow" :class="{ 'matrow--active': active?.id === m.id }">
                 <button class="material-select" type="button" :aria-pressed="active?.id === m.id" @click="selectedId = m.id">
                   <span class="matrow__thumb"><img v-if="thumbnail(m) && !brokenThumbnails[m.id]" :src="thumbnail(m)" alt="" @load="imageMetadata(m.id, $event)" @error="brokenThumbnails[m.id] = true" /><ReferenceIcon v-else :name="m.type === 'VIDEO' ? 'video' : m.type === 'IMAGE' ? 'image' : 'article'" /></span>
@@ -61,7 +64,7 @@
                 </div>
               </div>
             </div>
-            <p v-if="!visible.length && !failureRows.length" class="empty">当前商品暂无{{ tabs[tab] }}素材{{ readOnly && !additionActions ? '。' : canGenerate ? '，可智能生成或从素材库选择。' : '，可本地上传或从素材库选择。' }}</p>
+            <p v-if="!visible.length && !failureRows.length && currentAddition?.job.type !== tab" class="empty">当前商品暂无{{ tabs[tab] }}素材{{ readOnly && !additionActions ? '。' : canGenerate ? '，可智能生成或从素材库选择。' : '，可本地上传或从素材库选择。' }}</p>
           </template>
           <div v-if="failureRows.length" class="material-failure-list">
             <article v-for="(issue, index) in failureRows" :key="issue.slotId || issue.materialId || index" class="material-generation-failure" :class="{'material-preview-hold': issue.previewOnly}" :aria-label="issue.previewOnly ? `${tabs[tab]}音轨待复核` : `${tabs[tab]}生成失败`">
@@ -131,7 +134,9 @@
       </div>
     </ReferenceModal>
     <MaterialVersionDialog v-if="reviewSource && (!readOnly || materialActions)" :key="reviewSource.id" :source="reviewSource" :version="pendingVersion(reviewSource.id)" :busy="busy" :material-count="state.materials.length" :failed="pendingVersion(reviewSource.id)?.material.status === 'FAILED' || state.materialRevision?.sourceId === reviewSource.id && state.materialRevision.status === 'FAILED'" @close="reviewSourceId = ''" @confirm="(id, decision) => emit('resolveVersion', id, decision)" @retry="id => emit('retrySync', id)"><p v-if="versionError" class="version-error" role="alert">{{ versionError }}</p></MaterialVersionDialog>
-    <AddMaterialDialog v-if="addOpen" :state="state" :product-id="productId" :initial-type="additionPreset.type" :busy="busy" :generation-busy="running" :generation-allowed="canGenerate" :submission-error="versionError" @close="addOpen = false" @generate="body => { tab = body.type; emit('generateAddition', body); }" @add="body => { tab = body.type as 'VIDEO' | 'IMAGE' | 'CAROUSEL'; emit('add', body); }" @add-uploads="(body, receipt) => { tab = body.type; emit('addUploads', body, receipt); }" @upload-batch-finished="emit('uploadBatchFinished')" />
+    <MaterialAdditionProgress v-if="additionDialog && !addOpen" :key="additionDialog.job.id" :progress="additionDialog"
+      :reconnecting="reconnecting" @close="additionProgressId = ''" @view="viewAddition" />
+    <AddMaterialDialog v-if="addOpen" @accepted="id => additionProgressId = id" :state="state" :product-id="productId" :initial-type="additionPreset.type" :busy="busy" :generation-busy="running" :generation-allowed="canGenerate" :submission-error="versionError" @close="addOpen = false" @generate="body => { tab = body.type; emit('generateAddition', body); }" @add="body => { tab = body.type as 'VIDEO' | 'IMAGE' | 'CAROUSEL'; emit('add', body); }" @add-uploads="(body, receipt) => { tab = body.type; emit('addUploads', body, receipt); }" @upload-batch-finished="emit('uploadBatchFinished')" />
   </div>
 </template>
 <script setup lang="ts">
@@ -149,6 +154,8 @@ import MaterialPreview from './MaterialPreview.vue';
 import MaterialTitleList from './ProductTitleList.vue';
 import type { TitleAddition, TitleAdditionReceipt } from '@/features/delivery/titleAddition';
 import AddMaterialDialog from './AddMaterialDialog.vue';
+import MaterialAdditionProgress from './MaterialAdditionProgress.vue';
+import { additionProgress } from '@/features/delivery/materialAdditionProgress';
 import type { LocalUploadBatch, UploadBatchReceipt } from '@/features/creative/localUploadBatch';
 import MaterialVersionDialog from './MaterialVersionDialog.vue';
 import '../reference/creative-workspace.css';
@@ -159,7 +166,7 @@ import { regenerationWait } from '@/features/delivery/regenerationPolicy';
 import { canPreviewWhileSyncing, compositionMediaIsReady, materialDisplayIsReady, materialIsReady, materialHasPreview, materialProcessingLabel } from '@/features/delivery/materialProcessing';
 import { activeGenerationIssues, generationFailureRows, materialFailed, materialFailureReason, productHasFailure, systemSyncIssue } from '@/features/delivery/materialFailures';
 import { hasVideoMetadata, videoMetadataLabel, readVideoMetadata } from '@/features/delivery/videoMetadata';
-import { batchGenerationRunning, generationPromptProductIds, hasGenerationDecision, materialRevisionProgress, shouldPromptGeneration, selectedGenerationProducts } from '@/features/delivery/generationSelection';
+import { activeGenerationAddition, batchGenerationRunning, generationPromptProductIds, hasGenerationDecision, materialRevisionProgress, shouldPromptGeneration, selectedGenerationProducts } from '@/features/delivery/generationSelection';
 import { activeTitleRewrite } from '@/features/delivery/productTitles';
 const props = withDefaults(defineProps<{ state: CreationState; busy: boolean; titleRewriteStart?: import('@/features/delivery/creationApi').TitleRewriteTarget; visibilityValue?:boolean; visibilityError?:string; visibilityDisabled?:boolean; versionError?: string; account?: { key?: string; awemeName: string; awemeId: string; avatar?: string }; accounts?: { key: string; awemeName: string; awemeId: string }[]; accountChips: string[]; readOnly?: boolean; contentEditing?:boolean; planStatus?:string; materialActions?: boolean; additionActions?:boolean; titleActions?:boolean; initialProductId?:string; initialTab?:'VIDEO'|'IMAGE'|'CAROUSEL'|'TITLE'; embedded?: boolean; reconnecting?: boolean; maxStep?: number; reachedStep?: number; draftSaveDisabled?: boolean }>(), { visibilityValue: undefined, visibilityDisabled: undefined });
 const titlePending=computed(()=>!!props.state.titleGeneration && ['SENDING','PROCESSING'].includes(props.state.titleGeneration.status));
@@ -187,10 +194,26 @@ const titleOnlyBatch = computed(() => {
   return !!counts && (counts.titles ?? 0) > 0 && counts.videos + counts.productCards + counts.carousels === 0;
 });
 const revisionProgress = computed(() => materialRevisionProgress(props.state));
+const additionProgressId = defineModel<string>('additionProgressId', { default: '' });
+const additionDialog = computed(() => additionProgress(props.state, additionProgressId.value));
+const activeAddition = computed(() => activeGenerationAddition(props.state));
+const initialAddition = activeAddition.value;
 const initialRevisionSource = props.state.materials.find(m => m.id === revisionProgress.value?.sourceId
   && (!props.initialProductId || props.initialProductId === m.productId));
-const productId = ref(props.initialProductId || initialRevisionSource?.productId || props.state.products[0]?.qcProductId || ''),
-  tab = ref<keyof typeof tabs>(props.initialTab || initialRevisionSource?.type || (titleOnlyBatch.value ? 'TITLE' : 'VIDEO')), selectedId = ref('');
+const productId = ref(props.initialProductId || initialAddition?.productId || initialRevisionSource?.productId || props.state.products[0]?.qcProductId || ''),
+  tab = ref<keyof typeof tabs>(props.initialTab || (initialAddition?.productId === productId.value ? initialAddition.type : undefined) || initialRevisionSource?.type || (titleOnlyBatch.value ? 'TITLE' : 'VIDEO')), selectedId = ref('');
+const currentAddition = computed(() => activeAddition.value?.productId === productId.value
+  ? additionProgress(props.state, activeAddition.value.id) : undefined);
+const materialList = ref<HTMLElement>();
+async function viewAddition(material: CreationMaterial) {
+  additionProgressId.value = '';
+  productId.value = material.productId;
+  tab.value = material.type;
+  await nextTick();
+  selectedId.value = material.id;
+  await nextTick();
+  materialList.value?.querySelector<HTMLButtonElement>('.material-select[aria-pressed="true"]')?.focus();
+}
 function focusNotice(target: NonNullable<ReturnType<typeof generationNoticeTarget>>) {
   if (target.productId && props.state.products.some(p => p.qcProductId === target.productId)) productId.value = target.productId;
   if (target.type && target.type in tabs) tab.value = target.type as keyof typeof tabs;
@@ -276,7 +299,7 @@ async function saveComposition() {
   await nextTick();
   document.querySelector<HTMLInputElement>(`#edit-title-${issue.kind}-${issue.index}`)?.focus();
 }
-const running = computed(() => ['QUEUED','SUBMITTING','RUNNING','IMPORTING','REVISING','UNCERTAIN'].includes(props.state.generationStatus));
+const running = computed(() => !!activeAddition.value || ['QUEUED','SUBMITTING','RUNNING','IMPORTING','REVISING','UNCERTAIN'].includes(props.state.generationStatus));
 const batchRunning = computed(() => batchGenerationRunning(props.state));
 const showStatusNotice=computed(()=>props.reconnecting || typographyPendingCount.value>0 || props.state.publishStatus === 'FAILED');
 const statusMessage = computed(() => props.state.publishStatus === 'FAILED' ? props.state.publishError || '发布未完成，请核查投放结果。' : props.reconnecting ? '暂时无法更新进度，正在重新连接。已有结果已保留。' : running.value ? '素材准备中，任务会在后台继续，完成后可返回草稿查看。' : previewableCount.value ? '素材已准备，请预览并确认本次投放内容。后续处理问题会显示在对应素材下。' : props.state.materials.length ? '素材记录已保留，预览暂不可用，请核查处理状态。' : '请选择需要生成素材的商品，或从素材库补齐素材。');
@@ -358,6 +381,8 @@ const generationCountError = computed(() => {
   return '';
 });
 watch(() => props.state.planId, () => {
+  additionProgressId.value = '';
+  addOpen.value = false;
   generationVideoStyle.value = savedVideoStyle();
   requestedCounts.value = savedGenerationCounts();
 });
@@ -404,7 +429,9 @@ watch(() => props.busy, busy => {
     if (!hasGenerationDecision(props.state)) generationOpen.value = true;
   }
 });
-watch(() => props.state.generationStatus, status => {
+watch([() => props.state.generationStatus, () => activeAddition.value?.id], ([status, additionId], [, previousAdditionId]) => {
+  // Completing an addition must not reopen the batch picker or change a tab the user switched to.
+  if (additionId || previousAdditionId) return;
   if (['QUEUED','SUBMITTING','RUNNING','IMPORTING','REVISING','UNCERTAIN'].includes(status)) {
     generationOpen.value = false;
     generationSubmitting.value = false;
@@ -426,15 +453,20 @@ watch(() => props.state.materials, (next, previous) => {
       delete mediaMetadata.value[material.id];
     }
   }
-  if (!previous?.length && next.length) {
+  if (!previous?.length && next.length && !activeAddition.value && !(previous && next.some(m => m.generationRequestId))) {
     if (!next.some(m => m.productId === productId.value)) productId.value = next[0]!.productId;
     const first = next.find(m => m.productId === productId.value && m.type === 'VIDEO') || next.find(m => m.productId === productId.value);
     if (first && tab.value !== 'TITLE') tab.value = first.type;
   }
 }, { immediate: true });
-watch(productId, () => { selectedId.value = ''; const first = materials.value[0]; if (first && tab.value !== 'TITLE' && !visible.value.length && !failureRows.value.length) tab.value = first.type; });
+watch(productId, () => { selectedId.value = ''; const first = materials.value[0]; if (first && tab.value !== 'TITLE' && !visible.value.length && !failureRows.value.length) tab.value = currentAddition.value?.job.type || first.type; });
 </script>
 <style scoped>
+.addition-row { display: flex; align-items: center; gap: 10px; padding: 14px 16px; width: 100%; margin-bottom: 10px; background: #f5f4ff; color: #453bc8; font-size: 14px; border: 1px solid #dfdcff; border-radius: 10px; }
+.addition-row b { margin-left: auto; font-weight: 600; }
+.addition-row span { width: 17px; height: 17px; border-radius: 50%; border: 2px solid #d6d2ff; border-right-color: currentColor; border-top-color: currentColor; }
+@media (prefers-reduced-motion: no-preference) { .addition-row span { animation: addition-spin 1s linear infinite; } }
+@keyframes addition-spin { to { transform: rotate(360deg); } }
 .product-progress { max-width: 960px; margin: 0 auto 32px; }
 .product-progress article { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:16px 0; border-top:1px solid var(--el-border-color-lighter); }
 .product-progress strong { flex:1 1 220px; overflow-wrap:anywhere; }

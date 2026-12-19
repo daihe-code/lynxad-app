@@ -96,20 +96,19 @@ import { assetDate } from '@/features/creative/assetDates';
 import { listLibraryFull, type LibraryItemVo } from '@/features/creative/creativeApi';
 import type { CreationAdditionBody, CreationState, creationAdd } from '@/features/delivery/creationApi';
 import { materialSelectionAccepted } from '@/features/delivery/materialSelection';
+import { additionCharge, additionKinds } from '@/features/delivery/materialAdditionProgress';
 import type { LocalUploadBatch, UploadBatchReceipt, UploadBatchState } from '@/features/creative/localUploadBatch';
 type Format = CreationAdditionBody['type'];
 type Source = 'AI' | 'LIBRARY' | 'UPLOAD';
 const props = defineProps<{ state: CreationState; productId: string; initialType: Format; busy: boolean; generationBusy?: boolean; generationAllowed?: boolean; submissionError?: string }>();
-const emit = defineEmits<{ close: []; generate: [body: CreationAdditionBody]; add: [body: Parameters<typeof creationAdd>[1]]; addUploads: [body: LocalUploadBatch, receipt: UploadBatchReceipt]; uploadBatchFinished: [] }>();
+const emit = defineEmits<{ close: []; generate: [body: CreationAdditionBody]; accepted: [requestId: string]; add: [body: Parameters<typeof creationAdd>[1]]; addUploads: [body: LocalUploadBatch, receipt: UploadBatchReceipt]; uploadBatchFinished: [] }>();
 const formats: Record<Format, string> = { VIDEO: '视频', IMAGE: '商品卡图片', CAROUSEL: '图文' };
 const sources: Record<Source, string> = { AI: '智能生成', LIBRARY: '从素材库选择', UPLOAD: '本地上传' };
 const availableSources = computed<Partial<Record<Source, string>>>(() => props.generationAllowed === false
   ? { LIBRARY: sources.LIBRARY, UPLOAD: sources.UPLOAD } : sources);
 const type = ref<Format>(props.initialType), source = ref<Source>(props.generationAllowed === false ? 'LIBRARY' : props.generationBusy ? 'UPLOAD' : 'AI');
-const generationUnit = computed(() => ({ VIDEO: '1 条视频', IMAGE: '1 张商品卡图片', CAROUSEL: '1 套图文' })[type.value]);
-const generationCharge = computed(() => type.value === 'VIDEO'
-  ? '每秒 65 积分，生成完成后按实际成片时长扣除。'
-  : '按实际生成张数结算，常规图 15 积分/张，高清图 30 积分/张。');
+const generationUnit = computed(() => additionKinds[type.value].quantity);
+const generationCharge = computed(() => additionCharge(type.value));
 const generationButton = computed(() => ({ VIDEO: '生成 1 条视频', IMAGE: '生成 1 张图片', CAROUSEL: '生成 1 套图文' })[type.value]);
 const awaiting = ref(false), submitError = ref(''), requestId = ref(''), uploadBlocked = ref(false), uploadMounted = ref(!!props.generationBusy);
 const uploader = ref<InstanceType<typeof LocalMaterialUpload>>();
@@ -211,7 +210,11 @@ watch([() => props.state, () => props.busy, () => props.submissionError], () => 
   const accepted = submissionSource === 'AI' ? props.state.generationAdditions?.some(r => r.id === requestId.value)
     : materialSelectionAccepted(submissionStarted, props.busy, props.submissionError);
   if (!awaiting.value && !(requestId.value && submissionSource === 'AI' && accepted)) return;
-  if (accepted) { if (submissionKey) sessionStorage.removeItem(submissionKey); emit('close'); }
+  if (accepted) {
+    if (submissionKey) sessionStorage.removeItem(submissionKey);
+    if (submissionSource === 'AI') emit('accepted', requestId.value);
+    emit('close');
+  }
   else if (!props.busy) { awaiting.value = false; submitError.value = props.submissionError || '提交状态暂未确认，请稍后重试。已选内容会保留。'; }
 });
 function addReadyCarousel() {

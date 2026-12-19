@@ -122,9 +122,12 @@ export interface CreationState {
   productSelectionLocked?:boolean;
   contentEdit?: {targetPlanId:string;status:string;message?:string;planStatus?:string;retainedMaterialIds?:string[];titleIssues?:PublishedTitleIssue[]}; contentEditDraftId?:string;
   materials: CreationMaterial[]; publishStatus: string; publishKey?: string; qcPlanId?: string; publishError?: string;
-  generationAdditions?: { id: string; productId: string; type: string; description: string; status: string; createdAt: string; materialId?: string; error?: string }[];
+  generationAdditions?: GenerationAddition[];
 }
 export interface CreationAdditionBody { productId: string; type: 'VIDEO' | 'IMAGE' | 'CAROUSEL'; description: string; requestId: string }
+export interface GenerationAddition extends Omit<CreationAdditionBody, 'requestId'> {
+  id: string; status: string; createdAt: string; materialId?: string; error?: string;
+}
 export type GenerationIssue = NonNullable<CreationState['generationIssues']>[number];
 export type GenerationPreview = { title: string; videoUrl?: string; coverUrl?: string; audioUrl?: string; imageUrls: string[]; frameTexts: string[][] };
 export interface ProductQuery { page: number; pageSize: number; keyword: string; tab: string; unpromoted: boolean; cursor?: string }

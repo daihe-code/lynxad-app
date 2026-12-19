@@ -20,7 +20,7 @@ interface SelectionState {
 }
 const activeGeneration = new Set(['QUEUED','SUBMITTING','SENDING','RUNNING','IMPORTING','REVISING','UNCERTAIN']);
 export function activeGenerationAddition<T extends { status: string }>(state: { generationAdditions?: T[] }): T | undefined {
-  return state.generationAdditions?.slice().reverse().find(addition => activeGeneration.has(addition.status));
+  return state.generationAdditions?.slice().reverse().find(addition => activeGeneration.has(addition.status) || addition.status === 'UNKNOWN');
 }
 export function materialRevisionProgress(state: Pick<SelectionState, 'generationStatus' | 'generationAdditions' | 'materialRevision'>) {
   const revision = state.materialRevision;
@@ -35,14 +35,14 @@ export function materialRevisionProgress(state: Pick<SelectionState, 'generation
 }
 export function batchGenerationRunning(state: SelectionState): boolean {
   // Clicking Generate can still fail preflight. Only accepted server state is progress.
-  if (state.supportRedoActive) return false;
-  return !!activeGenerationAddition(state) || !materialRevisionProgress(state) && activeGeneration.has(state.generationStatus) && state.generationStatus !== 'REVISING'
+  if (state.supportRedoActive || activeGenerationAddition(state)) return false;
+  return !materialRevisionProgress(state) && activeGeneration.has(state.generationStatus) && state.generationStatus !== 'REVISING'
     && !(state.generationCounts?.length === 1 && state.materials.length > 0);
 }
 export function productSelectionLocked(state?: SelectionState): boolean {
   return !!state && (state.productSelectionLocked === true || activeGeneration.has(state.generationStatus)
     || state.materials.some(material => material.status === 'PROCESSING')
-    || !!state.generationAdditions?.some(addition => activeGeneration.has(addition.status))
+    || !!activeGenerationAddition(state)
     || !!state.materialEdit && !['SUCCEEDED','FAILED'].includes(state.materialEdit.status));
 }
 
