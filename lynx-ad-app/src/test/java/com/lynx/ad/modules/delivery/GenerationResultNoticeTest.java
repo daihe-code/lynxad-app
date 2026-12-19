@@ -10,6 +10,23 @@ import org.mockito.ArgumentCaptor;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 class GenerationResultNoticeTest {
+    @Test void additionUsesItsOwnReceiptEvenWhenThereIsNoJobIdOrTheLastBatchSucceeded(){
+        var outbox=mock(InboxOutboxStore.class);var notice=new GenerationResultNotice(outbox);
+        var s=new CreationState();s.planId="draft";s.tenantId="tenant";s.name="春季投放";s.engineJobId="old-batch";
+        var job=new CreationState.GenerationAddition();job.id="r1";job.type="VIDEO";job.status="UNCERTAIN";
+        notice.additionFinished(s,job);verifyNoInteractions(outbox);
+        job.status="FAILED";notice.additionFinished(s,job);
+        verify(outbox).enqueue(any(),any(),eq("视频生成失败"),contains("已有素材不受影响"),
+                argThat(ref->ref.result().jobId()==null&&"addition:r1".equals(ref.result().operationId())&&ref.result().produced()==0),any());
+        s.publishedEdit=new CreationState.PublishedEdit();s.publishedEdit.targetPlanId="live";
+        job.id="r2";job.engineJobId="job";job.status="SUCCEEDED";job.materialId="new";
+        notice.additionFinished(s,job);notice.additionFinished(s,job);
+        var keys=ArgumentCaptor.forClass(String.class);
+        verify(outbox,times(2)).enqueue(any(),keys.capture(),eq("视频已生成"),contains("已加入素材列表"),
+                argThat(ref->ref.bizId().equals("live")&&ref.result().creationPlanId().equals("draft")
+                        &&ref.result().materialId().equals("new")&&ref.result().produced()==1),any());
+        assertEquals(keys.getAllValues().getFirst(),keys.getAllValues().getLast());
+    }
     @Test void completedGenerationCopyDoesNotExposeBackgroundProcessing(){
         var outbox=mock(InboxOutboxStore.class);var notice=new GenerationResultNotice(outbox);
         var s=new CreationState();s.planId="plan";s.tenantId="tenant";s.name="测试计划";s.engineJobId="job";s.engineTerminalStatus="succeeded";s.generationStatus="IMPORTING";

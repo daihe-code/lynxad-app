@@ -19,7 +19,7 @@
         <WorkspacePicker v-if="!isAccount" />
         <AdvertisingAccountPicker v-if="showAdvertisingAccount" />
         <AccountHeaderBalance v-if="isAccount && route.path !== '/subscription'" />
-        <NotificationCenter v-if="businessWriteRole" />
+        <NotificationCenter v-if="businessWriteRole" ref="additionInbox" />
         <UserMenu />
       </div>
       </div>
@@ -47,7 +47,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, provide, ref, shallowRef, watch } from "vue";
+import { additionInboxKey, type AdditionInbox } from "@/features/tenant/inboxRefresh";
 import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import UserMenu from "./UserMenu.vue";
@@ -63,6 +64,8 @@ import "@/pages/campaigns/reference/reference.css";
 
 const user = useUserStore();
 const businessWriteRole = computed(() => !['FINANCE','VIEWER'].includes(user.me?.memberRole || ''));
+const additionInbox = shallowRef<AdditionInbox | null>(null);
+provide(additionInboxKey, additionInbox);
 const route = useRoute();
 const advertisingAccounts = useAdvertisingAccountsStore();
 const showAdvertisingAccount = computed(() => ['/campaigns', '/creatives'].includes(route.path));

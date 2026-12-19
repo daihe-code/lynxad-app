@@ -25,6 +25,26 @@ test('AI additions require the matching job success AND the resulting material t
   const done=state({generationAdditions:[{...job,status:'SUCCEEDED'}],materials:[material('new')]});notices.observe(done);notices.observe(done);
   assert.deepEqual(shown,['新增完成']);
 });
+test('单条结果：打开时不叠加提醒，收起后成功和失败都只通知一次，未确认不误报',()=>{
+  for(const shownDialog of [true,false])for(const success of [true,false]){
+    const shown=[], notices=createCreationActionNotices(o=>shown.push(o));
+    const job={id:'new',productId:'product',type:'VIDEO',materialId:'added'};
+    const snapshot=(status,items=[])=>state({products:[{qcProductId:'product'}],generationAdditions:[{...job,status}],materials:items});
+    notices.observe(snapshot('UNCERTAIN'));
+    notices.observe(snapshot('IMPORTING'));
+    if(success)notices.observe(snapshot('SUCCEEDED',[material('added','READY',{productId:'other'})]));
+    assert.equal(shown.length,0);
+    const done=success?snapshot('SUCCEEDED',[material('added')]):snapshot('FAILED');
+    notices.observe(done,shownDialog?'new':'');
+    notices.observe(done);
+    notices.observe(done);
+    assert.equal(shown.length,shownDialog?0:1);
+    if(!shownDialog){
+      assert.equal(shown[0].type,success?'success':'error');
+      assert.match(shown[0].message,success?/视频已生成/:/视频生成失败/);
+    }
+  }
+});
 test('failed or excluded additions never report success from an existing usable material',()=>{
   const {shown,notices}=setup();notices.addition(state({generationAdditions:[{id:'bad',status:'RUNNING'}],materials:[material('old')]}),'bad');
   notices.observe(state({generationAdditions:[{id:'bad',status:'FAILED'}],materials:[material('old')]}));assert.deepEqual(shown,[]);

@@ -284,6 +284,17 @@ public class CreationWorkflowService {
         }
         if(creativeContexts!=null)creativeContexts.hydrate(s);
         if(publishedPreview!=null)publishedPreview.project(tenant,requestedId,s,assetDetails);
+        if(charges!=null&&!s.generationAdditions.isEmpty()) {
+            var last=s.generationAdditions.getLast();
+            if("SUCCEEDED".equals(last.status)||"FAILED".equals(last.status)) {
+                var receipt=charges.receipt(tenant.value(),"addition:"+s.planId+":"+last.id);
+                if(receipt!=null) {
+                    last.chargedPoints=receipt.points();
+                    last.billedSeconds=receipt.videoSeconds();
+                    last.pointsPerSecond=receipt.pointsPerSecond();
+                }
+            }
+        }
         return s;
     }
     private CreationState reconcileDraftSchedule(TenantId tenant,CreationState snapshot) {
@@ -1903,6 +1914,9 @@ public class CreationWorkflowService {
             outputs.add(m);
         }
         if(outputs.size()>1){failAddition(tenant,id,rid,"单条新增任务返回多条素材，已停止导入");return;}
+        if(!outputs.isEmpty()&&snapshot.materials.stream().anyMatch(m->outputs.getFirst().id.equals(m.id)&&!rid.equals(m.generationRequestId))) {
+            failAddition(tenant,id,rid,"返回的素材不属于本次新增任务");return;
+        }
         boolean terminal=Set.of("succeeded","partial_failed","failed","cancelled").contains(job.path("status").asText());
         store.mutate(tenant,id,null,s->{
             var r=additionRecord(s,rid);
@@ -1923,9 +1937,18 @@ public class CreationWorkflowService {
         if(material!=null&&!"READY".equals(material.status)&&CreationSyncRecovery.due(material,System.currentTimeMillis()))processMaterial(current,material);
         current=store.get(tenant,id);String savedMaterialId=additionRecord(current,rid).materialId;
         final var saved=current.materials.stream().filter(m->Objects.equals(m.id,savedMaterialId)).findFirst().orElse(null);
-        boolean ready=saved!=null&&"READY".equals(saved.status);
+        boolean ready=saved!=null&&"READY".equals(saved.status)&&!saved.excludedFromDelivery
+                &&rid.equals(saved.generationRequestId)&&request.productId.equals(saved.productId)&&request.type.equals(saved.type);
         if(terminal&&(saved==null||Set.of("READY","FAILED").contains(saved.status))) {
-            if(ready)store.mutate(tenant,id,null,s->{finishGeneration(s,false);var done=additionRecord(s,rid);done.status="SUCCEEDED";done.error=null;s.generationStatus="SUCCEEDED";s.generationMessage="新增素材已就绪";s.generationStage="finished";s.progress=100;s.generationCounts=new ArrayList<>(List.of(new CreationState.GenerationCount(done.type,1,1)));});
+            if(ready)store.mutate(tenant,id,null,s->{
+                if(!Objects.equals(s.pendingAdditionId,rid))return;
+                var done=additionRecord(s,rid);
+                if(!"IMPORTING".equals(done.status))return;
+                finishGeneration(s,false);
+                done.status="SUCCEEDED";done.error=null;s.generationStatus="SUCCEEDED";s.generationMessage="新增素材已就绪";
+                s.generationStage="finished";s.progress=100;s.generationCounts=new ArrayList<>(List.of(new CreationState.GenerationCount(done.type,1,1)));
+                if(generationNotices!=null)generationNotices.additionFinished(s,done);
+            });
             else failAddition(tenant,id,rid,saved!=null&&saved.error!=null?saved.error:GenerationIssueMapper.message(job.path("error"),"本次新增素材未完成，原有素材已保留"),
                     saved==null&&"succeeded".equals(job.path("status").asText())
                     ||saved!=null&&saved.processing!=null&&"UNCERTAIN".equals(saved.processing.syncStatus()));
@@ -1935,8 +1958,16 @@ public class CreationWorkflowService {
         failAddition(tenant,id,rid,error,false);
     }
     private void failAddition(String tenant,String id,String rid,String error,boolean deliveryUnknown) {
-        store.mutate(tenant,id,null,s->{finishGeneration(s,true,deliveryUnknown);var r=additionRecord(s,rid);r.status="FAILED";r.error=error;s.generationStatus="FAILED";s.generationMessage=error;s.generationStage="finished";
-            var product=s.products.stream().filter(p->p.qcProductId().equals(r.productId)).findFirst().orElse(null);s.generationIssues=new ArrayList<>(List.of(new CreationState.GenerationIssue(r.productId,product==null?r.productId:product.name(),error,r.type,r.materialId,"新增"+switch(r.type){case "VIDEO"->"视频";case "IMAGE"->"商品卡图片";default->"图文";},"addition:"+rid)));});
+        store.mutate(tenant,id,null,s->{
+            if(!Objects.equals(s.pendingAdditionId,rid))return;
+            var r=additionRecord(s,rid);
+            if("FAILED".equals(r.status)||"SUCCEEDED".equals(r.status))return;
+            finishGeneration(s,true,deliveryUnknown);
+            r.status="FAILED";r.error=error;s.generationStatus="FAILED";s.generationMessage=error;s.generationStage="finished";
+            var product=s.products.stream().filter(p->p.qcProductId().equals(r.productId)).findFirst().orElse(null);
+            s.generationIssues=new ArrayList<>(List.of(new CreationState.GenerationIssue(r.productId,product==null?r.productId:product.name(),error,r.type,r.materialId,"新增"+switch(r.type){case "VIDEO"->"视频";case "IMAGE"->"商品卡图片";default->"图文";},"addition:"+rid)));
+            if(generationNotices!=null)generationNotices.additionFinished(s,r);
+        });
     }
     private boolean teamStopping(String tenant) {return workspaceLifecycle!=null&&workspaceLifecycle.isStopping(tenant);}
     private void cancelUnsentGeneration(CreationState s) {

@@ -127,6 +127,7 @@ export interface CreationState {
 export interface CreationAdditionBody { productId: string; type: 'VIDEO' | 'IMAGE' | 'CAROUSEL'; description: string; requestId: string }
 export interface GenerationAddition extends Omit<CreationAdditionBody, 'requestId'> {
   id: string; status: string; createdAt: string; materialId?: string; error?: string;
+  chargedPoints?: number | null; billedSeconds?: number | null; pointsPerSecond?: string | null;
 }
 export type GenerationIssue = NonNullable<CreationState['generationIssues']>[number];
 export type GenerationPreview = { title: string; videoUrl?: string; coverUrl?: string; audioUrl?: string; imageUrls: string[]; frameTexts: string[][] };

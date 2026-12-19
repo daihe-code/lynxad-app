@@ -46,7 +46,7 @@
               <div v-for="m in visible" :key="m.id" class="matrow" :class="{ 'matrow--active': active?.id === m.id }">
                 <button class="material-select" type="button" :aria-pressed="active?.id === m.id" @click="selectedId = m.id">
                   <span class="matrow__thumb"><img v-if="thumbnail(m) && !brokenThumbnails[m.id]" :src="thumbnail(m)" alt="" @load="imageMetadata(m.id, $event)" @error="brokenThumbnails[m.id] = true" /><ReferenceIcon v-else :name="m.type === 'VIDEO' ? 'video' : m.type === 'IMAGE' ? 'image' : 'article'" /></span>
-                  <span class="matrow__body"><span class="matrow__title" :title="m.displayName || m.title">{{ m.displayName || m.title }}</span><span class="matrow__meta">{{ metadataLabel(m) }}</span><span class="matrow__tag"><span class="srctag" :class="isGeneratedMaterial(m) ? 'srctag--ai' : 'srctag--manual'"><ReferenceIcon v-if="isGeneratedMaterial(m)" name="sparkle" />{{ materialSourceLabel(m) }}</span></span><span v-if="m.generationDescription" class="material-generation-description" :title="m.generationDescription">生成要求：{{ m.generationDescription }}</span><span v-if="!materialDisplayIsReady(m)" class="material-status" :class="{ 'material-status--error': materialFailed(m) }">{{ materialProcessingLabel(m) }}</span><span v-if="m.processing?.message && !systemSyncIssue(m) && !materialFailed(m) && !activeGenerationIssues(state).some(issue => issue.materialId === m.id)" class="material-processing-message">{{ m.processing.message }}</span></span>
+                  <span class="matrow__body"><span class="matrow__title" :title="m.displayName || m.title">{{ m.displayName || m.title }}</span><span class="matrow__meta">{{ metadataLabel(m) }}</span><span class="matrow__tag"><span class="srctag" :class="isGeneratedMaterial(m) ? 'srctag--ai' : 'srctag--manual'"><ReferenceIcon v-if="isGeneratedMaterial(m)" name="sparkle" />{{ materialSourceLabel(m) }}</span><span v-if="latestAddition?.phase === 'done' && latestAddition.result.id === m.id" class="addition-done">生成完成</span></span><span v-if="m.generationDescription" class="material-generation-description" :title="m.generationDescription">生成要求：{{ m.generationDescription }}</span><span v-if="!materialDisplayIsReady(m)" class="material-status" :class="{ 'material-status--error': materialFailed(m) }">{{ materialProcessingLabel(m) }}</span><span v-if="m.processing?.message && !systemSyncIssue(m) && !materialFailed(m) && !activeGenerationIssues(state).some(issue => issue.materialId === m.id)" class="material-processing-message">{{ m.processing.message }}</span></span>
                 </button>
                 <p v-if="materialFailed(m) || activeGenerationIssues(state).some(issue => issue.materialId === m.id)" class="material-failure-reason" role="alert"><span class="material-failure-badge" aria-hidden="true">!</span><span v-if="materialFailureReason(m, state) === '生成失败'">生成失败</span><span v-else>失败原因：{{ materialFailureReason(m, state) }}</span></p>
                 <div class="material-actions">
@@ -71,7 +71,7 @@
               <div class="material-failure-heading"><span v-if="!issue.previewOnly" class="material-failure-badge" aria-hidden="true">!</span><div class="material-failure-body"><strong>{{ issue.title || tabs[tab] }}</strong><span class="material-failure-status">{{ issue.previewOnly ? '音轨待复核 · 暂不可投放' : '生成失败' }}</span></div></div>
               <button v-if="issue.previewOnly" class="sync-retry" type="button" @click="openAudioPreview(issue)">预览素材</button>
               <span v-if="!readOnly && issue.slotId" class="matrow__ops">
-                <el-tooltip v-if="canGenerate && !issue.previewOnly" content="重试" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action" type="button" :disabled="busy || running || materialEditPending" aria-label="重试生成素材" @click="emit('retryFailure', issue)"><ReferenceIcon name="refresh" /></button></span></el-tooltip>
+                <el-tooltip v-if="canGenerate && !issue.previewOnly" content="重试" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action" type="button" :disabled="busy || running || materialEditPending" aria-label="重试生成素材" @click="retryFailure(issue)"><ReferenceIcon name="refresh" /></button></span></el-tooltip>
                 <el-tooltip content="删除" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action material-action--delete" type="button" :disabled="busy || running || materialEditPending" aria-label="删除失败素材" @click="emit('deleteFailure', issue)"><ReferenceIcon name="trash" /></button></span></el-tooltip>
               </span>
             </article>
@@ -135,7 +135,8 @@
     </ReferenceModal>
     <MaterialVersionDialog v-if="reviewSource && (!readOnly || materialActions)" :key="reviewSource.id" :source="reviewSource" :version="pendingVersion(reviewSource.id)" :busy="busy" :material-count="state.materials.length" :failed="pendingVersion(reviewSource.id)?.material.status === 'FAILED' || state.materialRevision?.sourceId === reviewSource.id && state.materialRevision.status === 'FAILED'" @close="reviewSourceId = ''" @confirm="(id, decision) => emit('resolveVersion', id, decision)" @retry="id => emit('retrySync', id)"><p v-if="versionError" class="version-error" role="alert">{{ versionError }}</p></MaterialVersionDialog>
     <MaterialAdditionProgress v-if="additionDialog && !addOpen" :key="additionDialog.job.id" :progress="additionDialog"
-      :reconnecting="reconnecting" @close="additionProgressId = ''" @view="viewAddition" />
+      :reconnecting="reconnecting" :editing="contentEditing" :can-retry="canRetryAddition" :retrying="!!retryRequest || busy"
+      :retry-error="retryError" @retry="retryAddition" @close="additionProgressId = ''" @view="viewAddition" />
     <AddMaterialDialog v-if="addOpen" @accepted="id => additionProgressId = id" :state="state" :product-id="productId" :initial-type="additionPreset.type" :busy="busy" :generation-busy="running" :generation-allowed="canGenerate" :submission-error="versionError" @close="addOpen = false" @generate="body => { tab = body.type; emit('generateAddition', body); }" @add="body => { tab = body.type as 'VIDEO' | 'IMAGE' | 'CAROUSEL'; emit('add', body); }" @add-uploads="(body, receipt) => { tab = body.type; emit('addUploads', body, receipt); }" @upload-batch-finished="emit('uploadBatchFinished')" />
   </div>
 </template>
@@ -155,7 +156,7 @@ import MaterialTitleList from './ProductTitleList.vue';
 import type { TitleAddition, TitleAdditionReceipt } from '@/features/delivery/titleAddition';
 import AddMaterialDialog from './AddMaterialDialog.vue';
 import MaterialAdditionProgress from './MaterialAdditionProgress.vue';
-import { additionProgress } from '@/features/delivery/materialAdditionProgress';
+import { additionProgress, prepareAddition } from '@/features/delivery/materialAdditionProgress';
 import type { LocalUploadBatch, UploadBatchReceipt } from '@/features/creative/localUploadBatch';
 import MaterialVersionDialog from './MaterialVersionDialog.vue';
 import '../reference/creative-workspace.css';
@@ -311,6 +312,39 @@ function selectVisibility(hideInAweme: boolean) {
 const queries = useQueryClient();
 const generationAccess = ref<GenerationAccess>();
 const canGenerate = computed(() => generationAccess.value?.enabled === true && generationAccess.value.balanceStatus !== 'EMPTY');
+const retryRequest = ref<{ key: string; requestId: string; original: string }>();
+const retryError = ref('');
+const canRetryAddition = computed(() => !props.readOnly && canGenerate.value && !running.value
+  && !titlePending.value && !materialEditPending.value && additionDialog.value?.job.status === 'FAILED'
+  && !props.state.materials.some(m => m.id === additionDialog.value?.job.materialId && systemSyncIssue(m)));
+function retryAddition() {
+  if (!canRetryAddition.value || props.busy || retryRequest.value || !additionDialog.value) return;
+  const job = additionDialog.value.job;
+  const body = { productId: job.productId, type: job.type, description: job.description || '' };
+  const pending = prepareAddition(props.state, body);
+  retryError.value = '';
+  retryRequest.value = { ...pending, original: job.id };
+  emit('generateAddition', { ...body, requestId: pending.requestId });
+}
+watch(additionProgressId, () => { retryError.value = ''; });
+watch([() => props.state.generationAdditions, () => props.busy], () => {
+  const pending = retryRequest.value;
+  if (!pending) return;
+  const accepted = props.state.generationAdditions?.some(job => job.id === pending.requestId);
+  if (!accepted && props.busy) return;
+  if (accepted && sessionStorage.getItem(pending.key) === pending.requestId) sessionStorage.removeItem(pending.key);
+  if (additionProgressId.value === pending.original) {
+    if (accepted) additionProgressId.value = pending.requestId;
+    else retryError.value = props.versionError || '提交状态待确认，请稍后查看素材列表。';
+  }
+  retryRequest.value = undefined;
+});
+function retryFailure(issue: GenerationIssue) {
+  if (!issue.slotId?.startsWith('addition:')) return emit('retryFailure', issue);
+  const job = props.state.generationAdditions?.find(item => 'addition:' + item.id === issue.slotId);
+  if (job?.status === 'FAILED') additionProgressId.value = job.id;
+}
+const latestAddition = computed(() => additionProgress(props.state, props.state.generationAdditions?.at(-1)?.id));
 const pointsWarning = computed(() => pointsBalanceWarning(generationAccess.value));
 let accessRequest: AbortController | undefined;
 async function refreshGenerationAccess() {
@@ -464,6 +498,7 @@ watch(productId, () => { selectedId.value = ''; const first = materials.value[0]
 <style scoped>
 .addition-row { display: flex; align-items: center; gap: 10px; padding: 14px 16px; width: 100%; margin-bottom: 10px; background: #f5f4ff; color: #453bc8; font-size: 14px; border: 1px solid #dfdcff; border-radius: 10px; }
 .addition-row b { margin-left: auto; font-weight: 600; }
+.addition-done { margin-left: 6px; font-size: 12px; color: #13743c; background: #dff8e7; border-radius: 10px; padding: 2px 7px; }
 .addition-row span { width: 17px; height: 17px; border-radius: 50%; border: 2px solid #d6d2ff; border-right-color: currentColor; border-top-color: currentColor; }
 @media (prefers-reduced-motion: no-preference) { .addition-row span { animation: addition-spin 1s linear infinite; } }
 @keyframes addition-spin { to { transform: rotate(360deg); } }

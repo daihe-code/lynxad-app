@@ -16,6 +16,19 @@ import org.springframework.stereotype.Component;
 public class GenerationResultNotice {
     private final InboxOutboxStore outbox;
     public GenerationResultNotice(InboxOutboxStore outbox){this.outbox=outbox;}
+    public void additionFinished(CreationState state,CreationState.GenerationAddition job) {
+        boolean success="SUCCEEDED".equals(job.status);
+        if(!success&&!"FAILED".equals(job.status))return;
+        String kind=switch(job.type){case "VIDEO"->"视频";case "IMAGE"->"商品卡图片";default->"图文";};
+        String title=kind+(success?"已生成":"生成失败");
+        String body="计划「"+state.name+"」\n"+(success?"新增"+kind+"已加入素材列表。":"本次未新增"+kind+"，已有素材不受影响。");
+        var result=new InboxResult(success?"GENERATED":"FAILED",state.name,state.planId,job.engineJobId,
+                "addition:"+job.id,job.materialId,job.type,success?1:0);
+        var ref=state.publishedEdit==null?new BizRef("CREATION_GENERATED",state.planId,result)
+                :new BizRef("CREATION_EDIT_GENERATED",state.publishedEdit.targetPlanId,result);
+        outbox.enqueue(new TenantId(state.tenantId),eventKey("creation-addition:"+state.planId+":"+job.id+":"+job.status),
+                title,body,ref,Instant.now());
+    }
     public void generated(CreationState state) {
         if(state.engineJobId==null||state.engineTerminalStatus==null)return;
         String operation=state.generationRetry!=null?state.generationRetry.requestId:state.regeneration!=null?state.regeneration.requestId:"batch";

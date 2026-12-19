@@ -2,26 +2,46 @@
   <ReferenceModal class="addition-progress" :class="{ finished, failed }" :title="title" :width="558" @close="emit('close')">
     <template #header-extra>
       <span class="status-icon" aria-hidden="true">
-        <ReferenceIcon v-if="finished" :name="failed ? 'close' : 'check'" />
+        <b v-if="failed">!</b>
+        <ReferenceIcon v-else-if="finished" name="check" />
         <span v-else class="ring" />
       </span>
-      <p v-if="!finished" class="subtitle">正在为当前商品生成 {{ progress.quantity }}。</p>
+      <p class="subtitle" role="status">
+        <template v-if="failed">本次未生成{{ progress.name }}，未新增素材，已有素材不受影响。</template>
+        <template v-else-if="finished">已生成 {{ progress.quantity }}，并自动添加到当前计划的素材列表。</template>
+        <template v-else>正在为当前商品生成 {{ progress.quantity }}。</template>
+      </p>
     </template>
 
     <div class="product">
       <img v-if="progress.product.imageUrl && !imageFailed" :src="progress.product.imageUrl" alt="" @error="imageFailed = true" />
       <div><span>当前商品</span><strong :title="progress.product.name">{{ progress.product.name }}</strong></div>
     </div>
-    <div class="status" role="status" aria-live="polite">
-      <ReferenceIcon v-if="finished" class="result-icon" :name="failed ? 'close' : 'check'" />
-      <span v-else class="ring" aria-hidden="true" />
+    <template v-if="progress.phase === 'done'">
+      <MaterialAdditionResult :progress="progress" />
+      <p class="notice"><ReferenceIcon name="info" />新{{ progress.name }}已加入素材列表，当前计划中的已有素材保持不变。</p>
+      <p class="hint">{{ editing ? '素材已添加，保存修改后才会更新原计划。' : '素材已添加，广告尚未发布，发布前仍可查看和调整。' }}</p>
+    </template>
+    <template v-else-if="failed">
+      <div class="failure" role="alert">
+        <span>{{ progress.job.status === 'CANCELLED' ? '生成已取消' : '失败原因' }}</span>
+        <strong>{{ reason[0] }}</strong>
+        <p>{{ reason[1] }}</p>
+      </div>
+      <p class="failure-cost">{{ additionBilling(progress.job).label }}</p>
+      <p class="notice"><ReferenceIcon name="info" />重新生成成功后，{{ progress.name }}将自动加入当前计划的素材列表。</p>
+      <p v-if="retryError" class="retry-error" role="alert">{{ retryError }}</p>
+      <p v-else class="hint">关闭弹框后，可从当前商品的素材列表再次发起生成。</p>
+    </template>
+    <div v-else class="status" role="status" aria-live="polite">
+      <span class="ring" aria-hidden="true" />
       <strong>{{ progress.label }}</strong>
       <p>{{ reconnecting && !finished ? '进度暂未更新，正在重新连接。' : progress.detail }}</p>
     </div>
-    <ol v-if="!failed" aria-label="生成进度">
-      <li v-for="(label, index) in stages" :key="index" :class="{ complete: finished || index < step }"
-        :aria-current="!finished && index === step ? 'step' : undefined">
-        <span><ReferenceIcon v-if="finished || index < step" name="check" /></span>{{ label }}
+    <ol v-if="!finished" aria-label="生成进度">
+      <li v-for="(label, index) in stages" :key="index" :class="{ complete: index < step }"
+        :aria-current="index === step ? 'step' : undefined">
+        <span><ReferenceIcon v-if="index < step" name="check" /></span>{{ label }}
       </li>
     </ol>
     <template v-if="!finished">
@@ -30,8 +50,12 @@
     </template>
     <template #footer>
       <span v-if="!finished">可从当前商品的素材列表查看进度</span>
-      <button v-if="progress.phase === 'done'" type="button" @click="emit('view', progress.result)">查看新增素材</button>
-      <button v-else type="button" @click="emit('close')">{{ failed ? '返回素材列表' : '收起，继续查看素材' }}</button>
+      <button v-if="progress.phase === 'done'" class="confirm" type="button" @click="emit('view', progress.result)">确定</button>
+      <template v-else-if="failed">
+        <button type="button" @click="emit('close')">关闭</button>
+        <button v-if="canRetry" class="confirm" type="button" :disabled="retrying" @click="emit('retry')">{{ retrying ? '提交中…' : '重新生成' }}</button>
+      </template>
+      <button v-else type="button" @click="emit('close')">收起，继续查看素材</button>
     </template>
   </ReferenceModal>
 </template>
@@ -41,14 +65,17 @@ import { computed, ref } from 'vue';
 import ReferenceModal from '../reference/ReferenceModal.vue';
 import ReferenceIcon from '../reference/ReferenceIcon.vue';
 import type { CreationMaterial } from '@/features/delivery/creationApi';
-import { additionCharge, type AdditionProgress } from '@/features/delivery/materialAdditionProgress';
+import { additionBilling, additionCharge, additionFailure, type AdditionProgress } from '@/features/delivery/materialAdditionProgress';
+import MaterialAdditionResult from './MaterialAdditionResult.vue';
 
-const props = defineProps<{ progress: AdditionProgress; reconnecting?: boolean }>();
-const emit = defineEmits<{ close: []; view: [material: CreationMaterial] }>();
+const props = defineProps<{ progress: AdditionProgress; reconnecting?: boolean; editing?: boolean; canRetry?: boolean; retrying?: boolean; retryError?: string }>();
+const emit = defineEmits<{ close: []; view: [material: CreationMaterial]; retry: [] }>();
 const imageFailed = ref(false);
 const failed = computed(() => props.progress.phase === 'failed');
 const finished = computed(() => props.progress.phase === 'done' || failed.value);
-const title = computed(() => finished.value ? props.progress.name + props.progress.label : '正在生成' + props.progress.name);
+const reason = computed(() => additionFailure(props.progress.job));
+const title = computed(() => failed.value ? props.progress.name + props.progress.label
+  : finished.value ? props.progress.name + '已生成' : '正在生成' + props.progress.name);
 const stages = computed(() => ['商品信息已准备', props.progress.name + '生成中', '生成完成']);
 const step = computed(() => props.progress.phase === 'queued' ? 0 : 1);
 </script>
@@ -73,7 +100,16 @@ const step = computed(() => props.progress.phase === 'queued' ? 0 : 1);
 .status-icon .ring { width: 21px; height: 21px; border-width: 2px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ring { animation: none; } }
-.result-icon { margin: auto; color: var(--accent); height: 44px; width: 44px; }
+.finished .status-icon { color: var(--accent); background: #d2f6d8; font-size: 25px; }
+.finished .status-icon svg { width: 26px; height: 26px; stroke-width: 3; }
+.failed .status-icon { background: #ffdae0; color: #e31130; }
+.failure { margin-top: 16px; border-radius: 9px; border: 1px solid #ff8693; background: #fff0f3; padding: 12px 18px; }
+.failure span { font-size: 12px; font-weight: 600; border-radius: 12px; color: #bd1530; background: #ffced6; padding: 3px 10px; }
+.failure strong { display: block; margin: 7px 0 2px; font-size: 18px; }
+.failure p, .hint { color: var(--muted); }
+.failure-cost { margin: 14px 0; font-size: 16px; font-weight: 600; }
+.hint, .retry-error { margin-top: 9px; font-size: 13px; }
+.retry-error { color: #bd1530; }
 .status strong { display: block; margin: 10px 0 2px; font-size: 20px; font-weight: 700; }
 .status p { color: var(--muted); }
 .addition-progress ol { display: flex; align-items: center; padding: 0 32px; }
@@ -94,6 +130,10 @@ li[aria-current] span { border: 6px solid var(--accent); }
 .addition-progress :deep(footer span) { margin-right: auto; font-size: 13px; color: var(--muted); }
 .addition-progress :deep(footer button) { border: 1px solid currentColor; color: #5141eb; padding: 8px 22px; border-radius: 7px; font-weight: 600; }
 .addition-progress :deep(footer button:hover) { background: #f4f4fe; }
+.finished :deep(footer button) { border-color: #bdbde8; color: var(--ink); min-width: 82px; }
+.finished :deep(footer .confirm) { color: white; background: #5135f4; border-color: transparent; min-width: 94px; }
+.finished :deep(footer .confirm:hover) { background: #4127d9; }
+.finished :deep(footer .confirm:disabled) { opacity: .55; }
 @media (max-width: 575px) {
   .addition-progress { padding: 12px; grid-template-columns: minmax(0, 1fr); }
   .addition-progress :deep(.reference-modal__box) { padding: 18px 16px; }
@@ -105,6 +145,6 @@ li[aria-current] span { border: 6px solid var(--accent); }
   li span { margin: 0 auto 5px; }
   li + li { flex: 0 1 auto; }
   li + li::before { display: none; }
-  .addition-progress :deep(footer button) { width: 100%; }
+  .addition-progress :deep(footer button) { flex: 1; }
 }
 </style>

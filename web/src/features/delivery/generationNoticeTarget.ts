@@ -4,6 +4,13 @@ import type { CreationState } from './creationApi';
 export function generationNoticeTarget(state: CreationState, message: InboxMessage) {
   const result = message.result;
   if (result ? result.creationPlanId !== state.planId : ![state.planId, state.contentEdit?.targetPlanId].includes(message.bizId)) return null;
+  if (result?.operationId?.startsWith('addition:')) {
+    const job = state.generationAdditions?.find(item => 'addition:' + item.id === result.operationId);
+    if (!job) return null;
+    const material = state.materials.find(m => m.id === result.materialId && m.productId === job.productId && m.type === job.type);
+    return { materialId: material?.id, productId: job.productId, type: job.type,
+      reasons: result.outcome === 'FAILED' ? ['生成失败'] : [], note: '素材当前状态请在下方查看。' };
+  }
   const operation = state.generationRetry?.requestId || state.regeneration?.requestId || 'batch';
   const current = !!result?.jobId && result.jobId === state.engineJobId && (!result.operationId || result.operationId === operation);
   const allMaterials = [...state.materials, ...(state.materialVersions || []).map(v => v.material)];

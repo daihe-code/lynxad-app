@@ -25,7 +25,7 @@ import { listInbox, readAllInbox, readInbox, type InboxMessage } from '@/feature
 import { billingReminderRoute, filterInbox, inboxBody, inboxPresentation, inboxTime, optimizationInboxRoute, type InboxFilterCategory } from '@/features/tenant/inboxPresentation';
 import { INBOX_CHANGED } from '@/features/tenant/inboxRefresh';
 import { getPlan, listPlans } from '@/features/delivery/deliveryApi';
-import { generationNotice, generationNoticeRoute } from '@/features/tenant/inboxGeneration';
+import { generationNotice, generationNoticeRoute, unreadAdditionResults } from '@/features/tenant/inboxGeneration';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
 import { useUserStore } from '@/stores/user';
 const route = useRoute(), router = useRouter();
@@ -35,6 +35,7 @@ const loading = ref(false), failed = ref(false), readingAll = ref(false), pendin
 const watchedPlans = ref<number | null>(null), panel = ref<HTMLElement>(), bell = ref<{ $el: HTMLElement }>();
 const category = ref<InboxFilterCategory | 'all'>('all');
 const unread = computed(() => inbox.value.filter(item => item.unread).length);
+defineExpose({ additionResults: computed(() => unreadAdditionResults(inbox.value)), visit });
 const pointsAccess = computed(() => {
   const me = user.me;
   if (me?.memberRole === 'OWNER') return 'owner';

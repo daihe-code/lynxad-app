@@ -26,6 +26,7 @@ class CreationAdditionTest {
     final CreationStore store=mock(CreationStore.class);final CreationEngineClient engine=mock(CreationEngineClient.class);
     final CreationAssetImporter importer=mock(CreationAssetImporter.class);final AssetUploadService assets=mock(AssetUploadService.class);
     final CarouselService carousels=mock(CarouselService.class);
+    final GenerationResultNotice notices=mock(GenerationResultNotice.class);
     CreationWorkflowService service;
     @BeforeEach void setup() {
         s.tenantId="tenant";s.userId="user";s.planId="plan";s.accountId="account";s.enginePlanId="task";s.name="新增素材测试";s.step=3;
@@ -38,6 +39,7 @@ class CreationAdditionTest {
         when(assets.detail(any(),anyString())).thenAnswer(call->CreationPayloadTest.asset(call.getArgument(1),"VIDEO","APPROVED",null,null,null));
         when(carousels.create(any(),any(),any())).thenReturn(new CarouselService.Detail("carousel","新增图文","",List.of(),null,List.of()));
         service=new CreationWorkflowService(store,null,null,null,engine,json,importer,assets,carousels,mock(CreationPayloadBuilder.class),mock(BillingTrialService.class),mock(PlatformTransactionManager.class));
+        service.generationNotices(notices);
     }
     CreationWorkflowService.Addition body(String type,String description){return new CreationWorkflowService.Addition(s.revision,"123",type,description,"request");}
     @Test void addingMaterialAfterTheDraftDateExpiresAutomaticallyRepairsSavedDates() {
@@ -114,6 +116,7 @@ class CreationAdditionTest {
         service.addition(new TenantId("tenant"),"plan",body("VIDEO","通勤"));
         when(engine.post(any(),any())).thenThrow(new BizException(8003,"reply lost"));service.process(s);
         assertEquals("UNCERTAIN",s.generationStatus);
+        verifyNoInteractions(notices);
         when(engine.find(any())).thenReturn(json.readTree("{\"request_id\":\"request\",\"product_id\":\"123\",\"target\":\"video\",\"ai_plan_task_id\":\"task\",\"job_id\":\"new-job\"}"));
         service.process(s);assertEquals("new-job",s.generationAdditions.getFirst().engineJobId);verify(engine,times(1)).post(any(),any());
     }
@@ -121,6 +124,10 @@ class CreationAdditionTest {
         service.addition(new TenantId("tenant"),"plan",body("VIDEO","通勤"));s.generationAdditions.getFirst().engineJobId="new-job";
         when(engine.get(any())).thenReturn(json.readTree("{\"job_id\":\"new-job\",\"status\":\"failed\",\"groups\":[]}"));
         service.process(s);assertEquals("FAILED",s.generationStatus);assertEquals("old",s.materials.getFirst().id);assertEquals("READY",s.materials.getFirst().status);
+        verify(notices).additionFinished(s,s.generationAdditions.getFirst());
+        var failed=s.generationAdditions.getFirst();failed.error="服务不可用 ReadError trace=123";
+        assertEquals("生成服务暂时不可用",CreationView.of(s).generationAdditions().getFirst().error());
+        assertNull(CreationView.of(s).generationAdditions().getFirst().chargedPoints());
     }
     @ParameterizedTest @ValueSource(strings={"VIDEO","IMAGE","CAROUSEL"})
     void importsOnlyNewOutputPreservesOldMaterialAndExposesDescription(String type) throws Exception {
@@ -134,10 +141,25 @@ class CreationAdditionTest {
         assertNull(s.materials.getLast().replacesId);assertEquals("通勤",CreationView.of(s).materials().getLast().generationDescription());
         assertNull(s.confirmedVersion);assertEquals(100,s.progress);assertEquals(1,s.generationCounts.getFirst().completed());
         int count=s.materials.size();service.process(s);assertEquals(count,s.materials.size());
+        verify(notices).additionFinished(s,s.generationAdditions.getFirst());
     }
     @Test void refusesWrongTypeOrProductWithoutImporting() throws Exception {
         service.addition(new TenantId("tenant"),"plan",body("VIDEO",""));s.generationAdditions.getFirst().engineJobId="new-job";
         when(engine.get(any())).thenReturn(json.readTree("{\"job_id\":\"new-job\",\"status\":\"succeeded\",\"groups\":[{\"materials\":[{\"material_id\":\"wrong\",\"version\":\"v1\",\"status\":\"succeeded\",\"material_type\":\"product_card\"}]}]}"));
         service.process(s);assertEquals("FAILED",s.generationStatus);assertEquals(1,s.materials.size());verifyNoInteractions(importer);
+    }
+    @Test void unrelatedExistingIdCannotBeAnnouncedAsNewDelivery() throws Exception {
+        service.addition(new TenantId("tenant"),"plan",body("VIDEO",""));
+        var addition=s.generationAdditions.getFirst();addition.engineJobId="new-job";
+        when(engine.get(any())).thenReturn(json.readTree("""
+                {"job_id":"new-job","status":"succeeded","groups":[{"materials":[
+                  {"material_id":"old","version":"v1","status":"succeeded","material_type":"video"}
+                ]}]}
+                """));
+        service.process(s);
+        assertEquals("FAILED",addition.status);
+        assertNull(addition.materialId);
+        assertEquals(1,s.materials.size());assertEquals("READY",s.materials.getFirst().status);
+        verifyNoInteractions(importer);
     }
 }

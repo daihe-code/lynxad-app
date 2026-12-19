@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { generationNotice, generationNoticeRoute } from '../src/features/tenant/inboxGeneration.ts';
+import { generationNotice, generationNoticeRoute, unreadAdditionResults } from '../src/features/tenant/inboxGeneration.ts';
 import { generationNoticeTarget } from '../src/features/delivery/generationNoticeTarget.ts';
 const legacy = (count) => ({id:'notice',bizType:'CREATION_GENERATED',bizId:'plan',title:'部分素材生成未完成',body:`计划「旧计划」生成阶段已结束，已产出 ${count} 条素材。成功结果已保留，可重试失败项。素材登记、检查和千川同步状态请返回本计划查看。`});
+test('单条新增消息按请求定位失败商品，不依赖上游任务号；大列表只显示最新未读结果',()=>{
+  const failed={...legacy(0),unread:true,result:{outcome:'FAILED',operationId:'addition:request',materialType:'VIDEO',creationPlanId:'plan',produced:0}};
+  const done={...failed,id:'next',result:{...failed.result,outcome:'GENERATED',produced:1,operationId:'addition:next',materialId:'video'}};
+  const state={planId:'plan',materials:[{id:'video',productId:'perfume',type:'VIDEO'}],
+    generationAdditions:[{id:'request',productId:'bag',type:'VIDEO'},{id:'next',productId:'perfume',type:'VIDEO'}]};
+  assert.equal(generationNoticeTarget(state,failed).productId,'bag');
+  assert.equal(generationNoticeTarget(state,done).materialId,'video');
+  assert.equal(generationNotice(failed).title,'视频生成失败');
+  assert.equal(unreadAdditionResults([done,failed]).get('plan').title,'视频已生成');
+  assert.equal(unreadAdditionResults([{...done,unread:false},failed]).size,0);
+  assert.equal(unreadAdditionResults([failed]).get('plan').failed,true);
+  assert.equal(unreadAdditionResults([legacy(4)]).size,0);
+});
 test('历史0产出消息改为失败，部分结果只保留一份计划摘要和短说明',()=>{
   const zero=generationNotice(legacy(0));assert.equal(zero.title,'素材生成失败');assert.equal(zero.action,'查看素材结果');assert.equal(zero.planName,'旧计划');assert.equal(zero.body,'本次未生成素材。');
   const partial=generationNotice(legacy(4));assert.equal(partial.title,'部分素材生成完成');assert.equal(partial.action,'查看素材结果');assert.match(partial.body,/4 条素材/);assert.doesNotMatch(partial.body,/旧计划|返回本计划/);

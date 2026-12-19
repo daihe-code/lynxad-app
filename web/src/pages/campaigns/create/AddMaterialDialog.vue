@@ -96,7 +96,7 @@ import { assetDate } from '@/features/creative/assetDates';
 import { listLibraryFull, type LibraryItemVo } from '@/features/creative/creativeApi';
 import type { CreationAdditionBody, CreationState, creationAdd } from '@/features/delivery/creationApi';
 import { materialSelectionAccepted } from '@/features/delivery/materialSelection';
-import { additionCharge, additionKinds } from '@/features/delivery/materialAdditionProgress';
+import { additionCharge, additionKinds, prepareAddition } from '@/features/delivery/materialAdditionProgress';
 import type { LocalUploadBatch, UploadBatchReceipt, UploadBatchState } from '@/features/creative/localUploadBatch';
 type Format = CreationAdditionBody['type'];
 type Source = 'AI' | 'LIBRARY' | 'UPLOAD';
@@ -232,10 +232,10 @@ function submit() {
   awaiting.value = true; submitError.value = ''; submissionStarted = false; submissionSource = source.value;
   if (source.value === 'AI') {
     const body = { productId: props.productId, type: type.value, description: '' };
-    submissionKey = `creation-addition:${props.state.planId}:${JSON.stringify(body)}`;
-    const pending = sessionStorage.getItem(submissionKey);
-    requestId.value = pending && !props.state.generationAdditions?.some(r => r.id === pending) ? pending : crypto.randomUUID();
-    sessionStorage.setItem(submissionKey, requestId.value); emit('generate', { ...body, requestId: requestId.value });
+    const next = prepareAddition(props.state, body);
+    submissionKey = next.key;
+    requestId.value = next.requestId;
+    emit('generate', { ...body, requestId: requestId.value });
   } else {
     const item = selected.value!;
     emit('add', { productId: props.productId, type: type.value, addedVia: source.value, ...(type.value === 'VIDEO' ? { videoAssetId: item.assetId } : type.value === 'IMAGE' ? { imageAssetIds: [item.assetId!] } : { carouselId: item.carouselId }) });

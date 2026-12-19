@@ -78,7 +78,7 @@ const titleRewriteStart = ref<api.TitleRewriteTarget>();
 const additionProgressId = ref(props.initialAdditionId || '');
 const busy = computed(() => requestBusy.value || visibilitySaving.value);
 const state = ref<api.CreationState>(), step = ref(1), loaded = ref(false), loadError = ref(false);
-const notices=useCreationActionNotices(state);
+const notices=useCreationActionNotices(state,computed(() => step.value === 3 ? additionProgressId.value : ''));
 const productStep = ref<InstanceType<typeof CreateProductsStep>>();
 const adjustmentAcknowledged = ref(!!props.adjustProductsOnOpen);
 const contentEditing=computed(()=>!!props.publishedEditTarget || !!state.value?.contentEdit);

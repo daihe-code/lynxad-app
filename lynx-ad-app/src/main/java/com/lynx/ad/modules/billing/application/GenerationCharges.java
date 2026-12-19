@@ -41,6 +41,27 @@ public class GenerationCharges {
     public enum BalanceStatus { SUFFICIENT, LOW, EMPTY }
     public record Access(boolean enabled, BalanceStatus balanceStatus, BigDecimal availablePoints) {}
     public record SettledItem(String unit, int quantity, String unitPoints, String points) {}
+    public record Receipt(BigDecimal points, Integer videoSeconds, String pointsPerSecond) {}
+
+    /** Only settled usage or a released hold proves the amount. A quote is not a receipt. */
+    public Receipt receipt(String tenant,String task) {
+        return jdbc.query("""
+                SELECT r.status,r.settled,g.settlement_json
+                FROM point_reservation r LEFT JOIN workspace_generation_charge g
+                  ON g.tenant_id=r.tenant_id AND g.task_key=r.task_key
+                WHERE r.tenant_id=? AND r.task_key=? AND r.status IN ('SETTLED','RELEASED')
+                """,(row,index)->{
+            if("RELEASED".equals(row.getString("status")))return new Receipt(BigDecimal.ZERO,null,null);
+            var points=row.getBigDecimal("settled");
+            var detail=row.getString("settlement_json");
+            if(detail!=null)try {
+                var items=json.readValue(detail,SettledItem[].class);
+                if(items!=null&&items.length==1&&WorkspacePricing.VIDEO_SECOND.equals(items[0].unit()))
+                    return new Receipt(points,items[0].quantity(),items[0].unitPoints());
+            }catch(java.io.IOException ignored){ /* Legacy receipts may only have the wallet total. */ }
+            return new Receipt(points,null,null);
+        },tenant,task).stream().findFirst().orElse(null);
+    }
     public record UsageProbe(String unit,String assetId) {}
     public record MeasuredUsage(Map<String,Integer> verified,List<UsageProbe> missing) {}
 

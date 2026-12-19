@@ -1,21 +1,22 @@
 import type { CreationMaterial, CreationState } from './creationApi';
 import { productTitleValues, type TitleKind } from './productTitles.ts';
+import { additionKinds, additionProgress } from './materialAdditionProgress.ts';
 
-export type CompletionMessage = '新增完成' | '素材生成成功' | '删除成功';
+export type CompletionMessage = '新增完成' | '素材生成成功' | '删除成功' | `${string}已生成，已加入素材列表` | `${string}生成失败，已有素材不受影响`;
 type Pending = { kind:'ADD_FILES'|'ADD_JOB'|'REGENERATE'|'TITLE'|'DELETE'; id:string; ids?:string[] };
 const active = new Set(['QUEUED','SUBMITTING','SENDING','RESERVED','ACCEPTED','RUNNING','IMPORTING','PROCESSING','UNCERTAIN']);
 const ready = (m?:CreationMaterial) => !!m && m.status==='READY' && (!m.processing || m.processing.stage==='READY');
 const find = (s:CreationState,id:string) => s.materials.find(m=>m.id===id) || s.materialVersions?.find(v=>v.material.id===id)?.material;
 
 /** Observe durable completion receipts, never a submitted request or an unchanged original. */
-export function createCreationActionNotices(show:(options:{message:CompletionMessage;duration:number})=>void) {
+export function createCreationActionNotices(show:(options:{message:CompletionMessage;duration:number;type?:'success'|'error'})=>void) {
   const pending=new Map<string,Map<string,Pending>>(), completed=new Set<string>();
-  function success(plan:string,key:string,message:CompletionMessage) {
+  function complete(plan:string,key:string,message:CompletionMessage,muted=false,error=false) {
     const identity=`${plan}:${key}`;
     if(completed.has(identity))return;
     completed.add(identity);
     if(completed.size>1000)completed.delete(completed.values().next().value!);
-    show({message,duration:3000});
+    if(!muted)show({message,duration:3000,type:error?'error':'success'});
   }
   function track(s:CreationState,key:string,task:Pending) {
     if(completed.has(`${s.planId}:${key}`))return;
@@ -30,10 +31,10 @@ export function createCreationActionNotices(show:(options:{message:CompletionMes
     const task=s.materialRevision;
     if(task?.requestId)track(s,`regenerate:${task.requestId}`,{kind:'REGENERATE',id:task.requestId});
   }
-  function observe(s?:CreationState) {
+  function observe(s?:CreationState, visibleAdditionId?:string) {
     if(!s)return;
     // Resume only unfinished work on entry; old completed work must stay quiet.
-    for(const job of s.generationAdditions || [])if(active.has(job.status))track(s,`addition:${job.id}`,{kind:'ADD_JOB',id:job.id});
+    for(const job of s.generationAdditions || [])if(active.has(job.status)||job.status==='UNKNOWN')track(s,`addition:${job.id}`,{kind:'ADD_JOB',id:job.id});
     if(s.titleGeneration && active.has(s.titleGeneration.status))title(s);
     if(s.generationStatus==='REVISING' || s.materialVersions?.some(v=>v.material.status==='PROCESSING'))regeneration(s);
     for(const m of s.materials)if(m.status==='PROCESSING' && ['UPLOAD','LIBRARY'].includes(m.addedVia || ''))
@@ -47,7 +48,12 @@ export function createCreationActionNotices(show:(options:{message:CompletionMes
         else failed=files.some(m=>!m || m.status==='FAILED');
       }else if(task.kind==='ADD_JOB') {
         const job=s.generationAdditions?.find(r=>r.id===task.id);
-        if(job?.status==='SUCCEEDED' && job.materialId && ready(find(s,job.materialId)))message='新增完成';
+        if(job && additionKinds[job.type]) {
+          const progress=additionProgress(s,job.id);
+          if(!progress || job.status==='CANCELLED')failed=true;
+          else if(progress.phase==='done')message=`${progress.name}已生成，已加入素材列表`;
+          else if(progress.phase==='failed'){message=`${progress.name}生成失败，已有素材不受影响`;failed=true;}
+        } else if(job?.status==='SUCCEEDED' && job.materialId && ready(find(s,job.materialId)))message='新增完成';
         else failed=!job || ['FAILED','CANCELLED'].includes(job.status);
       }else if(task.kind==='REGENERATE') {
         const receipt=s.materialRevision;
@@ -62,7 +68,7 @@ export function createCreationActionNotices(show:(options:{message:CompletionMes
         if(!failed && !find(s,task.id))message='删除成功';
       }
       if(message || failed)tasks.delete(key);
-      if(message)success(s.planId,key,message);
+      if(message)complete(s.planId,key,message,task.kind==='ADD_JOB'&&task.id===visibleAdditionId,failed);
     }
     if(!tasks.size)pending.delete(s.planId);
   }
@@ -80,15 +86,15 @@ export function createCreationActionNotices(show:(options:{message:CompletionMes
     titleAdded(before:CreationState,next:CreationState,product:string,kind:TitleKind,ai:boolean) {
       if(ai){title(next);observe(next);return;}
       const values=(s:CreationState)=>productTitleValues(s.materials.filter(m=>m.productId===product),s.titlePools?.[product],kind);
-      if(values(next).some(value=>!values(before).includes(value)))success(next.planId,`title-add:${product}:${kind}:${next.revision}`,'新增完成');
+      if(values(next).some(value=>!values(before).includes(value)))complete(next.planId,`title-add:${product}:${kind}:${next.revision}`,'新增完成');
     },
     titlesEdited(before:CreationState,next:CreationState,product:string,kind:TitleKind) {
       const count=(s:CreationState)=>productTitleValues(s.materials.filter(m=>m.productId===product),s.titlePools?.[product],kind).length;
-      if(count(next)<count(before))success(next.planId,`title-delete:${product}:${kind}:${next.revision}`,'删除成功');
+      if(count(next)<count(before))complete(next.planId,`title-delete:${product}:${kind}:${next.revision}`,'删除成功');
     },
     deleted(next:CreationState,id:string) {track(next,`delete:${id}`,{kind:'DELETE',id});observe(next);},
     failureDeleted(next:CreationState,slot:string) {
-      if(!next.generationIssues?.some(issue=>issue.slotId===slot))success(next.planId,`delete-slot:${slot}:${next.revision}`,'删除成功');
+      if(!next.generationIssues?.some(issue=>issue.slotId===slot))complete(next.planId,`delete-slot:${slot}:${next.revision}`,'删除成功');
     },
     reset() {pending.clear();completed.clear();},
   };

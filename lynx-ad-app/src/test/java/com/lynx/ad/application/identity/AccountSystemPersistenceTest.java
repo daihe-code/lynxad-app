@@ -555,8 +555,15 @@ public class AccountSystemPersistenceTest {
         });
         assertEquals(0,f.points.balance("a").frozen().signum());
         assertEquals(1,f.points.ledger("a",1,10).size());
+        assertNull(charges.receipt("a",monitor));
+        assertEquals(0,charges.receipt("a","remake:failed").points().signum());
         for(int retry=0;retry<2;retry++) f.tx.executeWithoutResult(s->
                 charges.finishMeasured("a",monitor,new GenerationCharges.MeasuredUsage(Map.of(video,20),List.of())));
+        var receipt=charges.receipt("a",monitor);
+        assertEquals(20,receipt.videoSeconds());
+        assertEquals(0,new BigDecimal("3").compareTo(new BigDecimal(receipt.pointsPerSecond())));
+        assertEquals(0,new BigDecimal("60").compareTo(receipt.points()));
+        assertNull(charges.receipt("b",monitor));
         assertEquals(new BigDecimal("-59.0000"),f.points.balance("a").available());
         assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->charges.admitPlanning("a","postpaid:remake:new","x","a")));
         assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->charges.beginDelivery("a","optimization:two","x","a",Map.of(video,30))));

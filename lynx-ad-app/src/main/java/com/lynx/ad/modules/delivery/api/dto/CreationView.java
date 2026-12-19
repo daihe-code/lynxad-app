@@ -110,9 +110,18 @@ public record CreationView(
         return java.util.Map.copyOf(result);
     }
     public record AdditionView(String id,String productId,String type,String description,String status,
-                               String createdAt,String materialId,String error) {
+                               String createdAt,String materialId,String error,java.math.BigDecimal chargedPoints,
+                               Integer billedSeconds,String pointsPerSecond) {
         static AdditionView of(CreationState.GenerationAddition r,boolean systemIssue){return new AdditionView(r.id,r.productId,r.type,r.description,r.status,r.createdAt,r.materialId,
-                systemIssue?null:"FAILED".equals(r.status)?GENERATION_FAILED:r.error);}
+                systemIssue?null:"FAILED".equals(r.status)?failureReason(r.error):r.error,r.chargedPoints,r.billedSeconds,r.pointsPerSecond);}
+        private static String failureReason(String error) {
+            if(error==null)return GENERATION_FAILED;
+            if(error.contains("积分不足")||error.contains("余额不足"))return "可用积分不足";
+            if(error.contains("审核未通过")||error.contains("质检未通过"))return "素材未通过检查";
+            if(error.contains("授权失效")||error.contains("授权过期"))return "广告账户授权已失效";
+            if(error.contains("不可用")||error.contains("服务繁忙")||error.contains("初始化失败"))return "生成服务暂时不可用";
+            return GENERATION_FAILED;
+        }
     }
 
     public record MaterialView(String id, String productId, String type, String title, String text,
