@@ -1040,7 +1040,8 @@ input[type=search]::-webkit-search-cancel-button,input[type=search]::-webkit-sea
 .combination-empty h3 { color: rgb(var(--c-text-1)); font-size: 16px; font-weight: 600; }
 .combination-empty__actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 16px; margin-top: 8px; }
 #panel-goods { scroll-margin-top: 100px; }
-#panel-goods:focus { outline: none; }
+/* 组合推荐切换时用标题定位焦点，不显示交互控件的焦点环。 */
+#panel-goods:focus { outline: none; box-shadow: none; }
 .pager {
   margin-top: 1.25rem;
   display: flex;
