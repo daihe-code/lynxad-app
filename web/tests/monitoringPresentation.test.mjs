@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkRows, monitoringFocus, monitoringTodos, patrolSummary } from '../src/features/delivery/monitoringPresentation.ts';
+
+const time = '2026-12-15T10:03:00Z';
+const manual = { group: 'PAUSED', detail: 'DISABLE', label: '手动暂停' };
+const state = { label: '等待投放', reason: '' };
+function details() {
+  return {
+    view: { policy: { enabled: true }, result: { complete: true, daily_spend: '0', fetched_at: time } },
+    pending: [],
+    coverage: [
+      { code: 'DELIVERY', status: 'PARTIAL', result: '部分可用' },
+      { code: 'OBJECTS', status: 'WAITING', result: '无检查' },
+      { code: 'DATA', status: 'PARTIAL', fetchedAt: time },
+      { code: 'SPEND', status: 'PARTIAL' },
+      { code: 'ROI', status: 'WAITING' },
+      { code: 'GROWTH', status: 'WAITING' },
+    ],
+  };
+}
+
+test('广告手动暂停不等于盯盘暂停；缺少分钟数据不影响当天消耗检查', () => {
+  const data = details();
+  const focus = monitoringFocus(data, manual, state, true);
+  assert.equal(focus.manual, true);
+  assert.equal(focus.frozenDuration, true);
+  assert.match(focus.warning, /当天金额保护的数据检查仍可继续/);
+  assert.deepEqual(focus.conditions.map(c => c.title), ['广告恢复投放', '分钟消耗数据', '成交数据']);
+  assert.deepEqual(monitoringTodos(data, false, false, [], () => undefined), []);
+  const rows = checkRows(data.coverage, data.view.result, true);
+  assert.deepEqual(rows.map(c => c.label), ['待核实', '检查受限', '部分可用', '部分可用', '等待投放', '等待投放']);
+  assert.match(rows[2].result, /当日消耗 ¥0；成交数据待更新；报表读取于 12\/15 18:03/);
+  assert.doesNotMatch(rows[2].result, /更新至|数据截至/);
+});
+
+test('投放条件异常、暂停规则与授权中断不能显示正常经营中', () => {
+  for (const view of [{ stale: true }, { policy: { enabled: false } }, { holdReason: 'AUTHORIZATION_REQUIRED' }, { pendingRules: {} }]) {
+    const data = details();
+    Object.assign(data.view, view);
+    const focus = monitoringFocus(data, manual, state, true);
+    assert.equal(focus.manual, false);
+    assert.equal(focus.warning, '');
+    assert.deepEqual(focus.conditions, []);
+  }
+  assert.equal(monitoringFocus(details(), {group:'PAUSED', detail:'OFFLINE_BUDGET'}, state, true).manual, false);
+  const rows = checkRows([{code:'ROI',status:'STOPPED',result:'已暂停'}, {code:'OBJECTS',status:'ISSUE',result:'已驳回'}], {}, true);
+  assert.deepEqual(rows.map(r => r.result), ['已暂停', '已驳回']);
+});
+
+test('同一建议只计一次，等待平台核实和观察不算待办，未知结果才需要人工核查', () => {
+  const data = details();
+  data.pending = [{id:'a',status:'VERIFY_PENDING'}, {id:'b',status:'UNKNOWN',title:'核实预算'}];
+  const rec = { type:'GROWTH', requires_confirmation:true, title:'追加预算' };
+  const list = monitoringTodos(data, true, true, [rec, rec, {...rec,type:'DELIVERY_OBSERVING'}, {...rec,requires_confirmation:false}],
+    item => ({ id:item.type, status:'RECOMMENDED' }));
+  assert.deepEqual(list.map(i => i.id), ['rules','authorization','b','GROWTH']);
+});
+
+test('巡检从历史快照展示首末累计消耗和次数，旧快照不补填金额或推算次数', () => {
+  const report = { ...details().view.result, plan_status:'PAUSED', platform_status:'DISABLE',
+    first_daily_spend:'0', daily_spend:'99.5', check_count:17, patrol:details().coverage };
+  const event = { report, version:2, finishedAt:time };
+  const item = patrolSummary(event);
+  assert.match(item.title, /手动暂停/);
+  assert.match(item.description, /¥0 → ¥99.5/);
+  assert.match(item.subtitle, /检查 17 次/);
+  const old = patrolSummary({ ...event, report:{patrol:report.patrol,plan_status:'PAUSED'} });
+  assert.match(old.description, /未留存金额/);
+  assert.doesNotMatch(old.description, /¥/);
+  assert.doesNotMatch(old.title, /手动/);
+  assert.doesNotMatch(old.subtitle, /次/);
+  assert.equal(patrolSummary({ version: 1 }).tag, '历史摘要');
+});
+
+test('可靠短窗及成交数据都存在时不报数据缺失，真实阻断优先展示', () => {
+  const data = details();
+  data.view.result.daily_net_revenue = '0';
+  data.coverage[3].status = 'CHECKED';
+  const focus = monitoringFocus(data,manual,state,true);
+  assert.equal(focus.warning,'');
+  assert.deepEqual(focus.conditions.map(c=>c.title),['广告恢复投放']);
+  const blocked = patrolSummary({report:{patrol:[{code:'DELIVERY',status:'ISSUE',result:'商品不可投'}]}});
+  assert.equal(blocked.tag,'发现异常');
+  assert.match(blocked.description,/商品不可投/);
+});

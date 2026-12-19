@@ -226,13 +226,14 @@ class OptimizationDecisionPersistenceTest {
 
     @Test void patrolMergesRepeatedChecksWithoutInflatingProgressAndKeepsScope() {
         store.automationStore(journal);
-        var clock=Instant.now().minusSeconds(120);
+        var clock=LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(1).atTime(12,0).atZone(ZoneId.of("Asia/Shanghai")).toInstant();
         for(int i=0;i<3;i++) {
             String status=i<2?"DELIVERING":"PAUSED";
             String owner="patrol-"+i;
             assertTrue(store.claim(state,owner,Instant.now()));
             var at=clock.plusSeconds(i*30).toString();
-            var raw=Map.<String,Object>of("request_id",owner,"observed_at",at,"plan_checked_at",at,"plan_status",status);
+            var raw=Map.<String,Object>of("request_id",owner,"observed_at",at,"plan_checked_at",at,"plan_status",status,
+                "complete",i<2,"daily_spend",String.valueOf(i),"fetched_at",at,"platform_status",i<2?"ENABLE":"DISABLE");
             var pending=store.enqueue(state,owner,raw);
             store.complete(state,owner,pending,json.valueToTree(raw));
             store.release(state,owner,null);
@@ -240,6 +241,15 @@ class OptimizationDecisionPersistenceTest {
         var history=journal.ruleHistory("tenant","plan","PATROL",7,1,20);
         assertEquals(2,history.total());
         assertEquals("PAUSED",history.records().getFirst().report().path("plan_status").asText());
+        var paused=history.records().getFirst().report();
+        assertEquals(1,paused.path("check_count").asInt());
+        assertFalse(paused.has("daily_spend"));
+        assertEquals("DISABLE",paused.path("platform_status").asText());
+        var active=history.records().getLast().report();
+        assertEquals(2,active.path("check_count").asInt());
+        assertEquals("0",active.path("first_daily_spend").asText());
+        assertEquals("1",active.path("daily_spend").asText());
+        assertFalse(active.has("source_as_of"));
         assertEquals(Instant.parse(clock.plusSeconds(30).toString()).getEpochSecond(),history.records().getLast().finishedAt().getEpochSecond());
         assertEquals(0,journal.ruleHistory("other","plan","PATROL",7,1,20).total());
         assertEquals(new OptimizationAutomationStore.RuleSummary(0,0,0),journal.ruleSummary("tenant","plan",false));

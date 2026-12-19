@@ -201,6 +201,17 @@ public class OptimizationAutomationStore {
             checks.stream().map(c->List.of(c.code(),c.status(),c.result())).toList())));
         var report=json.createObjectNode().put("activity","PATROL").put("signature",signature)
             .put("checked_at",at.toString()).put("basic_only",state.basicOnly()).put("plan_status",status);
+        // Keep only evidence for this interval, never the full diagnostic payload or today's live view.
+        report.put("check_count",1);
+        for(String field:List.of("platform_status","source_as_of","fetched_at","effective_monitoring"))
+            if(result.hasNonNull(field))report.set(field,result.get(field));
+        if(result.path("complete").asBoolean() && result.hasNonNull("daily_spend") && result.hasNonNull("fetched_at")) {
+            report.put("complete",true).put("daily_spend",result.get("daily_spend").asText())
+                .put("first_daily_spend",result.get("daily_spend").asText());
+            if(result.hasNonNull("daily_net_revenue"))report.put("daily_net_revenue",result.get("daily_net_revenue").asText());
+        }
+        if(result.path("diagnostics_ready").asBoolean() && result.hasNonNull("actual_net_roi"))
+            report.put("actual_net_roi",result.get("actual_net_roi").asText());
         var patrol=report.putArray("patrol");
         checks.forEach(check->patrol.addObject().put("code",check.code()).put("scope",check.scope()).put("status",check.status())
             .put("result",check.result()).put("lastSuccessAt",Objects.toString(check.lastSuccessAt(),null))
@@ -210,8 +221,15 @@ public class OptimizationAutomationStore {
             ORDER BY created_at DESC,id DESC LIMIT 1
             """,this::row,state.tenant(),state.plan()).stream().findFirst().orElse(null);
         if(prior!=null && !at.isAfter(prior.finishedAt()))return;
+        var zone=ZoneId.of("Asia/Shanghai");
         if(prior!=null && state.error()==null && prior.version()==state.version() && signature.equals(prior.report().path("signature").asText())
+                && prior.report().path("check_count").asInt()>0
+                && prior.createdAt().atZone(zone).toLocalDate().equals(at.atZone(zone).toLocalDate())
+                && prior.report().path("effective_monitoring").equals(report.path("effective_monitoring"))
+                && prior.report().hasNonNull("daily_net_revenue")==report.hasNonNull("daily_net_revenue")
                 && at.isBefore(prior.createdAt().plus(java.time.Duration.ofHours(1))) && at.isBefore(prior.finishedAt().plusSeconds(900))) {
+            report.put("check_count",prior.report().path("check_count").asInt()+1);
+            if(prior.report().hasNonNull("first_daily_spend"))report.set("first_daily_spend",prior.report().get("first_daily_spend"));
             jdbc.update("UPDATE optimization_event SET report_json=?,finished_at=? WHERE tenant_id=? AND id=?",
                 encode(report),Timestamp.from(at),state.tenant(),prior.id());
             return;

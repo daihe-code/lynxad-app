@@ -39,6 +39,9 @@ export interface MonitoringReport {
   rules?: OptimizationRules;
   activity?: 'ENABLE' | 'PAUSE' | 'EDIT' | 'RESUME_CHECK' | 'RESUME' | 'ADVICE_EXPIRED' | 'TRANSFER_REVIEW_CONFIRMED' | 'TRANSFER_REVIEW_REQUIRED' | 'PATROL';
   patrol?: MonitoringCoverage[];
+  check_count?: number;
+  first_daily_spend?: string;
+  effective_monitoring?: boolean;
   source_mode?: string | null;
   target_mode?: string | null;
   basic_only?: boolean;

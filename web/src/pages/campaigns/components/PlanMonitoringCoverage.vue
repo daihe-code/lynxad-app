@@ -22,7 +22,7 @@ const format = (value?: string | null) => value ? new Date(value).toLocaleString
 </script>
 <style scoped>
 .coverage{border:1px solid var(--el-border-color-lighter);border-radius:7px;overflow:hidden}
-table{width:100%;border-collapse:collapse;text-align:left;font-size:12px;line-height:1.45}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 thead{background:var(--el-fill-color-light)}
 th,td{padding:5px 8px;vertical-align:top;border-bottom:1px solid var(--el-border-color-lighter)}
 tr:last-child td,tr:last-child th{border-bottom:0}
@@ -30,5 +30,5 @@ thead th{border-bottom:1px solid var(--el-border-color-lighter)!important}
 th:first-child{width:23%} td:last-child{width:22%;color:var(--el-text-color-secondary)}
 small{display:block;color:var(--el-text-color-secondary)}
 .sr-only{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
-@media(max-width:550px){th,td{padding:5px;font-size:11px}}
+@media(max-width:550px){th,td{padding:5px;font-size:12px}}
 </style>
