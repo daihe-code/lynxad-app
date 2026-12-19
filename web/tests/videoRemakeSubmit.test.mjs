@@ -2,10 +2,37 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 import { parse } from 'vue/compiler-sfc';
 
 const source = readFileSync(new URL('../src/pages/creatives/VideoRemakeDialog.vue', import.meta.url), 'utf8');
 const { descriptor } = parse(source);
+const asJs = code => ts.transpile(code, { target: ts.ScriptTarget.ES2022 });
+
+test('复刻续查只展示生成进度，不展示旧任务中的网络诊断', () => {
+  const progress = descriptor.scriptSetup.content.split('const taskProgress = ')[1].split('async function loadCapability')[0];
+  const task = { value: { phase: 'GENERATING', stage: 'waiting_network', error: 'ReadError 第1次恢复' } };
+  assert.equal(runInNewContext(asJs(progress), { computed: fn => fn(), task, legacyPreviewQuote: { value: null } }), '正在生成视频');
+  assert.doesNotMatch(source, /shownTaskError|task(?:\.value)?\??\.error\b/);
+});
+
+test('轮询中断后仍用原任务 ID 刷新，不把接口报错显示给用户', async () => {
+  const code = descriptor.scriptSetup.content.split('async function fetchTask')[1].split('async function openTask')[0];
+  const taskError = { value: '' };
+  const ids = [];
+  let retry;
+  const fetch = runInNewContext(asJs('async function fetchTask' + code + '; fetchTask'), {
+    alive: true, taskRequest: 1, taskLoading: {}, taskError, poll: undefined,
+    getRemake: async id => { ids.push(id); throw new Error('ReadError'); },
+    setTimeout: fn => { retry = fn; },
+  });
+  await fetch('original', 1, true);
+  assert.equal(taskError.value, '');
+  retry();
+  assert.deepEqual(ids, ['original', 'original']);
+  await fetch('original', 1, false);
+  assert.equal(taskError.value, '暂未获取任务进度，请稍后刷新。');
+});
 
 function findSubmit(node) {
   if (node.tag === 'el-button' && node.props.some(prop => prop.name === 'class' && prop.value?.content === 'remake-submit')) {

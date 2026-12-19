@@ -200,7 +200,7 @@
 .remake-empty svg { width: 24px; height: 24px; }
 .remake-task { display: grid; gap: 11px; min-width: 0; }
 .remake-task--with-gallery { grid-template-columns: minmax(0, 1fr) minmax(255px, 32%); }
-.remake-task--with-gallery > :is(.remake-task-header, .remake-task-title, .remake-task-error, .remake-details) { grid-column: 1 / -1; }
+.remake-task--with-gallery > :is(.remake-task-header, .remake-task-title, .remake-details) { grid-column: 1 / -1; }
 .remake-task-header, .remake-task-title { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .remake-task-header .remake-muted { font-size: 11px; text-align: right; overflow-wrap: anywhere; }
 .remake-shot-strip { display: flex; flex-wrap: wrap; gap: 7px; }

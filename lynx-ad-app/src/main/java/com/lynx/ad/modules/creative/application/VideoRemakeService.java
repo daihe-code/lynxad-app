@@ -32,7 +32,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,8 +47,6 @@ public class VideoRemakeService {
     private static final Logger LOG = LoggerFactory.getLogger(VideoRemakeService.class);
     private static final String TEMPLATE_AUTO_CONFIRM = "_template_auto_confirm";
     private static final String DELIVERY_ADMITTED = "_delivery_admitted";
-    private static final Pattern INTERNAL_MODEL_NAME = Pattern.compile(
-            "(?i)(?<![a-z])(?:muse|useapi|kling|seedance|happy[ _-]?horse)(?![a-z])|可灵");
     private static final String GENERATION_FAILED = "生成失败";
     private static final String NO_DELIVERABLE_VIDEO = "本次未生成可交付的视频。";
     public static final int CHUNK_BYTES = 1024 * 1024;
@@ -439,7 +436,7 @@ public class VideoRemakeService {
             var reserved = charges.quote(tenant, chargeKey(task));
             if (reserved != null) quote = new RemakeQuote(reserved.total(), null);
         }
-        return new View(task.id(), task.product(), task.phase(), data.path("stage").asText(null), publicTaskError(task, task.error()),
+        return new View(task.id(), task.product(), task.phase(), data.path("stage").asText(null), publicTaskError(task),
                 task.createdAt(), task.asset(), data.get("plan"), finished ? result.path("video_url").asText(null) : null,
                 finished ? result.path("cover_url").asText(null) : null, adNotices, data.get("output_spec"),
                 quote, auditIssues(data), auditWarnings(data), productImageUrls(task), consistencyIssues(data),
@@ -969,7 +966,7 @@ public class VideoRemakeService {
     private View summary(Task task, String stage) {
         boolean legacyFailure = "NEEDS_ATTENTION".equals(task.phase());
         return new View(task.id(), task.product(), legacyFailure ? "FAILED" : task.phase(), stage,
-                publicTaskError(task, task.error()),
+                publicTaskError(task),
                 task.createdAt(), task.asset(), null, null, null, List.of(), null, null, List.of(), List.of(),
                 productImageUrls(task), List.of(), List.of(), List.of(), List.of());
     }
@@ -979,10 +976,8 @@ public class VideoRemakeService {
     }
 
     // Keep engine diagnostics in the task record, not in the user-facing error.
-    private static String publicTaskError(Task task, String message) {
-        String phase = task.phase();
-        if ("FAILED".equals(phase)||"NEEDS_ATTENTION".equals(phase)) return GENERATION_FAILED;
-        return message==null||INTERNAL_MODEL_NAME.matcher(message).find()?null:message;
+    private static String publicTaskError(Task task) {
+        return "FAILED".equals(task.phase()) || "NEEDS_ATTENTION".equals(task.phase()) ? GENERATION_FAILED : null;
     }
 
     // Recovery actions remain available without exposing the underlying failure details.

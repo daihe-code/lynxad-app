@@ -306,7 +306,6 @@
           <div class="remake-task-title"><h3>{{ task.product }}</h3>
             <span class="remake-status" :data-tone="taskTone(task.phase)" role="status">{{ phaseLabel(task.phase) }}</span>
           </div>
-          <p v-if="shownTaskError" class="remake-error remake-task-error" role="alert">{{ shownTaskError }}</p>
           <details v-if="!failedTask && (task.consistencyIssues?.length || task.auditIssues?.length || task.generationWarnings?.length || task.shotRetries?.length)"
             class="remake-details">
             <summary>查看详情</summary>
@@ -606,7 +605,6 @@ const labels: Record<RemakeTask['phase'], string> = {
   SENDING: '正在提交生成', GENERATING: '正在生成', SUCCEEDED: '成片已就绪', FAILED: '生成失败', NEEDS_ATTENTION: '生成失败',
 };
 const failedTask = computed(() => task.value?.phase === 'FAILED' || task.value?.phase === 'NEEDS_ATTENTION');
-const shownTaskError = computed(() => failedTask.value ? undefined : task.value?.error);
 const phaseLabel = (phase: RemakeTask['phase']) => labels[phase] ?? phase;
 const formatDate = (date: string) => new Date(date).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' });
 function message(cause: unknown) {
@@ -661,7 +659,8 @@ const taskProgress = computed(() => {
   if (segment) return '已完成 ' + segment[1] + ' / ' + segment[2] + ' 段';
   const labels: Record<string, string> = { reading_source: '正在读取原片', source_ready: '正在改编',
     receipt_pending: '原提交结果待确认，未重复提交', submitting_video: '正在提交视频',
-    received_video: '正在生成视频', composing: '正在合成', waiting_network: '正在查询原任务' };
+    received_video: '正在生成视频', composing: '正在合成',
+    waiting_network: task.value.phase === 'GENERATING' ? '正在生成视频' : '正在更新进度' };
   return labels[stage] ?? progressStages[progressStage.value - 1] ?? phaseLabel(task.value.phase);
 });
 
@@ -977,8 +976,8 @@ async function history() {
   try {
     const value = await listRemakes();
     if (alive && revision === taskRequest) tasks.value = value;
-  } catch (cause) {
-    if (alive && revision === taskRequest) historyError.value = message(cause);
+  } catch {
+    if (alive && revision === taskRequest) historyError.value = '任务记录暂时无法加载，请稍后重试。';
   } finally {
     if (alive && revision === taskRequest) historyLoading.value = false;
   }
@@ -998,8 +997,8 @@ async function fetchTask(id: string, revision: number, keepPolling: boolean) {
     taskError.value = '';
     show(result);
     again = inProgress.has(result.phase);
-  } catch (cause) {
-    if (alive && revision === taskRequest) taskError.value = message(cause);
+  } catch {
+    if (alive && revision === taskRequest && !keepPolling) taskError.value = '暂未获取任务进度，请稍后刷新。';
   } finally {
     if (alive && revision === taskRequest) taskLoading.value = false;
   }

@@ -287,6 +287,27 @@ class VideoRemakeServiceTest {
     }
 
     @Test
+    void pollingDiagnosticsStayOutOfHistoryAndDetail() {
+        var task = new Task("tenant", ID, "actor", "binding", "高跟鞋", ENGINE, "GENERATING",
+                "{}", null, null, "素材读取或模型查询网络异常（ReadError），第1次恢复", null, Instant.EPOCH);
+        var access = mock(WorkspaceAccess.class);
+        when(access.canReadBinding("tenant", "binding")).thenReturn(true);
+        var readable = new VideoRemakeService(engine, catalog, mock(AccountBindingRegistry.class), access,
+                charges, new WorkspacePricing(), store, mock(CreationAssetImporter.class), mock(AssetUploadService.class),
+                mock(TransactionTemplate.class), json);
+        when(store.find("tenant", ID, false)).thenReturn(Optional.of(task));
+        when(store.history("tenant", "actor")).thenReturn(List.of(task));
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.createObjectNode()
+                .put("id", ENGINE).put("store_id", "tenant").put("status", "review_processing")
+                .put("stage", "waiting_network").put("error", task.error()));
+        var detail = readable.get("tenant", "actor", ID);
+        assertNull(detail.error());
+        assertEquals("GENERATING", detail.phase());
+        assertEquals("waiting_network", detail.stage());
+        assertNull(readable.history("tenant", "actor").getFirst().error());
+    }
+
+    @Test
     void failedTaskKeepsEngineAuditPrivateAndOffersNeutralRecoveryAction() throws Exception {
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(row("FAILED")));
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.readTree("""
@@ -765,6 +786,41 @@ class VideoRemakeServiceTest {
         if (valid) verify(charges).finishMeasured("tenant", "remake:" + ID,
                 new GenerationCharges.MeasuredUsage(Map.of(unit, seconds), List.of()));
         else verify(charges, never()).finishMeasured(any(), any(), any());
+    }
+
+    @Test
+    void happyWanRepeatedPollAndDuplicateDeliveryOnlySettleTheOriginalChargeOnce() throws Exception {
+        String token = "c".repeat(64);
+        var task = row("GENERATING", """
+                {"model_profile":"happywan_remake_v1","product":{"id":"sku"}}
+                """, json.createObjectNode().put("quote_token", token).toString());
+        var unit = WorkspacePricing.REMAKE_720P_SECOND;
+        when(store.due()).thenReturn(List.of(task));
+        when(store.claim(eq(task), anyString())).thenReturn(true);
+        when(store.update(eq(task), anyString(), eq("SUCCEEDED"), eq(ENGINE), isNull(), eq(0L))).thenReturn(true, false);
+        when(charges.quote("tenant", "remake:" + ID)).thenReturn(new GenerationCharges.Quote(null,
+                Map.of(unit, 45), Map.of(unit, BigDecimal.valueOf(40))));
+        var waiting = json.createObjectNode().put("id", ENGINE).put("store_id", "tenant")
+                .put("status", "review_processing").put("stage", "waiting_network");
+        var done = json.readTree("""
+                {"id":"%s","store_id":"tenant","status":"succeeded","model_profile":"happywan_remake_v1",
+                 "remake_quote":{"width":720,"height":1280,"ceiling_seconds":45,"quote_token":"%s"},
+                 "delivery":{"acceptance_passed":true,"renderer_version":"happywan_remake_v1","target_product_id":"sku",
+                 "width":720,"height":1280,"duration_seconds":44,"billable_seconds":44,
+                 "video_url":"https://example.com/v.mp4","cover_url":"https://example.com/c.png"}}
+                """.formatted(ENGINE, token));
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(waiting, waiting, done, done);
+        service.advance();
+        service.advance();
+        verifyNoInteractions(charges);
+        verify(store, times(2)).update(eq(task), anyString(), eq("GENERATING"), eq(ENGINE), isNull(), eq(8L));
+        service.advance();
+        service.advance();
+        verify(engine, times(4)).remake("GET", TASK_PATH + "?store_id=tenant", null);
+        verifyNoMoreInteractions(engine);
+        verify(charges).finishMeasured("tenant", "remake:" + ID,
+                new GenerationCharges.MeasuredUsage(Map.of(unit, 44), List.of()));
+        verify(charges, never()).finish(any(), any(), any());
     }
 
     @Test
