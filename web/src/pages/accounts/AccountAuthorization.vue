@@ -1,5 +1,7 @@
 <template>
-  <section class="acct-card" :aria-busy="loading">
+  <details class="av4-card">
+    <summary class="authorization-summary">授权管理与绑定规则</summary>
+  <section :aria-busy="loading">
     <div class="acct-card__hd"><div class="authstat"><span class="authstat__i"><i class="authstat__d authstat__d--ok" />已授权 <b>{{ activeCount }}</b> 个账户</span><span class="authstat__i"><i class="authstat__d authstat__d--off" />已失效 <b>{{ expiredCount }}</b> 个</span><span class="authstat__i"><i class="authstat__d authstat__d--off" />已取消 <b>{{ cancelledCount }}</b> 个</span></div><button class="btn-modal-primary account-add-auth" :disabled="!user.paidAccess" @click="open({ modal: 'add' })"><AccountIcon name="plus" /> 添加新授权</button></div>
     <div v-if="loading" class="nodata" role="status">正在加载授权账户…</div>
     <div v-else-if="loadError" class="nodata"><p>{{ loadError }}</p><button class="obtn mt-[18px]" @click="load">重新加载</button></div>
@@ -16,7 +18,7 @@
       </div>
     </div>
   </section>
-  <section class="acct-card authorization-boundaries" aria-labelledby="authorization-boundaries-title">
+  <section class="authorization-boundaries" aria-labelledby="authorization-boundaries-title">
     <h2 class="acct-card__t" id="authorization-boundaries-title">授权范围与操作边界</h2>
     <p class="authorization-boundaries__intro">授权后，我会在平台授予的权限和你确认的托管范围内，为你管理广告投放。</p>
     <dl class="authorization-scopes">
@@ -27,6 +29,7 @@
     </dl>
     <p class="authorization-boundaries__note"><AccountIcon name="info-line" /><span>你可以随时取消授权。取消后，拾个向将停止该账户的投放管理；平台上的广告仍可能继续运行并产生费用，需要你自行查看和管理。</span></p>
   </section>
+  </details>
   <AuthorizationAddDialog v-if="route.query.modal === 'add' && user.paidAccess" :busy="authorizing" :error="error" :can-demo="user.me?.mockQianchuan && user.paidAccess" @close="close" @authorize="authorize" />
   <AccountModal v-else-if="detail" title="授权详情" expanded :busy="!!busyId" @close="close">
     <div class="authdet__hd"><span class="authrow__ic authrow__ic--orange"><AccountIcon name="douyin" /></span><div class="min-w-0"><p class="authrow__n">{{ detail.accountName }}</p><p class="authrow__m">{{ scope(detail) }}</p></div><span class="authbadge ml-auto" :class="active(detail) ? 'authbadge--valid' : 'authbadge--expired'">{{ status(detail) }}</span></div>
@@ -66,8 +69,16 @@ import AuthorizationAddDialog from './AuthorizationAddDialog.vue';
 import AuthorizationCancelDialog from './AuthorizationCancelDialog.vue';
 import AuthorizationAvatar from './AuthorizationAvatar.vue';
 import { time } from './accountFormat';
+const props=defineProps<{bindings:import('@/features/tenant/workspaceApi').AccountBinding[]}>();
+const emit = defineEmits<{ changed: [] }>();
 const route = useRoute(), router = useRouter(), user = useUserStore();
-const accounts = ref<AccountVo[]>([]), loading = ref(true), loadError = ref(''), error = ref(''), busyId = ref(''), authorizing = ref(false);
+const source = ref<AccountVo[]>([]);
+const accounts=computed(()=>source.value.filter(a=>{
+  const binding=props.bindings.find(b=>b.id===a.accountId);
+  return binding ? binding.bound_user_id===user.me?.userId
+    : a.authorizedByUserId===user.me?.userId || (!a.authorizedByUserId && !user.me?.teamWorkspace);
+}));
+const loading = ref(true), loadError = ref(''), error = ref(''), busyId = ref(''), authorizing = ref(false);
 const detailInfo = ref<AccountAuthorizationDetail | null>(null), detailLoading = ref(false), detailError = ref('');
 let detailRequest = 0;
 function active(account: AccountVo) { return account.credentialSource !== 'MOCK' && account.status === 'ACTIVE' && (!account.refreshExpiresAt || new Date(account.refreshExpiresAt).getTime() > Date.now()); }
@@ -111,8 +122,12 @@ watch(() => route.fullPath, () => { error.value = ''; });
 function open(query: Record<string, string>) { if (query.modal === 'add' && !user.paidAccess) return; void router.push({ path: '/accounts', query: { tab: 'oauth', ...query } }); }
 function close() { if (!busyId.value && !authorizing.value)
     void router.push({ path: '/accounts', query: { tab: 'oauth' } }); }
+let loadingInitial = true;
 async function load() { loading.value = true; loadError.value = ''; try {
-    accounts.value = await listAccounts();
+    const fresh = await listAccounts();
+    if (!loadingInitial) emit('changed');
+    loadingInitial = false;
+    source.value = fresh;
 }
 catch {
     loadError.value = '授权账户加载失败，请重试';
@@ -175,6 +190,8 @@ finally {
 onMounted(load);
 </script>
 <style scoped>
+.authorization-summary { color:var(--av4-brand); cursor:pointer; font-size:13px; }
+details[open] .authorization-summary { margin-bottom:16px; }
 .authorization-detail-loading{margin-top:18px;color:#7e82a2;font-size:14px}.authorization-detail-grid .acct-kv__v{display:flex;align-items:flex-start;gap:8px;overflow-wrap:anywhere;line-height:1.6}.authorization-detail-grid .acct-kv__v span{min-width:0}.authorization-id{font-variant-numeric:tabular-nums;font-size:13px}.authorization-copy{flex-shrink:0;border:0;padding:2px 0;background:none;color:#5d54ff;font-size:12px;cursor:pointer}.authorization-awemes{border-top:1px solid #e8e8f4;margin-top:24px;padding-top:20px}.authorization-awemes h3,.authorization-credentials h3{margin:0 0 14px;font-size:16px;font-weight:600;color:#1c1c30}.authorization-awemes h3 span{font-size:13px;font-weight:400;color:#8589a6;margin-left:8px}.authorization-aweme{display:flex;align-items:center;gap:14px;padding:16px;border:1px solid #e7e7f3;border-radius:12px;margin-top:10px;background:#fafaff}.authorization-aweme__info{min-width:0;flex:1}.authorization-aweme__head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.authorization-aweme__head strong{font-size:15px;overflow-wrap:anywhere}.authorization-aweme__tag{font-size:11px;padding:3px 7px;border-radius:5px;color:#6158ff;background:#eeecff}.authorization-aweme__id{display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-size:12px;color:#737797;overflow-wrap:anywhere}.authorization-aweme small,.authorization-awemes__empty{color:#8589a6;font-size:13px;line-height:1.6}.authorization-credentials{background:#f4fbf7;border:1px solid #ddf0e6;padding:16px;border-radius:12px;margin:20px 0}.authorization-credentials p{margin:8px 0 0;font-size:13px;color:#5c6470;display:flex;align-items:center;gap:8px}.authorization-credentials i{width:7px;height:7px;border-radius:50%;background:#bfc3d1}.authorization-credentials i.received{background:#0bb77a}@media(max-width:639px){.authorization-aweme{padding:12px;gap:10px}.authorization-aweme__id{flex-wrap:wrap}}
 </style>
 

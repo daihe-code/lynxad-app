@@ -2,7 +2,7 @@
  * 租户认证/账户调用封装。字段须与
  * `specs/001-closed-loop-saas/contracts/openapi.yaml` 及 `web/src/api/schema.d.ts` 对齐，禁止 `any`。
  */
-import { apiGet, apiPost, apiPut, type ApiRequestConfig } from "@/api/http";
+import { apiGet, apiPatch, apiPost, apiPut, type ApiRequestConfig } from "@/api/http";
 
 export interface LoginResult {
   token: string;
@@ -98,6 +98,8 @@ export function currentUser() {
   return apiGet<CurrentUser>("/api/v1/tenant/users/me");
 }
 
+export const updateNickname = (nickname:string) => apiPatch<CurrentUser>('/api/v1/tenant/users/me/profile',{nickname});
+
 export function fetchMe() {
   return currentUser();
 }
@@ -117,9 +119,6 @@ export function updatePassword(body: { oldPassword?: string; newPassword: string
   return apiPut<void>("/api/v1/tenant/users/me/password", body);
 }
 
-export function updatePhone(phone: string, code: string) {
-  return apiPut<CurrentUser>("/api/v1/tenant/users/me/phone", { phone, code });
-}
 
 export function listMembers() {
   return apiGet<MemberVo[]>("/api/v1/tenant/members");

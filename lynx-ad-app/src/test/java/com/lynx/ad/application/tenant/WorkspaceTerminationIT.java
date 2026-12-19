@@ -70,6 +70,7 @@ class WorkspaceTerminationIT extends AbstractContainerIT {
     @Autowired PasswordHasher hashes;
     @Autowired PaymentCommandService payments;
     @Autowired VideoRemakeService remakes;
+    @MockitoBean com.lynx.ad.modules.tenant.domain.port.SmsGateway closureSms;
     @MockitoBean CreationEngineClient engine;
     @MockitoBean CreationQianchuanGateway qianchuan;
     @MockitoBean AlipayPaymentAdapter alipay;
@@ -108,7 +109,6 @@ class WorkspaceTerminationIT extends AbstractContainerIT {
         var pendingScope=ok(call(get(closure+"-preview"),memberToken,null));
         var pendingClosure=ok(call(post(closure+"/start"),memberToken,Map.of("scopeRevision",pendingScope.path("scopeRevision").asText())));
         String pendingId=pendingClosure.at("/progress/id").asText();
-        assertEquals("PENDING_APPROVAL",ok(call(post(closure+"/"+pendingId+"/submit"),memberToken,Map.of("confirmed",true))).path("status").asText());
         var started=ok(call(post(path(id)),token,confirmation("隔离测试团队",2,true)));
         String caseId=started.at("/progress/id").asText(), key=started.path("receipt").asText();
         assertEquals(caseId,ok(call(post(path(id)),token,confirmation("隔离测试团队",2,true))).at("/progress/id").asText());
@@ -144,9 +144,11 @@ class WorkspaceTerminationIT extends AbstractContainerIT {
         assertEquals(401,call(post(path(id)),aftercare,confirmation("隔离测试团队",2,true)).path("code").asInt());
         var scope=ok(call(get(closure+"-preview"),aftercare,null));
         assertFalse(scope.path("services").get(0).path("requiresOwnerDisposition").asBoolean(true));
-        var closing=ok(call(post(closure+"/start"),aftercare,Map.of("scopeRevision",scope.path("scopeRevision").asText())));
+        var closing=ok(call(post(closure+"/send"),aftercare,Map.of("scopeRevision",scope.path("scopeRevision").asText())));
+        var proof=org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(closureSms).sendClosure(eq(new PhoneNumber(phone)),proof.capture());
         assertEquals("COMPLETED",ok(call(post(closure+"/"+closing.at("/progress/id").asText()+"/submit"),aftercare,
-                Map.of("confirmed",true))).path("status").asText());
+                Map.of("confirmed",true,"code",proof.getValue()))).path("status").asText());
         assertEquals("REVIEW_REQUIRED",progress(caseId,key).path("equityStatus").asText());
         assertEquals("delivering",jdbc.queryForObject("SELECT status FROM ad_plan WHERE id=?",String.class,live));
     }

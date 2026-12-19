@@ -8,7 +8,8 @@ import org.springframework.stereotype.Service;
 /** New teams are explicit even before their first invitation. Existing workspaces are not reclassified in storage. */
 @Service
 public class WorkspaceTeamIdentity {
-    private static final String TEAM="""
+    // Shared by queries using the sys_tenant alias t, including closure preview and final verification.
+    static final String TEAM="""
             (t.workspace_kind='TEAM' OR EXISTS (SELECT 1 FROM tenant_member h WHERE h.tenant_id=t.id AND h.member_role<>'OWNER')
              OR EXISTS (SELECT 1 FROM billing_subscription s WHERE s.tenant_id=t.id AND s.plan_code IN ('E1','E2','E3')))
             """;

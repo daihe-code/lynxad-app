@@ -156,7 +156,7 @@ class AuthenticationRepairTest {
         JwtService jwt = new JwtService(new LynxAdProperties(), users);
         var onboarding = new OnboardingCommandService(users, tenants, hasher,
                 mock(com.lynx.ad.modules.billing.application.BillingTrialService.class), jwt, new LynxAdProperties(), query);
-        var account = new AccountCommandService(users, tenants, hasher, otp, query, mock(AuditRecorder.class), jwt, mock(PhoneAccess.class));
+        var account = new AccountCommandService(users, tenants, hasher, query, mock(AuditRecorder.class), jwt);
         var controller = new TenantUserController(query, onboarding, account, auth);
         var mvc = MockMvcBuilders.standaloneSetup(controller).build();
         TenantContext.set(new TenantPrincipal(id, Optional.empty(), Optional.empty(), SysRole.USER, Optional.empty()));

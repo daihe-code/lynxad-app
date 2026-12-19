@@ -40,6 +40,15 @@
         <p v-if="spendError || pointsError" role="status" class="drawer-warning">{{ [spendError,pointsError].filter(Boolean).join('；') }}</p>
         <p>账户管理只处理绑定、授权与使用记录；广告创建和投放操作请进入「广告投放」。</p>
       </div>
+      <section v-if="mayStop && !mine && account.status==='ACTIVE'" class="drawer-note">
+        <h3>团队服务管理</h3>
+        <p>停止该绑定的新增操作，不暂停平台广告，也不释放账户名额。恢复需绑定人重新授权。</p>
+        <el-button type="danger" plain :loading="stopping" @click="stop">停止拾个向服务</el-button>
+        <p v-if="stopError" role="alert" class="drawer-warning">{{ stopError }}</p>
+      </section>
+      <div v-else-if="account.status==='MEMBER_SUSPENDED'" class="drawer-note">
+        {{ account.holder_deleted?'原成员已注销，当前绑定待处理，不可继承原授权。':'已停止新增操作，名额仍保留，恢复需绑定人重新授权。' }}
+      </div>
     </div>
     <template #footer><el-button class="drawer-close" @click="emit('close')">关闭</el-button></template>
   </el-drawer>
@@ -51,15 +60,35 @@ import { readPointTasks,type PointTaskPage } from '@/features/billing/pointTaskR
 import { formatLedgerPoints } from '@/features/billing/pointLedger';
 import { useUserStore } from '@/stores/user';
 import { shanghaiDay,spendRange,validSpendRange,type SpendPreset,type SpendRange } from '@/features/tenant/accountSpendDates';
-import { workspaceAccountSpend,type AccountBinding,type AccountSpend } from '@/features/tenant/workspaceApi';
+import { ElMessageBox,ElMessage } from 'element-plus';
+import { serviceState } from '@/features/tenant/accountBindingDisplay';
+import { stopAccountService,workspaceAccountSpend,type AccountBinding,type AccountSpend } from '@/features/tenant/workspaceApi';
 import { canSuperviseTeam } from '@/features/tenant/accountNavigation';
 import { formatAccountSpend } from './accountFormat';
 import './account-v4.css';
-const props=defineProps<{account:AccountBinding;workspaceName?:string;bindingName?:string}>(),emit=defineEmits<{close:[]}>();
+const props=defineProps<{account:AccountBinding;workspaceName?:string;bindingName?:string;mayStop?:boolean}>(),emit=defineEmits<{close:[];stopped:[]}>();
 const user=useUserStore();
 const mine=computed(()=>props.account.bound_user_id===user.me?.userId);
 const personalUsage=computed(()=>!canSuperviseTeam(user.me?.memberRole));
-const state=computed(()=>({ACTIVE:'服务中',REVIEW_REQUIRED:'待核验',MEMBER_SUSPENDED:'待本人重新授权',HANDOFF_PENDING:'待交接',RELEASING:'解绑保护期',RELEASED:'已解绑'} as Record<string,string>)[props.account.status] || '—');
+const state=computed(()=>serviceState(props.account));
+const stopping=ref(false),stopError=ref('');
+async function stop(){
+  if(stopping.value || mine.value || !props.mayStop) return;
+  const target=props.account;
+  stopping.value=true;
+  stopError.value='';
+  try {
+    try {
+      await ElMessageBox.confirm('停止「'+target.account_name+'」（'+target.advertiser_id+'）在拾个向的新增操作？平台广告仍可能继续消耗。','确认停止服务',
+        {type:'warning',confirmButtonText:'确认停止',cancelButtonText:'取消'});
+    } catch {return;}
+    if(!props.mayStop || target!==props.account) return;
+    await stopAccountService(target);
+    ElMessage.success('已停止该账户的拾个向服务');
+    emit('stopped');
+  } catch(e){stopError.value=requestFailure(e).message;}
+  finally{stopping.value=false;}
+}
 const presets:{key:SpendPreset;label:string}[]=[{key:'today',label:'今日'},{key:'yesterday',label:'昨日'},{key:'week',label:'近7天'},{key:'month',label:'近30天'},{key:'custom',label:'自定义'}];
 const selected=ref<SpendPreset>('today'),range=ref<SpendRange>(spendRange('today')),draft=reactive({...range.value});
 const amounts=ref<AccountSpend>(),points=ref<PointTaskPage>(),busy=ref(false),spendError=ref(''),pointsError=ref(''),dateError=ref('');
@@ -82,7 +111,9 @@ watch([()=>props.account.id,range],async ([id,dates])=>{
     readPointTasks({binding:id,...dates},1,request.signal)]);
   if(active!==request||request.signal.aborted)return;
   if(a.status==='fulfilled')amounts.value=a.value;else spendError.value='广告消耗：'+requestFailure(a.reason).message;
-  if(p.status==='fulfilled')points.value=p.value;else pointsError.value='积分：'+requestFailure(p.reason).message;
+  if(p.status==='rejected')pointsError.value='积分：'+requestFailure(p.reason).message;
+  else if(p.value?.totals?.used!=null)points.value=p.value;
+  else pointsError.value='积分汇总暂不可用，请稍后重试。';
   busy.value=false;
 },{immediate:true});
 onBeforeUnmount(()=>active?.abort());

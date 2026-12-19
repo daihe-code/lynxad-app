@@ -75,12 +75,13 @@ html.dark :is(.account-v4,.av4-progress), html[data-theme="dark"] :is(.account-v
 .av4-choice:has(input:checked) { border-color: var(--av4-brand); background: var(--av4-soft); }
 .av4-choice :is(strong,small) { display: block; }
 .av4-choice small { color: var(--av4-muted); margin-top: 4px; }
+.account-v4 .av4-input:focus { border-color: var(--av4-brand); outline: 2px solid var(--av4-selected); }
 .av4-table-scroll { overflow-x: auto; }
 .av4-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
 .av4-table :is(th,td) { padding: 12px; border-bottom: 1px solid var(--av4-line); }
 .av4-table th { background: var(--av4-soft); color: var(--av4-muted); font-weight: 500; }
 .av4-table .av4-empty { text-align: center; color: var(--av4-muted); padding: 28px 10px; }
-.av4-input { box-sizing: border-box; min-width: 0; min-height: 36px; width: 100%; background: var(--av4-card); color: var(--av4-ink); border: 1px solid var(--av4-line); border-radius: 7px; padding: 6px 9px; font: inherit; }
+:is(.account-v4,.av4-progress,.av4-member-modal) .av4-input { box-sizing: border-box; min-width: 0; min-height: 36px; width: 100%; background: var(--av4-card); color: var(--av4-ink); border: 1px solid var(--av4-line); border-radius: 7px; padding: 6px 9px; font: inherit; }
 .av4-error { color: var(--av4-danger); font-size: 13px; }
 .account-v4 :is(button,a,input,select):focus-visible, .av4-progress :is(button,a):focus-visible { outline: 2px solid var(--av4-brand); outline-offset: 3px; }
 @media (min-width: 1024px) {

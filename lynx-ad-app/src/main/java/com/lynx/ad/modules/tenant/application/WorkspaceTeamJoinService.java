@@ -48,7 +48,7 @@ public class WorkspaceTeamJoinService {
     }
 
     public record Sent(String id,int ttlSec,int cooldownSec) {}
-    private record Challenge(long version,String hash,int attempts,Instant expiresAt,String status) {}
+    private record Challenge(long version,String hash,int attempts,Instant expiresAt,String status,String resultId) {}
 
     public Sent send(PhoneNumber phone,MemberRole role) {
         var initial = access.require(MemberRole.OWNER, MemberRole.ADMIN);
@@ -72,7 +72,11 @@ public class WorkspaceTeamJoinService {
                     Integer.class,manager.userId(),Timestamp.from(now.minusSeconds(COOLDOWN)));
             int actorDaily = jdbc.queryForObject("SELECT COUNT(*) FROM workspace_team_join_code WHERE actor_user_id=? AND created_at>?",
                     Integer.class,manager.userId(),Timestamp.from(now.minusSeconds(86400)));
-            if (sentToPhone > 0 || actorBurst >= 3 || actorDaily >= 30) throw new BizException(1115,"发送过于频繁，请稍后再试");
+            int phoneHour = jdbc.queryForObject("SELECT COUNT(*) FROM workspace_team_join_code WHERE phone=? AND created_at>?",
+                    Integer.class,phone.value(),Timestamp.from(now.minusSeconds(3600)));
+            int phoneDay = jdbc.queryForObject("SELECT COUNT(*) FROM workspace_team_join_code WHERE phone=? AND created_at>?",
+                    Integer.class,phone.value(),Timestamp.from(now.minusSeconds(86400)));
+            if (sentToPhone > 0 || phoneHour >= 5 || phoneDay >= 10 || actorBurst >= 3 || actorDaily >= 50) throw new BizException(1115,"发送过于频繁，请稍后再试");
             jdbc.update("UPDATE workspace_team_join_code SET status='REVOKED' WHERE tenant_id=? AND actor_user_id=? AND status IN ('CREATED','SENT')",
                     manager.tenantId(),manager.userId());
             jdbc.update("""
@@ -82,7 +86,12 @@ public class WorkspaceTeamJoinService {
                     Timestamp.from(now),Timestamp.from(now.plusSeconds(TTL)));
         });
         try {
-            sms.sendTeamJoin(phone,code);
+            var invitation = jdbc.queryForObject("""
+                    SELECT t.name,u.phone FROM sys_tenant t JOIN sys_user u ON u.id=?
+                    WHERE t.id=?
+                    """, (r,i)->new SmsGateway.Invitation(r.getString(1),role==MemberRole.ADMIN?"管理员":"协作成员",
+                    AuthCommandService.maskPhone(r.getString(2))),initial.userId(),initial.tenantId());
+            sms.sendTeamJoin(phone,code,invitation);
         } catch (RuntimeException error) {
             jdbc.update("UPDATE workspace_team_join_code SET status='REVOKED' WHERE id=? AND status='CREATED'",id);
             throw error;
@@ -104,15 +113,24 @@ public class WorkspaceTeamJoinService {
             var manager = team.lockManager();
             requireRole(manager,role);
             var challenge = jdbc.query("""
-                    SELECT actor_permission_version,code_hash,attempts,expires_at,status FROM workspace_team_join_code
+                    SELECT actor_permission_version,code_hash,attempts,expires_at,status,joined_membership_id FROM workspace_team_join_code
                     WHERE id=? AND tenant_id=? AND actor_user_id=? AND actor_membership_id=? AND phone=? AND target_role=? FOR UPDATE
-                    """,(r,i) -> new Challenge(r.getLong(1),r.getString(2),r.getInt(3),r.getTimestamp(4).toInstant(),r.getString(5)),
+                    """,(r,i) -> new Challenge(r.getLong(1),r.getString(2),r.getInt(3),r.getTimestamp(4).toInstant(),r.getString(5),r.getString(6)),
                     id,manager.tenantId(),manager.userId(),manager.id(),phone.value(),role.name()).stream().findFirst().orElseThrow(WorkspaceTeamJoinService::invalid);
-            if (challenge.version() != manager.version() || !"SENT".equals(challenge.status())
+            if (challenge.version() != manager.version() || !java.util.List.of("SENT","USED").contains(challenge.status())
                     || !challenge.expiresAt().isAfter(Instant.now()) || challenge.attempts() >= MAX_ATTEMPTS) throw invalid();
             if (!hasher.matches(id + ":" + code,challenge.hash())) {
                 jdbc.update("UPDATE workspace_team_join_code SET attempts=attempts+1 WHERE id=?",id);
                 return null; // Commit the attempt before sending the error back.
+            }
+            if ("USED".equals(challenge.status())) {
+                // Replay the same receipt only; never re-create an old membership on a retry.
+                if (challenge.resultId()==null || lockedUser.isEmpty() || jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM tenant_member WHERE membership_id=? AND tenant_id=?
+                        AND user_id=? AND member_role=? AND status='ACTIVE'
+                        """,Integer.class,challenge.resultId(),manager.tenantId(),lockedUser.get().id().value(),role.name())!=1)
+                    throw invalid();
+                return challenge.resultId();
             }
             assertJoinable(manager.tenantId(),phone);
             team.requireSeat(manager.tenantId());
@@ -131,7 +149,7 @@ public class WorkspaceTeamJoinService {
                     manager.tenantId(),user.id().value(),role.name(),member);
             if (reopened == 1) jdbc.update("UPDATE ad_account_binding SET requires_grant_after=CURRENT_TIMESTAMP WHERE tenant_id=? AND bound_user_id=? AND requires_grant_after IS NOT NULL",
                     manager.tenantId(),user.id().value());
-            jdbc.update("UPDATE workspace_team_join_code SET status='USED' WHERE id=?",id);
+            jdbc.update("UPDATE workspace_team_join_code SET status='USED',joined_membership_id=? WHERE id=?",member,id);
             team.event(manager,member,"JOIN_SMS");
             return member;
         });

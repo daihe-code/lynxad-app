@@ -2,10 +2,13 @@
   <WorkspaceTeam v-if="tab==='team'" />
   <AccountShell v-else :active="tab">
     <template v-if="tab==='workspace'" #head-actions><router-link class="av4-link" :to="accountLogsPath">操作记录</router-link></template>
+    <template v-else-if="tab==='oauth'" #head-actions>
+      <button class="av4-button av4-button--primary" type="button" :disabled="!user.paidAccess" @click="router.push('/accounts?tab=oauth&modal=add')">＋ 绑定我的账户</button>
+    </template>
     <AccountOverview v-if="tab==='workspace'" />
     <WorkspaceSettings v-else-if="tab==='workspace-tools'" />
     <WorkspaceRecharge v-else-if="tab==='recharge'" :key="user.me?.tenantId" />
-    <AccountAdvertising v-else-if="tab==='oauth'" />
+    <AccountAdvertising v-else-if="tab==='oauth'" :key="user.me?.tenantId" />
     <AccountLogs v-else-if="tab==='logs'" />
     <AccountBenefits v-else-if="tab==='benefits'" />
     <PersonalSecurity v-else-if="tab==='security'" />

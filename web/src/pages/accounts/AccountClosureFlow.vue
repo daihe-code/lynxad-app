@@ -1,19 +1,14 @@
 <template>
   <div class="av4-stack">
-    <AccountClosureSteps :step="receipt?.progress.status==='PENDING_APPROVAL'?3:step" />
+    <AccountClosureSteps :step="step" />
     <p v-if="loading" role="status">正在核对账号关联…</p>
     <p v-if="error" role="alert" class="av4-error">{{ error }}</p>
     <div v-if="!scope&&!loading" class="av4-actions">
       <button class="av4-button" type="button" @click="emit('close')">返回</button>
       <button class="av4-button av4-button--primary" type="button" @click="load">重新核对</button>
     </div>
-    <section v-if="receipt?.progress.status==='PENDING_APPROVAL'" class="av4-card">
-      <div class="av4-card-head"><h2>注销申请已提交</h2></div>
-      <p role="status">{{ closureStatus(receipt.progress) }}</p>
-      <p class="av4-muted">团队所有者或有权限的管理员会处理申请。已有广告不会被自动暂停。</p>
-      <div class="av4-actions"><button class="av4-button av4-button--primary" type="button" @click="viewProgress">查看处理结果</button></div>
-    </section>
-    <template v-else-if="scope">
+    <p v-if="receipt?.progress.status==='PENDING_APPROVAL'" role="status">{{ closureStatus(receipt.progress) }}</p>
+    <template v-if="scope">
       <template v-if="step===1">
         <section class="av4-card av4-stack">
           <h2>确认你要注销的账号</h2><dl class="av4-kv"><div><dt>本人账号</dt><dd>{{ accountName }}</dd></div></dl>
@@ -54,7 +49,7 @@
             <dl class="av4-kv"><div><dt>团队名称</dt><dd>{{ item.name }}</dd></div><div><dt>当前角色</dt><dd>{{ teamRoleLabel(item.role) }}</dd></div></dl>
             <div class="av4-callout"><AccountIcon name="sparkle" />{{ label(item) }}。团队套餐和共享积分不会随个人账号注销转移。</div>
             <div v-if="item.kind==='JOINED_TEAM'" class="av4-role-grid">
-              <div class="closure-note"><strong>提交注销时</strong><p>依据团队状态生成申请；需要审批的团队由有权限的成员处理。</p></div>
+              <div class="closure-note"><strong>进入本人验证时</strong><p>通知团队所有者和管理员，仅作知会，无需审批。</p></div>
               <div class="closure-note"><strong>注销完成时</strong><p>撤销本人登录和团队访问权限，已有平台广告不会自动暂停。</p></div>
             </div>
           </template>
@@ -66,7 +61,7 @@
           <p class="av4-muted">其他成员不会继承你的平台授权。<template v-if="scope.detachedBindings">另有 {{ scope.detachedBindings }} 个历史绑定，不会随注销立即释放。</template></p>
         </section>
         <div class="av4-actions">
-          <button class="av4-button" type="button" :disabled="busy" @click="emit('close')">取消</button>
+          <button class="av4-button" type="button" :disabled="busy" @click="receipt?.progress.status==='STARTED' ? cancel() : emit('close')">取消</button>
           <button class="av4-button av4-button--primary" type="button" :disabled="busy || loading || blocked" @click="begin">下一步：验证本人</button>
         </div>
       </template>
@@ -82,14 +77,12 @@
           <h2>验证本人身份</h2>
           <dl class="av4-kv"><div><dt>绑定手机号</dt><dd>{{ scope.maskedPhone }}</dd></div></dl>
           <form :id="formId" class="av4-stack" @submit.prevent="submit">
-            <p v-if="usesRecentLogin" role="status">已通过本次短信登录验证，无需重复发送验证码。</p>
-            <div v-else class="closure-field">
+            <div class="closure-field">
               <label :for="formId+'-code'">注销专用 6 位验证码</label>
               <div class="av4-inline closure-code"><input :id="formId+'-code'" v-model.trim="code" class="av4-input" type="text"
                 inputmode="numeric" autocomplete="one-time-code" maxlength="6" :disabled="busy || !challenge" placeholder="输入本人收到的 6 位验证码">
                 <button class="av4-button" type="button" :disabled="busy || cooldown>0" @click="send">{{ cooldown?cooldown+' 秒后重发':challenge?'重新发送验证码':'发送验证码' }}</button></div>
               <small class="av4-muted">验证码仅用于本次注销，不可使用登录或添加成员验证码。</small>
-              <button v-if="recentLoginAvailable && !challenge" class="av4-link" type="button" :disabled="busy" @click="begin">使用本次短信登录验证</button>
             </div>
             <router-link class="av4-link" to="/account-access-appeal?purpose=CLOSURE">原手机号无法使用</router-link>
             <label class="av4-inline"><input v-model="confirmed" type="checkbox" :disabled="busy"> 我已确认以上影响，申请注销本人拾个向账号。</label>
@@ -97,9 +90,9 @@
           <div class="av4-callout av4-callout--warn"><AccountIcon name="sparkle" />注销完成后无法使用原账号登录；个人信息与业务记录按适用规则处理。</div>
         </section>
         <div class="av4-actions">
-          <button v-if="challenge" type="button" class="av4-link" :disabled="busy" @click="cancel">取消申请</button>
+          <button v-if="receipt" type="button" class="av4-link" :disabled="busy" @click="cancel">取消申请</button>
           <button type="button" class="av4-button" :disabled="busy" @click="step=1">上一步</button>
-          <button type="submit" :form="formId" class="av4-button av4-button--danger" :disabled="busy || blocked || !challenge || !confirmed || (!usesRecentLogin && !/^\d{6}$/.test(code))">确认申请注销</button>
+          <button type="submit" :form="formId" class="av4-button av4-button--danger" :disabled="busy || blocked || !challenge || !confirmed || (!/^\d{6}$/.test(code))">确认申请注销</button>
         </div>
       </template>
     </template>
@@ -113,7 +106,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, useId, watch } from 'v
 import { useRouter } from 'vue-router';
 import { useUserStore } from '@/stores/user';
 import { requestFailure } from '@/api/apiErrors';
-import { closureScope,currentClosure,sendClosureCode,startClosureFromLogin,submitClosure,cancelClosure,rememberClosure,getClosureProgress,
+import { closureScope,currentClosure,sendClosureCode,startClosure,submitClosure,cancelClosure,rememberClosure,getClosureProgress,
   closureStatus,type ClosureReceipt,type ClosureScope } from '@/features/tenant/accountClosureApi';
 import AccountClosureSteps from './AccountClosureSteps.vue';
 import AccountIcon from './AccountIcon.vue';
@@ -139,9 +132,7 @@ const clock = ref(Date.now());
 const ticker = setInterval(() => { clock.value = Date.now(); },1000);
 onUnmounted(() => clearInterval(ticker));
 const blocked = computed(() => scope.value?.services.some(item => item.requiresOwnerDisposition));
-const challenge = computed(() => receipt.value?.progress.status === 'STARTED');
-const recentLoginAvailable = computed(() => Date.parse(scope.value?.recentSmsLoginUntil ?? '') > clock.value);
-const usesRecentLogin = computed(() => Boolean(receipt.value?.recentSmsLoginBound && recentLoginAvailable.value));
+const challenge = computed(() => receipt.value?.progress.status === 'STARTED' && !!receipt.value.codeExpiresAt);
 const cooldown = computed(() => {
   const expires = receipt.value?.codeExpiresAt;
   return !expires ? 0 : Math.max(0,Math.ceil((Date.parse(expires)-240_000-clock.value)/1000));
@@ -149,7 +140,7 @@ const cooldown = computed(() => {
 function label(item: ClosureScope['services'][number]) {
   if(item.kind==='JOINED_TEAM'&&item.tenantStatus&&item.tenantStatus!=='ACTIVE')return '加入的团队 · 服务已停止';
   return item.kind === 'PERSONAL' ? '个人服务' : item.kind === 'TEAM_OWNER' ? '自有团队'
-    : item.role === 'ADMIN' ? '加入的团队 · 管理员，需所有者审批' : '加入的团队 · 需管理员审批';
+    : item.role === 'ADMIN' ? '加入的团队 · 管理员' : '加入的团队 · 协作成员';
 }
 function keep(value: ClosureReceipt) {
   receipt.value = value; clock.value = Date.now();
@@ -172,8 +163,7 @@ async function load() {
 }
 async function begin() {
   if (blocked.value || busy.value || !scope.value) return;
-  step.value=2;
-  if (recentLoginAvailable.value && !challenge.value) await prepare(true);
+  await prepare(true);
 }
 async function otherTeam(tenant: string) {
   switchError.value='';
@@ -188,11 +178,12 @@ function plan(s:ClosureScope['services'][number]) {
   return [p.planName || p.planCode || '',p.periodEnd ? '有效期至 '+shanghaiDay(new Date(p.periodEnd)) : ''].filter(Boolean).join(' · ');
 }
 async function send() { await prepare(false); }
-async function prepare(fromLogin: boolean) {
+async function prepare(startOnly: boolean) {
   if (!scope.value || blocked.value || busy.value) return;
   busy.value = true; error.value = '';
   try {
-    keep(await (fromLogin ? startClosureFromLogin : sendClosureCode)(scope.value.scopeRevision,props.aftercareToken));
+    keep(await (startOnly ? startClosure : sendClosureCode)(scope.value.scopeRevision,props.aftercareToken));
+    if (startOnly) step.value = 2;
     code.value = ''; confirmed.value = false;
   } catch (err) {
     const message = requestFailure(err).message;
@@ -202,16 +193,15 @@ async function prepare(fromLogin: boolean) {
 }
 async function submit() {
   const current = receipt.value;
-  if (!current || busy.value || blocked.value || !confirmed.value || (!usesRecentLogin.value && !/^\d{6}$/.test(code.value))) return;
+  if (!current || busy.value || blocked.value || !confirmed.value || (!/^\d{6}$/.test(code.value))) return;
   busy.value = true; error.value = '';
   try {
     let next;
-    try { next = await submitClosure(current.progress.id,usesRecentLogin.value ? null : code.value,confirmed.value,props.aftercareToken); }
+    try { next = await submitClosure(current.progress.id,code.value,confirmed.value,props.aftercareToken); }
     catch (err) {
       // A lost response is checked using the original receipt; never resubmit automatically.
       const progress = await getClosureProgress({ id: current.progress.id, receipt: current.receipt }).catch(() => null);
       if (!progress || progress.status === 'STARTED') {
-        if (usesRecentLogin.value) scope.value = await closureScope(props.aftercareToken).catch(() => scope.value);
         throw err;
       }
       next = progress;
@@ -219,7 +209,11 @@ async function submit() {
     keep({ ...current, progress: next });
     code.value = ''; confirmed.value = false;
     if (next.status === 'COMPLETED' || next.status === 'PENDING_APPROVAL') await viewProgress();
-    else scope.value = await closureScope(props.aftercareToken);
+    else {
+      step.value = 1;
+      error.value = closureStatus(next);
+      scope.value = await closureScope(props.aftercareToken);
+    }
   } catch (err) { error.value = requestFailure(err).message; }
   finally { busy.value = false; }
 }

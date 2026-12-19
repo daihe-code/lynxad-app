@@ -306,16 +306,16 @@ class MysqlSchemaSmokeIT {
         jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'MEMBER',?),(?,?,'OWNER',?)",
                 tenant.value(),applicant.value(),UUID.randomUUID().toString(),tenant.value(),reviewer.value(),UUID.randomUUID().toString());
         var sandboxSms=new java.util.concurrent.atomic.AtomicReference<String>();
-        var service=new AccountClosureService(jdbc,(phone,otp) -> sandboxSms.set(otp),closureHashes,properties,
-                new AccountClosureInbox(jdbc),closureJwt,transactionManager);
+        var service=new AccountClosureService(jdbc,new com.lynx.ad.modules.tenant.domain.port.SmsGateway() {
+            public void send(com.lynx.ad.common.domain.PhoneNumber phone,String otp) { throw new AssertionError("login SMS"); }
+            public void sendClosure(com.lynx.ad.common.domain.PhoneNumber phone,String otp) { sandboxSms.set(otp); }
+        },closureHashes,properties,
+                new AccountClosureInbox(jdbc),transactionManager);
         TenantContext.set(new TenantPrincipal(applicant,Optional.of(tenant),Optional.of(MemberRole.MEMBER),SysRole.USER));
         try {
             var receipt=service.send(closurePreview.preview().scopeRevision());
-            assertEquals("PENDING_APPROVAL",service.submit(receipt.progress().id(),sandboxSms.get(),true).status());
-            assertEquals("ACTIVE",jdbc.queryForObject("SELECT status FROM sys_user WHERE id=?",String.class,applicant.value()));
+            assertEquals("COMPLETED",service.submit(receipt.progress().id(),sandboxSms.get(),true).status());
             TenantContext.set(new TenantPrincipal(reviewer,Optional.of(tenant),Optional.of(MemberRole.OWNER),SysRole.USER));
-            assertEquals(1,service.approvals().size());
-            service.decide(receipt.progress().id(),true);
             assertEquals(0,service.approvals().size());
             TenantContext.clear();
             assertEquals("COMPLETED",service.readReceipt(receipt.progress().id(),receipt.receipt()).status());

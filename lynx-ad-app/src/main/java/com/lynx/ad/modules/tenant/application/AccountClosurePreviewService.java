@@ -42,11 +42,10 @@ public class AccountClosurePreviewService {
         String phone=jdbc.query("SELECT phone FROM sys_user WHERE id=? AND status='ACTIVE'",(r,i)->r.getString(1),user)
                 .stream().findFirst().orElseThrow(()->new BizException(401,"账号身份不可用"));
         Instant now=Instant.now();
-        // The current schema has no dedicated tenant kind; the same recorded member history as ownership transfer distinguishes teams.
         var services=jdbc.query("""
                 SELECT t.id,t.name,t.status AS tenant_status,m.member_role,m.status AS member_status,
                   CASE WHEN m.member_role<>'OWNER' THEN 'JOINED_TEAM'
-                       WHEN t.workspace_kind='TEAM' OR EXISTS (SELECT 1 FROM tenant_member h WHERE h.tenant_id=m.tenant_id AND h.user_id<>m.user_id AND h.member_role<>'OWNER') THEN 'TEAM_OWNER'
+                       WHEN %s THEN 'TEAM_OWNER'
                        ELSE 'PERSONAL' END AS scope_kind,
                   (SELECT COUNT(*) FROM ad_account_binding b WHERE b.tenant_id=m.tenant_id AND b.bound_user_id=m.user_id AND b.status<>'RELEASED') AS own_bindings,
                   (SELECT COUNT(*) FROM tenant_member c JOIN sys_user cu ON cu.id=c.user_id AND cu.status='ACTIVE'
@@ -54,7 +53,7 @@ public class AccountClosurePreviewService {
                 FROM tenant_member m JOIN sys_tenant t ON t.id=m.tenant_id
                 WHERE m.user_id=? AND m.status IN ('ACTIVE','DISABLED')
                 ORDER BY m.created_at,t.id
-                """,(r,i)->{
+                """.formatted(WorkspaceTeamIdentity.TEAM),(r,i)->{
             var kind=Kind.valueOf(r.getString("scope_kind"));
             String status=r.getString("tenant_status");
             boolean ownerDisposition=kind==Kind.TEAM_OWNER && !List.of("TERMINATED","DELETED").contains(status);
@@ -74,7 +73,7 @@ public class AccountClosurePreviewService {
                   AND NOT EXISTS (SELECT 1 FROM tenant_member m WHERE m.tenant_id=b.tenant_id AND m.user_id=b.bound_user_id AND m.status IN ('ACTIVE','DISABLED'))
                 """,Integer.class,user);
         return new Preview(AuthCommandService.maskPhone(phone),List.copyOf(result),detached,false,
-                AccountClosureService.scopeRevision(jdbc,user),AccountClosureService.availableSmsLoginUntil(jdbc,principal,now));
+                AccountClosureService.scopeRevision(jdbc,user),null);
     }
 
     private PersonalBilling personalBilling(String tenant,Instant now) {

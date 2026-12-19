@@ -13,7 +13,7 @@
         <div class="av4-inline"><label v-for="item in legacyOptions" :key="item"><input v-model="legacy" type="checkbox" :value="item" :disabled="busy"> {{ teamRoleLabel(item) }}</label></div>
       </div>
       <template v-if="!member">
-        <label class="member-field">协作者手机号 <span aria-hidden="true">*</span>
+        <label class="member-field"><span>协作者手机号 <span aria-hidden="true">*</span></span>
           <input v-model.trim="phone" class="av4-input" type="tel" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="输入协作者本人手机号"
             :readonly="!!challenge" :disabled="busy" required @input="phoneError=''">
           <small class="av4-muted">当前团队：{{ workspaceName }}<template v-if="remainingSeats != null"> · 剩余 {{ remainingSeats }} 个成员名额。</template></small>
@@ -23,10 +23,11 @@
           <label :for="codeId">6 位验证码 <span aria-hidden="true">*</span></label>
           <div class="av4-inline member-code">
             <input :id="codeId" v-model.trim="code" class="av4-input" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code"
-              placeholder="输入协作者收到的 6 位验证码" :disabled="busy || !challenge" @input="error=''">
+              placeholder="输入 6 位加入码" :disabled="busy || !challenge" @input="error=''">
             <button class="av4-button" type="button" :disabled="busy || cooldown>0 || remainingSeats===0" @click="send">{{ cooldown ? cooldown+' 秒后重发' : '发送验证码' }}</button>
           </div>
-          <small class="av4-muted">验证码发送至协作者本人手机，仅用于本次加入团队。</small>
+          <small v-if="challenge" class="av4-muted" role="status">已发送至 {{ phone.slice(0,3) }}****{{ phone.slice(-4) }}，5 分钟内有效，仅用于加入当前团队。</small>
+          <small v-else class="av4-muted">验证码发送至协作者本人手机，仅用于本次加入团队。</small>
           <button v-if="challenge" class="av4-link" type="button" :disabled="busy" @click="changeDetails">更改手机号或角色</button>
         </div>
         <div class="av4-callout">
@@ -53,7 +54,7 @@ import { cancelTeamJoinCode,changeChild,childRoleDescriptions,joinTeam,sendTeamJ
 import AccountIcon from './AccountIcon.vue';
 import AccountModal from './AccountModal.vue';
 const props=defineProps<{owner:boolean;workspaceName:string;member?:WorkspaceDirectoryMember;remainingSeats?:number}>();
-const emit=defineEmits<{close:[];saved:[]}>();
+const emit=defineEmits<{close:[];saved:[];capacity:[]}>();
 const formId=useId(),codeId=useId(),busy=ref(false),phone=ref(''),phoneError=ref(''),code=ref(''),error=ref(''),challenge=ref(''),cooldown=ref(0);
 const roles=computed<FixedTeamRole[]>(()=>props.owner?['MEMBER','ADMIN']:['MEMBER']);
 const legacyOptions=Object.keys(childRoleDescriptions) as ChildRole[];
@@ -65,7 +66,7 @@ const name=computed(()=>props.member?.nickname||props.member?.phone||'该成员'
 const description=computed(()=>props.member ? name.value+' · 角色变化不改变广告账户绑定人' : '先确定成员角色，再验证协作者本人手机号；验证通过后加入当前团队。');
 const changed=computed(()=>role.value ? role.value!==props.member?.role : !!props.member && !isFixed(props.member.role) && legacy.value.length>0 &&
   (legacy.value.length!==initialRoles.length || legacy.value.some(r=>!initialRoles.includes(r))));
-const canSubmit=computed(()=>props.member? props.owner&&changed.value : !!role.value && !!challenge.value && /^\d{6}$/.test(code.value));
+const canSubmit=computed(()=>props.member? props.owner&&changed.value : props.remainingSeats!==0 && !!role.value && !!challenge.value && /^\d{6}$/.test(code.value));
 const notice=computed(()=>{
   if(!props.member) return role.value==='ADMIN' ? '管理员可以查看团队账户及用量、管理协作成员；仍仅操作本人绑定的广告账户。' : '';
   if(!changed.value) return '请选择不同角色后保存。';
@@ -84,7 +85,7 @@ async function send(){
     const until=Date.now()+response.cooldownSec*1000;
     cooldown.value=response.cooldownSec;
     timer=setInterval(()=>{cooldown.value=Math.max(0,Math.ceil((until-Date.now())/1000));if(!cooldown.value)clearInterval(timer);},250);
-  }catch(e){const failure=requestFailure(e,{method:'POST'});if(failure.code===1911||failure.code===1001)phoneError.value=failure.message;else error.value=failure.message;}
+  }catch(e){const failure=requestFailure(e,{method:'POST'});if(failure.code===1910)emit('capacity');if(failure.code===1911||failure.code===1001)phoneError.value=failure.message;else error.value=failure.message;}
   finally{busy.value=false;}
 }
 async function changeDetails(){
@@ -100,7 +101,11 @@ async function submit(){
     if(props.member)await changeChild(props.member.id,role.value?{role:role.value}:{roles:legacy.value});
     else if(role.value){await joinTeam(challenge.value,phone.value,role.value,code.value);clearChallenge();}
     ElMessage.success(props.member?'角色已保存':'成员已添加');emit('saved');
-  }catch(e){error.value=requestFailure(e,{method:props.member?'PUT':'POST'}).message;}
+  }catch(e){
+    const failure=requestFailure(e,{method:props.member?'PUT':'POST'});
+    if(failure.code===1910)emit('capacity');
+    error.value=failure.message;
+  }
   finally{busy.value=false;}
 }
 onBeforeUnmount(()=>{if(challenge.value)void cancelTeamJoinCode(challenge.value).catch(()=>{});clearChallenge();});
@@ -111,4 +116,5 @@ onBeforeUnmount(()=>{if(challenge.value)void cancelTeamJoinCode(challenge.value)
 .member-field { display: grid; gap: 6px; }
 .member-field [aria-hidden] { color: var(--av4-danger); }
 .member-code .av4-input { flex: 1; }
+@media(max-width:480px){.member-code .av4-input { font-size:14px; }}
 </style>

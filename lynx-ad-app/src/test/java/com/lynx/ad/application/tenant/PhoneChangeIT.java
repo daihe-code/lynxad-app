@@ -26,7 +26,7 @@ class PhoneChangeIT extends AbstractContainerIT {
     private ObjectMapper mapper;
 
     @Test
-    void rebindKeepsCurrentJwtAndOldPhoneCannotLogin() throws Exception {
+    void legacyRebindCannotChangeTheLoginIdentifier() throws Exception {
         String oldPhone = "13900002008";
         String newPhone = "13900002009";
         var session = TenantAuthSupport.onboard(mvc, mapper, oldPhone, "换绑店");
@@ -38,17 +38,9 @@ class PhoneChangeIT extends AbstractContainerIT {
                         "/api/v1/tenant/users/me/phone",
                         "{\"phone\":\"" + newPhone + "\",\"code\":\"123456\"}",
                         session.token()));
-        assertEquals(0, changed.path("code").asInt());
+        assertEquals(403, changed.path("code").asInt());
         JsonNode me = TenantAuthSupport.json(mapper, TenantAuthSupport.get(mvc, "/api/v1/tenant/users/me", session.token()));
         assertEquals(0, me.path("code").asInt());
-        assertEquals(newPhone, me.path("data").path("phone").asText());
-        JsonNode oldPwd = TenantAuthSupport.json(
-                mapper,
-                TenantAuthSupport.post(
-                        mvc,
-                        "/api/v1/tenant/auth/password/login",
-                        "{\"phone\":\"" + oldPhone + "\",\"password\":\"Passw0rd!\"}",
-                        null));
-        assertEquals(1101, oldPwd.path("code").asInt());
+        assertEquals(oldPhone, me.path("data").path("phone").asText());
     }
 }

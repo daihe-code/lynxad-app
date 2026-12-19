@@ -6,7 +6,10 @@ import com.lynx.ad.modules.tenant.api.dto.CurrentUserResponse;
 import com.lynx.ad.modules.tenant.api.dto.LoginResponse;
 import com.lynx.ad.modules.tenant.api.dto.OnboardingRequest;
 import com.lynx.ad.modules.tenant.api.dto.UpdatePasswordRequest;
-import com.lynx.ad.modules.tenant.api.dto.UpdatePhoneRequest;
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.Set;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PatchMapping;
 import com.lynx.ad.modules.tenant.api.dto.UpdateProfileRequest;
 import com.lynx.ad.modules.tenant.application.AccountCommandService;
 import com.lynx.ad.modules.tenant.application.AuthCommandService;
@@ -61,9 +64,32 @@ public class TenantUserController {
         return onboarding(req, response);
     }
 
+    private static final Set<String> PROFILE_FIELDS = Set.of("nickname","email","companyName","industry","companyScale");
+
     @PutMapping("/me/profile")
-    public ApiResponse<CurrentUserResponse> profile(@RequestBody UpdateProfileRequest req) {
-        return ApiResponse.ok(accountCommandService.updateProfile(TenantContext.userId(), req));
+    public ResponseEntity<ApiResponse<CurrentUserResponse>> profile(@RequestBody JsonNode body) {
+        if (!allowedFields(body, PROFILE_FIELDS)) return invalidProfile();
+        var req = new UpdateProfileRequest(body.path("nickname").asText(null),body.path("email").asText(null),
+                body.path("companyName").asText(null),body.path("industry").asText(null),body.path("companyScale").asText(null));
+        return ResponseEntity.ok(ApiResponse.ok(accountCommandService.updateProfile(TenantContext.userId(),req)));
+    }
+
+    @PatchMapping("/me/profile")
+    public ResponseEntity<ApiResponse<CurrentUserResponse>> nickname(@RequestBody JsonNode body) {
+        String value = body.path("nickname").asText("").strip();
+        if (!allowedFields(body,Set.of("nickname")) || value.isBlank() || value.length()>32) return invalidProfile();
+        return ResponseEntity.ok(ApiResponse.ok(accountCommandService.updateNickname(TenantContext.userId(),value)));
+    }
+
+    private static boolean allowedFields(JsonNode body, Set<String> allowed) {
+        if (!body.isObject() || body.isEmpty()) return false;
+        for (var field : body.properties())
+            if (!allowed.contains(field.getKey()) || !(field.getValue().isTextual() || field.getValue().isNull())) return false;
+        return true;
+    }
+
+    private static ResponseEntity<ApiResponse<CurrentUserResponse>> invalidProfile() {
+        return ResponseEntity.unprocessableEntity().body(ApiResponse.fail(422,"请检查个人资料字段；绑定手机暂不支持更换"));
     }
 
     @PutMapping("/me/password")
@@ -74,7 +100,7 @@ public class TenantUserController {
     }
 
     @PutMapping("/me/phone")
-    public ApiResponse<CurrentUserResponse> phone(@RequestBody UpdatePhoneRequest req) {
-        return ApiResponse.ok(accountCommandService.updatePhone(TenantContext.userId(), req));
+    public ApiResponse<CurrentUserResponse> phone() {
+        return ApiResponse.failWithReason(403, "绑定手机暂不支持更换", "FEATURE_NOT_AVAILABLE");
     }
 }

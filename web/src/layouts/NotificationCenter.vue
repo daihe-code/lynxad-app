@@ -98,7 +98,11 @@ async function visit(item: InboxMessage) {
   const billing = billingReminderRoute(item, pointsAccess.value);
   if (billing) { open.value = false; await router.push(billing); return; }
   const target = inboxPresentation(item, pointsAccess.value).destination;
-  if (target === 'workspaceTeam') { open.value = false; await router.push('/accounts?tab=team'); return; }
+  if (target === 'closureAccounts') {
+    open.value = false;
+    await router.push({path:'/accounts',query:{tab:'oauth',scope:'team',closure:item.bizId || undefined}});
+    return;
+  }
   if (target === 'pointRecharge' || target === 'pointWorkspace') {
     open.value = false;
     await router.push(target === 'pointRecharge' ? pointRechargePath : '/accounts?tab=workspace');

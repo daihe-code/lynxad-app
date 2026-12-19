@@ -7,7 +7,9 @@ export interface WorkspaceSwitchOption extends Workspace { isTeam?: boolean; dis
 export interface ClientSpace { id: string; name: string; is_default: boolean }
 export interface Wallet { available: number; frozen: number; consumed: number }
 export interface WorkspaceOverview extends Workspace { isTeam?: boolean; accountLimit: number; accountsUsed: number; clientSpaces: ClientSpace[]; wallet?: Wallet; availablePoints?: number }
-export interface AccountBinding { id: string; bound_user_id: string; client_space_id: string; status: string; advertiser_id: string; account_name: string; authorization_status: string; authorization_paths: number; handoff_membership_id?: string; reusable_at?: string; cross_team_pending?: number; platform?: string }
+export interface AccountBinding {
+  binding_version: number; account_role?: string; authorized_at?: string; grant_expired?: number; holder_deleted?: number;
+  id: string; bound_user_id: string; client_space_id: string; status: string; advertiser_id: string; account_name: string; authorization_status: string; authorization_paths: number; handoff_membership_id?: string; reusable_at?: string; cross_team_pending?: number; platform?: string }
 const base = '/api/v1/tenant/workspaces';
 const teamPath = `${base}/current/team`;
 export const listWorkspaces = () => apiGet<Workspace[]>(base);
@@ -16,6 +18,13 @@ export const switchWorkspace = (id: string) => apiPost<{ token: string }>(`${bas
 export const workspaceOverview = (signal?: AbortSignal) => apiGet<WorkspaceOverview>(`${base}/current`,
   signal ? { signal, headers: { 'X-Quiet-Request': 'true' } } : undefined);
 export const workspaceAccounts = () => apiGet<AccountBinding[]>(`${base}/current/accounts`);
+export interface AccountPlan {
+  planId: string; qcPlanId?: string; name: string; status: string; qcStatus?: string; createdAt: string;
+}
+export const accountPlans = (id: string, page: number, signal: AbortSignal) =>
+  apiGet<{ records: AccountPlan[]; total: number }>(`${base}/current/accounts/${encodeURIComponent(id)}/plans`,
+    { params: { page }, signal, headers: { 'X-Quiet-Request': 'true' } });
+export const closureAccounts = (closure:string) => apiGet<AccountBinding[]>(`${base}/current/accounts`, {params:{closure}});
 export interface AccountSpend { cost: number | null; bindingStartedAt: string | null; fetchedAt: string | null; warning: string | null }
 export const workspaceAccountSpend = (id: string, from: string, to: string, signal?: AbortSignal) =>
   apiGet<AccountSpend>(`${base}/current/accounts/${encodeURIComponent(id)}/spend`, { params: { from, to }, signal, headers: { 'X-Quiet-Request': 'true' } });
@@ -61,6 +70,8 @@ export const acceptOwnership = (id: string) => apiPost(`${ownershipPath}/${encod
 export const cancelOwnership = (id: string) => apiDelete(`${ownershipPath}/${encodeURIComponent(id)}`, quietTeamRequest);
 export interface HandoffRecipient { membership_id: string; user_id: string; phone: string; nickname: string }
 export const handoffRecipients = () => apiGet<HandoffRecipient[]>(`${base}/current/accounts/handoff-recipients`, quietTeamRequest);
+export const stopAccountService = (binding: AccountBinding) =>
+  apiPost(`${base}/current/accounts/${encodeURIComponent(binding.id)}/stop`, { bindingVersion: binding.binding_version }, quietTeamRequest);
 export const requestHandoff = (id: string, membershipId: string) =>
   apiPost(`${base}/current/accounts/${encodeURIComponent(id)}/handoff`, { membershipId }, quietTeamRequest);
 export type CrossHandoffStatus = 'SOURCE_REVIEW'|'WAITING_ACCEPTANCE'|'PROTECTED'|'COMPLETED'|'CANCELLED'|'EXPIRED';

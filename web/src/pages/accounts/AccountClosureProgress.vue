@@ -14,14 +14,13 @@
           <p v-if="error" class="av4-error" role="alert">{{ error }}</p>
           <div v-else-if="progress" class="progress-center" role="status">
             <span class="av4-icon" :class="{'progress-ok':completed}"><AccountIcon :name="completed?'check':'clock'" /></span>
-            <h3>{{ completed?'注销完成':progress.status==='PENDING_APPROVAL'?'待团队审批':'申请状态' }}</h3>
+            <h3>{{ completed?'注销完成':progress.status==='PENDING_APPROVAL'?'请重新核验本人':'申请状态' }}</h3>
             <p class="av4-muted">{{ closureStatus(progress) }}</p>
           </div>
           <p v-else role="status" class="av4-muted">正在查询…</p>
           <dl v-if="progress" class="av4-kv">
             <div><dt>申请编号</dt><dd>{{ progress.id }}</dd></div>
             <div><dt>本人身份</dt><dd>{{ completed?'已注销':'未注销' }}</dd></div>
-            <div v-if="progress.required"><dt>团队审批</dt><dd>{{ progress.approved }} / {{ progress.required }}</dd></div>
             <div><dt>最近更新</dt><dd>{{ time(progress.updatedAt) }}</dd></div>
           </dl>
           <template v-if="progress">

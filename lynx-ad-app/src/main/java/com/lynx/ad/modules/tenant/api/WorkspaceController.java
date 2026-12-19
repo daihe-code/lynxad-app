@@ -38,7 +38,13 @@ public class WorkspaceController {
     }
     @PostMapping("/{id}/switch") public ApiResponse<?> switchTo(@PathVariable String id) {return ApiResponse.ok(service.switchTo(id,TenantContext.userId().value()));}
     @GetMapping("/current") public ApiResponse<?> current() {return ApiResponse.ok(service.overview());}
-    @GetMapping("/current/accounts") public ApiResponse<?> accounts() {return ApiResponse.ok(service.bindings());}
+    @GetMapping("/current/accounts") public ApiResponse<?> accounts(@RequestParam(required=false) UUID closure) {
+        return ApiResponse.ok(closure==null ? service.bindings() : service.closureBindings(closure));
+    }
+    @GetMapping("/current/accounts/{id}/plans")
+    public ApiResponse<WorkspaceQueryService.AccountPlans> accountPlans(@PathVariable String id, @RequestParam(defaultValue="1") int page) {
+        return ApiResponse.ok(service.accountPlans(id,page));
+    }
     @GetMapping("/current/accounts/handoff-recipients") public ApiResponse<?> handoffRecipients() {return ApiResponse.ok(service.handoffRecipients());}
     @GetMapping("/current/points") public ApiResponse<?> ledger(@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize) {
         var member=access.require(MemberRole.OWNER,MemberRole.FINANCE);return ApiResponse.ok(points.ledger(member.tenantId(),page,pageSize));
@@ -81,6 +87,12 @@ public class WorkspaceController {
     }
     @DeleteMapping("/current/team/ownership/{id}") public ApiResponse<?> cancelOwnership(@PathVariable String id) {
         ownership.cancel(id); return ApiResponse.ok(null);
+    }
+    public record StopAccount(long bindingVersion) {}
+    @PostMapping("/current/accounts/{id}/stop")
+    public ApiResponse<?> stopAccount(@PathVariable String id, @RequestBody StopAccount body) {
+        team.stopAccount(id, body.bindingVersion());
+        return ApiResponse.ok(null);
     }
     @PostMapping("/current/accounts/{id}/handoff") public ApiResponse<?> handoff(@PathVariable String id,@RequestBody Recipient body) {
         var member=access.current();

@@ -50,95 +50,26 @@ class AccountClosureIT extends AbstractContainerIT {
     @Autowired UserRepository users;
     @MockitoBean SmsGateway sms;
 
-    @Test void recentSmsLoginLetsTheSameSessionConfirmWithoutSendingAnotherSms() throws Exception {
+    @Test void recentLoginCannotReplaceTheDedicatedProofAndStartIsIdempotent() throws Exception {
         String phone="13900009061";
         var applicant=user(phone);
         var personal=tenant();
         member(applicant,personal,MemberRole.OWNER);
         String token=smsLogin(phone);
         var scope=data(call(get(ROOT+"-preview"),token,null));
-        assertTrue(Instant.parse(scope.path("recentSmsLoginUntil").asText()).isAfter(Instant.now()));
         var receipt=data(call(post(ROOT+"/start"),token,Map.of("scopeRevision",scope.path("scopeRevision").asText())));
-        assertTrue(receipt.path("recentSmsLoginBound").asBoolean());
+        assertFalse(receipt.path("recentSmsLoginBound").asBoolean());
         String id=receipt.path("progress").path("id").asText();
         String key=receipt.path("receipt").asText();
         assertEquals(id,data(call(post(ROOT+"/start"),token,Map.of("scopeRevision",scope.path("scopeRevision").asText())))
                 .path("progress").path("id").asText());
         assertEquals(400,submitRecent(token,id,false).path("code").asInt());
-        // Even a recent password session of the same authenticated account cannot use the SMS proof.
-        jdbc.update("UPDATE sys_user SET password_hash=? WHERE id=?",hashes.hash("TestingPass2026"),applicant.value());
-        String passwordToken=data(call(post("/api/v1/tenant/auth/password/login"),null,
-                Map.of("phone",phone,"password","TestingPass2026"))).path("token").asText();
-        assertEquals(409,submitRecent(passwordToken,id,true).path("code").asInt());
+        assertEquals(400,submitRecent(token,id,true).path("code").asInt());
         assertEquals("ACTIVE",userStatus(applicant));
-        // Replacing credentials invalidates the original session rather than refreshing its proof.
-        assertEquals(401,submitRecent(token,id,true).path("code").asInt());
         assertEquals("STARTED",data(progress(id,key)).path("status").asText());
-        verify(sms,times(1)).send(eq(new PhoneNumber(phone)),anyString());
-    }
-
-    @Test void confirmedRecentSmsSessionClosesPersonalAccountAndRejectedTeamCaseCannotReuseVerification() throws Exception {
-        String personalPhone="13900009071", teamPhone="13900009072";
-        var applicant=user(personalPhone);
-        var personal=tenant();
-        member(applicant,personal,MemberRole.OWNER);
-        String token=smsLogin(personalPhone);
-        String loginCode=sent(personalPhone);
-        assertEquals(1101,call(post("/api/v1/tenant/auth/sms/login"),null,
-                Map.of("phone",personalPhone,"code",loginCode)).path("code").asInt());
-        var receipt=data(call(post(ROOT+"/start"),token,Map.of("scopeRevision",preview(token))));
-        String id=receipt.path("progress").path("id").asText();
-        assertEquals(400,submit(token,id,loginCode,true).path("code").asInt());
-        assertEquals("COMPLETED",data(submitRecent(token,id,true)).path("status").asText());
-        assertEquals("DELETED",userStatus(applicant));
-        assertEquals(401,call(get(ROOT+"-preview"),token,null).path("code").asInt());
-        assertEquals("COMPLETED",data(progress(id,receipt.path("receipt").asText())).path("status").asText());
-        verify(sms,times(1)).send(eq(new PhoneNumber(personalPhone)),anyString());
-
-        var team=tenant();
-        var member=user(teamPhone);
-        var owner=user("13900009073");
-        member(member,team,MemberRole.MEMBER);
-        member(owner,team,MemberRole.OWNER);
-        String teamToken=smsLogin(teamPhone), scope=preview(teamToken);
-        var teamReceipt=data(call(post(ROOT+"/start"),teamToken,Map.of("scopeRevision",scope)));
-        String teamCase=teamReceipt.path("progress").path("id").asText();
-        assertEquals("PENDING_APPROVAL",data(submitRecent(teamToken,teamCase,true)).path("status").asText());
-        data(decide(token(owner,team,MemberRole.OWNER),teamCase,false));
-        assertEquals("REJECTED",data(progress(teamCase,teamReceipt.path("receipt").asText())).path("status").asText());
-        assertEquals(409,call(post(ROOT+"/start"),teamToken,Map.of("scopeRevision",scope)).path("code").asInt());
-        assertEquals("ACTIVE",userStatus(member));
-        assertEquals(1,noticeCount(teamCase));
-        verify(sms,times(1)).send(eq(new PhoneNumber(teamPhone)),anyString());
-    }
-
-    @Test void expiredProofWrongSessionAndOwnerGuardCannotUseTheNoSmsPath() throws Exception {
-        String phone="13900009081";
-        var applicant=user(phone);
-        var personal=tenant();
-        member(applicant,personal,MemberRole.OWNER);
-        String ordinary=token(applicant,personal,MemberRole.OWNER);
-        String revision=preview(ordinary);
-        var person=users.findById(applicant).orElseThrow();
-        String expired=jwt.issueForSmsLogin(person,Optional.of(personal),MemberRole.OWNER,Instant.now().minusSeconds(301));
-        assertFalse(data(call(get(ROOT+"-preview"),expired,null)).hasNonNull("recentSmsLoginUntil"));
-        assertEquals(409,call(post(ROOT+"/start"),expired,Map.of("scopeRevision",revision)).path("code").asInt());
-        assertEquals(409,call(post(ROOT+"/start"),ordinary,Map.of("scopeRevision",revision)).path("code").asInt());
-        var smsToken=smsLogin(phone);
-        var receipt=data(call(post(ROOT+"/start"),smsToken,Map.of("scopeRevision",revision)));
-        String id=receipt.path("progress").path("id").asText();
-        assertEquals(409,submitRecent(expired,id,true).path("code").asInt());
-        // A different fresh SMS-authenticated session for the same user cannot submit this case.
-        String different=jwt.issueForSmsLogin(person,Optional.of(personal),MemberRole.OWNER,Instant.now());
-        assertEquals(409,submitRecent(different,id,true).path("code").asInt());
-        String switched=data(call(post("/api/v1/tenant/workspaces/"+personal.value()+"/switch"),smsToken,null)).path("token").asText();
-        assertEquals(409,submitRecent(switched,id,true).path("code").asInt());
-        var teammate=user("13900009082");
-        member(teammate,personal,MemberRole.MEMBER);
-        assertEquals(409,call(post(ROOT+"/start"),smsToken,Map.of("scopeRevision",preview(smsToken))).path("code").asInt());
-        assertEquals("STALE",data(submitRecent(smsToken,id,true)).path("status").asText());
-        assertEquals("ACTIVE",userStatus(applicant));
-        verify(sms,times(1)).send(eq(new PhoneNumber(phone)),anyString());
+        var challenge=started(token,preview(token));
+        assertEquals(id,challenge.at("/progress/id").asText());
+        assertEquals("COMPLETED",data(submit(token,id,sent(phone),true)).path("status").asText());
     }
 
     @Test void personalAccountNeedsItsOwnCodeAndConfirmationAndKeepsAReadOnlyReceiptAfterRevocation() throws Exception {
@@ -173,7 +104,7 @@ class AccountClosureIT extends AbstractContainerIT {
         assertEquals("COMPLETED",data(progress(id,key)).path("status").asText());
     }
 
-    @Test void twoTeamsApproveSeparatelyAndNoticesArePrivateWithoutChangingExistingDelivery() throws Exception {
+    @Test void twoTeamsAreNotifiedWithoutApprovalAndNoticesArePrivateWithoutChangingExistingDelivery() throws Exception {
         var applicant = user("13900009021");
         var firstOwner = user("13900009022");
         var admin = user("13900009023");
@@ -211,22 +142,14 @@ class AccountClosureIT extends AbstractContainerIT {
         assertTrue(closureNotices(adminFirstToken).getFirst().path("unread").asBoolean());
 
         String code=sent("13900009021");
-        var waiting=data(submit(applicantToken,id,code,true));
-        assertEquals("PENDING_APPROVAL",waiting.path("status").asText());
-        assertEquals(2,waiting.path("required").asInt());
-        assertEquals("PENDING_APPROVAL",data(submit(applicantToken,id,code,true)).path("status").asText());
         assertEquals(0,data(call(get(ROOT+"/approvals"),adminSecondToken,null)).size());
-        assertEquals(403,decide(adminSecondToken,id,true).path("code").asInt());
-        assertEquals(403,decide(otherToken,id,true).path("code").asInt());
-        assertEquals(1,data(call(get(ROOT+"/approvals"),ownerToken,null)).size());
-        data(decide(adminFirstToken,id,true));
-        data(decide(adminFirstToken,id,true));
-        assertEquals(1,data(progress(id,key)).path("approved").asInt());
+        for (String reviewer : java.util.List.of(adminSecondToken,otherToken,ownerToken,adminFirstToken,secondOwnerToken))
+            assertEquals(403,decide(reviewer,id,true).path("code").asInt());
         assertEquals("ACTIVE",userStatus(applicant));
         assertEquals("ACTIVE",bindingStatus(binding));
-        assertEquals(4,noticeCount(id));
-        data(decide(secondOwnerToken,id,true));
-        data(decide(secondOwnerToken,id,true));
+        var result=data(submit(applicantToken,id,code,true));
+        assertEquals("COMPLETED",result.path("status").asText());
+        assertEquals(0,result.path("required").asInt());
         assertEquals("COMPLETED",data(progress(id,key)).path("status").asText());
         assertEquals("DELETED",userStatus(applicant));
         assertEquals("MEMBER_SUSPENDED",bindingStatus(binding));
@@ -256,10 +179,9 @@ class AccountClosureIT extends AbstractContainerIT {
         jdbc.update("UPDATE tenant_member SET member_role='OWNER' WHERE user_id=? AND tenant_id=?",teammate.value(),owned.value());
         var receipt=started(token,preview(token));
         String id=receipt.path("progress").path("id").asText(), key=receipt.path("receipt").asText();
-        assertEquals("PENDING_APPROVAL",data(submit(token,id,sent("13900009031"),true)).path("status").asText());
         jdbc.update("UPDATE tenant_member SET member_role='ADMIN' WHERE user_id=? AND tenant_id=?",teammate.value(),owned.value());
         jdbc.update("UPDATE tenant_member SET member_role='OWNER' WHERE user_id=? AND tenant_id=?",applicant.value(),owned.value());
-        data(decide(token(owner,joined,MemberRole.OWNER),id,true));
+        assertEquals("STALE",data(submit(token,id,sent("13900009031"),true)).path("status").asText());
         assertEquals("STALE",data(progress(id,key)).path("status").asText());
         assertEquals("ACTIVE",userStatus(applicant));
         assertEquals(2,noticeCount(id));
@@ -284,7 +206,7 @@ class AccountClosureIT extends AbstractContainerIT {
         assertEquals(receipt.path("receipt"),fresh.path("receipt"));
         assertEquals(1,noticeCount(id));
         var capture=ArgumentCaptor.forClass(String.class);
-        verify(sms,times(2)).send(eq(new PhoneNumber("13900009041")),capture.capture());
+        verify(sms,times(2)).sendClosure(eq(new PhoneNumber("13900009041")),capture.capture());
         String valid=capture.getValue(), invalid=valid.equals("123456") ? "234567" : "123456";
         for (int i=0;i<5;i++) assertEquals(400,submit(token,id,invalid,true).path("code").asInt());
         assertEquals(400,submit(token,id,valid,true).path("code").asInt());
@@ -293,7 +215,7 @@ class AccountClosureIT extends AbstractContainerIT {
         assertEquals("CANCELLED",data(progress(id,receipt.path("receipt").asText())).path("status").asText());
     }
 
-    @Test void rejectionKeepsTheAccountActiveAndTheTeamJoinChallengeCannotVerifyClosure() throws Exception {
+    @Test void managerCannotRejectAndTheTeamJoinChallengeCannotVerifyClosure() throws Exception {
         String phone="13900009051";
         var applicant=user(phone);
         var owner=user("13900009052");
@@ -316,12 +238,11 @@ class AccountClosureIT extends AbstractContainerIT {
                 VALUES(?,?,?,?,0,?,'MEMBER',?,'SENT',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+interval '5 minutes')
                 """,joinId,unrelated.value(),owner.value(),managerMembership,phone,hashes.hash(joinId+":"+joinCode));
         assertEquals(400,submit(own,id,joinCode,true).path("code").asInt());
-        assertEquals("PENDING_APPROVAL",data(submit(own,id,code,true)).path("status").asText());
         assertEquals(403,decide(reviewerOther,id,true).path("code").asInt());
-        data(decide(reviewer,id,false));
-        assertEquals("REJECTED",data(progress(id,key)).path("status").asText());
+        assertEquals(403,decide(reviewer,id,false).path("code").asInt());
+        assertEquals("STARTED",data(progress(id,key)).path("status").asText());
         assertEquals("ACTIVE",userStatus(applicant));
-        assertEquals(409,decide(reviewer,id,true).path("code").asInt());
+        assertEquals(403,decide(reviewer,id,true).path("code").asInt());
         assertEquals(1,noticeCount(id));
     }
 
@@ -335,7 +256,9 @@ class AccountClosureIT extends AbstractContainerIT {
     }
     private String smsLogin(String phone) throws Exception {
         data(call(post("/api/v1/tenant/auth/sms/send"),null,Map.of("phone",phone)));
-        return data(call(post("/api/v1/tenant/auth/sms/login"),null,Map.of("phone",phone,"code",sent(phone))))
+        var code=ArgumentCaptor.forClass(String.class);
+        verify(sms).send(eq(new PhoneNumber(phone)),code.capture());
+        return data(call(post("/api/v1/tenant/auth/sms/login"),null,Map.of("phone",phone,"code",code.getValue())))
                 .path("token").asText();
     }
     private JsonNode decide(String token,String id,boolean approve) throws Exception {
@@ -351,7 +274,7 @@ class AccountClosureIT extends AbstractContainerIT {
     }
     private String sent(String phone) {
         var code=ArgumentCaptor.forClass(String.class);
-        verify(sms).send(eq(new PhoneNumber(phone)),code.capture());
+        verify(sms).sendClosure(eq(new PhoneNumber(phone)),code.capture());
         assertTrue(code.getValue().matches("[0-9]{6}"));
         return code.getValue();
     }

@@ -1,6 +1,6 @@
 <template>
   <AccountShell active="team">
-    <template #head-actions><button type="button" class="av4-button av4-button--primary" :disabled="busy || !directory || available===0" @click="invite=true">＋ 添加成员</button></template>
+    <template #head-actions><button type="button" class="av4-button av4-button--primary" :disabled="busy || !directory || !user.paidAccess || available===0" @click="invite=true">＋ 添加成员</button></template>
   <div v-loading="loading" class="av4-stack">
     <section class="av4-card" aria-label="团队成员">
       <div class="av4-card-head"><h2>团队成员</h2></div>
@@ -24,7 +24,7 @@
                   <span><strong>{{ name(row) }}</strong> <small v-if="self(row)" class="av4-badge av4-badge--neutral">我</small><br><small class="av4-muted">{{ row.phone || '—' }}</small></span>
                 </div></td>
                 <td><span class="av4-badge" :class="{'av4-badge--neutral':row.role==='MEMBER'}">{{ teamRoleLabel(row.role) }}</span></td>
-                <td>{{ accountsError?'—':bound(row).length+' 个' }}<br><small v-if="!accountsError && bound(row).length" class="av4-muted">本人唯一绑定</small></td>
+                <td><span class="mobile-caption">绑定账户：</span>{{ accountsError?'—':bound(row).length+' 个' }}<br><small v-if="!accountsError && bound(row).length" class="av4-muted">本人唯一绑定</small></td>
                 <td><span class="av4-badge" :class="row.status==='ACTIVE'?'av4-badge--ok':'av4-badge--neutral'">{{ row.status==='ACTIVE'?'正常':'已停用' }}</span></td>
                 <td><div class="av4-inline member-actions">
                   <router-link v-if="self(row)" class="av4-link" :to="accountSecurityPath">个人信息</router-link>
@@ -67,15 +67,8 @@
       <button v-if="owner" class="av4-link" type="button" :disabled="busy || !recipients.length" @click="transferring=true">转让所有权</button>
       <router-link class="av4-link" to="/accounts?tab=benefits">查看团队用量</router-link>
     </div>
-    <section v-if="closureQueue.length || closureError" class="av4-card">
-      <div class="av4-card-head"><h2>账号注销审批</h2></div>
-      <p v-if="closureError" class="av4-error" role="alert">{{ closureError }} <button type="button" class="av4-link" @click="loadClosures">重试</button></p>
-      <div v-for="item in closureQueue" :key="item.requestId" class="av4-inline">
-        <span>成员 {{ item.maskedPhone }} 申请注销本人账号</span><button type="button" class="av4-link" :disabled="!!closing" @click="review(item,true)">同意</button><button type="button" class="av4-link" :disabled="!!closing" @click="review(item,false)">拒绝</button>
-      </div>
-    </section>
 
-    <TeamMemberDialog v-if="invite || editing" :owner="owner" :workspace-name="workspaceName" :member="editing" :remaining-seats="available" @close="closeForm" @saved="closeForm();load()" />
+    <TeamMemberDialog v-if="invite || editing" :owner="owner" :workspace-name="workspaceName" :member="editing" :remaining-seats="available" @capacity="load" @close="closeForm" @saved="closeForm();load()" />
     <AccountRolePermissions v-if="permissions" @close="permissions=false" />
     <OwnershipTransferDialog v-if="transferring" :recipients="recipients" @close="transferring=false" @sent="transferring=false" />
     <AccountModal v-if="disabling" class="av4-member-modal" expanded :title="'停用'+teamRoleLabel(disabling.role)" :busy="busy"
@@ -93,7 +86,7 @@
       <div v-for="binding in bound(viewing)" :key="binding.id" class="av4-inline av4-between"><span>{{ binding.account_name || binding.advertiser_id }}</span><button type="button" class="av4-link" @click="detail=binding">详情</button></div>
       <template #footer><button type="button" class="av4-button" @click="viewing=undefined">关闭</button></template>
     </AccountModal>
-    <AccountSpendDrawer v-if="detail" :account="detail" :workspace-name="workspaceName" :binding-name="viewing?name(viewing):undefined" @close="detail=undefined" />
+    <AccountSpendDrawer v-if="detail" :account="detail" :may-stop="!!viewing && actions(viewing).manageable" @stopped="detail=undefined;viewing=undefined;load()" :workspace-name="workspaceName" :binding-name="viewing?name(viewing):undefined" @close="detail=undefined" />
   </div>
   </AccountShell>
 </template>
@@ -104,7 +97,6 @@ import { ElMessage,ElMessageBox } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
 import { accountLogsPath,accountSecurityPath,teamMemberActions,teamRoleLabel } from '@/features/tenant/accountNavigation';
-import { closureApprovals,decideClosure,type ClosureApproval } from '@/features/tenant/accountClosureApi';
 import { changeChild,removeChild,workspaceAccounts,workspaceDirectory,type AccountBinding,type WorkspaceDirectory,type WorkspaceDirectoryMember } from '@/features/tenant/workspaceApi';
 import AccountIcon from './AccountIcon.vue';
 import AccountModal from './AccountModal.vue';
@@ -116,8 +108,7 @@ const user=useUserStore(),owner=computed(()=>user.me?.memberRole==='OWNER'),work
 const directory=ref<WorkspaceDirectory>(),accounts=ref<AccountBinding[]>([]),loading=ref(true),busy=ref(false),error=ref(''),actionError=ref(''),accountsError=ref('');
 const invite=ref(false),editing=ref<WorkspaceDirectoryMember>(),disabling=ref<WorkspaceDirectoryMember>(),viewing=ref<WorkspaceDirectoryMember>(),detail=ref<AccountBinding>();
 const permissions=ref(false),transferring=ref(false),failedAvatars=reactive(new Set<string>());
-const closureQueue=ref<ClosureApproval[]>([]),closureError=ref(''),closing=ref('');
-const status=ref<'ACTIVE'|'DISABLED'>('ACTIVE'),pageSize=10,page=ref(1);
+const status=ref<'ACTIVE'|'DISABLED'>('ACTIVE'),pageSize=20,page=ref(1);
 const active=computed(()=>directory.value?.members.filter(r=>r.status==='ACTIVE')??[]);
 const inactive=computed(()=>directory.value?.members.filter(r=>r.status==='DISABLED')??[]);
 const filtered=computed(()=>status.value==='ACTIVE'?active.value:inactive.value);
@@ -152,19 +143,7 @@ async function remove(row:WorkspaceDirectoryMember){
   try{await ElMessageBox.confirm('移除成员不会删除已有素材、账务或投放记录。','移除成员',{type:'warning'});}catch{return;}
   await mutate(()=>removeChild(row.id));
 }
-async function loadClosures(){
-  closureError.value='';
-  try{closureQueue.value=await closureApprovals();}catch(e){closureError.value=requestFailure(e).message;}
-}
-async function review(item:ClosureApproval,approve:boolean){
-  if(closing.value)return;
-  try{await ElMessageBox.confirm(approve?'所有相关团队审批通过后，账号将注销；已有投放不会暂停。':'拒绝后，该申请不会注销账号。','账号注销审批',{type:'warning'});}catch{return;}
-  if(closing.value)return;
-  closing.value=item.requestId;
-  try{await decideClosure(item.requestId,approve);await load();}catch(e){ElMessage.error(requestFailure(e).message);}
-  finally{await loadClosures();closing.value='';}
-}
-onMounted(()=>{void load();void loadClosures();});
+onMounted(load);
 </script>
 <style scoped>
 .members-table { min-width: 650px; }
@@ -177,5 +156,16 @@ onMounted(()=>{void load();void loadClosures();});
 .member-pagination { margin: 12px 0; }
 .member-summary { display: grid; gap: 16px; grid-template-columns: repeat(3,minmax(0,1fr)); }
 .disabled-summary { padding: 14px; border-radius: 8px; background: var(--av4-soft); }
-@media(max-width:600px) { .member-summary { grid-template-columns: 1fr; } }
+.mobile-caption { display:none; }
+@media(max-width:800px) {
+  .member-summary { grid-template-columns:1fr; }
+  .mobile-caption { display:inline; color:var(--av4-muted); }
+  .members-table { min-width:0; }
+  .members-table thead,.members-table td:nth-child(3) :is(br,small) { display:none; }
+  .members-table tr { display:flex; flex-wrap:wrap; gap:10px; align-items:center; border-bottom:1px solid var(--av4-line); padding:14px 0; }
+  .members-table td { border:none; padding:0; overflow-wrap:anywhere; }
+  .members-table td:first-child,.members-table td:last-child { width:100%; }
+  .member-actions { gap:12px; }
+  .member-actions .av4-link { min-height:32px; }
+}
 </style>

@@ -1,8 +1,8 @@
 <template>
   <div class="av4-stack">
     <section class="av4-card">
-      <div class="av4-card-head"><h2>个人信息</h2></div>
-      <dl class="av4-kv"><div><dt>姓名</dt><dd>{{ user.me?.nickname || '未设置' }}</dd></div><div><dt>绑定手机</dt><dd>{{ phoneLabel }}</dd></div></dl>
+      <div class="av4-card-head"><h2>个人信息</h2><button class="av4-link" @click="nickname=user.me?.nickname||'';error='';modal='nickname'">编辑昵称</button></div>
+      <dl class="av4-kv"><div><dt>昵称</dt><dd>{{ user.me?.nickname || '未设置' }}</dd></div><div><dt>绑定手机</dt><dd>{{ phoneLabel }}</dd></div></dl>
     </section>
 
     <section class="av4-card">
@@ -24,7 +24,7 @@
     <section class="av4-card">
       <div class="av4-card-head"><h2>当前服务</h2></div>
       <dl class="av4-kv">
-        <div><dt>服务名称</dt><dd>{{ user.me?.tenantName || '—' }}</dd></div>
+        <div><dt>服务名称</dt><dd>{{ accountServiceName(team,user.me?.tenantName,user.me?.nickname) }}</dd></div>
         <div><dt>套餐状态</dt><dd>{{ team?'团队协作':'个人工作' }} · {{ user.me?.displayPlanName || '无有效套餐' }}</dd></div>
         <div><dt>{{ team?'本人角色':'使用方式' }}</dt><dd>{{ team?teamRoleLabel(user.me?.memberRole):'仅本人使用' }}</dd></div>
       </dl>
@@ -42,6 +42,16 @@
     </section>
   </div>
 
+  <AccountModal v-if="modal==='nickname'" class="av4-member-modal" title="编辑昵称" :busy="busy" @close="modal='';error=''">
+    <form :id="formId" class="av4-stack" @submit.prevent="saveName">
+      <label class="security-field">昵称<input v-model.trim="nickname" class="av4-input" required maxlength="32" :disabled="busy"></label>
+      <p v-if="error" role="alert" class="av4-error">{{ error }}</p>
+    </form>
+    <template #footer>
+      <button class="av4-button" :disabled="busy" @click="modal='';error=''">取消</button>
+      <button :form="formId" class="av4-button av4-button--primary" :disabled="busy || !nickname || nickname===user.me?.nickname">保存</button>
+    </template>
+  </AccountModal>
   <AccountModal v-if="modal==='device'" class="av4-member-modal" expanded title="本人登录设备" description="只显示此浏览器的当前会话，与广告平台授权分开管理。" @close="modal=''">
     <div class="av4-stack"><dl class="av4-kv"><div><dt>当前设备</dt><dd>{{ device }}</dd></div><div v-if="issuedAt"><dt>会话签发</dt><dd>{{ issuedAt }}</dd></div></dl>
       <div class="av4-callout"><AccountIcon name="sparkle" />每名协作者使用独立登录身份，不共享主账户密码。</div>
@@ -73,16 +83,24 @@ import { useRouter } from 'vue-router';
 import { ElMessage,ElMessageBox } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
-import { resetPassword,sendSms } from '@/features/tenant/authApi';
+import { resetPassword,sendSms,updateNickname } from '@/features/tenant/authApi';
 import { teamRoleLabel } from '@/features/tenant/accountNavigation';
 import { leaveTeam } from '@/features/tenant/workspaceApi';
 import { resetPasswordError } from '@/pages/login/loginRecovery';
-import { maskedPhone,time } from './accountFormat';
+import { accountServiceName,maskedPhone,time } from './accountFormat';
 import AccountIcon from './AccountIcon.vue';
 import AccountModal from './AccountModal.vue';
 const user=useUserStore(),router=useRouter(),formId=useId(),codeId=useId();
 const team=computed(()=>!!user.me?.teamWorkspace),phoneLabel=computed(()=>maskedPhone(user.me?.phone));
-const modal=ref<''|'device'|'password'>(''),leaving=ref(false),busy=ref(false),error=ref(''),code=ref(''),password=ref(''),cooldown=ref(0);
+const nickname=ref('');
+async function saveName(){
+  if(busy.value||!nickname.value)return;
+  busy.value=true;error.value='';
+  try{await updateNickname(nickname.value);await user.loadMe();modal.value='';ElMessage.success('昵称已保存');}
+  catch(e){error.value=requestFailure(e).message;}
+  finally{busy.value=false;}
+}
+const modal=ref<''|'nickname'|'device'|'password'>(''),leaving=ref(false),busy=ref(false),error=ref(''),code=ref(''),password=ref(''),cooldown=ref(0);
 let timer:ReturnType<typeof setInterval>|undefined;
 const ua=navigator.userAgent;
 const platform=/iPhone|iPad/.test(ua)?'iOS':/Android/.test(ua)?'Android':/Windows/.test(ua)?'Windows':/Mac/.test(ua)?'Mac':/Linux/.test(ua)?'Linux':'未知系统';

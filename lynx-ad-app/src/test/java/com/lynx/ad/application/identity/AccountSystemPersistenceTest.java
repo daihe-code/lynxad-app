@@ -1006,15 +1006,19 @@ public class AccountSystemPersistenceTest {
         Instant paidByChannel=Instant.now().minus(Duration.ofDays(12)).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         when(paymentGateway.parseAndVerifyNotify(eq("callback"),anyMap()))
                 .thenReturn(new PaymentPort.PaymentNotify(payment.id(),true,"wechat-trade",12000,paidByChannel));
+        var zone=java.time.ZoneId.of("Asia/Shanghai");
+        var earliest=Instant.now().atZone(zone).plusMonths(12).toInstant();
         f.tx.execute(s -> checkout.wechatNotify("callback",Map.of()));
+        var latest=Instant.now().atZone(zone).plusMonths(12).toInstant();
         f.tx.execute(s -> checkout.wechatNotify("callback",Map.of()));
         assertEquals(OrderStatus.PAID,order.status());
         assertEquals(0,new BigDecimal("9600").compareTo(f.points.balance("a").available()));
-        var latest=Instant.now().atZone(java.time.ZoneId.of("Asia/Shanghai")).plusMonths(12).toInstant();
         var expiry=
                 f.jdbc.queryForObject("SELECT expires_at FROM point_batch WHERE tenant_id='a' AND source_key=?",
                         Timestamp.class,"recharge:"+order.id()).toInstant();
-        assertTrue(!expiry.isAfter(latest)&&expiry.isAfter(latest.minusSeconds(60)));
+        // point_batch.expires_at is TIMESTAMP(3): storage may round up to the next millisecond.
+        assertTrue(!expiry.isBefore(earliest.truncatedTo(java.time.temporal.ChronoUnit.MILLIS))
+                && expiry.isBefore(latest.plusMillis(1)), () -> "Expiry " + expiry + " outside grant window " + earliest + " – " + latest);
         assertEquals(1,f.points.ledger("a",1,10).size());
         assertEquals(0,f.points.balance("b").available().signum());
     }

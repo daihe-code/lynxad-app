@@ -144,6 +144,34 @@ public class WorkspaceTeamService {
         event(member,member.id(),"LEAVE_TEAM");
     }
 
+    /** Stop only this local binding. Keep the platform grant, the slot and the current holder. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void stopAccount(String id, long expectedVersion) {
+        var manager = lockManager();
+        String tenant = manager.tenantId();
+        String membership = jdbc.queryForList("""
+                SELECT m.membership_id FROM ad_account_binding b JOIN tenant_member m
+                    ON m.tenant_id=b.tenant_id AND m.user_id=b.bound_user_id
+                WHERE b.tenant_id=? AND b.id=? AND m.status='ACTIVE'
+                """, String.class, tenant, id).stream().findFirst()
+                .orElseThrow(() -> new BizException(404, "未找到该团队的账户绑定"));
+        var holder = managedMember(manager, membership);
+        int changed = jdbc.update("""
+                UPDATE ad_account_binding SET status='MEMBER_SUSPENDED',binding_version=binding_version+1,
+                    updated_at=CURRENT_TIMESTAMP,requires_grant_after=CURRENT_TIMESTAMP
+                WHERE tenant_id=? AND id=? AND bound_user_id=? AND status='ACTIVE' AND binding_version=?
+                """, tenant, id, holder.userId(), expectedVersion);
+        if (changed == 1) {
+            event(manager, id, "STOP_ACCOUNT_SERVICE");
+            return;
+        }
+        if (jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND id=? AND bound_user_id=?
+                    AND status='MEMBER_SUSPENDED' AND binding_version=?
+                """, Integer.class, tenant, id, holder.userId(), expectedVersion + 1) != 1)
+            throw new BizException(409, "账户绑定已变化，请刷新后再操作");
+    }
+
     private record ManagedMember(String userId, MemberRole role, String status, List<MemberRole> roles) {}
 
     private ManagedMember managedMember(WorkspaceAccess.Membership manager,String id) {

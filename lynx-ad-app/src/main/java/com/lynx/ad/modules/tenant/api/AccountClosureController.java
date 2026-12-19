@@ -19,7 +19,7 @@ public class AccountClosureController {
 
     @PostMapping("/start")
     public ResponseEntity<ApiResponse<AccountClosureService.Receipt>> start(@RequestBody ScopeConfirmation body) {
-        return noStore(service.startWithRecentLogin(body.scopeRevision()));
+        return noStore(service.start(body.scopeRevision()));
     }
 
     @PostMapping("/send")

@@ -30,7 +30,7 @@
       </section>
       <div class="av4-grid">
         <section v-if="role!=='FINANCE'" class="av4-card">
-          <div class="av4-card-head"><h2>我的广告账户</h2><router-link v-if="role!=='VIEWER'" class="av4-button" :to="{path:'/accounts',query:{tab:'oauth',modal:'add'}}">自行绑定</router-link></div>
+          <div class="av4-card-head"><h2>我的广告账户</h2><router-link v-if="role!=='VIEWER' && user.paidAccess" class="av4-button" :to="{path:'/accounts',query:{tab:'oauth',modal:'add'}}">自行绑定</router-link></div>
           <p v-if="bindError" class="av4-error" role="status">{{ bindError }}</p>
           <p v-else-if="!ownAccounts.length" class="av4-muted">暂无本人绑定的广告账户</p>
           <div v-for="binding in ownAccounts" :key="binding.id" class="overview-binding">
@@ -43,14 +43,14 @@
           <div class="av4-card-head"><h2>{{ personalMember?'本人用量与服务':'服务管理' }}</h2></div>
           <dl class="av4-kv">
             <div><dt>当前服务</dt><dd>{{ serviceName }}</dd></div>
-            <div><dt>本人身份</dt><dd>{{ teamRoleLabel(user.me?.memberRole) }}</dd></div>
+            <div v-if="isTeam"><dt>本人身份</dt><dd>{{ teamRoleLabel(user.me?.memberRole) }}</dd></div>
             <div><dt>业务操作范围</dt><dd>{{ role==='FINANCE' || role==='VIEWER' ? '仅限已分配的查看权限' : '仅本人绑定账户' }}</dd></div>
             <div v-if="teamManager"><dt>团队账户查看</dt><dd>全部成员账户，只读监督</dd></div>
             <div v-else-if="personalMember"><dt>付费任务</dt><dd>使用团队统一积分</dd></div>
             <div><dt>个人信息与安全</dt><dd><router-link class="av4-link" :to="accountSecurityPath">管理本人登录信息</router-link></dd></div>
           </dl>
           <div v-if="teamManager" class="overview-shortcuts">
-            <button class="av4-button" type="button" :disabled="!directory || seatsLeft===0" @click="invite=true"><AccountIcon name="users" />添加协作者</button>
+            <button class="av4-button" type="button" :disabled="!directory || !user.paidAccess || seatsLeft===0" @click="invite=true"><AccountIcon name="users" />添加协作者</button>
             <router-link class="av4-button" to="/accounts?tab=oauth&scope=team"><AccountIcon name="id-card" />查看团队账户</router-link>
           </div>
           <div v-if="(personalMember || !isTeam) && periodEnd" class="av4-callout overview-note">
@@ -65,7 +65,7 @@
         </section>
       </div>
       <AccountSpendDrawer v-if="detail" :account="detail" :workspace-name="overview.name" :binding-name="person" @close="detail=undefined" />
-      <TeamMemberDialog v-if="invite" :owner="owner" :workspace-name="overview.name" :remaining-seats="seatsLeft" @close="invite=false" @saved="invite=false;load()" />
+      <TeamMemberDialog v-if="invite" :owner="owner" :workspace-name="overview.name" :remaining-seats="seatsLeft" @capacity="load" @close="invite=false" @saved="invite=false;load()" />
       <PointBatchDetails v-if="focusedBatch && overview.wallet" :focus-batch="focusedBatch" @close="closeBatch" />
     </template>
   </div>
@@ -122,14 +122,16 @@ const metrics=computed<Metric[]>(()=>{
   const available=overview.value?.wallet?.available??overview.value?.availablePoints;
   if(personalMember.value)return [
     {label:'本人绑定账户',value:bindError.value?'—':n(ownAccounts.value.length),suffix:'个',cta:'管理我的账户',to:'/accounts?tab=oauth'},
-    {label:'本人进行中任务',value:n(running.value?.totals.count),suffix:'项',cta:'任务归属当前团队'},
-    {label:'本人本期已结算',value:formatLedgerPoints(taskUsage.value?.totals.used??null),suffix:'积分',cta:'查看本人用量',to:'/accounts?tab=benefits'},
+    {label:'本人进行中任务',value:n(running.value?.totals?.count),suffix:'项',cta:'任务归属当前团队'},
+    {label:'本人本期已结算',value:formatLedgerPoints(taskUsage.value?.totals?.used??null),suffix:'积分',cta:'查看本人用量',to:'/accounts?tab=benefits'},
     {label:'扣费来源',value:'团队共享',cta:'每次付费任务单独确认'},
   ];
   return [
     {label:'当前套餐',value:user.me?.displayPlanName||'—',cta:commercial.value?'管理订阅':'查看权益',to:commercial.value?'/subscription':'/accounts?tab=benefits'},
-    {label:'广告账户名额',value:n(overview.value?.accountsUsed),suffix:overview.value?'/ '+n(overview.value.accountLimit)+' 个':undefined,
-      detail:!isTeam.value&&!loading.value&&!bindError.value?`本人绑定${ownAccounts.value.length}个`:undefined,
+    {label:'广告账户名额',value:n(overview.value?.accountsUsed),suffix:overview.value?.accountLimit?'/ '+n(overview.value.accountLimit)+' 个':'个',
+      detail:loading.value||bindError.value?undefined:teamManager.value
+        ?'保护期占位 '+accounts.value.filter(b=>b.status==='RELEASING').length+' 个'
+        :!isTeam.value?'本人绑定 '+ownAccounts.value.length+' 个':undefined,
       cta:role.value==='FINANCE'?'':'管理账户',to:role.value==='FINANCE'?undefined:'/accounts?tab=oauth'},
     ...(teamManager.value ? [{label:'团队成员',value:directory.value?n(directory.value.used+1):'—',suffix:directory.value?'/ '+n(directory.value.limit+1)+' 人':undefined,cta:'管理成员',to:accountTeamPath}] : []),
     {label:available!=null&&available<0?'积分余额（欠分）':'可用积分',value:n(available),suffix:'积分',cta:'查看用量',to:'/accounts?tab=benefits',accent:true},

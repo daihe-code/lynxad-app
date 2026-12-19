@@ -28,8 +28,7 @@ export function maskedPhone(raw?: string) { return raw?.replace(/^(\d{3})\d{4}(\
 
 const spendCurrency = new Intl.NumberFormat('zh-CN', {style:'currency',currency:'CNY'});
 export function formatAccountSpend(cost?: number | null): string {
-  const value = Number(cost ?? 0);
-  return spendCurrency.format(Number.isFinite(value) ? value : 0);
+  return cost == null || !Number.isFinite(cost) ? '—' : spendCurrency.format(cost);
 }
 
 export function csvDownload(filename: string, rows: (string | number | null | undefined)[][]) {

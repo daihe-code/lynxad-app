@@ -2,7 +2,6 @@ package com.lynx.ad.modules.tenant.application;
 
 import com.lynx.ad.common.domain.CompanyScale;
 import com.lynx.ad.common.domain.Ids.UserId;
-import com.lynx.ad.common.domain.PhoneNumber;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.common.security.RequestMeta;
 import com.lynx.ad.common.security.JwtService;
@@ -13,18 +12,13 @@ import com.lynx.ad.modules.audit.application.SuccessAuditCommand;
 import com.lynx.ad.modules.audit.domain.model.AuditActionType;
 import com.lynx.ad.modules.tenant.api.dto.CurrentUserResponse;
 import com.lynx.ad.modules.tenant.api.dto.UpdatePasswordRequest;
-import com.lynx.ad.modules.tenant.api.dto.UpdatePhoneRequest;
 import com.lynx.ad.modules.tenant.api.dto.UpdateProfileRequest;
 import com.lynx.ad.modules.tenant.domain.model.PasswordHasher;
 import com.lynx.ad.modules.tenant.domain.model.Tenant;
 import com.lynx.ad.modules.tenant.domain.model.User;
-import com.lynx.ad.modules.tenant.domain.port.OtpStore;
 import com.lynx.ad.modules.tenant.domain.port.TenantRepository;
 import com.lynx.ad.modules.tenant.domain.port.UserRepository;
-import java.util.Comparator;
-import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -33,28 +27,23 @@ public class AccountCommandService {
     private final UserRepository userRepository;
     private final TenantRepository tenantRepository;
     private final PasswordHasher passwordHasher;
-    private final OtpStore otpStore;
     private final TenantQuerySupport querySupport;
     private final AuditRecorder auditRecorder;
     private final JwtService jwtService;
-    private final PhoneAccess phoneAccess;
 
     public AccountCommandService(
             UserRepository userRepository,
             TenantRepository tenantRepository,
             PasswordHasher passwordHasher,
-            OtpStore otpStore,
             TenantQuerySupport querySupport,
             AuditRecorder auditRecorder,
-            JwtService jwtService, PhoneAccess phoneAccess) {
+            JwtService jwtService) {
         this.userRepository = userRepository;
         this.tenantRepository = tenantRepository;
         this.passwordHasher = passwordHasher;
-        this.otpStore = otpStore;
         this.querySupport = querySupport;
         this.auditRecorder = auditRecorder;
         this.jwtService = jwtService;
-        this.phoneAccess = phoneAccess;
     }
 
     @Transactional
@@ -84,27 +73,13 @@ public class AccountCommandService {
         return new AuthenticatedUserUpdate(querySupport.current(userId), token);
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public CurrentUserResponse updatePhone(UserId userId, UpdatePhoneRequest req) {
-        PhoneNumber original = require(userId).phone();
-        PhoneNumber next = new PhoneNumber(req.phone());
-        phoneAccess.requireAllowed(next);
-        if (!otpStore.verifyAndConsume(next, req.code())) {
-            throw new BizException(1101, "验证码不正确或已过期");
-        }
-        Stream.of(original, next).distinct().sorted(Comparator.comparing(PhoneNumber::value))
-                .forEach(phoneAccess::lockAllowed);
-        User user = userRepository.findByIdForUpdate(userId).filter(User::isActive)
-                .orElseThrow(() -> new BizException(401, "未登录"));
-        if (!user.phone().equals(original)) throw new BizException(409, "手机号已更新，请刷新后重试");
-        userRepository.findByPhone(next).ifPresent(existing -> {
-            if (!existing.id().equals(userId)) {
-                throw new BizException(1106, "该手机号已被使用");
-            }
-        });
-        user.changePhone(next);
+    @Transactional
+    public CurrentUserResponse updateNickname(UserId userId, String nickname) {
+        User user = require(userId);
+        var p = user.profileOrCreate();
+        p.updateAccount(nickname, p.email(), p.companyName(), p.industry(), p.companyScale());
         userRepository.save(user);
-        record(user, "换绑手机");
+        record(user, "账户昵称");
         return querySupport.current(userId);
     }
 

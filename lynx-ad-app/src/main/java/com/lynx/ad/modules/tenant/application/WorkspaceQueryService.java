@@ -62,17 +62,78 @@ public class WorkspaceQueryService {
         }
         return result;
     }
+    private static final com.fasterxml.jackson.databind.ObjectMapper CATALOG = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    // Only return the matching role, never the access path or the rest of the discovery catalogue.
+    static String accountRole(String catalog, String advertiser) {
+        if (catalog == null || advertiser == null) return null;
+        try {
+            var entries = CATALOG.readTree(catalog);
+            if (entries != null && entries.isArray()) for (var entry : entries)
+                if (advertiser.equals(entry.path("advertiserId").asText()))
+                    return entry.path("accountRole").asText(null);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+            // Old authorizations without usable metadata remain visible.
+        }
+        return null;
+    }
+
+    public List<Map<String,Object>> closureBindings(UUID requestId) {
+        var actor=access.require(MemberRole.OWNER,MemberRole.ADMIN);
+        String holder=jdbc.queryForList("""
+                SELECT c.user_id FROM account_closure_notice n JOIN account_closure c ON n.request_id=c.id
+                WHERE n.tenant_id=? AND n.recipient_user_id=? AND n.request_id=?
+                """,String.class,actor.tenantId(),actor.userId(),requestId.toString())
+                .stream().findFirst().orElseThrow(()->new BizException(403,"无权查看该通知的关联账户"));
+        return bindings().stream().filter(b->holder.equals(b.get("bound_user_id"))).toList();
+    }
+
     public List<Map<String,Object>> bindings() {
         var m=access.current();boolean governance=m.role()==MemberRole.OWNER||m.role()==MemberRole.ADMIN;
-        return jdbc.queryForList("""
+        var rows = jdbc.queryForList("""
                 SELECT b.id,b.bound_user_id,b.client_space_id,b.status,b.binding_version,b.reusable_at,b.handoff_membership_id,
-                a.platform,a.advertiser_id,a.account_name,a.status AS authorization_status,
+                (SELECT s.catalog_json FROM oauth_authorization_session s
+                    WHERE s.tenant_id=a.tenant_id AND s.grant_id=a.grant_id
+                    ORDER BY s.created_at DESC,s.id DESC LIMIT 1) AS discovery_catalog,
+                a.platform,a.advertiser_id,a.account_name,a.status AS authorization_status,a.authorized_at,
+                CASE WHEN a.refresh_expires_at <= CURRENT_TIMESTAMP THEN 1 ELSE 0 END AS grant_expired,
+                CASE WHEN EXISTS (SELECT 1 FROM sys_user u WHERE u.id=b.bound_user_id AND u.status='DELETED')
+                    THEN 1 ELSE 0 END AS holder_deleted,
                 (SELECT COUNT(*) FROM account_grant_path p WHERE p.binding_id=b.id) AS authorization_paths,
                 (SELECT COUNT(*) FROM workspace_cross_team_handoff h WHERE h.source_binding_id=b.id
                     AND h.source_tenant_id=b.tenant_id AND h.status='PROTECTED') AS cross_team_pending
                 FROM ad_account_binding b JOIN oauth_account a ON a.id=b.id AND a.tenant_id=b.tenant_id WHERE b.tenant_id=?
-                """+(governance?"":" AND (b.bound_user_id=? OR b.handoff_membership_id=?)")+" ORDER BY a.authorized_at DESC",governance?new Object[]{m.tenantId()}:new Object[]{m.tenantId(),m.userId(),m.id()});
+                """+(governance?"":" AND (b.bound_user_id=? OR b.handoff_membership_id=?)")+" ORDER BY a.authorized_at DESC,b.id",governance?new Object[]{m.tenantId()}:new Object[]{m.tenantId(),m.userId(),m.id()});
+        for (var row : rows) {
+            var catalog = row.remove("discovery_catalog");
+            row.put("account_role",accountRole(Objects.toString(catalog,null),Objects.toString(row.get("advertiser_id"),null)));
+        }
+        if (!m.equals(access.current())) throw new BizException(403,"团队权限已变化，请重新查询");
+        return rows;
     }
+    public record AccountPlan(String planId,String qcPlanId,String name,String status,String qcStatus,java.time.Instant createdAt) {}
+    public record AccountPlans(List<AccountPlan> records,long total) {}
+
+    /** A local, read-only projection: viewing another member's plans grants no delivery credentials or actions. */
+    public AccountPlans accountPlans(String account, int page) {
+        if (page < 1) throw new BizException(400,"页码必须为正数");
+        var actor=access.require(MemberRole.OWNER,MemberRole.ADMIN,MemberRole.MEMBER,MemberRole.OPERATOR);
+        String tenant=actor.tenantId();
+        var binding=access.requireAccountSummary(actor,account);
+        String scope="""
+                 FROM ad_plan p JOIN ad_account_binding b ON b.tenant_id=p.tenant_id AND b.id=p.oauth_account_id
+                 WHERE p.tenant_id=? AND b.id=? AND b.binding_version=? AND b.status<>'RELEASED'
+                """;
+        long total=jdbc.queryForObject("SELECT COUNT(*)"+scope,Long.class,tenant,account,binding.version());
+        var records=jdbc.query("SELECT p.id,p.qc_plan_id,p.name,p.status,p.qc_status,p.created_at"+scope+
+                " ORDER BY p.created_at DESC,p.id DESC LIMIT 20 OFFSET ?",
+                (r,i)->new AccountPlan(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),
+                        r.getTimestamp(6).toInstant()),tenant,account,binding.version(),(page-1L)*20);
+        if (!actor.equals(access.current()) || !binding.equals(access.requireAccountSummary(actor, account)))
+            throw new BizException(403,"账户权限已变化，请重新查询");
+        return new AccountPlans(records,total);
+    }
+
     public List<Map<String,Object>> handoffRecipients() {
         var m=access.require(MemberRole.OWNER,MemberRole.ADMIN,MemberRole.MEMBER,MemberRole.OPERATOR);
         return jdbc.queryForList("""

@@ -36,22 +36,34 @@ class LiveSmsGatewayTest {
     }
 
     @Test
-    void teamJoinReusesConfiguredLoginTemplateAndSignButRequiresSixDigits() {
+    void teamAndClosureRequireDistinctTemplatesAndDoNotUseLoginSms() {
         var properties = configured();
+        var live = properties.getSms().getLive();
+        var invitation = new com.lynx.ad.modules.tenant.domain.port.SmsGateway.Invitation("测试团队","管理员","139****1234");
         var calls = new AtomicInteger();
         var gateway = new LiveSmsGateway(properties, request -> {
-            calls.incrementAndGet();
-            assertEquals(properties.getSms().getLive().getTemplateCode(),request.getTemplateCode());
             assertEquals(PHONE.value(),request.getPhoneNumbers());
             assertEquals("灵投",request.getSignName());
-            assertEquals("{\"code\":\"056031\"}",request.getTemplateParam());
+            if(calls.incrementAndGet()==1){
+                assertEquals("join",request.getTemplateCode());
+                org.junit.jupiter.api.Assertions.assertTrue(request.getTemplateParam().contains("测试团队"));
+                org.junit.jupiter.api.Assertions.assertTrue(request.getTemplateParam().contains("管理员"));
+                org.junit.jupiter.api.Assertions.assertTrue(request.getTemplateParam().contains("139****1234"));
+            }else{
+                assertEquals("closure",request.getTemplateCode());
+                assertEquals("{\"code\":\"056031\"}",request.getTemplateParam());
+            }
             return response("OK");
         });
-        assertEquals(1113,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"12345")).code());
-        gateway.sendTeamJoin(PHONE,"056031");
-        properties.getSms().getLive().setTemplateCode("");
-        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"056031")).code());
-        assertEquals(1,calls.get());
+        assertEquals(1113,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"12345",invitation)).code());
+        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"056031",invitation)).code());
+        live.setClosureTemplate(live.getTemplateCode());
+        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendClosure(PHONE,"056031")).code());
+        live.setTeamJoinTemplate("join");
+        live.setClosureTemplate("closure");
+        gateway.sendTeamJoin(PHONE,"056031",invitation);
+        gateway.sendClosure(PHONE,"056031");
+        assertEquals(2,calls.get());
     }
 
     @Test
