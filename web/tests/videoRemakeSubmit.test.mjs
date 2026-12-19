@@ -9,6 +9,25 @@ const source = readFileSync(new URL('../src/pages/creatives/VideoRemakeDialog.vu
 const { descriptor } = parse(source);
 const asJs = code => ts.transpile(code, { target: ts.ScriptTarget.ES2022 });
 
+test('原片声音分项授权，换片、撤回授权或切到静音/创意模式即清空', () => {
+  const code = descriptor.scriptSetup.content.split('const remake = ')[1].split('const rangeError = ')[0];
+  const watches = [];
+  const form = runInNewContext(asJs('const remake = ' + code + '; remake.value'), {
+    ref: value => ({ value }), computed: fn => ({ get value() { return fn(); } }),
+    watch: (_, callback) => watches.push(callback), crypto: { randomUUID: () => 'id' },
+    rights: {}, referenceLinkUrl: {}, referenceSource: {}, reference: {}, bindingId: {},
+    referenceLinkAssetId: {}, requestId: '', setupIssue: {},
+  });
+  assert.equal(form.reuseVoice || form.reuseMusic, false);
+  const [revoke, replace, update] = watches;
+  for (const reset of [() => revoke(false), replace, () => { form.audio = 'silent'; update(); },
+    () => { form.audio = 'auto'; form.mode = 'idea'; update(); }]) {
+    form.reuseVoice = form.reuseMusic = true;
+    reset();
+    assert.equal(form.reuseVoice || form.reuseMusic, false);
+  }
+});
+
 test('复刻续查只展示生成进度，不展示旧任务中的网络诊断', () => {
   const progress = descriptor.scriptSetup.content.split('const taskProgress = ')[1].split('async function loadCapability')[0];
   const task = { value: { phase: 'GENERATING', stage: 'waiting_network', error: 'ReadError 第1次恢复' } };

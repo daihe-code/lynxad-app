@@ -855,9 +855,12 @@ class VideoRemakeServiceTest {
         when(engine.remake("GET", "/capabilities", null)).thenReturn(json.createObjectNode()
                 .put("source_matching_available", true).put("product_people_supported", true)
                 .put("model_profile", "happywan_remake_v1"));
+        boolean music = "auto".equals(cast), voice = "replace".equals(cast);
         var request = new VideoRemakeService.Start(ID, "binding", "douyin", "123", ref,
                 null, null, true, !"none".equals(cast), 0, portrait, true, false, portrait == null ? cast : null,
-                new VideoRemakeService.RemakeOptions("idea", "silent", "保留揭晓", 181d, 198d, "portrait", 47, preview));
+                music || voice
+                    ? new VideoRemakeService.RemakeOptions("auto", "auto", "保留揭晓", 181d, 198d, "portrait", 47, preview, music, voice)
+                    : new VideoRemakeService.RemakeOptions("idea", "silent", "保留揭晓", 181d, 198d, "portrait", 47, preview));
         when(store.find("tenant", ID, false)).thenReturn(Optional.empty(), Optional.empty(), Optional.of(row("CREATING")));
         service.create("tenant", "actor", request);
         var captured = ArgumentCaptor.forClass(String.class);
@@ -865,7 +868,9 @@ class VideoRemakeServiceTest {
         var payload = json.readTree(captured.getValue());
         assertEquals("happywan_remake_v1", payload.path("model_profile").asText());
         assertEquals(47, payload.path("duration_seconds").intValue());
-        assertEquals("idea", payload.at("/remake/mode").asText());
+        assertEquals(music || voice ? "auto" : "idea", payload.at("/remake/mode").asText());
+        assertEquals(music, payload.at("/remake/reuse_music").asBoolean());
+        assertEquals(voice, payload.at("/remake/reuse_voice").asBoolean());
         assertTrue(payload.at("/remake/preview").isBoolean());
         assertFalse(payload.at("/remake/preview").booleanValue());
         assertTrue(payload.path("require_plan_confirmation").asBoolean());

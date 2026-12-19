@@ -100,7 +100,12 @@ public class VideoRemakeService {
         public LinkImport(String requestId, String url) { this(requestId, url, false, false); }
     }
     public record RemakeOptions(String mode, String audio, String instruction, Double start, Double end,
-                                String orientation, Integer seconds, Boolean preview) {}
+                                String orientation, Integer seconds, Boolean preview, Boolean reuseMusic, Boolean reuseVoice) {
+        public RemakeOptions(String mode, String audio, String instruction, Double start, Double end,
+                             String orientation, Integer seconds, Boolean preview) {
+            this(mode, audio, instruction, start, end, orientation, seconds, preview, false, false);
+        }
+    }
 
     private Map<String, Object> importEngineLink(String tenant, String actor, String binding, LinkImport request) {
         if (!request.rightsConfirmed()) throw input("请确认参考视频的使用授权");
@@ -282,6 +287,11 @@ public class VideoRemakeService {
         payload.put("model_profile", HAPPYWAN);
         var intent = payload.putObject("remake").put("mode", options.mode()).put("audio", options.audio())
                 .put("preview", false);
+        if (Boolean.TRUE.equals(options.reuseMusic())) intent.put("reuse_music", true);
+        if (Boolean.TRUE.equals(options.reuseVoice())) intent.put("reuse_voice", true);
+        if ((intent.has("reuse_music") || intent.has("reuse_voice"))
+                && ("silent".equals(options.audio()) || Set.of("idea", "montage").contains(options.mode())))
+            throw input("当前复刻方式不支持使用原片声音");
         if (options.start() != null) intent.put("start", options.start());
         if (options.end() != null) intent.put("end", options.end());
         if (options.instruction() != null && !options.instruction().isBlank())
@@ -986,6 +996,7 @@ public class VideoRemakeService {
         try {
             var data = detail(task);
             String stage = data.path("stage").asText();
+            if ("source_incompatible".equals(stage)) return summary(task, "source_incompatible");
             if ((data.path("reference_repair_available").asBoolean(false)||"muse_reference_repair_available".equals(stage))
                     &&!isReferenceRepair(task))
                 return summary(task, "reference_repair_available");

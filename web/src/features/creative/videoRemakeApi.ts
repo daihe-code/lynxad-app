@@ -48,7 +48,7 @@ export interface RemakeTask {
   progressSteps?: string[];
   createdAt: string;
   assetId?: string;
-  plan?: { title?: string; shots?: RemakeShot[]; hook?: string; product_action?: string; script?: string };
+  plan?: { title?: string; shots?: RemakeShot[]; hook?: string; product_action?: string; script?: string; sound_summary?: string };
   videoUrl?: string;
   coverUrl?: string;
   adNotices?: string[];
@@ -71,6 +71,7 @@ export interface RemakeInput {
   productPeopleMode?: 'auto' | 'none';
   remake?: {
     mode: string; audio: string; orientation: string; instruction: string;
+    reuseMusic?: boolean; reuseVoice?: boolean;
     start?: number; end?: number; seconds?: number; preview: false;
   };
 }

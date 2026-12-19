@@ -334,6 +334,9 @@
 .remake-person-option:has(:disabled) { cursor: not-allowed; }
 .remake-direction { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .remake-direction label { font-size: 13px; min-width: 0; }
+.remake-direction .source-sound { display: grid; gap: 8px; }
+.remake-direction .source-sound label { display: flex; align-items: center; gap: 6px; }
+.remake-direction .source-sound input { margin: 0; accent-color: var(--el-color-primary); }
 .remake-direction select, .remake-direction input:not([type=checkbox]), .remake-link-import select {
   display: block; width: 100%; min-width: 0; box-sizing: border-box; margin-top: 6px;
   border: 1px solid var(--el-border-color); padding: 8px; border-radius: 8px;

@@ -169,17 +169,22 @@
               <div v-if="isHappyWan" class="remake-direction">
                 <label>复刻方式
                   <select v-model="remake.mode" :disabled="busy">
-                    <option value="auto">智能推荐</option><option value="edit">尽量像原片</option>
+                    <option value="auto">跟随原片</option><option value="edit">原片换品</option>
                     <option value="reference">只学拍法</option><option value="idea">只借创意</option>
                     <option value="montage" :disabled="useCustomPortrait">商品图卡点</option>
                   </select>
                 </label>
                 <label>声音
                   <select v-model="remake.audio" :disabled="busy">
-                    <option value="auto">按剧情判断</option><option value="native" :disabled="remake.mode === 'montage'">原生同期声</option>
+                    <option value="auto">{{ followsSource ? '跟随原片' : '按剧情判断' }}</option><option value="native" :disabled="remake.mode === 'montage'">原生同期声</option>
                     <option value="narration">独立旁白</option><option value="silent">静音</option>
                   </select>
                 </label>
+                <div v-if="followsSource && remake.audio !== 'silent'" class="remake-wide source-sound">
+                  <label><input v-model="remake.reuseMusic" type="checkbox" :disabled="busy">保留原配乐，已获剪辑及广告商用授权</label>
+                  <label><input v-model="remake.reuseVoice" type="checkbox" :disabled="busy">沿用原片音色，已获本人授权用于声音复刻及广告投放</label>
+                  <p class="remake-muted">只替换旁白内容。未勾选或无法提取的声音将按原片节奏另配。</p>
+                </div>
                 <label class="remake-wide">补充要求（可选）
                   <input v-model.trim="remake.instruction" maxlength="1000" :disabled="busy" placeholder="例如：保留开头的误会，最后再揭晓">
                 </label>
@@ -337,6 +342,7 @@
             </div>
             <div class="remake-result-info">
               <h3>{{ task.plan?.title || '复刻成片' }}</h3>
+              <p v-if="task.plan?.sound_summary" class="remake-muted">{{ task.plan.sound_summary }}</p>
               <p class="remake-muted">{{ formatDate(task.createdAt) }}<template v-if="task.outputSpec"> · {{ orientationLabel(task.outputSpec) }} · {{ task.outputSpec.duration_seconds }} 秒 · {{ resolutionLabel(task.outputSpec) }}</template></p>
               <template v-if="task.coverUrl">
                 <button type="button" class="remake-cover-trigger" aria-haspopup="dialog" @click="coverPreviewOpen = true">
@@ -369,6 +375,9 @@
             <span v-else class="remake-task-icon"><AssetIcon name="info-line" /></span>
             <div class="remake-progress-content">
               <h3 aria-live="polite">{{ taskProgress }}</h3>
+              <p v-if="failedTask && task.stage === 'source_incompatible'" class="remake-muted">
+                选段不适合直接复刻。请检查人物、标识和画幅，或更换选段。未发起视频生成。
+              </p>
               <div v-if="task.plan?.script" class="remake-plan">
                 <p v-if="task.plan.hook">{{ task.plan.hook }}</p>
                 <p v-if="task.plan.product_action">{{ task.plan.product_action }}</p>
@@ -529,7 +538,12 @@ const useKling = computed(() => capability.value?.kling4Available === true);
 const useMuse = computed(() => capability.value?.museAvailable === true);
 const isHappyWan = computed(() => capability.value?.modelProfile === 'happywan_remake_v1');
 const remake = ref({ mode: 'auto', audio: 'auto', orientation: 'source', instruction: '',
+  reuseMusic: false, reuseVoice: false,
   start: '' as number | '', end: '' as number | '', seconds: '' as number | '' });
+const followsSource = computed(() => !['idea', 'montage'].includes(remake.value.mode));
+watch(rights, (allowed) => {
+  if (!allowed) remake.value.reuseMusic = remake.value.reuseVoice = false;
+}, { flush: 'sync' });
 const linkPreview = ref<string>();
 const linkBusy = ref(false);
 let importId = crypto.randomUUID(), linkRevision = 0;
@@ -541,8 +555,10 @@ watch([referenceLinkUrl, referenceSource, reference, bindingId], () => {
   referenceLinkAssetId.value = '';
   if (referenceSource.value === 'link') referenceMetadata.value = undefined;
   remake.value.start = remake.value.end = '';
+  remake.value.reuseMusic = remake.value.reuseVoice = false;
 }, { flush: 'sync' });
 watch(remake, () => {
+  if (!followsSource.value || remake.value.audio === 'silent') remake.value.reuseMusic = remake.value.reuseVoice = false;
   requestId = crypto.randomUUID();
   if (remake.value.mode === 'montage' && remake.value.audio === 'native') remake.value.audio = 'auto';
   if (setupIssue.value?.field === 'options') setupIssue.value = undefined;
