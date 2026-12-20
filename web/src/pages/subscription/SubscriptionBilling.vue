@@ -64,11 +64,11 @@
       <template #footer><a v-if="canManage" href="#subscription-plans" class="btn-modal-ghost" @click="showCurrentDetails=false">变更套餐</a><button class="btn-modal-primary" type="button" @click="showCurrentDetails=false">我知道了</button></template>
       </AccountModal>
       <div v-if="pendingOrder" class="account-pending-order">
-        <p>有一笔待支付订单，应付 {{ money(pendingOrder.payableYuan) }}</p>
+        <p>{{ pendingOrder.cancellationRequested ? '订单取消处理中，原订单金额' : '有一笔待支付订单，应付' }} {{ money(pendingOrder.payableYuan) }}</p>
         <div v-if="canManage">
-          <el-button type="primary" :disabled="busy" @click="openPending(false)">继续支付</el-button>
+          <el-button type="primary" :disabled="busy" @click="openPending(false)">{{ pendingOrder.cancellationRequested ? '查看取消进度' : '继续支付' }}</el-button>
           <el-button type="primary" :disabled="busy" @click="viewPaymentResult(pendingOrder.orderId)">查询支付结果</el-button>
-          <el-button type="primary" :disabled="busy" @click="openPending(true)">取消订单</el-button>
+          <el-button v-if="!pendingOrder.cancellationRequested" type="primary" :disabled="busy" @click="openPending(true)">取消订单</el-button>
         </div>
       </div>
     </section>
@@ -212,7 +212,7 @@
       <PointTaskDetails :initial-filter="initialFilter" :service-month="!initialFilter" :owner="workspaceSeries==='TEAM' && (canManage || user.me?.memberRole==='ADMIN')" :refresh-key="billRefresh" />
     </template>
     <template v-else>
-    <PaymentBills v-if="canManage" id="subscription-bills" tabindex="-1" :key="user.me?.tenantId || ''" :refresh-key="billRefresh" @detail="viewPaymentResult" @terminal="orderTerminal" />
+    <PaymentBills v-if="canManage" id="subscription-bills" tabindex="-1" :key="user.me?.tenantId || ''" :refresh-key="billRefresh" @detail="viewPaymentResult" @ordered="rememberOrder" @terminal="orderTerminal" />
     </template>
   </div>
   <AccountModal v-if="canManage && rechargeOpen && !canTopUp" title="增购需要有效正式订阅" @close="rechargeOpen=false">
@@ -220,7 +220,7 @@
     <template #footer><a href="#subscription-plans" class="btn-modal-primary" @click="rechargeOpen=false;active='plans'">查看套餐</a></template>
   </AccountModal>
   <template v-else-if="canTopUp">
-  <WorkspaceRecharge v-if="canManage && rechargeOpen" embedded :plan-name="currentPlanName" :key="user.me?.tenantId" @close="rechargeOpen=false" @terminal="orderTerminal" />
+  <WorkspaceRecharge v-if="canManage && rechargeOpen" embedded :plan-name="currentPlanName" :key="user.me?.tenantId" @close="rechargeOpen=false" @ordered="rememberOrder" @terminal="orderTerminal" />
   </template>
   <PointBatchDetails v-if="batchOpen && canManage" @close="batchOpen=false" />
   <AccountModal v-if="heldOpen" title="任务暂占积分" @close="heldOpen=false">
@@ -252,7 +252,7 @@
   <UnifiedCheckout v-if="checkoutOrder || selectedPlan" :key="checkoutOrder || `${selectedPlan?.code}:${checkoutTerm}`"
     :existing-id="checkoutOrder" :existing-title="checkoutOrder ? undefined : selectedPlan?.name"
     :cancel-only="checkoutCancel" :purchase="checkoutOrder ? undefined : purchase"
-    :preview-only="!!pendingOrder && !checkoutOrder" @view-pending="openPending(false)"
+    :preview-only="!!pendingOrder && !checkoutOrder" :pending-cancellation="pendingOrder?.cancellationRequested" @view-pending="openPending(false)"
     @close="closeCheckout" @ordered="rememberOrder" @terminal="orderTerminal">
     <template v-if="!checkoutOrder">
       <label v-if="newTeamCheckout" class="flex items-center gap-2">团队名称
@@ -306,6 +306,7 @@ import PointBatchDetails from '@/pages/accounts/PointBatchDetails.vue';
 import PaymentBills from './PaymentBills.vue';
 import PaymentResult from './PaymentResult.vue';
 import UnifiedCheckout from './UnifiedCheckout.vue';
+import { useCancellationRefresh } from '@/features/billing/useCancellationRefresh';
 import RetentionPicker from './RetentionPicker.vue';
 
 const user=useUserStore(),route=useRoute(),router=useRouter();
@@ -470,6 +471,7 @@ async function reload(){
     plans.value=p;agreement.value=c;pendingOrder.value=o;
     void readOverview();
     if(canTopUp.value)void getRechargeCatalog().then(catalog=>{
+      if(catalog.pending?.cancellationRequested)cancellingRecharge.value=catalog.pending.orderId;
       if(catalog.options.length)topUpLine.value=catalog.options.map(item=>money(item.priceFen/100)+' / '+formatCount(item.points)+'积分').join('　·　');
     }).catch(()=>{ /* The cashier has a separate retry state. */ });
     await user.loadMe();
@@ -502,10 +504,19 @@ function clearQuoteRoute(){
 }
 function openPending(cancel:boolean){
   if(!pendingOrder.value)return;
-  checkoutCancel.value=cancel;checkoutOrder.value=pendingOrder.value.orderId;
+  checkoutCancel.value=cancel || !!pendingOrder.value.cancellationRequested;checkoutOrder.value=pendingOrder.value.orderId;
   clearQuoteRoute();
 }
-function rememberOrder(order:OrderView){if(order.status==='PENDING_PAY')pendingOrder.value=order;}
+const cancellingRecharge=ref<string>();
+function rememberOrder(order:OrderView){
+  if(order.status!=='PENDING_PAY')return;
+  if(order.type!=='POINT_RECHARGE')pendingOrder.value=order;
+  else if(order.cancellationRequested)cancellingRecharge.value=order.orderId;
+  if(order.cancellationRequested)billRefresh.value++;
+}
+useCancellationRefresh(()=>canManage.value && !checkoutOrder.value && !selectedPlan.value && pendingOrder.value?.cancellationRequested
+  ? pendingOrder.value.orderId : undefined,orderTerminal);
+useCancellationRefresh(()=>canManage.value && !rechargeOpen.value ? cancellingRecharge.value : undefined,orderTerminal);
 function viewPaymentResult(orderId:string){detailOrder.value=orderId;}
 async function editScheduledRetention(){
   const id=agreement.value.next?.id;
@@ -544,6 +555,7 @@ async function requestCancellation(){
 }
 async function orderTerminal(order:OrderView){
   if(pendingOrder.value?.orderId===order.orderId)pendingOrder.value=null;
+  if(cancellingRecharge.value===order.orderId)cancellingRecharge.value=undefined;
   billRefresh.value++;
   if(order.type!=='POINT_RECHARGE'){
     terminalCheckout=!!(checkoutOrder.value||selectedPlan.value);

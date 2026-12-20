@@ -24,7 +24,8 @@ EXPECTED={
     32:'确认自动扣分预算',33:'原票号 BLUE-1',34:'积分到账状态待核对',35:'确认下期方案',
     36:'原订单支付信息暂不可用',37:'请使用支付宝扫码支付',
     38:'个人高阶版 · 下期报价',39:'个人工作',40:'原订单号：original',41:'套餐权益',42:'高阶版',43:'确认下期方案',
-    44:'订单已关闭',45:'支付宝付款链接仍有效',46:'订单已关闭',47:'支付成功',48:'订单已关闭',49:'订单已关闭'
+    44:'订单已关闭',45:'订单已关闭',46:'订单已关闭',47:'支付成功',48:'订单已关闭',49:'订单已关闭',
+    50:'选择适合你的服务方案',51:'取消处理中',52:'订单已关闭',53:'确认取消'
 }
 NOW = "2026-12-20T01:00:00Z"
 END = "2031-01-20T01:00:00Z"
@@ -59,19 +60,32 @@ def fixture(p, req, scene, mode):
             return dict(order,paymentExpiresAt=mode['expiry'].isoformat(),cancellationNotice='支付宝付款链接仍有效')
         assert (datetime.now(timezone.utc)-mode['expiry']).total_seconds()>=0.99
         return dict(order,status='CLOSED')
-    if scene in (44,45,46,47,48):
+    if scene==52:
+        topup=dict(orderId='existing',status='PENDING_PAY',type='POINT_RECHARGE',payableFen=12000,payableYuan=120)
+        if p.endswith('/recharge-catalog'):return dict(availability='AVAILABLE',options=[],pending=topup)
+        if p.endswith('/orders/existing/check-payment'):return dict(topup,cancellationNotice='支付宝付款链接仍有效')
+        if p.endswith('/points/orders/existing/close'):return dict(topup,status='CLOSED')
+    if scene in (44,45,46,47,48,50,51,53):
         original=dict(orderId='original',status='PENDING_PAY',type='FIRST_SUBSCRIBE',planCode='P1',payableFen=79900,payableYuan=799)
+        if scene==53:original.update(planCode='P3',payableFen=499900,payableYuan=4999)
         if p.endswith('/orders/pending'):return original
+        if p.endswith('/bills/orders/original'):
+            if scene==50 and mode.get('cancelling'):return dict(original,status='CLOSED')
+            return original
         if p.endswith('/contracts/orders/original'):
-            return dict(id='original',sku=plans[1],amountFen=79900,term='MONTH',action='START',expiresAt=END)
+            return dict(id='original',sku=plans[3 if scene==53 else 1],amountFen=original['payableFen'],term='MONTH',action='START',expiresAt=END)
         if p.endswith('/orders/original/check-payment'):
             mode['checked']=mode.get('checked',0)+1
-            if scene==45:
+            if scene==45 and mode.get('cancelling'):return dict(original,status='CLOSED')
+            if scene in (45,53):
                 original.update(paymentExpiresAt=END,cancellationNotice='支付宝付款链接仍有效，将于 1月20日 09:00:00（北京时间）失效，届时可取消。')
             if scene==46 or scene==48 and mode.get('uncertain'):original.update(status='CLOSED')
             return original
         if p.endswith('/orders/original/close'):
-            assert mode['checked']>=2
+            assert mode.get('checked') or scene==51
+            if scene in (45,50,51):
+                mode['cancelling']=True
+                return dict(original,cancellationRequested=True)
             return dict(original,status='PAID' if scene==47 else 'CLOSED')
     if scene==41:me['memberRole']='MEMBER'
     if scene in (38,40,42,43):
@@ -244,6 +258,9 @@ def run(browser,n):
             calls.append(p)
             if p.endswith('/prepare') and r.request.post_data_json.get('version')!=rules['version']+':'+digest:
                 errors.append('incorrect checkout agreement version')
+            if n==51 and p.endswith('/orders/original/check-payment'):
+                r.fulfill(json={'code':1610,'message':'暂时无法核对支付宝订单'})
+                return
             if n==48 and p.endswith('/orders/original/close'):
                 mode['uncertain']=True
                 r.fulfill(json={'code':1610,'message':'渠道尚未确认取消结果，请稍后核对原订单'})
@@ -270,17 +287,44 @@ def run(browser,n):
             page.locator('.cashier-agreement input').check()
             page.locator('.cashier-alipay a').wait_for()
             click('取消原订单')
-            page.get_by_text('支付宝付款链接仍有效').wait_for()
+            page.get_by_text('原付款凭证仍待核对',exact=False).wait_for()
+            page.get_by_role('button',name='确认取消',exact=True).wait_for()
             assert not page.locator('.cashier-alipay a').count()
             page.get_by_text('订单已关闭').wait_for()
             assert not any(p.endswith('/close') for p in calls)
             assert sum(p.endswith('/prepare') for p in calls)==1
+        if n==53:
+            page.locator('.account-pending-order').get_by_text('取消订单').click()
+            page.get_by_role('button',name='确认取消',exact=True).wait_for()
+            page.get_by_text('¥4,999.00',exact=True).wait_for()
+            assert not page.get_by_text('核对支付结果',exact=True).count()
+            assert not any(p.endswith(('/close','/prepare')) for p in calls)
+        if n in (50,51,52):
+            if n==52:
+                page.locator('.billing-tabs').get_by_text('积分明细').click()
+                page.locator('.usage-summary').get_by_text('增购积分').click()
+                click('取消原订单')
+            else:
+                page.locator('.account-pending-order').get_by_text('取消订单').click()
+            click('确认取消')
+            if n==50:
+                page.get_by_text('取消处理中',exact=True).wait_for()
+                page.locator('.modal__foot').get_by_text('关闭',exact=True).click()
+                page.locator('.account-pending-order').wait_for(state='hidden',timeout=8000)
+                assert any(p.endswith('/bills/orders/original') for p in calls)
+            if n==52:assert any(p.endswith('/points/orders/existing/close') for p in calls)
+            assert sum(p.endswith('/close') for p in calls)==1
+            assert not any(p.endswith(('/prepare','/checkout','/points/orders')) for p in calls)
         if n in (44,45,46,47,48):
             page.locator('.account-pending-order').get_by_text('取消订单').click()
             if n==45:
-                page.get_by_text('支付宝付款链接仍有效',exact=False).wait_for()
+                page.get_by_text('原付款凭证仍待核对',exact=False).wait_for()
+                click('确认取消')
+                page.get_by_text('取消处理中',exact=True).wait_for()
+                assert not page.get_by_text('返回付款',exact=True).count()
+                assert not page.get_by_text('继续支付',exact=True).count()
                 assert not page.get_by_text('确认取消',exact=True).count()
-                click('核对支付结果')
+                page.locator('.account-pending-order').get_by_text('查看取消进度').wait_for()
             elif n!=46:
                 click('确认取消')
                 if n==48:
@@ -288,12 +332,11 @@ def run(browser,n):
                     assert not page.get_by_text('确认取消',exact=True).count()
                     click('核对支付结果')
             page.get_by_text(EXPECTED[n],exact=False).last.wait_for()
-            assert sum(p.endswith('/close') for p in calls)==(0 if n in (45,46) else 1)
+            assert sum(p.endswith('/close') for p in calls)==(0 if n==46 else 1)
             assert not any(p.endswith(('/prepare','/checkout','/points/orders')) for p in calls)
-            if n!=45:
-                page.locator('.account-pending-order').wait_for(state='hidden')
-                assert not page.locator('.cashier-error').count()
-                assert not page.get_by_text('确认取消',exact=True).count()
+            page.locator('.account-pending-order').wait_for(state='hidden')
+            assert not page.locator('.cashier-error').count()
+            assert not page.get_by_text('确认取消',exact=True).count()
         if n in (10,11,12,13,14,15,16,20,21,26,32,34):
             page.locator('.billing-tabs').get_by_text('积分明细').click()
             if n in (10,11,12,20,21,34):

@@ -32,12 +32,12 @@
       <el-button @click="load">重新加载</el-button>
     </section>
     <section v-if="!loading && !loadError && order" class="acct-card checkout">
-      <h2 class="acct-card__t">待支付充值订单</h2>
+      <h2 class="acct-card__t">{{ order.cancellationRequested ? '充值订单取消处理中' : '待支付充值订单' }}</h2>
       <p>应付 ¥{{ number(order.payableYuan) }}</p>
       <p v-if="order.discountLabel">{{ order.discountLabel }}</p>
       <div class="recharge-actions">
-        <el-button class="recharge-primary" type="primary" @click="openPending(false)">继续付款</el-button>
-        <el-button @click="openPending(true)">取消订单</el-button>
+        <el-button class="recharge-primary" type="primary" @click="openPending(false)">{{ order.cancellationRequested ? '查看取消进度' : '继续付款' }}</el-button>
+        <el-button v-if="!order.cancellationRequested" @click="openPending(true)">取消订单</el-button>
       </div>
     </section>
     <section v-if="!loadError && options.length" class="acct-card" aria-labelledby="recharge-amount">
@@ -89,11 +89,12 @@ import { useQueryClient } from '@tanstack/vue-query';
 import { createRecharge, getRechargeCatalog, type OrderView, type RechargeCatalog, type RechargeOption } from '@/features/billing/billingApi';
 import type { CheckoutPurchase } from '@/features/billing/checkoutApi';
 import AccountModal from './AccountModal.vue';
+import { useCancellationRefresh } from '@/features/billing/useCancellationRefresh';
 import UnifiedCheckout from '@/pages/subscription/UnifiedCheckout.vue';
 
 const options=ref<RechargeOption[]>([]),order=ref<OrderView>(),selected=ref('');
 const props=defineProps<{embedded?:boolean;planName?:string}>();
-const emit=defineEmits<{close:[];terminal:[order:OrderView]}>();
+const emit=defineEmits<{close:[];ordered:[order:OrderView];terminal:[order:OrderView]}>();
 const queries=useQueryClient();
 const availability=ref<RechargeCatalog['availability']>(),balance=ref<number>();
 const loading=ref(true),loadError=ref(''),ledgerRefresh=ref(0);
@@ -114,10 +115,14 @@ function openNew(){
 }
 function openPending(cancel:boolean){
   if(!order.value)return;
-  checkoutId.value=order.value.orderId;checkoutMode.value=cancel?'cancel':'resume';
+  checkoutId.value=order.value.orderId;checkoutMode.value=cancel || order.value.cancellationRequested ? 'cancel':'resume';
 }
 function closeCheckout(){checkoutMode.value=undefined;checkoutId.value=undefined;purchase.value=undefined;}
-function rememberOrder(updated:OrderView){if(updated.status==='PENDING_PAY')order.value=updated;}
+function rememberOrder(updated:OrderView){
+  if(updated.status==='PENDING_PAY')order.value=updated;
+  if(updated.cancellationRequested)emit('ordered',updated);
+}
+useCancellationRefresh(()=>!checkoutMode.value && order.value?.cancellationRequested ? order.value.orderId : undefined,orderTerminal);
 function orderTerminal(updated:OrderView){
   if(order.value?.orderId===updated.orderId)order.value=undefined;
   requestKey=undefined;requestCode=undefined;

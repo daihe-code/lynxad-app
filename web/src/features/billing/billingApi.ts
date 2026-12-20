@@ -40,6 +40,7 @@ export interface OrderView {
   status: string;
   paymentExpiresAt?: string | null;
   cancellationNotice?: string | null;
+  cancellationRequested?: boolean;
 }
 
 export interface PaymentView {

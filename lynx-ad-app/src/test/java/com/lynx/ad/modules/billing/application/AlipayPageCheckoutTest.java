@@ -214,6 +214,39 @@ class AlipayPageCheckoutTest {
         verify(alipay,times(1)).close(attempt);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings={"START","NEXT","UPGRADE","TOPUP"})
+    void issuedLinkIsQueuedOnlyOnceAndNoNewCredentialCanBeIssued(String action) {
+        configure(action);
+        boolean recharge=action.equals("TOPUP");
+        service.prepareCheckout(tenant,id,agreement);
+        var pending=service.requestCancellation(tenant,id,recharge);
+        assertEquals("PENDING_PAY",pending.status());
+        assertTrue(pending.cancellationRequested());
+        assertTrue(service.requestCancellation(tenant,id,recharge).cancellationRequested());
+        verify(orders,times(1)).save(any());
+        assertNull(service.prepareCheckout(tenant,id,agreement).payment());
+        verify(alipay,times(1)).checkoutUrl(any(),anyString(),anyBoolean(),any(Instant.class));
+        verify(alipay,never()).close(anyString());
+
+        db.update("UPDATE billing_checkout SET expires_at=?",java.sql.Timestamp.from(Instant.now().minusSeconds(5)));
+        assertEquals("CLOSED",service.check(tenant,id).status());
+        assertFalse(service.requestCancellation(tenant,id,recharge).cancellationRequested());
+    }
+
+    @Test
+    void cancellationDoesNotBypassOwnerTypeOrReceiptChecks() {
+        configure("UPGRADE");
+        service.prepareCheckout(tenant,id,agreement);
+        assertEquals(1604,assertThrows(BizException.class,()->service.requestCancellation(tenant,id,true)).code());
+        db.update("INSERT INTO billing_payment_receipt VALUES (?,?)",tenant.value(),id);
+        assertEquals(1610,assertThrows(BizException.class,()->service.requestCancellation(tenant,id,false)).code());
+        when(access.require(MemberRole.OWNER)).thenThrow(new BizException(403,"无权限"));
+        assertEquals(403,assertThrows(BizException.class,()->service.requestCancellation(tenant,id,false)).code());
+        verify(orders,never()).save(any());
+        verify(alipay,never()).close(anyString());
+    }
+
     @Test
     void livePageCannotBeCancelledOnMissingTradeAndExpiredQuoteCannotBeExtended() {
         configure("START");
@@ -265,12 +298,12 @@ class AlipayPageCheckoutTest {
         ReflectionTestUtils.setField(service,"foundation",foundation);
         when(foundation.lockForDispatch(tenant.value())).thenReturn(true);
         db.execute("CREATE TABLE sys_tenant (id VARCHAR, status VARCHAR)");
-        db.execute("CREATE TABLE billing_order (id VARCHAR, tenant_id VARCHAR, status VARCHAR, paid_at TIMESTAMP, type VARCHAR)");
+        db.execute("CREATE TABLE billing_order (id VARCHAR, tenant_id VARCHAR, status VARCHAR, paid_at TIMESTAMP, type VARCHAR,cancellation_requested_at TIMESTAMP)");
         db.execute("CREATE TABLE billing_payment (order_id VARCHAR, tenant_id VARCHAR)");
         db.execute("ALTER TABLE billing_contract_quote ADD status VARCHAR DEFAULT 'AWAITING_PAYMENT'");
         db.execute("ALTER TABLE billing_contract_quote ADD expires_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP");
         db.update("INSERT INTO sys_tenant VALUES (?,'ACTIVE')",tenant.value());
-        db.update("INSERT INTO billing_order VALUES (?,?,'PENDING_PAY',NULL,'FIRST_SUBSCRIBE')",id,tenant.value());
+        db.update("INSERT INTO billing_order VALUES (?,?,'PENDING_PAY',NULL,'FIRST_SUBSCRIBE',NULL)",id,tenant.value());
         var worker=new ExpiredCheckoutWorker(db,service);
         when(alipay.query(attempt)).thenThrow(new BizException(1610,"查询超时"))
                 .thenReturn(new AlipayPaymentAdapter.Trade(attempt,Status.NOT_FOUND,null,null));

@@ -41,6 +41,6 @@ public class PointRechargeController {
 
     @PostMapping("/orders/{id}/close")
     public ApiResponse<?> close(@PathVariable String id) {
-        return ApiResponse.ok(payments.close(TenantContext.requireTenantId(), id, true));
+        return ApiResponse.ok(payments.requestCancellation(TenantContext.requireTenantId(), id, true));
     }
 }

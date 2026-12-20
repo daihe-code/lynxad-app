@@ -2,7 +2,7 @@ import { apiGet } from '@/api/http';
 import type { OrderView } from './billingApi';
 
 export type BillProject = 'SUBSCRIPTION' | 'UPGRADE' | 'POINT_RECHARGE';
-export type BillStatus = 'PAID' | 'PENDING_PAY' | 'CLOSED' | 'REFUND_PENDING' | 'PARTIAL_REFUND' | 'REFUNDED' | 'PAID_UNVERIFIED';
+export type BillStatus = 'PAID' | 'PENDING_PAY' | 'CANCEL_PENDING' | 'CLOSED' | 'REFUND_PENDING' | 'PARTIAL_REFUND' | 'REFUNDED' | 'PAID_UNVERIFIED';
 export interface BillFilters { project?: BillProject; status?: BillStatus; from?: string; to?: string; search?: string }
 export interface PaymentBill {
   id: string; title: string; project: BillProject; status: BillStatus; method?: string | null; at: string;

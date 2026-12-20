@@ -28,11 +28,12 @@
           <tbody><tr v-for="row in result.items" :key="row.id">
             <td class="account-nowrap">{{ billTime(row.at) }}<span v-if="filtersOpen" class="btable__note">{{ row.paymentTime ? '支付' : '创建' }}</span></td>
             <td>{{ row.title }}<span v-if="filtersOpen" class="btable__note">{{ row.id }}</span></td>
-            <td>{{ money(row.paidFen) }}<span v-if="row.status==='PENDING_PAY'" class="btable__note">应付 {{ money(row.dueFen) }}</span><span v-if="row.refundedFen" class="btable__note">已退款 {{ money(row.refundedFen) }}</span></td>
+            <td>{{ money(row.paidFen) }}<span v-if="row.status==='PENDING_PAY' || row.status==='CANCEL_PENDING'" class="btable__note">应付 {{ money(row.dueFen) }}</span><span v-if="row.refundedFen" class="btable__note">已退款 {{ money(row.refundedFen) }}</span></td>
             <td><span class="bstat" :class="row.status === 'PAID' ? 'bstat--paid' : 'bstat--pending'">{{ billStatuses[row.status] }}</span></td>
             <td><div class="bill-actions">
               <button class="link-act" type="button" @click="emit('detail',row.id)">查看详情</button>
-              <template v-if="row.status==='PENDING_PAY'">
+              <button v-if="row.status==='CANCEL_PENDING'" type="button" class="obtn" @click="openCheckout(row,true)">查看取消进度</button>
+              <template v-else-if="row.status==='PENDING_PAY'">
                 <button type="button" class="obtn" @click="openCheckout(row,false)">继续付款</button>
                 <button type="button" class="obtn" @click="openCheckout(row,true)">取消订单</button>
               </template>
@@ -48,7 +49,7 @@
       </div>
     </template>
     <UnifiedCheckout v-if="selected" :key="selected.id" :existing-id="selected.id" :existing-title="selected.title"
-      :cancel-only="cancelOnly" @close="selected=undefined" @terminal="orderTerminal" />
+      :cancel-only="cancelOnly" @close="selected=undefined" @ordered="emit('ordered',$event)" @terminal="orderTerminal" />
   </section>
 </template>
 
@@ -66,7 +67,7 @@ import { csvDownload } from '@/pages/accounts/accountFormat';
 import UnifiedCheckout from './UnifiedCheckout.vue';
 
 const props=defineProps<{refreshKey?:number}>();
-const emit=defineEmits<{terminal:[order:OrderView];detail:[orderId:string]}>();
+const emit=defineEmits<{ordered:[order:OrderView];terminal:[order:OrderView];detail:[orderId:string]}>();
 import InvoicePanel from './InvoicePanel.vue';
 const view=ref('payment');
 const filtersOpen=ref(true);

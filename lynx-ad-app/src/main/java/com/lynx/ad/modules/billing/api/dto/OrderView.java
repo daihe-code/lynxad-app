@@ -14,11 +14,12 @@ public record OrderView(
         String discountLabel,
         String status,
         Instant paymentExpiresAt,
-        String cancellationNotice) {
+        String cancellationNotice,
+        boolean cancellationRequested) {
 
     public OrderView(String orderId, String type, String planCode, String fromPlanCode, int payableFen,
                      double payableYuan, String discountLabel, String status) {
-        this(orderId, type, planCode, fromPlanCode, payableFen, payableYuan, discountLabel, status, null, null);
+        this(orderId, type, planCode, fromPlanCode, payableFen, payableYuan, discountLabel, status, null, null, false);
     }
 
     public static OrderView from(BillingOrder order) {
@@ -40,6 +41,7 @@ public record OrderView(
                 order.discountLabel(),
                 order.status().name(),
                 paymentExpiresAt,
-                cancellationNotice);
+                cancellationNotice,
+                order.cancellationRequested());
     }
 }

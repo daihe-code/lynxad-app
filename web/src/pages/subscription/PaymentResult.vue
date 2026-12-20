@@ -3,7 +3,7 @@
     <component :is="embeddedOrderId?'h3':'h1'" :id="titleId">{{ title }}</component>
     <p v-if="order">{{ recharge ? '积分充值' : '套餐订单' }} · {{ amount }}</p>
     <p v-if="embeddedOrderId && order">订单号：{{ order.orderId }}</p>
-    <p v-if="state === 'pending'" role="status">支付结果待确认，可稍后查询此订单。</p>
+    <p v-if="state === 'pending'" role="status">{{ order?.cancellationRequested ? '系统将自动核对，已付款订单不会取消。请勿继续付款。' : '支付结果待确认，可稍后查询此订单。' }}</p>
     <p v-if="contractMessage" role="status">{{ contractMessage }}</p>
     <p v-if="cancellation" role="status">{{ cancellationLabels[cancellation.status] }}</p>
     <p v-if="contract?.fulfilledTeamId">团队「{{ contract.newTeamName }}」已开通，套餐和积分已归入新团队。</p>
@@ -99,7 +99,7 @@ const title = computed(() => state.value === 'paid' && afterSales.value?.fulfill
   state.value === 'paid' && afterSales.value?.fulfillment === 'CANCEL_REQUESTED' ? '下期方案停止开通' :
   state.value === 'paid' && afterSales.value?.fulfillment.startsWith('REFUND_') ? '原订单退款中' :
   state.value === 'paid' && ['RECORDED','REVIEW'].includes(afterSales.value?.fulfillment || '') ? '已付款，权益待处理' : ({
-  checking: '正在核对支付结果…', pending: '等待支付确认', paid: recharge.value ? '充值成功' : '支付成功',
+  checking: '正在核对支付结果…', pending: order.value?.cancellationRequested ? '取消处理中' : '等待支付确认', paid: recharge.value ? '充值成功' : '支付成功',
   closed: '订单已关闭', error: '支付结果待查询', invalid: '未找到要查询的订单',
 }[state.value]));
 const yen = (fen: number) => `¥${(fen / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2 })}`;

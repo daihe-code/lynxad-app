@@ -31,6 +31,15 @@ class BillingOrderPo {
     private String discountLabel;
     private Instant createdAt;
     private Instant paidAt;
+    private Instant cancellationRequestedAt;
+
+    public Instant getCancellationRequestedAt() {
+        return cancellationRequestedAt;
+    }
+
+    public void setCancellationRequestedAt(Instant cancellationRequestedAt) {
+        this.cancellationRequestedAt = cancellationRequestedAt;
+    }
 
     public String getId() {
         return id;
@@ -217,11 +226,12 @@ public class MpOrderRepository implements OrderRepository {
         po.setDiscountLabel(order.discountLabel());
         po.setCreatedAt(order.createdAt());
         po.setPaidAt(order.paidAt());
+        po.setCancellationRequestedAt(order.cancellationRequestedAt());
         return po;
     }
 
     private static BillingOrder toDomain(BillingOrderPo po) {
-        return new BillingOrder(
+        var order = new BillingOrder(
                 po.getId(),
                 new TenantId(po.getTenantId()),
                 PlanCode.valueOf(po.getPlanCode()),
@@ -233,5 +243,7 @@ public class MpOrderRepository implements OrderRepository {
                 po.getDiscountLabel(),
                 po.getCreatedAt(),
                 po.getPaidAt());
+        if (po.getCancellationRequestedAt() != null) order.requestCancellation(po.getCancellationRequestedAt());
+        return order;
     }
 }

@@ -23,7 +23,7 @@ public class PaymentBillQuery {
     public PaymentBillQuery(JdbcTemplate jdbc){this.jdbc=jdbc;}
 
     public enum Project { SUBSCRIPTION, UPGRADE, POINT_RECHARGE }
-    public enum Status { PAID, PENDING_PAY, CLOSED, REFUND_PENDING, PARTIAL_REFUND, REFUNDED, PAID_UNVERIFIED }
+    public enum Status { PAID, PENDING_PAY, CANCEL_PENDING, CLOSED, REFUND_PENDING, PARTIAL_REFUND, REFUNDED, PAID_UNVERIFIED }
     public record Filter(Project project,Status status,LocalDate from,LocalDate to,String search) {
         public Filter {
             if(from!=null&&to!=null&&from.isAfter(to))throw new BizException(1001,"开始日期不能晚于结束日期");
@@ -85,7 +85,7 @@ public class PaymentBillQuery {
                     SELECT order_id,MIN(channel) AS channel FROM billing_payment
                     WHERE tenant_id=? AND status='SUCCEEDED' GROUP BY order_id
                 ), cash AS (
-                    SELECT o.id,o.status AS order_status,o.payable_fen AS due_fen,
+                    SELECT o.id,o.status AS order_status,o.cancellation_requested_at,o.payable_fen AS due_fen,
                            CASE WHEN o.type='POINT_RECHARGE' THEN 'POINT_RECHARGE' WHEN o.type='UPGRADE' THEN 'UPGRADE' ELSE 'SUBSCRIPTION' END AS project,
                            CASE WHEN o.type='POINT_RECHARGE' THEN '工作空间积分充值'
                                 WHEN o.type='UPGRADE' THEN CONCAT(COALESCE(p.name,o.plan_code),' · 升级补差')
@@ -111,6 +111,7 @@ public class PaymentBillQuery {
                                 WHEN refunded_fen>0 AND refunded_fen=gross_fen THEN 'REFUNDED'
                                 WHEN refunded_fen>0 THEN 'PARTIAL_REFUND'
                                 WHEN gross_fen>0 THEN 'PAID'
+                                WHEN order_status='PENDING_PAY' AND cancellation_requested_at IS NOT NULL THEN 'CANCEL_PENDING'
                                 WHEN order_status='PAID' THEN 'PAID_UNVERIFIED' ELSE order_status END AS status
                     FROM cash
                 ), filtered AS (SELECT * FROM normalized WHERE 1=1

@@ -90,7 +90,7 @@ public class BillingSubscriptionController {
     public ApiResponse<OrderView> close(
             @PathVariable String orderId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
-        return ApiResponse.ok(paymentCommandService.close(TenantContext.requireTenantId(), orderId, false));
+        return ApiResponse.ok(paymentCommandService.requestCancellation(TenantContext.requireTenantId(), orderId, false));
     }
 
     @PostMapping("/orders/{orderId}/check-payment")

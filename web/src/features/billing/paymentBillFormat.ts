@@ -1,7 +1,7 @@
 import type { BillProject, BillStatus, PaymentBill } from './paymentBillsApi';
 
 export const billProjects: Record<BillProject, string> = { SUBSCRIPTION: '套餐订阅', UPGRADE: '升级补差', POINT_RECHARGE: '积分充值' };
-export const billStatuses: Record<BillStatus, string> = { PAID: '已支付', PENDING_PAY: '待支付', CLOSED: '已关闭',
+export const billStatuses: Record<BillStatus, string> = { PAID: '已支付', PENDING_PAY: '待支付', CANCEL_PENDING: '取消处理中', CLOSED: '已关闭',
   REFUND_PENDING: '退款处理中', PARTIAL_REFUND: '已部分退款', REFUNDED: '已退款', PAID_UNVERIFIED: '收款待核对' };
 const methods: Record<string, string> = { ALIPAY: '支付宝', WECHAT: '微信支付', WX: '微信支付', MOCK: '演示支付', ADMIN: '后台调整' };
 export const paymentMethodLabel = (method?: string | null) => method ? methods[method] || method : '—';

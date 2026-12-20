@@ -16,6 +16,7 @@ public class BillingOrder {
     private final String discountLabel;
     private final Instant createdAt;
     private Instant paidAt;
+    private Instant cancellationRequestedAt;
 
     public BillingOrder(
             String id,
@@ -40,6 +41,18 @@ public class BillingOrder {
         this.discountLabel = discountLabel;
         this.createdAt = createdAt;
         this.paidAt = paidAt;
+    }
+
+    public void requestCancellation(Instant at) {
+        if (cancellationRequestedAt == null) cancellationRequestedAt = at;
+    }
+
+    public Instant cancellationRequestedAt() {
+        return cancellationRequestedAt;
+    }
+
+    public boolean cancellationRequested() {
+        return status == OrderStatus.PENDING_PAY && cancellationRequestedAt != null;
     }
 
     public void markPaid(Instant at) {

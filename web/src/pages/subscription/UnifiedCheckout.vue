@@ -22,7 +22,7 @@
         <div><small>{{ previewOnly ? '套餐报价' : existingId ? '原订单金额' : '本次应付' }}</small><p class="cashier-amount">{{ amount }}</p></div>
         <div v-if="previewOnly" class="cashier-info">
           <p>本次仅查看报价。购买前请先处理待支付的原订单。</p>
-          <button type="button" class="link-act" @click="emit('viewPending')">继续支付原订单</button>
+          <button type="button" class="link-act" @click="emit('viewPending')">{{ pendingCancellation ? '查看取消进度' : '继续支付原订单' }}</button>
         </div>
         <div v-else-if="phase==='paid'" role="status" class="cashier-outcome">
           <strong>支付成功</strong>
@@ -36,10 +36,14 @@
           <p v-else>已确认收款。请查看原单核对权益到账状态。</p>
         </div>
         <div v-else-if="phase==='closed'" role="status">订单已关闭</div>
+        <div v-else-if="processing" class="cashier-info" role="status">
+          <strong>取消处理中</strong>
+          <p>请勿继续付款。系统会自动核对，确认未付款后关闭订单，已付款订单不会取消。</p>
+        </div>
         <div v-else-if="canceling" class="cashier-info" role="status">
           <template v-if="busy">正在核对原订单…</template>
           <template v-else-if="!checked">请先核对原订单状态。</template>
-          <template v-else>{{ order?.cancellationNotice || '取消前会再次核对渠道。已收款的订单不会被取消。' }}</template>
+          <template v-else>{{ order?.cancellationNotice ? '原付款凭证仍待核对。确认取消后，系统会持续核对并自动关单，已付款订单不会取消。' : '取消前会再次核对渠道。已收款的订单不会被取消。' }}</template>
         </div>
         <div v-else-if="phase==='confirming'" class="cashier-info" role="status">渠道正在确认付款，请勿重复支付。</div>
         <div v-else-if="qr && !expired" class="cashier-code">
@@ -55,7 +59,7 @@
           <el-button type="primary" :loading="busy" @click="completeMock">确认演示支付</el-button>
         </div>
         <div v-else class="cashier-info" role="status">{{ placeholder }}</div>
-        <small v-if="order?.paymentExpiresAt && !expired && phase==='waiting' && !(canceling && order.cancellationNotice)">有效至 {{ expiryLabel }}（北京时间）</small>
+        <small v-if="order?.paymentExpiresAt && !expired && phase==='waiting' && !processing">有效至 {{ expiryLabel }}（北京时间）</small>
         <label v-if="canAgree && !canceling" class="cashier-agreement">
           <input type="checkbox" :checked="agreed" :disabled="busy || agreed" @change="agree" />
           <span v-if="rules?.digest">我已核对金额及权益，并同意
@@ -69,11 +73,12 @@
     <template #footer>
       <button type="button" class="btn-modal-ghost" :disabled="busy" @click="emit('close')">关闭</button>
       <router-link v-if="phase==='paid' && order" class="btn-modal-primary cashier-link" :to="resultLink">查看原单</router-link>
+      <button v-else-if="processing" type="button" class="btn-modal-primary" :disabled="busy" @click="checkPayment()">核对支付结果</button>
       <template v-else-if="phase!=='closed'">
         <button v-if="pendingOrder && (!canceling || checked)" type="button" class="btn-modal-ghost" :disabled="busy" @click="toggleCancel">{{ canceling ? '返回付款' : '取消原订单' }}</button>
-        <button v-if="canceling && order && checked && !order.cancellationNotice" type="button" class="btn-modal-primary" :disabled="busy" @click="cancelOrder">确认取消</button>
+        <button v-if="canceling && order && checked" type="button" class="btn-modal-primary" :disabled="busy" @click="cancelOrder">确认取消</button>
         <button v-else-if="expired && checked && agreed && !canceling" type="button" class="btn-modal-primary" :disabled="busy" @click="prepare">刷新原单支付信息</button>
-        <button v-else-if="pendingOrder && (!checked || payment || phase==='confirming' || canceling && order?.cancellationNotice)"
+        <button v-else-if="pendingOrder && (!checked || payment || phase==='confirming')"
           type="button" class="btn-modal-primary" :disabled="busy" @click="checkPayment()">核对支付结果</button>
         <button v-else-if="agreed && !payment && !canceling" type="button" class="btn-modal-primary" :disabled="busy" @click="prepare">重试原单支付</button>
       </template>
@@ -87,11 +92,12 @@ import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
 import { listWorkspaces } from '@/features/tenant/workspaceApi';
 import { paymentAfterSales, alipayGatewayUrl, checkOrderPayment, closeOrder, closeRecharge, mockComplete, type OrderView, type PaymentView } from '@/features/billing/billingApi';
+import { getBillOrder } from '@/features/billing/paymentBillsApi';
 import { getContractOrder, type ContractQuote } from '@/features/billing/contractApi';
 import { checkoutRules,type Rules,prepareCheckout, type CheckoutPurchase } from '@/features/billing/checkoutApi';
 import AccountModal from '@/pages/accounts/AccountModal.vue';
 
-const props=defineProps<{ purchase?:CheckoutPurchase; existingId?:string; existingTitle?:string; cancelOnly?:boolean; previewOnly?:boolean }>();
+const props=defineProps<{ purchase?:CheckoutPurchase; existingId?:string; existingTitle?:string; cancelOnly?:boolean; previewOnly?:boolean; pendingCancellation?:boolean }>();
 const emit=defineEmits<{ close:[]; viewPending:[]; ordered:[order:OrderView]; terminal:[order:OrderView] }>();
 const user=useUserStore();
 const scope=[user.me?.tenantId,user.me?.userId].join('/');
@@ -113,6 +119,7 @@ const workspace=ref(''), agreed=ref(false), busy=ref(false), checked=ref(false),
 const error=ref(''), qr=ref(''), expired=ref(false), phase=ref<'waiting'|'confirming'|'paid'|'closed'>('waiting');
 let pollTimer:number|undefined, expiryTimer:number|undefined, pollCount=0;
 const pendingOrder=computed(()=>!!props.existingId||!!order.value&&order.value.status==='PENDING_PAY');
+const processing=computed(()=>order.value?.status==='PENDING_PAY' && !!order.value.cancellationRequested);
 const rules=ref<Rules>();
 const article=ref<{title:string;body?:string}>();
 const docs=computed(()=>[{title:'付费服务协议',body:rules.value?.service},{title:'订阅与退款规则',body:rules.value?.refund},{title:'积分使用规则',body:rules.value?.points}]);
@@ -124,13 +131,15 @@ const title=computed(()=>props.purchase?.title||contract.value?.sku.name||props.
 const quote=computed(()=>props.purchase?.quote ?? contract.value);
 const dialogTitle=computed(()=>{
   if(phase.value==='closed'||phase.value==='paid')return '原订单详情';
+  if(processing.value)return '取消订单';
+  if(canceling.value)return '取消原订单';
   const action=quote.value?.action;
   if(previewOnly.value) {
     const label=action==='NEXT'?'下期报价':action==='UPGRADE'?'升级补差':'套餐报价';
     return title.value+' · '+label;
   }
   if(title.value==='增购积分'||order.value?.type==='POINT_RECHARGE')return '增购积分';
-  if(props.existingId)return canceling.value?'取消原订单':'原订单详情';
+  if(props.existingId)return '原订单详情';
   return action==='UPGRADE'?'确认升级':action==='NEXT'?'确认下期方案':action==='START'?'确认订阅':'确认订单';
 });
 const details=computed(()=>{
@@ -169,6 +178,7 @@ const placeholder=computed(()=>{
 const resultLink=computed(()=>({name:'payment-result',query:{order:order.value?.orderId,detail:'1'}}));
 
 function finish(next:OrderView) {
+  const wasProcessing=processing.value;
   order.value=next;
   checked.value=true;
   window.clearTimeout(expiryTimer);
@@ -178,6 +188,12 @@ function finish(next:OrderView) {
     phase.value=next.status==='PAID'?'paid':'closed';
     emit('terminal',next);
     void verifyCredit(next);
+    return;
+  }
+  if(processing.value){
+    canceling.value=true;
+    payment.value=undefined;qr.value='';expired.value=false;error.value='';
+    if(!wasProcessing){pollCount=0;emit('ordered',next);}
     return;
   }
   const expiry=Date.parse(next.paymentExpiresAt??'');
@@ -191,8 +207,8 @@ function finish(next:OrderView) {
 }
 function schedulePoll() {
   window.clearTimeout(pollTimer);
-  if(!active()||canceling.value||expired.value||phase.value==='paid'||phase.value==='closed'
-      ||!(qr.value||alipayPage.value||phase.value==='confirming')||pollCount>=185)return;
+  if(!active()||phase.value==='paid'||phase.value==='closed'||pollCount>=185)return;
+  if(!processing.value && (canceling.value||expired.value||!(qr.value||alipayPage.value||phase.value==='confirming')))return;
   const delay=Math.min(10_000,2000+pollCount*2000);
   pollTimer=window.setTimeout(()=>{pollCount++;void checkPayment(false);},delay);
 }
@@ -202,7 +218,13 @@ async function checkPayment(showError=true) {
   busy.value=true;
   if(showError)error.value='';
   try {
-    const latest=await checkOrderPayment(id,lifetime.signal);
+    const latest=await checkOrderPayment(id,lifetime.signal).catch(async failure=>{
+      // A channel timeout must not hide the owner's cancellation action. Only the server can close the order.
+      if(!active() || !canceling.value || requestFailure(failure).code!==1610)throw failure;
+      const saved=await getBillOrder(id,lifetime.signal);
+      if(saved?.orderId!==id)throw failure;
+      return saved;
+    });
     if(!active())return;
     finish(latest);
     if(!contract.value&&latest.type!=='POINT_RECHARGE') {
@@ -232,11 +254,11 @@ async function prepare() {
     const latest=await checkOrderPayment(original.orderId,lifetime.signal);
     if(!active())return;
     finish(latest);
-    if(latest.status!=='PENDING_PAY')return;
+    if(latest.status!=='PENDING_PAY'||processing.value)return;
     const result=await prepareCheckout(latest.orderId,lifetime.signal,acceptVersion.value);
     if(!active())return;
     finish(result.order);
-    if(result.order.status!=='PENDING_PAY')return;
+    if(result.order.status!=='PENDING_PAY'||processing.value)return;
     phase.value=result.confirming?'confirming':'waiting';
     payment.value=result.payment??undefined;qr.value='';pollCount=0;
     const raw=payment.value?.channel==='WECHAT'&&payment.value.codeUrl?.startsWith('weixin://wxpay/')
@@ -263,22 +285,19 @@ function toggleCancel() {
   } else schedulePoll();
 }
 async function cancelOrder() {
-  if(!order.value||!canceling.value||!checked.value||order.value.cancellationNotice||busy.value||!active())return;
+  if(!order.value||!canceling.value||!checked.value||processing.value||busy.value||!active())return;
   busy.value=true;error.value='';
   try {
-    const fresh=await checkOrderPayment(order.value.orderId,lifetime.signal);
-    if(!active())return;
-    finish(fresh);
-    if(fresh.status!=='PENDING_PAY'||fresh.cancellationNotice)return;
-    const closed=await (fresh.type==='POINT_RECHARGE'?closeRecharge(fresh.orderId):closeOrder(fresh.orderId));
-    if(active())finish(closed);
+    const current=order.value;
+    const result=await (current.type==='POINT_RECHARGE'?closeRecharge(current.orderId):closeOrder(current.orderId));
+    if(active())finish(result);
   } catch(failure) {
     if(active()) {
       checked.value=false;
       error.value=requestFailure(failure).message;
     }
   }
-  finally { busy.value=false; }
+  finally { busy.value=false;schedulePoll(); }
 }
 async function completeMock() {
   const current=payment.value;
