@@ -333,8 +333,7 @@
   background: var(--el-bg-color); color: var(--el-text-color-primary);
 }
 .remake-wide { grid-column: 1 / -1; }
-.remake-direction summary, .remake-plan summary { cursor: pointer; font-size: 13px; }
-.remake-direction details[open] summary { margin-bottom: 10px; }
+.remake-plan summary { cursor: pointer; font-size: 13px; }
 .remake-link-preview { width: 100%; max-height: 240px; border-radius: 8px; background: #111; }
 .remake-plan { white-space: pre-line; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
 
@@ -460,6 +459,10 @@
 .remake-summary .populated img { grid-column: 3; object-fit: cover; width: 50px; height: 50px; border-radius: 8px; }
 .remake-wizard .remake-summary p { margin-top: 10px; }
 .remake-wizard .remake-confirm { gap: 8px; }
+@media (min-width: 781px) {
+  .remake-wizard:has(.remake-settings) { height: min(706px, calc(94dvh - 68px)); }
+  .remake-grid:has(.remake-settings) .remake-summary .populated { padding-block: 7px; }
+}
 .remake-outline { padding-left: 35px; margin: 0; }
 .remake-outline li::marker { color: var(--remake-accent); }
 .remake-adjust { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 10px; color: var(--remake-accent); padding: 6px 12px; margin: 0; }
@@ -467,10 +470,26 @@
 .remake-quote { display: grid; grid-template-columns: 22px 85px minmax(0,1fr); gap: 9px; border-top: 1px solid var(--remake-border); padding-top: 7px; }
 .remake-quote svg, .remake-quote b { color: var(--remake-accent); font-size: 16px; }
 .remake-quote svg { align-self: start; margin-top: 2px; }
-.remake-settings { grid-row: 1; }
-.remake-settings > summary { cursor: pointer; font-weight: 600; color: var(--remake-accent); padding: 6px 10px; border-radius: 8px; background: var(--remake-tint); }
-.remake-settings small { float: right; font-size: 13px; color: var(--remake-muted); }
-.remake-settings > div { margin: 12px 0; }
+.remake-settings { display: grid; gap: 10px; padding-bottom: 14px; border-bottom: 1px solid var(--remake-border); }
+.remake-settings .remake-direction { gap: 10px; }
+.remake-settings .remake-output { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.remake-settings label { font-size: 14px; }
+.remake-settings :is(input:not([type=checkbox]),select) { margin-top: 0; height: 36px; padding-block: 5px; }
+.remake-settings-title,.remake-sound-title { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; }
+.remake-settings-title small,.remake-sound-result span { color: var(--remake-muted); font-size: 13px; }
+.remake-settings .source-sound { padding: 12px 14px; background: var(--remake-tint); border-radius: 10px; }
+.remake-sound-title { font-weight: 650; color: var(--remake-accent); font-size: 15px; }
+.remake-sound-title span { margin-left: auto; font-size: 13px; }
+.remake-settings .source-sound label { gap: 9px; font-weight: 400; color: var(--remake-muted); cursor: pointer; }
+.remake-settings .source-sound strong { margin-right: 10px; color: var(--remake-ink); }
+.remake-settings .source-sound input { width: 16px; height: 16px; flex: none; }
+.remake-settings .source-sound label:has(:disabled) { opacity: .72; cursor: not-allowed; }
+.remake-settings .source-sound p { font-size: 13px; }
+.remake-sound-result p { display: flex; gap: 12px; align-items: baseline; }
+.remake-sound-result span { flex-shrink: 0; }
+@media (max-width: 990px) {
+  .remake-settings .remake-output { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
 .remake-wizard .remake-actions {
   background: var(--el-bg-color); margin: 0 -24px; padding: 12px 24px; gap: 14px; min-height: 62px; box-sizing: border-box;
 }
@@ -504,5 +523,7 @@
   .remake-photo { width: 30%; }
   .remake-wizard .remake-rights-row .remake-check { white-space: normal; }
   .remake-wizard .remake-quote { grid-template-columns: 18px 60px minmax(0,1fr); }
-  .remake-settings small { float: none; display: block; }
+  .remake-settings .source-sound label { align-items: baseline; }
+  .remake-settings .remake-direction:not(.remake-output) { grid-template-columns: minmax(0,1fr) minmax(0,1.2fr); }
+  .remake-settings .source-sound strong { display: block; }
 }

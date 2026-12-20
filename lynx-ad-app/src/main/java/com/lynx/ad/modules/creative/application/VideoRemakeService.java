@@ -158,11 +158,13 @@ public class VideoRemakeService {
     public record CheckpointQuote(String checkpoint, int retainedSeconds, int remainingSeconds, int totalSeconds,
                                   int remainingImages, BigDecimal points, boolean referenceRepair) {}
     public record RemakeQuote(BigDecimal points, BigDecimal pointsPerSecond) {}
+    public record RequestedSound(String audio, boolean reuseMusic, boolean reuseSinging, boolean reuseVoice) {}
     public record View(String id, String product, String phase, String stage, String error, Instant createdAt,
                        String assetId, JsonNode plan, String videoUrl, String coverUrl, List<String> adNotices,
                        JsonNode outputSpec, RemakeQuote quote, List<String> auditIssues, List<String> auditWarnings,
                        List<String> productImageUrls, List<String> consistencyIssues, List<String> generationWarnings,
-                       List<VideoRemakeGeneration.ShotRetry> shotRetries, List<String> progressSteps) {}
+                       List<VideoRemakeGeneration.ShotRetry> shotRetries, List<String> progressSteps,
+                       RequestedSound requestedSound) {}
 
     private record RemakeCharge(String kind, int quantity, BigDecimal rate, int images, BigDecimal imageRate) {
         Map<String, Integer> units() {
@@ -518,7 +520,16 @@ public class VideoRemakeService {
                 finished ? result.path("cover_url").asText(null) : null, adNotices, data.get("output_spec"),
                 quote, auditIssues(data), auditWarnings(data), productImageUrls(task), consistencyIssues(data),
                 VideoRemakeGeneration.generationWarnings(data), VideoRemakeGeneration.shotRetries(data),
-                VideoRemakeGeneration.progressSteps(data));
+                VideoRemakeGeneration.progressSteps(data), finished ? requestedSound(task) : null);
+    }
+
+    // Authorization is captured per source, independently of the delivered soundtrack.
+    private RequestedSound requestedSound(Task task) {
+        var request = parse(task.request());
+        var intent = request.path("remake");
+        if (!HAPPYWAN.equals(request.path("model_profile").asText()) || !intent.path("audio").isTextual()) return null;
+        return new RequestedSound(intent.path("audio").asText(), intent.path("reuse_music").asBoolean(),
+                intent.path("reuse_singing").asBoolean(), intent.path("reuse_voice").asBoolean());
     }
 
     public View confirm(String tenant, String actor, String id, Confirm request) {
@@ -1045,7 +1056,7 @@ public class VideoRemakeService {
         return new View(task.id(), task.product(), legacyFailure ? "FAILED" : task.phase(), stage,
                 publicTaskError(task),
                 task.createdAt(), task.asset(), null, null, null, List.of(), null, null, List.of(), List.of(),
-                productImageUrls(task), List.of(), List.of(), List.of(), List.of());
+                productImageUrls(task), List.of(), List.of(), List.of(), List.of(), null);
     }
 
     private static boolean insufficientPoints(String message) {

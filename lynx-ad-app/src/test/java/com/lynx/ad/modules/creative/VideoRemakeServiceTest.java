@@ -591,6 +591,29 @@ class VideoRemakeServiceTest {
     }
 
     @Test
+    void finishedRemakeDistinguishesSourcePermissionsFromDeliveredAudio() throws Exception {
+        var automatic = row("SUCCEEDED", """
+                {"model_profile":"happywan_remake_v1","remake":{"audio":"auto"}}
+                """, null);
+        var original = row("SUCCEEDED", """
+                {"model_profile":"happywan_remake_v1","remake":{"audio":"narration","reuse_music":true,"reuse_singing":true}}
+                """, null);
+        when(store.find("tenant", ID, false)).thenReturn(Optional.of(automatic), Optional.of(original),
+                Optional.of(row("SUCCEEDED", "{}", null)));
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.readTree("""
+                {"id":"%s","store_id":"tenant","status":"succeeded","plan":{"sound_summary":"新音色配音 · 曲库配乐"}}
+                """.formatted(ENGINE)));
+
+        assertEquals(new VideoRemakeService.RequestedSound("auto", false, false, false),
+                service.get("tenant", "actor", ID).requestedSound());
+        var fallback = service.get("tenant", "actor", ID);
+        assertEquals(new VideoRemakeService.RequestedSound("narration", true, true, false), fallback.requestedSound());
+        assertEquals("新音色配音 · 曲库配乐", fallback.plan().path("sound_summary").asText());
+        assertNull(service.get("tenant", "actor", ID).requestedSound());
+        verifyNoInteractions(charges);
+    }
+
+    @Test
     void templateFailureKeepsTheActualTemplateTimelineInTheBackend() throws Exception {
         var failed = row("FAILED", "{\"follow_source\":true,\"template_driven\":true}");
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(failed));

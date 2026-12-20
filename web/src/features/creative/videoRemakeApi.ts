@@ -33,7 +33,15 @@ export interface RemakeShot {
   caption: string;
 }
 
+export interface RemakeSound {
+  audio: string;
+  reuseMusic?: boolean;
+  reuseSinging?: boolean;
+  reuseVoice?: boolean;
+}
+
 export interface RemakeTask {
+  requestedSound?: RemakeSound;
   id: string;
   product: string;
   productImageUrls?: string[];
@@ -70,9 +78,8 @@ export interface RemakeInput {
   portraitTermsConfirmed: boolean;
   followSource: boolean;
   productPeopleMode?: 'auto' | 'none';
-  remake?: {
-    mode: string; audio: string; orientation: string; instruction: string;
-    reuseMusic?: boolean; reuseVoice?: boolean; reuseSinging?: boolean;
+  remake?: RemakeSound & {
+    mode: string; orientation: string; instruction: string;
     start?: number; end?: number; seconds?: number; preview: false;
   };
 }

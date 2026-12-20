@@ -260,6 +260,50 @@
             </div>
 
             <div v-else class="remake-step-body remake-confirm">
+              <section v-if="isHappyWan" class="remake-settings" aria-label="复刻设置">
+                <h3>复刻方式与声音</h3>
+                <div class="remake-direction">
+                  <label>复刻方式
+                    <select v-model="remake.mode" :disabled="busy">
+                      <option value="auto">跟随原片</option><option value="edit">原片换品</option>
+                      <option value="reference">只学拍法</option><option value="idea">只借创意</option>
+                      <option value="montage" :disabled="useCustomPortrait">商品图卡点</option>
+                    </select>
+                  </label>
+                  <label>声音
+                    <select v-model="remake.audio" :disabled="busy">
+                      <option value="auto">{{ followsSource ? '自动（参考节奏）' : '自动（按剧情）' }}</option>
+                      <option value="native" :disabled="remake.mode === 'montage'">原生同期声</option>
+                      <option value="narration">独立旁白</option><option value="silent">静音</option>
+                    </select>
+                  </label>
+                  <div class="remake-wide source-sound" role="group" aria-label="原片声音授权">
+                    <div class="remake-sound-title"><AssetIcon name="audio" />原片声音<span role="status">{{ soundPlan }}</span></div>
+                    <label><input v-model="remake.reuseMusic" type="checkbox" :disabled="busy || !canReuseSound">
+                      <span><strong>保留原配乐</strong>已获剪辑及广告商用授权</span></label>
+                    <label><input v-model="remake.reuseSinging" type="checkbox" :disabled="busy || !canReuseSound || !remake.reuseMusic">
+                      <span><strong>保留歌曲演唱</strong>{{ remake.reuseMusic ? '已获原唱录音剪辑及广告商用授权' : '需先勾选「保留原配乐」' }}</span></label>
+                    <label><input v-model="remake.reuseVoice" type="checkbox" :disabled="busy || !canReuseSound">
+                      <span><strong>沿用原片音色</strong>已获本人授权用于声音复刻及广告投放</span></label>
+                    <p class="remake-muted">{{ soundHint }}</p>
+                  </div>
+                  <label class="remake-wide">补充要求（可选）
+                    <input v-model.trim="remake.instruction" maxlength="1000" :disabled="busy" placeholder="例如：保留开头的误会，最后再揭晓">
+                  </label>
+                </div>
+                <div class="remake-settings-title"><h3>选段、画幅和时长</h3>
+                  <small v-if="referenceMetadata">原片 {{ referenceMetadata.duration.toFixed(1) }} 秒，选段需为 4–120 秒</small>
+                </div>
+                <div class="remake-direction remake-output">
+                  <label>原片起点（秒）<input v-model.number="remake.start" type="number" min="0" :max="referenceMetadata?.duration" step="0.1" :disabled="busy" placeholder="0"></label>
+                  <label>原片终点（秒）<input v-model.number="remake.end" type="number" min="4" :max="referenceMetadata?.duration" step="0.1" :disabled="busy" placeholder="到结尾"></label>
+                  <label>成片画幅<select v-model="remake.orientation" :disabled="busy">
+                    <option value="source">跟随原片</option><option value="portrait">竖屏 9:16</option><option value="landscape">横屏 16:9</option>
+                  </select></label>
+                  <label>成片时长（秒）<input v-model.number="remake.seconds" type="number" min="4" max="120" :disabled="busy" placeholder="跟随选段"></label>
+                  <p v-if="rangeError || fieldError('options')" class="remake-error remake-wide" role="alert">{{ rangeError || fieldError('options') }}</p>
+                </div>
+              </section>
               <h3>本次如何制作？</h3>
               <ul class="remake-outline">
                 <li>{{ method }}</li>
@@ -282,46 +326,6 @@
               <div class="remake-quote"><AssetIcon name="mountain" /><strong>成片规格</strong><span>{{ specLabel }}</span></div>
               <div class="remake-quote"><AssetIcon name="tag" /><strong>费用</strong><div><b>{{ feeLabel }}</b>
                 <p class="remake-muted">分析后自动生成，按实际成片结算。{{ useMuse || isHappyWan ? '' : '如有分镜图费用，按实际生成数量结算。' }}</p></div></div>
-              <details v-if="isHappyWan" class="remake-settings" :open="!!rangeError || !!fieldError('options')">
-                <summary>复刻方式、声音与成片设置 <small>{{ modeLabel }} · {{ audioLabel }}</small></summary>
-              <div class="remake-direction">
-                <label>复刻方式
-                  <select v-model="remake.mode" :disabled="busy">
-                    <option value="auto">跟随原片</option><option value="edit">原片换品</option>
-                    <option value="reference">只学拍法</option><option value="idea">只借创意</option>
-                    <option value="montage" :disabled="useCustomPortrait">商品图卡点</option>
-                  </select>
-                </label>
-                <label>声音
-                  <select v-model="remake.audio" :disabled="busy">
-                    <option value="auto">{{ followsSource ? '跟随原片' : '按剧情判断' }}</option><option value="native" :disabled="remake.mode === 'montage'">原生同期声</option>
-                    <option value="narration">独立旁白</option><option value="silent">静音</option>
-                  </select>
-                </label>
-                <div v-if="followsSource && remake.audio !== 'silent'" class="remake-wide source-sound">
-                  <label><input v-model="remake.reuseMusic" type="checkbox" :disabled="busy">保留原配乐，已获剪辑及广告商用授权</label>
-                  <label v-if="remake.reuseMusic"><input v-model="remake.reuseSinging" type="checkbox" :disabled="busy">保留歌曲演唱，已获原唱录音剪辑及广告商用授权</label>
-                  <label><input v-model="remake.reuseVoice" type="checkbox" :disabled="busy">沿用原片音色，已获本人授权用于声音复刻及广告投放</label>
-                  <p class="remake-muted">只替换旁白内容。未勾选或无法提取的声音将按原片节奏另配。</p>
-                </div>
-                <label class="remake-wide">补充要求（可选）
-                  <input v-model.trim="remake.instruction" maxlength="1000" :disabled="busy" placeholder="例如：保留开头的误会，最后再揭晓">
-                </label>
-                <details class="remake-wide" :open="(referenceMetadata?.duration ?? 0) > 120.02 || !!rangeError">
-                  <summary>选段、画幅和时长</summary>
-                  <p v-if="referenceMetadata" class="remake-muted">原片 {{ referenceMetadata.duration.toFixed(1) }} 秒，请选取 4–120 秒；成片默认跟随选段。</p>
-                  <div class="remake-direction">
-                    <label>原片起点（秒）<input v-model.number="remake.start" type="number" min="0" :max="referenceMetadata?.duration" step="0.1" :disabled="busy" placeholder="0"></label>
-                    <label>原片终点（秒）<input v-model.number="remake.end" type="number" min="4" :max="referenceMetadata?.duration" step="0.1" :disabled="busy" placeholder="到结尾"></label>
-                    <label>成片画幅<select v-model="remake.orientation" :disabled="busy">
-                      <option value="source">跟随原片</option><option value="portrait">竖屏 9:16</option><option value="landscape">横屏 16:9</option>
-                    </select></label>
-                    <label>成片时长（秒）<input v-model.number="remake.seconds" type="number" min="4" max="120" :disabled="busy" placeholder="跟随选段"></label>
-                  </div>
-                </details>
-                <p v-if="rangeError || fieldError('options')" class="remake-error remake-wide" role="alert">{{ rangeError || fieldError('options') }}</p>
-              </div>
-              </details>
             </div>
           </form>
         </div>
@@ -424,7 +428,10 @@
             </div>
             <div class="remake-result-info">
               <h3>{{ task.plan?.title || '复刻成片' }}</h3>
-              <p v-if="task.plan?.sound_summary" class="remake-muted">{{ task.plan.sound_summary }}</p>
+              <div v-if="task.plan?.sound_summary" class="remake-sound-result">
+                <p v-if="task.requestedSound"><span>提交设置</span>{{ describeSound(task.requestedSound, true) }}</p>
+                <p><span>成片声音</span>{{ task.plan.sound_summary }}</p>
+              </div>
               <p class="remake-muted">{{ formatDate(task.createdAt) }}<template v-if="task.outputSpec"> · {{ orientationLabel(task.outputSpec) }} · {{ task.outputSpec.duration_seconds }} 秒 · {{ resolutionLabel(task.outputSpec) }}</template></p>
               <template v-if="task.coverUrl">
                 <button type="button" class="remake-cover-trigger" aria-haspopup="dialog" @click="coverPreviewOpen = true">
@@ -528,7 +535,7 @@ import { useAdvertisingAccountsStore } from '@/stores/advertisingAccounts';
 import { creationProducts, type CreationProduct } from '@/features/delivery/creationApi';
 import {
   createRemake, confirmTemplateRemake, getRemake, getRemakeCapability, getRemakeResumeQuote, resumeRemake, importRemakeLink, listRemakes, saveRemake, uploadRemakeMedia,
-  type RemakeCapability, type RemakeTask, type RemakeUpload, type RemakeVideoSpec,
+  type RemakeCapability, type RemakeTask, type RemakeSound, type RemakeUpload, type RemakeVideoSpec,
 } from '@/features/creative/videoRemakeApi';
 import AssetIcon from './AssetIcon.vue';
 import RemakeFilePicker from './RemakeFilePicker.vue';
@@ -615,7 +622,7 @@ const useCustomPortrait = computed({
 });
 const rights = ref(false), portraitTerms = ref(false);
 const rightsAgreementOpen = ref(false);
-const setupSteps = ['选择参考视频', '选择目标商品', '确认生成'];
+const setupSteps = computed(() => ['选择参考视频', '选择目标商品', isHappyWan.value ? '设置与确认' : '确认生成']);
 const configuring = ref(false);
 const choosingProduct = computed(() => setupStep.value === 1 && !configuring.value);
 const screenKey = computed(() => choosingProduct.value ? 'picker' : setupStep.value);
@@ -633,6 +640,7 @@ const remake = ref({ mode: 'auto', audio: 'auto', orientation: 'source', instruc
   reuseMusic: false, reuseVoice: false, reuseSinging: false,
   start: '' as number | '', end: '' as number | '', seconds: '' as number | '' });
 const followsSource = computed(() => !['idea', 'montage'].includes(remake.value.mode));
+const canReuseSound = computed(() => followsSource.value && remake.value.audio !== 'silent');
 watch(rights, (allowed) => {
   if (!allowed) remake.value.reuseMusic = remake.value.reuseVoice = remake.value.reuseSinging = false;
 }, { flush: 'sync' });
@@ -650,7 +658,7 @@ watch([referenceLinkUrl, referenceSource, reference, bindingId], () => {
   remake.value.reuseMusic = remake.value.reuseVoice = remake.value.reuseSinging = false;
 }, { flush: 'sync' });
 watch(remake, () => {
-  if (!followsSource.value || remake.value.audio === 'silent') remake.value.reuseMusic = remake.value.reuseVoice = false;
+  if (!canReuseSound.value) remake.value.reuseMusic = remake.value.reuseVoice = false;
   if (!remake.value.reuseMusic) remake.value.reuseSinging = false;
   requestId = crypto.randomUUID();
   if (remake.value.mode === 'montage' && remake.value.audio === 'native') remake.value.audio = 'auto';
@@ -750,6 +758,7 @@ const summaryRows = computed(() => {
       image: libraryVideo.value?.posterUrl && assetUrl(libraryVideo.value.posterUrl) },
     { label: '目标商品', icon: 'tag', value: selectedProduct.value?.name || '待选择', image: photos.value[0]?.src },
     { label: '出镜方式', icon: 'user', value: appearance.value, image: portraitPreview.value },
+    ...(isHappyWan.value && setupStep.value === 2 ? [{ label: '声音与配乐', icon: 'audio', value: soundPlan.value }] : []),
     { label: '成片规格', icon: 'mountain', value: specLabel.value },
     { label: '费用', icon: 'sparkle', value: feeLabel.value },
   ];
@@ -764,15 +773,18 @@ const modes: Record<string, [string, string]> = {
 const modeLabel = computed(() => modes[remake.value.mode][0]);
 const borrowing = computed(() => modes[remake.value.mode][1]);
 const method = computed(() => '参考' + (referenceSource.value === 'link' ? '抖音视频' : '所选视频') + '的' + borrowing.value + '。');
-const audioLabel = computed(() => {
-  const sounds: Record<string, string> = { auto: followsSource.value ? '跟随原片' : '按剧情判断', native: '原生同期声', narration: '独立旁白', silent: '静音' };
-  return sounds[remake.value.audio];
-});
-const soundPlan = computed(() => {
-  const { reuseMusic, reuseVoice, reuseSinging } = remake.value;
-  const reuse = [reuseMusic && '原配乐', reuseSinging && '歌曲演唱', reuseVoice && '原片音色'].filter(Boolean);
-  if (reuse.length) return '优先保留已授权的' + reuse.join('、');
-  return isHappyWan.value ? '声音设置：' + audioLabel.value : '按画面节奏重新配音';
+function describeSound(choice: RemakeSound, withMode = false) {
+  if (choice.audio === 'silent') return '静音';
+  const music = choice.reuseMusic ? (choice.reuseSinging ? '优先保留原配乐及演唱' : '优先保留原配乐') : '按需选用曲库配乐';
+  const mode = choice.audio === 'native' ? '原生同期声' : choice.audio === 'narration' ? '独立旁白' : '自动';
+  return [withMode && mode, music, choice.reuseVoice && '优先原片音色'].filter(Boolean).join(' · ');
+}
+const soundPlan = computed(() => isHappyWan.value ? describeSound(remake.value) : '按画面节奏重新配音');
+const soundHint = computed(() => {
+  if (remake.value.audio === 'silent') return '静音成片不使用配乐、演唱或人声。';
+  if (!followsSource.value) return modeLabel.value + '不支持原片声音。可切换到跟随原片、原片换品或只学拍法。';
+  if (remake.value.reuseMusic) return '仅保留已授权的声音。若无法提取原配乐，可能改用曲库配乐。';
+  return '跟随原片节奏不会自动保留背景音乐。需要沿用时，请勾选「保留原配乐」。';
 });
 const actionLabel = computed(() => {
   if (canContinue.value && setupIssue.value && ['gallery', 'portrait', 'reference'].includes(setupIssue.value.field)) return '重试';
@@ -797,7 +809,7 @@ const hint = computed(() => {
     if (portraitTermsRequired.value && !portraitTerms.value) return '请确认人物素材的使用授权';
     return '已选择：' + selectedProduct.value?.name;
   }
-  return rangeError.value ? '请检查成片设置' : '提交后可在任务记录中查看进度';
+  return rangeError.value ? '请检查成片设置' : isHappyWan.value ? modeLabel.value + ' · ' + soundPlan.value : '提交后可在任务记录中查看进度';
 });
 
 const panel = ref<'new' | 'history' | 'task'>('new');

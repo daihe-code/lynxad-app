@@ -1,0 +1,144 @@
+"""Offline browser regression for the remake wizard. Run in web/ after npm run build."""
+import os
+import re
+import sys
+from pathlib import Path
+from urllib.parse import urlparse
+
+from playwright.sync_api import expect, sync_playwright
+
+DIST = Path("dist").resolve()
+OUT = Path(sys.argv[1])
+OUT.mkdir(parents=True, exist_ok=True)
+assert (DIST / "index.html").is_file()
+
+
+def fixture(path, request, submissions):
+    if path.endswith("/me"):
+        return dict(tenantId="sample", userId="owner", nickname="示例用户", tenantName="个人服务",
+                    memberRole="OWNER", teamWorkspace=False, displayPlanName="专业版",
+                    subscriptionPlanCode="P2", subscriptionStatus="ACTIVE")
+    if path.endswith("/welcome"):
+        return dict(acknowledged=True)
+    if path.endswith(("/workspaces", "/current")):
+        space = dict(tenantId="sample", name="个人服务", role="OWNER", isTeam=False,
+                     accountLimit=10, accountsUsed=1, wallet=dict(availablePoints=15000))
+        return [space] if path.endswith("/workspaces") else space
+    if path.endswith("/oauth/accounts"):
+        return [dict(accountId="binding", accountName="示例店铺", platform="QIANCHUAN",
+                     status="ACTIVE", credentialSource="OAUTH",
+                     awemes=[dict(awemeId="shop", nickname="示例账号", isPrimary=True)])]
+    if path.endswith("/creative/library"):
+        return dict(items=[], tabCounts=dict(video=0, image=0, carousel=0),
+                    statusCounts=dict(all=0), pageInfo=dict(page=1, total=0), qianchuanBound=True)
+    if path.endswith("/products"):
+        return dict(items=[dict(name="示例运动上衣", qcProductId="123",
+                                imageUrl="https://local.test/product.svg")], total=1)
+    if path.endswith("/video-remakes/capability"):
+        return dict(modelProfile="happywan_remake_v1", ready=True, subscribed=True,
+                    productPeopleSupported=True, sourceMatchingAvailable=True,
+                    pointsPerSecond={"720p": 65}, availablePoints=15000)
+    if path.endswith("/uploads/link"):
+        return dict(assetId="issued", durationSeconds=17, width=720, height=1280, status="ready")
+    if path.endswith("/video-remakes") and request.method == "POST":
+        submissions.append(request.post_data_json)
+        return dict(id="task", phase="PLANNING")
+    if path.endswith("/video-remakes/task"):
+        return dict(id="task", phase="SUCCEEDED", product="示例运动上衣", createdAt="2026-12-20T12:00:00Z",
+                    requestedSound=dict(audio="auto", reuseMusic=True, reuseSinging=False, reuseVoice=False),
+                    plan=dict(sound_summary="新音色配音 · 曲库配乐"))
+    return []
+
+
+def check(browser, width, height):
+    page = browser.new_page(viewport=dict(width=width, height=height), service_workers="block")
+    page.set_default_timeout(5000)
+    submissions, errors = [], []
+
+    def route(r):
+        parsed = urlparse(r.request.url)
+        if parsed.hostname != "local.test":
+            return r.abort()
+        path = parsed.path
+        if "/api/" in path:
+            data = fixture(path, r.request, submissions)
+            return r.fulfill(json=dict(code=0, data=data))
+        if path == "/product.svg":
+            return r.fulfill(content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#9191dd" d="M16 4Q24 16 32 4L47 12 42 22 36 19V44H12V19L6 22 1 12Z"/></svg>')
+        asset = (DIST / path.lstrip("/")).resolve()
+        if not asset.is_relative_to(DIST):
+            return r.abort()
+        return r.fulfill(path=asset if asset.is_file() else DIST / "index.html")
+
+    page.context.route("**/*", route)
+    page.add_init_script("localStorage.setItem('lynx.token','fixture')")
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        page.goto("https://local.test/creatives")
+        page.get_by_text("爆款复刻", exact=True).first.click()
+        page.get_by_text("粘贴链接", exact=True).click()
+        page.locator(".remake-link-import input").fill("https://v.douyin.com/example/")
+        page.locator(".remake-rights-row input").check()
+        advance = page.locator(".remake-submit")
+        advance.click()
+        page.locator(".remake-product").first.click()
+        advance.click()
+        page.locator('.remake-person-options input[value="none"]').check()
+        advance.click()
+        controls = page.locator(".remake-settings")
+        expect(controls).to_be_visible()
+        music, singing, voice = [controls.get_by_role("checkbox", name=re.compile("^" + label))
+                                 for label in ("保留原配乐", "保留歌曲演唱", "沿用原片音色")]
+        for option in [music, singing, voice]:
+            expect(option).to_be_visible()
+            expect(option).not_to_be_checked()
+        expect(singing).to_be_disabled()
+        expect(controls).to_contain_text("按需选用曲库配乐")
+        page.screenshot(path=OUT / f"default-{width}.png", animations="disabled")
+        mode, audio, orientation = [controls.locator("select").nth(i) for i in range(3)]
+        for field, value in ((audio, "silent"), (mode, "idea"), (mode, "montage")):
+            music.check()
+            singing.check()
+            voice.check()
+            field.select_option(value)
+            for option in (music, singing, voice):
+                expect(option).not_to_be_checked()
+                expect(option).to_be_disabled()
+            field.select_option("auto")
+        music.check()
+        singing.check()
+        music.uncheck()
+        expect(singing).not_to_be_checked()
+        music.check()
+        expect(controls).to_contain_text("优先保留原配乐")
+        page.screenshot(path=OUT / f"music-{width}.png", animations="disabled")
+        orientation.select_option("portrait")
+        controls.get_by_label("原片起点").fill("2")
+        controls.get_by_label("原片终点").fill("14")
+        controls.get_by_label("成片时长").fill("10")
+        controls.get_by_label("补充要求").fill("保留开场节奏")
+        advance.click()
+        result = page.locator(".remake-sound-result")
+        expect(result).to_contain_text("自动 · 优先保留原配乐")
+        expect(result).to_contain_text("新音色配音 · 曲库配乐")
+        assert len(submissions) == 1
+        assert submissions[0]["remake"] == dict(mode="auto", audio="auto", reuseMusic=True,
+                                               reuseVoice=False, reuseSinging=False, start=2, end=14,
+                                               orientation="portrait", seconds=10, preview=False,
+                                               instruction="保留开场节奏")
+        assert not errors, errors
+        print("Verified", width)
+    except Exception:
+        print(errors, page.locator("body").inner_text()[-600:])
+        page.screenshot(path=OUT / f"failed-{width}.png")
+        raise
+    finally:
+        page.close()
+
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(headless=True, executable_path=os.getenv("BROWSER_EXECUTABLE"))
+    check(browser, 1440, 900)
+    check(browser, 1280, 720)
+    check(browser, 390, 844)
+    browser.close()
