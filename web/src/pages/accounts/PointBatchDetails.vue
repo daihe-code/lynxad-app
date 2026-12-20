@@ -27,21 +27,23 @@
           <div><dt>广告账户</dt><dd>{{ pointTaskAccount(task) }}</dd></div>
           <div><dt>使用人</dt><dd>{{ task.actor }}</dd></div>
           <div v-if="detail.quoted"><dt>原报价上限</dt><dd>{{ detail.quoted }} 积分</dd></div>
-          <div v-if="detail.reserved"><dt>开始时暂占</dt><dd>{{ detail.reserved }} 积分</dd></div>
-          <div><dt>当前暂占 / 已释放</dt><dd>{{ detail.held }} / {{ detail.released ?? '—' }} 积分</dd></div>
+          <div v-if="detail.reserved === '0'"><dt>结算方式</dt><dd>交付后扣分</dd></div>
+          <div v-else-if="detail.reserved"><dt>开始时暂占</dt><dd>{{ detail.reserved }} 积分</dd></div>
+          <div v-if="detail.reserved !== '0'"><dt>当前暂占 / 已释放</dt><dd>{{ detail.held }} / {{ detail.released ?? '—' }} 积分</dd></div>
           <div v-if="detail.rateVersion"><dt>费率版本</dt><dd :title="detail.rateVersion">{{ detail.rateVersion.slice(0,16) }}</dd></div>
         </dl>
         <p v-if="detail.items?.length" class="point-breakdown">
           <span v-for="item in detail.items" :key="item.unit">{{ item.quantity }} {{ units[item.unit] || '单位' }} × {{ item.unitPoints }} 积分 = {{ item.points }} 积分</span>
         </p>
       </template>
-      <p v-if="detail.state==='HELD'">当前暂占 {{ detail.held }}</p>
-      <p v-else-if="detail.state==='RELEASED'">已释放暂占，未扣分。</p>
+      <p v-if="detail.state==='HELD'">{{ detail.reserved==='0'?'待结算，未扣分。':'当前暂占 '+detail.held }}</p>
+      <p v-else-if="detail.state==='RELEASED'">{{ detail.reserved==='0'?'任务已结束，未扣分。':'已释放暂占，未扣分。' }}</p>
       <p v-else>{{ detail.state==='REFUNDED'?'原入账（已退回）':'实际入账' }} {{ detail.charged ?? '未记录' }}<span v-if="detail.debt!=='0'"> · 尚欠 {{ detail.debt }}</span></p>
       <div v-if="task" class="task-times">
         <p v-if="task.submittedAt">提交 · {{ pointTaskTime(task.submittedAt) }}</p>
         <p v-if="task.postedAt">入账 · {{ pointTaskTime(task.postedAt) }}</p>
-        <p>释放暂占不等于退款。过期批次的释放金额不会再计入可用积分。</p>
+        <p v-if="detail.reserved!=='0'">释放暂占不等于退款。过期批次的释放金额不会再计入可用积分。</p>
+        <p v-else-if="Number(detail.debt)>0">下次充值将优先抵扣欠分，未还清的部分继续保留。</p>
       </div>
       <p v-if="detail.legacy" class="acct-hint">这条历史任务原扣分没有完整的批次记录，只显示账本中可查的分摊。</p>
       <p v-if="detail.heldWithoutBatch!=='0'" class="acct-hint">{{ detail.heldWithoutBatch }} 积分暂占未记录批次。</p>

@@ -28,10 +28,12 @@ class ApprovedCheckoutRulesTest {
             var rules = context.getBean(CheckoutRules.class);
             var published = rules.published();
             assertEquals("subscription-terms-v4.1", published.version());
-            assertEquals("856819d0a57508044972260da07817d54ef5e9cb8939e8b7d796ab34923d598c", published.digest());
+            assertEquals("3c70b72bb395b82c7116ddbb95f9d5968e2e3ff045992179d85affa68f509fcd", published.digest());
             assertTrue(published.service().startsWith("拾个向付费服务协议\n"));
             assertTrue(published.refund().startsWith("拾个向订阅与退款规则\n"));
-            assertTrue(published.points().contains("仅占用月预算，不冻结积分"));
+            assertTrue(published.points().contains("不预扣、不冻结"));
+            assertTrue(published.points().contains("下次充值先抵欠分"));
+            assertFalse(published.points().contains("最多扣至 0"));
             var accepted = published.version() + ":" + published.digest();
             db.execute("""
                     CREATE TABLE billing_contract_quote (tenant_id VARCHAR, id VARCHAR, buyer_id VARCHAR,

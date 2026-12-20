@@ -29,7 +29,8 @@ public class SupplierTariff {
     Text text(){return text;}
     private static String version(Object tariff){
         try {
-            byte[] data=(WorkspacePricing.RATE_VERSION+":"+tariff).getBytes(StandardCharsets.UTF_8);
+            // A grant for prepaid execution cannot authorize debt. Require fresh workflow consent.
+            byte[] data=("postpaid-debt-v1:"+WorkspacePricing.RATE_VERSION+":"+tariff).getBytes(StandardCharsets.UTF_8);
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
         }catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
     }

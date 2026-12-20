@@ -100,9 +100,7 @@ public class GenerationCharges {
                 .movePointLeft(1).max(pricing.rate("video"));
         BalanceStatus status = available.signum() <= 0 ? BalanceStatus.EMPTY
                 : available.compareTo(threshold) <= 0 ? BalanceStatus.LOW : BalanceStatus.SUFFICIENT;
-        if (required == null ? status == BalanceStatus.EMPTY : available.compareTo(required) < 0) {
-            wallet.reportShortfall(tenant, required);
-        }
+        if (status == BalanceStatus.EMPTY) wallet.reportShortfall(tenant, null);
         return new Access(true, status, available);
     }
 
@@ -112,14 +110,13 @@ public class GenerationCharges {
         if (!pricing.isEnabled()) throw new BizException(1904, "智能生成暂不可用");
     }
 
-    /** Planning is allowed before an amount is known; rendering still requires a held quote. */
-    public BigDecimal requirePlanningAccess(String tenant,String binding,String actor) {
+    /** Admission requires a positive balance, not funding for the whole quote. */
+    public void requirePlanningAccess(String tenant,String binding,String actor) {
         validatePlanningScope(tenant,binding,actor);
         credits.ensureCurrentGrant(tenant);
         var available=wallet.balance(tenant).available();
         if(available.signum()<=0)
             throw new BizException(1903,"可用积分不足");
-        return available;
     }
 
     public void validatePlanningScope(String tenant,String binding,String actor) {
@@ -147,7 +144,7 @@ public class GenerationCharges {
         return registerCurrentActor(tenant,task,binding,fallbackActor,requested);
     }
 
-    /** All new jobs must fund the quote before dispatch. */
+    /** Register an immutable quote; no funds move until delivery is verified. */
     @Transactional
     public boolean beginDelivery(String tenant,String task,String binding,String fallbackActor,Map<String,Integer> requested) {
         return registerCurrentActor(tenant,task,binding,fallbackActor,requested);
@@ -191,8 +188,7 @@ public class GenerationCharges {
         var quote = new Quote(scope,new TreeMap<>(requested),rates);
         BigDecimal value = quote.total();
         credits.ensureCurrentGrant(tenant);
-        if(admission==null)wallet.reserve(tenant,task,binding,scope.actorUserId(),value);
-        else wallet.reserveAdmittedPlanned(tenant,admission,task,binding,scope.actorUserId(),value);
+        wallet.registerDelivery(tenant,task,binding,scope.actorUserId(),value,admission);
         if(task.startsWith("optimization:")) {
             if(budgets==null)throw new BizException(1904,"请先确认盯盘自动积分预算");
             budgets.attach(tenant,task,WorkflowBudgets.Flow.MONITORING,value);
@@ -260,7 +256,7 @@ public class GenerationCharges {
             return;
         }
         credits.ensureCurrentGrant(tenant);
-        var record = wallet.reserve(tenant, continuation, binding, actor, remaining.total());
+        var record = wallet.registerDelivery(tenant, continuation, binding, actor, remaining.total(), null);
         if (!"HELD".equals(record.status())) throw new BizException(1903, "续跑计费记录已失效");
         try {
             jdbc.update("INSERT INTO workspace_generation_charge(tenant_id,task_key,rates_json) VALUES(?,?,?)",

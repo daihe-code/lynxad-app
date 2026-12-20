@@ -6,7 +6,7 @@
     <p role="alert" v-if="error && !selected">{{ error }} <button class="link-act" @click="load">刷新</button></p>
     <div v-for="row in rows" :key="row.workflow" class="line">
       <div><strong>{{ row.scope }}</strong><small>{{ row.month }} · {{ row.limitPoints?'本月上限 '+count(row.limitPoints)+' 积分':row.enabled?'未授权':'暂未配置计量' }}</small></div>
-      <div>已扣 {{ count(row.spent) }} · {{ row.workflow === 'RECOMMENDATION' ? '待结算预算' : '暂占' }} {{ count(row.held) }}</div>
+      <div>已扣 {{ count(row.spent) }} · 待结算预算 {{ count(row.held) }}</div>
       <div class="tools">
         <button v-if="row.limitPoints" class="link-act" @click="edit(row,true)">撤销</button>
         <button class="obtn" :disabled="!row.enabled" @click="edit(row,false)">{{ row.limitPoints?'调整预算':'设置预算' }}</button>
@@ -17,9 +17,10 @@
         <strong>{{ selected.scope }} · {{ selected.month }}</strong>
         <p v-if="revoke">撤销后不再发起新的计费任务，已提交的任务按原约定结算。</p>
         <template v-else>
-          <p>预算覆盖本服务下有业务权限的账户，仅使用当前积分余额，不自动增购。已扣和待结算预算合计不能超过上限。</p>
-          <p v-if="selected.workflow === 'RECOMMENDATION'">授权预算内，可用积分大于 0 即可发起推荐，不冻结积分。推荐成功后按实际用量扣分，每次最多 {{ count(selected.perTaskCap ?? 0) }} 积分。余额不足时最多扣至 0，不影响本次结果。未授权时仅做同类目筛选。</p>
-          <p v-else>仅限盯盘自动生成素材，按任务报价暂占，按交付量结算。基础检查无需授权。</p>
+          <p>授权预算内，有业务权限的账户在可用积分大于 0 时即可发起任务，不预扣、不冻结积分。已扣和待结算预算合计不能超过上限。</p>
+          <p>成功交付后按实际用量扣分。余额不足时记为欠分，不影响本次交付；下次充值先抵欠分，不自动增购。</p>
+          <p v-if="selected.workflow === 'RECOMMENDATION'">每次推荐最多扣 {{ count(selected.perTaskCap ?? 0) }} 积分。未授权时仅做同类目筛选。</p>
+          <p v-else>仅限盯盘自动生成素材，基础检查无需授权。</p>
           <label>本月累计上限（积分）
             <el-input-number v-model="amount" :min="minimum" :max="1000000000" :precision="0" controls-position="right" />
           </label>
@@ -29,8 +30,7 @@
         <label class="budget-consent">
           <input type="checkbox" v-model="checked" />
           <span v-if="revoke">确认撤销本项授权</span>
-          <span v-else-if="selected.workflow === 'RECOMMENDATION'">我同意推荐成功后按实际用量自动扣分</span>
-          <span v-else>我同意在上述范围内自动预留并按实际用量扣分</span>
+          <span v-else>我同意按实际用量自动扣分，欠分由后续充值抵扣</span>
         </label>
       </template>
       <template #footer>

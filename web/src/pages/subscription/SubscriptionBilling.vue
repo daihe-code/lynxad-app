@@ -191,7 +191,9 @@
     </template>
     <template v-else-if="active==='points'">
       <section class="acct-card usage-summary">
-        <div><span>当前可用积分</span><strong class="balance-number">{{ formatCount(workspace?.wallet?.available ?? workspace?.availablePoints) }}</strong></div>
+        <div><span>当前可用积分</span><strong class="balance-number">{{ formatCount(workspace?.wallet?.available ?? workspace?.availablePoints) }}</strong>
+          <small v-if="(workspace?.wallet?.available ?? workspace?.availablePoints ?? 0) < 0">充值先抵欠分，余额大于 0 后可发起新任务。</small>
+        </div>
         <div v-if="usage"><span>{{ usage.scope==='SELF'?'本服务月本人已使用':'本服务月已使用' }}</span><strong>{{ formatCount(Number(usage.used)) }}</strong></div>
         <div v-if="usageError" role="alert">用量加载失败 <button class="link-act" @click="readUsage">重试</button></div>
         <div v-if="held>0"><span>任务暂占</span><strong>{{ formatCount(held) }}</strong>
@@ -218,7 +220,7 @@
   </template>
   <PointBatchDetails v-if="batchOpen && canManage" @close="batchOpen=false" />
   <AccountModal v-if="heldOpen" title="任务暂占积分" @close="heldOpen=false">
-    <p>任务开始前按确认的上限暂占积分，完成后按实际交付结算。暂占不等于实际扣费。</p>
+    <p>仅历史任务按原约定暂占积分，暂占不等于实际扣费。新任务不预扣、不冻结积分。</p>
     <dl class="billing-rules">
       <div><dt>1 · 开始任务</dt><dd>预留本次最高预算，避免同一笔积分被重复使用。</dd></div>
       <div><dt>2 · 核对交付</dt><dd>以实际交付和核实的用量结算。结果不确定时，暂占会保留到核对结束或超时释放。</dd></div>
@@ -234,7 +236,8 @@
   <AccountModal v-if="billingRulesOpen && !loading && !loadError" title="计费规则" expanded @close="billingRulesOpen=false">
     <dl class="billing-rules">
       <div><dt>基础素材如何计费？</dt><dd>基础 720p 视频每秒 120 积分，20 秒为 2,400 积分；独立图片每张 50 积分，五图图文的图片部分为 250 积分。额外输入、文案和分析以任务报价为准。</dd></div>
-      <div><dt>任务暂占等于扣费吗？</dt><dd>不是。任务开始前按上限暂占，完成后按实际用量结算，未使用的额度释放回原批次，不延长有效期。</dd></div>
+      <div><dt>积分什么时候扣？</dt><dd>可用积分大于 0 即可发起计费任务，不预扣、不冻结。按成功交付的实际用量扣分，不超过已确认的计费上限。未交付不扣分。</dd></div>
+      <div><dt>实际用量超过余额怎么办？</dt><dd>本次正常交付，余额可以为负。充值先抵欠分，未还清的部分继续保留；余额大于 0 后可发起新的计费任务。</dd></div>
       <div v-for="item in billingQuestions" :key="item.title"><dt>{{ item.title }}</dt><dd>{{ item.answer }}</dd></div></dl>
     <template #footer><button class="av4-button" type="button" @click="billingRulesOpen=false">关闭</button></template>
   </AccountModal>

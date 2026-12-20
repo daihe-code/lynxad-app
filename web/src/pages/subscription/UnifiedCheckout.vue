@@ -12,7 +12,7 @@
         </div>
         <p v-for="line in details" :key="line">{{ line }}</p>
         <small v-if="order">原订单号：{{ order.orderId }}</small>
-        <p v-if="purchase && phase==='waiting'" class="cashier-notice">生成素材不支持下载，广告费另付。{{ title==='增购积分'?'增购需有效正式订阅，停订后有效期继续计算。':'当期套餐积分到期不结转；包年逐月发放。' }}</p>
+        <p v-if="purchase && phase==='waiting'" class="cashier-notice">生成素材不支持下载，广告费另付。{{ title==='增购积分'?'增购需有效正式订阅，停订后有效期继续计算。充值先抵欠分，剩余积分可用。':'当期套餐积分到期不结转；包年逐月发放。' }}</p>
         <p v-if="rules && !acceptVersion && phase==='waiting'" class="cashier-error">新版付费协议尚未发布，暂不可付款。</p>
         <el-dialog :model-value="!!article" :title="article?.title" append-to-body width="min(640px,94vw)" @close="article=undefined">
           <div style="white-space:pre-wrap;max-height:58vh;overflow:auto">{{ article?.body }}</div>

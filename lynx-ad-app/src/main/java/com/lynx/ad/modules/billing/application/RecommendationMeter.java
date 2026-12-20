@@ -36,10 +36,10 @@ public class RecommendationMeter {
         String actor=TenantContext.userId().value();
         var tariff=prices.text();
         if(tariff==null) throw new BizException(1903,"智能推荐计量尚未配置");
-        var available=charges.requirePlanningAccess(tenant,account,actor);
+        charges.requirePlanningAccess(tenant,account,actor);
         var scope=bindings.executionScope(tenant,account,actor);
         String task="recommendation:"+UUID.randomUUID();
-        var cap=BigDecimal.valueOf(tariff.cap()).min(available.setScale(0,java.math.RoundingMode.CEILING));
+        var cap=BigDecimal.valueOf(tariff.cap());
         var amount=budgets.attach(tenant,task,WorkflowBudgets.Flow.RECOMMENDATION,cap);
         wallet.registerDelivery(tenant,task,account,actor,amount,null);
         var quote=new GenerationCharges.Quote(scope,Map.of("recommendation",1),Map.of("recommendation",amount),prices.textVersion());
@@ -83,7 +83,7 @@ public class RecommendationMeter {
             return;
         }
         long points=SupplierTariff.points(lines,Math.min(t.cap(),r.amount().longValueExact()));
-        var result=wallet.settleRecommendation(tenant,route.task,BigDecimal.valueOf(points));
+        var result=wallet.settle(tenant,route.task,BigDecimal.valueOf(points));
         boolean settled="SETTLED".equals(result.status());
         mark(tenant,route.task,settled?"SETTLED":"LATE",key,encode(lines));
         if(settled) {

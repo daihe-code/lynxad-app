@@ -239,6 +239,7 @@ public class PointWalletService {
     }
 
     static final String POSTPAID = "postpaid:";
+    private static final String LEGACY_DIRECT = POSTPAID+"direct";
 
     private BigDecimal requirePositive(String tenant,Position locked) {
         var available=expireLocked(tenant,locked,Instant.now()).net();
@@ -267,11 +268,14 @@ public class PointWalletService {
     @Transactional
     public Reservation registerDelivery(String tenant,String task,String binding,String actor,BigDecimal quoted,String admission) {
         key(task,128);quoted=amount(quoted,false);
-        String marker=admission==null?POSTPAID+"direct":admission;
+        String marker=admission==null?POSTPAID+"direct-v2":admission;
         if(!marker.startsWith(POSTPAID))throw new IllegalArgumentException("Invalid delivery admission");
         var locked=lock(tenant);
         var old=reservationForUpdate(tenant,task);
-        if(old.isPresent())return matchingReservation(old.get(),marker,binding,actor,quoted);
+        if(old.isPresent()) {
+            if(admission==null && LEGACY_DIRECT.equals(old.get().admissionKey()))marker=LEGACY_DIRECT;
+            return matchingReservation(old.get(),marker,binding,actor,quoted);
+        }
         validateBinding(tenant,binding,actor);
         if(admission==null)requirePositive(tenant,locked);
         else if(jdbc.update("DELETE FROM workspace_generation_admission WHERE tenant_id=? AND admission_key=?",tenant,admission)!=1)
@@ -380,38 +384,32 @@ public class PointWalletService {
         if(funded.signum()>0)ledger(tenant,"reserve:"+id,"RESERVE",funded,r,funded.negate());
         return r;
     }
-    private enum SettlementMode { QUOTED, ACTUAL_VIDEO, RECOMMENDATION }
 
     @Transactional
     public Reservation settle(String tenant,String task,BigDecimal actual) {
-        return settle(tenant,task,actual,SettlementMode.QUOTED);
+        return settle(tenant,task,actual,false);
     }
 
     @Transactional
     public Reservation settleActualVideo(String tenant,String task,BigDecimal actual) {
-        return settle(tenant,task,actual,SettlementMode.ACTUAL_VIDEO);
+        return settle(tenant,task,actual,true);
     }
 
-    @Transactional(propagation=Propagation.MANDATORY)
-    Reservation settleRecommendation(String tenant,String task,BigDecimal actual) {
-        return settle(tenant,task,actual,SettlementMode.RECOMMENDATION);
-    }
-
-    private Reservation settle(String tenant,String task,BigDecimal actual,SettlementMode mode) {
+    private Reservation settle(String tenant,String task,BigDecimal actual,boolean allowOverage) {
         var locked=lockForExistingWork(tenant);
         var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
         Instant now=Instant.now();
         r=applyGenerationDeadline(locked,r,now,false);
         if(r.settlementTimedOutAt()!=null)return r;
         actual=amount(actual,true);
-        if(mode!=SettlementMode.ACTUAL_VIDEO&&actual.compareTo(r.amount())>0)throw new BizException(1901,"结算积分不能超过已确认的预占额度");
+        if(!allowOverage&&actual.compareTo(r.amount())>0)throw new BizException(1901,"结算积分不能超过已确认的预占额度");
         if(!"HELD".equals(r.status())) {
             if(!"SETTLED".equals(r.status())||r.settled().compareTo(actual)!=0)throw new BizException(1902,"积分任务已结束，不能重复结算");
             return r;
         }
         var before=expireLocked(tenant,locked,now);
-        // A concurrent charge or expiry must not create debt. Legacy funded jobs settle from their original hold.
-        if(mode==SettlementMode.RECOMMENDATION && r.funded().signum()==0)
+        // Recommendations admitted under the previous no-overdraft terms keep their original protection.
+        if (LEGACY_DIRECT.equals(r.admissionKey()) && task.startsWith("recommendation:"))
             actual=actual.min(before.net().max(ZERO).setScale(0,java.math.RoundingMode.DOWN));
         String event="settle:"+r.id();
         var result=finishHold(tenant,r,actual,before.net().max(ZERO),event,now);

@@ -77,7 +77,7 @@ public class WorkflowBudgets {
         var b=read(actor.tenantId(),flow);
         if(!change.confirmed || change.limitPoints<0 || change.limitPoints>1000000000L
                 || (change.limitPoints>0 && (!b.enabled || change.limitPoints<b.spent+b.held)))
-            throw new BizException(400,"请确认预算，且上限不能低于本月已扣和暂占的合计");
+            throw new BizException(400,"请确认预算，且上限不能低于本月已扣和待结算预算的合计");
         if(change.revision!=b.revision || !b.month.equals(change.month) || !b.tariff.equals(change.tariff))
             throw new BizException(409,"预算周期或费率已变化，请刷新后确认");
         db.update("""
