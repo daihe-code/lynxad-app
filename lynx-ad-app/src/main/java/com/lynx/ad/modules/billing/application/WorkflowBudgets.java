@@ -86,14 +86,17 @@ public class WorkflowBudgets {
                 """,actor.tenantId(),flow.name(),b.revision+1,actor.userId(),b.month,change.limitPoints,b.tariff,actor.id(),actor.version());
         return read(actor.tenantId(),flow);
     }
-    /** Same transaction as the real wallet reservation. No second point balance. */
+    /** Limits concurrent authorizations, not wallet funds. Only recommendations can use a partial cap. */
     @Transactional(propagation=Propagation.MANDATORY)
-    public void attach(String tenant,String task,Flow flow,BigDecimal cap) {
+    public BigDecimal attach(String tenant,String task,Flow flow,BigDecimal cap) {
         lock(tenant);
         var b=read(tenant,flow,true);
-        if (!b.enabled || b.limitPoints==0 || cap.signum()<=0 || cap.compareTo(BigDecimal.valueOf(b.limitPoints-b.spent-b.held))>0)
+        var remaining=BigDecimal.valueOf(b.limitPoints-b.spent-b.held);
+        if(flow==Flow.RECOMMENDATION)cap=cap.min(remaining);
+        if (!b.enabled || b.limitPoints==0 || cap.signum()<=0 || cap.compareTo(remaining)>0)
             throw new BizException(1903,"本月自动积分预算未授权或不足，请联系所有者确认");
         db.update("INSERT INTO point_workflow_task(tenant_id,task_key,workflow,month_key,revision) VALUES(?,?,?,?,?)",
                 tenant,task,flow.name(),b.month,b.revision);
+        return cap;
     }
 }

@@ -538,8 +538,27 @@ public class AccountSystemPersistenceTest {
         assertEquals(0,f.jdbc.queryForObject("SELECT SUM(open_debt) FROM point_reservation WHERE tenant_id='a'",BigDecimal.class).signum());
     }
 
-    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
-    void recommendationSettlesTrustedReceiptOnceAndLeavesMissingFactsForReview(String mode) throws Exception {
+    private record Recommendations(Fixture f,WorkflowBudgets budgets,RecommendationMeter meter,
+                                   com.fasterxml.jackson.databind.ObjectMapper json) implements AutoCloseable {
+        WorkflowBudgets.Budget policy() {
+            return budgets.list().stream().filter(b->b.workflow()==WorkflowBudgets.Flow.RECOMMENDATION).findFirst().orElseThrow();
+        }
+        void authorize(long limit) {
+            var policy=policy();
+            f.tx.executeWithoutResult(s->budgets.change(policy.workflow(),new WorkflowBudgets.Change(
+                    policy.month(),policy.revision(),limit,policy.tariff(),true)));
+        }
+        RecommendationMeter.Route begin() {return f.tx.execute(s->meter.begin("a","x"));}
+        void finish(RecommendationMeter.Route route,String requestId,boolean delivered) {
+            var receipt=json.createObjectNode().put("task",route.task());
+            if(requestId!=null)receipt.putObject("usage").put("provider","provider").put("model","model")
+                    .put("requestId",requestId).put("inputTokens",1000).put("cachedTokens",100).put("outputTokens",100);
+            f.tx.executeWithoutResult(s->meter.finish("a",route,receipt,delivered));
+        }
+        public void close(){com.lynx.ad.common.security.TenantContext.clear();}
+    }
+
+    private Recommendations recommendations(String mode) throws Exception {
         var f=fixture(mode);
         bind(f,"a","x","1001","ACTIVE","a",null);
         var dir="db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/";
@@ -563,33 +582,85 @@ public class AccountSystemPersistenceTest {
         var owner=com.lynx.ad.common.security.MemberRole.OWNER;
         com.lynx.ad.common.security.TenantContext.set(new com.lynx.ad.common.security.TenantPrincipal(
                 new com.lynx.ad.common.domain.Ids.UserId("a"),Optional.of(tenant),Optional.of(owner),com.lynx.ad.common.security.SysRole.USER));
-        try {
+        return new Recommendations(f,budgets,meter,json);
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void recommendationSettlesTrustedReceiptOnceAndLeavesMissingFactsForReview(String mode) throws Exception {
+        try(var rec=recommendations(mode)) {
+            var f=rec.f;
             f.tx.executeWithoutResult(s->f.points.credit("a","start",BigDecimal.valueOf(100)));
-            var policy=budgets.list().stream().filter(b->b.workflow()==WorkflowBudgets.Flow.RECOMMENDATION).findFirst().orElseThrow();
-            f.tx.executeWithoutResult(s->budgets.change(policy.workflow(),new WorkflowBudgets.Change(
-                    policy.month(),policy.revision(),50,policy.tariff(),true)));
+            rec.authorize(50);
             for(int i=0;i<4;i++) {
-                var route=f.tx.execute(s->meter.begin("a","x"));
-                var receipt=json.createObjectNode().put("task",route.task());
-                if(i<2)receipt.putObject("usage").put("provider","provider").put("model","model")
-                        .put("requestId","same-request").put("inputTokens",1000).put("cachedTokens",100).put("outputTokens",100);
-                boolean delivered=i!=2;
-                f.tx.executeWithoutResult(s->meter.finish("a",route,receipt,delivered));
-                f.tx.executeWithoutResult(s->meter.finish("a",route,receipt,delivered));
+                var route=rec.begin();
+                rec.finish(route,i<2?"same-request":null,i!=2);
+                rec.finish(route,i<2?"same-request":null,i!=2);
                 assertEquals(List.of("SETTLED","DUPLICATE","UNDELIVERED","REVIEW").get(i),f.jdbc.queryForObject(
                     "SELECT status FROM point_supplier_usage WHERE task_key=?",String.class,route.task()));
             }
             assertEquals(new BigDecimal("3.0000"),f.points.balance("a").consumed());
-            assertEquals(new BigDecimal("10.0000"),f.points.balance("a").frozen());
-            assertEquals(new BigDecimal("87.0000"),f.points.balance("a").available());
-            var batchQuery=new PointBatchQuery(f.jdbc,json);
+            assertEquals(new BigDecimal("0.0000"),f.points.balance("a").frozen());
+            assertEquals(new BigDecimal("97.0000"),f.points.balance("a").available());
+            var batchQuery=new PointBatchQuery(f.jdbc,rec.json);
             var id=f.jdbc.queryForObject("SELECT id FROM point_reservation WHERE status='SETTLED'",String.class);
             var detail=batchQuery.task(new PointTaskReport.Scope("a","a"),id);
             assertEquals("10",detail.quoted());
-            assertEquals("7",detail.released());
+            assertEquals("0",detail.reserved());
+            assertEquals("0",detail.released());
             assertEquals("3",detail.items().getFirst().points());
             assertThrows(BizException.class,()->batchQuery.task(new PointTaskReport.Scope("a","b"),id));
-        } finally { com.lynx.ad.common.security.TenantContext.clear(); }
+        }
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void recommendationsWithOnePointCompleteWithoutFreezingOrOverdraft(String mode) throws Exception {
+        try(var rec=recommendations(mode)) {
+            var f=rec.f;
+            f.tx.executeWithoutResult(s->f.points.credit("a","start",BigDecimal.ONE));
+            assertThrows(BizException.class,rec::begin); // Wallet balance is not owner consent.
+            rec.authorize(50);
+            var first=rec.begin();
+            var second=rec.begin();
+            assertEquals(new BigDecimal("1.0000"),f.points.balance("a").available());
+            assertEquals(new BigDecimal("0.0000"),f.points.balance("a").frozen());
+            assertEquals(2,rec.policy().held());
+            var start=new CountDownLatch(1);
+            try(var pool=Executors.newFixedThreadPool(2)) {
+                var results=new ArrayList<Future<Void>>();
+                for(var route:List.of(first,second))results.add(pool.submit(()->{
+                    start.await();
+                    rec.finish(route,route.task(),true);
+                    return null;
+                }));
+                start.countDown();
+                for(var result:results)result.get(15,TimeUnit.SECONDS);
+            }
+            assertThrows(BizException.class,rec::begin);
+            assertEquals(1,rec.policy().spent());
+            assertEquals(0,rec.policy().held());
+            assertEquals(new BigDecimal("1.0000"),f.points.balance("a").consumed());
+            assertEquals(new BigDecimal("0.0000"),f.points.balance("a").available());
+            assertEquals(2,f.jdbc.queryForObject("SELECT COUNT(*) FROM point_reservation WHERE status='SETTLED' AND open_debt=0",Integer.class));
+            var id=f.jdbc.queryForObject("SELECT id FROM point_reservation WHERE settled=0",String.class);
+            var detail=new PointBatchQuery(f.jdbc,rec.json).task(new PointTaskReport.Scope("a","a"),id);
+            assertEquals("0",detail.items().getFirst().points());
+        }
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void recommendationCanUseLastPartOfMonthlyBudgetButCannotExceedIt(String mode) throws Exception {
+        try(var rec=recommendations(mode)) {
+            var f=rec.f;
+            f.tx.executeWithoutResult(s->f.points.credit("a","start",BigDecimal.TEN));
+            rec.authorize(2);
+            var route=rec.begin();
+            assertEquals(2,rec.policy().held());
+            assertThrows(BizException.class,rec::begin);
+            rec.finish(route,"request",true);
+            assertEquals(2,rec.policy().spent());
+            assertEquals(new BigDecimal("8.0000"),f.points.balance("a").available());
+            assertThrows(BizException.class,rec::begin);
+        }
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})

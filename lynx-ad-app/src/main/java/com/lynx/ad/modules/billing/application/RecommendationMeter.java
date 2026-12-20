@@ -36,12 +36,12 @@ public class RecommendationMeter {
         String actor=TenantContext.userId().value();
         var tariff=prices.text();
         if(tariff==null) throw new BizException(1903,"智能推荐计量尚未配置");
-        charges.requirePlanningAccess(tenant,account,actor);
+        var available=charges.requirePlanningAccess(tenant,account,actor);
         var scope=bindings.executionScope(tenant,account,actor);
         String task="recommendation:"+UUID.randomUUID();
-        var amount=BigDecimal.valueOf(tariff.cap());
-        wallet.reserve(tenant,task,account,actor,amount);
-        budgets.attach(tenant,task,WorkflowBudgets.Flow.RECOMMENDATION,amount);
+        var cap=BigDecimal.valueOf(tariff.cap()).min(available.setScale(0,java.math.RoundingMode.CEILING));
+        var amount=budgets.attach(tenant,task,WorkflowBudgets.Flow.RECOMMENDATION,cap);
+        wallet.registerDelivery(tenant,task,account,actor,amount,null);
         var quote=new GenerationCharges.Quote(scope,Map.of("recommendation",1),Map.of("recommendation",amount),prices.textVersion());
         db.update("""
                 INSERT INTO workspace_generation_charge(tenant_id,task_key,rates_json,report_submitted_at,report_types)
@@ -82,12 +82,15 @@ public class RecommendationMeter {
             mark(tenant,route.task,"DUPLICATE",null,null);
             return;
         }
-        long points=SupplierTariff.points(lines,t.cap());
-        var result=wallet.settle(tenant,route.task,BigDecimal.valueOf(points));
+        long points=SupplierTariff.points(lines,Math.min(t.cap(),r.amount().longValueExact()));
+        var result=wallet.settleRecommendation(tenant,route.task,BigDecimal.valueOf(points));
         boolean settled="SETTLED".equals(result.status());
         mark(tenant,route.task,settled?"SETTLED":"LATE",key,encode(lines));
-        if(settled) db.update("UPDATE workspace_generation_charge SET settlement_json=? WHERE tenant_id=? AND task_key=?",
-                encode(List.of(new GenerationCharges.SettledItem("recommendation",1,String.valueOf(points),String.valueOf(points)))),tenant,route.task);
+        if(settled) {
+            String charged=result.settled().stripTrailingZeros().toPlainString();
+            db.update("UPDATE workspace_generation_charge SET settlement_json=? WHERE tenant_id=? AND task_key=?",
+                    encode(List.of(new GenerationCharges.SettledItem("recommendation",1,charged,charged))),tenant,route.task);
+        }
     }
     private void mark(String tenant,String task,String status,String key,String receipt) {
         db.update("""

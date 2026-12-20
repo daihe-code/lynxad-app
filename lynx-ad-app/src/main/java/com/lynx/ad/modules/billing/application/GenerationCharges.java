@@ -113,11 +113,13 @@ public class GenerationCharges {
     }
 
     /** Planning is allowed before an amount is known; rendering still requires a held quote. */
-    public void requirePlanningAccess(String tenant,String binding,String actor) {
+    public BigDecimal requirePlanningAccess(String tenant,String binding,String actor) {
         validatePlanningScope(tenant,binding,actor);
         credits.ensureCurrentGrant(tenant);
-        if(wallet.balance(tenant).available().signum()<=0)
+        var available=wallet.balance(tenant).available();
+        if(available.signum()<=0)
             throw new BizException(1903,"可用积分不足");
+        return available;
     }
 
     public void validatePlanningScope(String tenant,String binding,String actor) {

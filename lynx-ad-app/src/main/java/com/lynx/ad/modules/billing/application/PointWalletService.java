@@ -380,29 +380,39 @@ public class PointWalletService {
         if(funded.signum()>0)ledger(tenant,"reserve:"+id,"RESERVE",funded,r,funded.negate());
         return r;
     }
+    private enum SettlementMode { QUOTED, ACTUAL_VIDEO, RECOMMENDATION }
+
     @Transactional
     public Reservation settle(String tenant,String task,BigDecimal actual) {
-        return settle(tenant,task,actual,false);
+        return settle(tenant,task,actual,SettlementMode.QUOTED);
     }
 
     @Transactional
     public Reservation settleActualVideo(String tenant,String task,BigDecimal actual) {
-        return settle(tenant,task,actual,true);
+        return settle(tenant,task,actual,SettlementMode.ACTUAL_VIDEO);
     }
 
-    private Reservation settle(String tenant,String task,BigDecimal actual,boolean allowOverage) {
+    @Transactional(propagation=Propagation.MANDATORY)
+    Reservation settleRecommendation(String tenant,String task,BigDecimal actual) {
+        return settle(tenant,task,actual,SettlementMode.RECOMMENDATION);
+    }
+
+    private Reservation settle(String tenant,String task,BigDecimal actual,SettlementMode mode) {
         var locked=lockForExistingWork(tenant);
         var r=reservationForUpdate(tenant,task).orElseThrow(()->new BizException(1901,"积分预占记录不存在"));
         Instant now=Instant.now();
         r=applyGenerationDeadline(locked,r,now,false);
         if(r.settlementTimedOutAt()!=null)return r;
         actual=amount(actual,true);
-        if(!allowOverage&&actual.compareTo(r.amount())>0)throw new BizException(1901,"结算积分不能超过已确认的预占额度");
+        if(mode!=SettlementMode.ACTUAL_VIDEO&&actual.compareTo(r.amount())>0)throw new BizException(1901,"结算积分不能超过已确认的预占额度");
         if(!"HELD".equals(r.status())) {
             if(!"SETTLED".equals(r.status())||r.settled().compareTo(actual)!=0)throw new BizException(1902,"积分任务已结束，不能重复结算");
             return r;
         }
         var before=expireLocked(tenant,locked,now);
+        // A concurrent charge or expiry must not create debt. Legacy funded jobs settle from their original hold.
+        if(mode==SettlementMode.RECOMMENDATION && r.funded().signum()==0)
+            actual=actual.min(before.net().max(ZERO).setScale(0,java.math.RoundingMode.DOWN));
         String event="settle:"+r.id();
         var result=finishHold(tenant,r,actual,before.net().max(ZERO),event,now);
         updateWallet(tenant,result.availableChange(),result.unfunded(),r.funded().negate(),actual);

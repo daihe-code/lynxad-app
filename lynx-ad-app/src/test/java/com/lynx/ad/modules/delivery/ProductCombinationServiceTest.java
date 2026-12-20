@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.common.exception.BizException;
+import com.lynx.ad.modules.billing.application.RecommendationMeter;
 import com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient;
 import com.lynx.ad.modules.delivery.application.ProductCombinationService;
 import com.lynx.ad.modules.delivery.domain.model.CreationState.Product;
@@ -30,6 +31,19 @@ class ProductCombinationServiceTest {
         assertEquals(aroma,result.getFirst().product());assertEquals(List.of("100"),result.getFirst().matchedProductIds());
         var payload=ArgumentCaptor.forClass(Object.class);verify(engine).post(eq("/api/v1/capabilities/perception/products/combinations"),payload.capture());
         var body=json.valueToTree(payload.getValue());assertEquals("tenant",body.path("store_id").asText());assertEquals("101",body.path("candidates").get(0).path("id").asText());assertFalse(body.toString().contains("roi_goal"));
+    }
+    @Test void onlyMeterDeliveredRecommendationsOnceAcrossCacheHits()throws Exception {
+        var meter=mock(RecommendationMeter.class);
+        ReflectionTestUtils.setField(service,"meter",meter);
+        var route=new RecommendationMeter.Route("task","provider","model");
+        when(meter.begin("tenant","account")).thenReturn(route);
+        var response=output();
+        for(int i=0;i<2;i++)assertEquals(aroma,service.recommend(tenant,"account","aweme",List.of(perfume),List.of(aroma),false).getFirst().product());
+        var order=inOrder(meter,engine);
+        order.verify(meter).begin("tenant","account");
+        order.verify(engine).post(any(),any());
+        order.verify(meter).finish("tenant",route,response.path("meter"),true);
+        verifyNoMoreInteractions(meter,engine);
     }
     @Test void scopesCachesByTenantAndIncludesActualGoalEvidenceInTheFingerprint()throws Exception {
         output();service.recommend(tenant,"account","aweme",List.of(perfume),List.of(aroma),false);service.recommend(tenant,"account","aweme",List.of(perfume),List.of(aroma),false);verify(engine,times(1)).post(any(),any());
