@@ -67,7 +67,22 @@ public class PaymentCommandService {
     }
     @org.springframework.beans.factory.annotation.Autowired private CheckoutRules checkoutRules;
     public static final String CASHIER_AGREEMENT="cashier-v1";
-    private record Cashier(String payment,String mode,int amount,Instant expires,String code,Instant codeIssued) {}
+    private record Cashier(String payment,String mode,int amount,Instant expires,String code,Instant codeIssued) {
+        String cancellationNotice(BillingPayment attempt,ChannelProgress progress) {
+            if(progress==ChannelProgress.CONFIRMING)return "原订单正在确认付款，请稍后核对";
+            if(progress!=ChannelProgress.NOT_FOUND || neverIssued(attempt))return null;
+            if(expires==null)return "渠道尚未确认原付款单状态，请稍后核对，不要重复付款";
+            String credential=attempt.channel()==PayChannel.ALIPAY && !"NATIVE".equals(mode) ? "支付宝付款链接" : "付款码";
+            return credential+"仍有效，将于 "+CHECKOUT_TIME.format(expires)+"（北京时间）失效，届时可取消。";
+        }
+
+        private boolean neverIssued(BillingPayment attempt) {
+            // A legacy page URL may be in a browser even when neither column was ever populated.
+            return code==null && codeIssued==null && expires!=null
+                    && attempt.status()==PaymentStatus.CREATED && attempt.channelTradeNo()==null
+                    && ("NATIVE".equals(mode) || ("ALIPAY_PAGE".equals(mode) && attempt.channel()==PayChannel.ALIPAY));
+        }
+    }
     public record CheckoutView(OrderView order,PaymentView payment,boolean confirming) {}
     private enum ChannelProgress { NOT_FOUND, WAITING, CONFIRMING, ATTEMPT_CLOSED, TERMINAL }
 
@@ -387,19 +402,29 @@ public class PaymentCommandService {
         }
     }
 
+    private void guardCancellation(BillingOrder order,BillingPayment current) {
+        // Keep inconsistent historical orders open for reconciliation, even when the latest attempt is missing.
+        if(order.paidAt()!=null || current!=null && current.status()==PaymentStatus.SUCCEEDED
+                || paymentRepository.findByOrder(order.tenantId(),order.id()).stream()
+                    .anyMatch(p -> p.status()==PaymentStatus.SUCCEEDED
+                            || p.status()==PaymentStatus.CREATED && (current==null || !current.id().equals(p.id())))
+                || billingJdbc.queryForObject("""
+                        SELECT COUNT(*) FROM billing_payment_receipt WHERE tenant_id=? AND order_id=?
+                        """,Integer.class,order.tenantId().value(),order.id())!=0)
+            throw new BizException(1610,"原订单有收款或其他付款记录，请核对支付结果，不要重复付款");
+    }
+
     private OrderView closeCashier(BillingOrder order,Cashier cashier) {
         var payment=cashierPayment(order,cashier);
         var progress=inspectCheckout(order,payment,cashier);
         if(progress==ChannelProgress.TERMINAL)return OrderView.from(order);
-        if(progress==ChannelProgress.CONFIRMING)throw new BizException(1610,"原订单正在确认付款，请稍后核对");
-        if(payment.channel()==PayChannel.MOCK||progress==ChannelProgress.ATTEMPT_CLOSED)closeAlipay(order,payment);
-        else {
-            if(progress==ChannelProgress.NOT_FOUND && "ALIPAY_PAGE".equals(cashier.mode)
-                    && cashier.codeIssued!=null && cashier.expires!=null)
-                throw new BizException(1610,"支付宝尚未受理。付款链接将于 "
-                        + CHECKOUT_TIME.format(cashier.expires) + "（北京时间）失效，届时可取消。");
-            if(progress==ChannelProgress.NOT_FOUND)
-                throw new BizException(1610,"渠道尚未确认原付款单状态，请稍后核对，不要重复付款");
+        var notice=cashier.cancellationNotice(payment,progress);
+        if(notice!=null)throw new BizException(1610,notice);
+        guardCancellation(order,payment);
+        if(payment.channel()==PayChannel.MOCK || progress==ChannelProgress.ATTEMPT_CLOSED
+                || progress==ChannelProgress.NOT_FOUND && cashier.neverIssued(payment)) {
+            closeAlipay(order,payment);
+        } else {
             if(channelClose(payment))closeAlipay(order,payment);
             else {
                 var current=inspectCheckout(order,payment,cashier);
@@ -441,6 +466,34 @@ public class PaymentCommandService {
         if (contractOrder(order)) contracts.verifyPaymentOrder(order);
     }
 
+    // A top-up has a renewable payment attempt, not a subscription quote deadline.
+    private boolean expireSubscription(BillingOrder order,Cashier cashier) {
+        if(!contractOrder(order) || order.status()!=OrderStatus.PENDING_PAY) return false;
+        var now=Instant.now();
+        if(cashier!=null && (cashier.expires==null || cashier.expires.isAfter(now))) return false;
+        var quote=contracts.orderStatus(order.tenantId(),order.id());
+        if(quote==null || !"AWAITING_PAYMENT".equals(quote.status()) || quote.expiresAt().isAfter(now)
+                || quote.amountFen()!=order.payableFen()) return false;
+        if(cashier!=null) {
+            // Recheck the current attempt under the same locks as an explicit cancellation and a callback.
+            closeCashier(order,cashier);
+        } else {
+            if(!paymentRepository.findByOrder(order.tenantId(),order.id()).isEmpty()) return false;
+            guardCancellation(order,null);
+            order.close();
+            orderRepository.save(order);
+        }
+        return true;
+    }
+
+    @Transactional
+    void reconcileExpiredSubscription(TenantId tenant,String id) {
+        if(!foundation.lockForDispatch(tenant.value()))return;
+        orderRepository.findByIdForUpdate(tenant,id)
+                .filter(o -> o.status()==OrderStatus.PENDING_PAY)
+                .ifPresent(o -> expireSubscription(o,cashier(o)));
+    }
+
     @Transactional
     public OrderView check(TenantId tenantId, String orderId) {
         lockWorkspace(tenantId);
@@ -449,9 +502,12 @@ public class PaymentCommandService {
         requireRechargeOwner(order);
         if (order.status() == OrderStatus.PENDING_PAY) {
             var cashier=cashier(order);
+            if(expireSubscription(order,cashier))return OrderView.from(order);
             if(cashier!=null) {
-                var progress=inspectCheckout(order,cashierPayment(order,cashier),cashier);
-                return OrderView.from(order,progress==ChannelProgress.ATTEMPT_CLOSED?Instant.now():cashier.expires);
+                var payment=cashierPayment(order,cashier);
+                var progress=inspectCheckout(order,payment,cashier);
+                return OrderView.from(order,progress==ChannelProgress.ATTEMPT_CLOSED?Instant.now():cashier.expires,
+                        cashier.cancellationNotice(payment,progress));
             }
             var payment = alipayPayment(order);
             if (payment.isPresent()) {
@@ -576,9 +632,8 @@ public class PaymentCommandService {
 
     private void closeAlipay(BillingOrder order, BillingPayment payment) {
         if (order.status() != OrderStatus.PENDING_PAY) return;
-        payment.fail(Instant.now());
+        markAttemptClosed(payment);
         order.close();
-        paymentRepository.save(payment);
         orderRepository.save(order);
     }
 

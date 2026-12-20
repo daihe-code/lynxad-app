@@ -12,6 +12,8 @@ import com.lynx.ad.modules.billing.domain.port.OrderRepository;
 import com.lynx.ad.modules.billing.domain.port.PaymentRepository;
 import com.lynx.ad.modules.billing.infrastructure.adapter.AlipayPaymentAdapter;
 import com.lynx.ad.modules.billing.infrastructure.adapter.AlipayPaymentAdapter.Status;
+import com.lynx.ad.modules.billing.infrastructure.adapter.WechatPaymentAdapter;
+import com.lynx.ad.modules.billing.infrastructure.adapter.WechatPaymentAdapter.TradeState;
 import com.lynx.ad.modules.tenant.application.WorkspaceAccess;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -60,6 +62,7 @@ class AlipayPageCheckoutTest {
                     actor_user_id VARCHAR, agreement_version VARCHAR, amount_fen INT, mode VARCHAR, accepted_at TIMESTAMP,
                     expires_at TIMESTAMP, code_url VARCHAR, code_issued_at TIMESTAMP, rules_digest VARCHAR, quote_digest VARCHAR)
                 """);
+        db.execute("CREATE TABLE billing_payment_receipt (tenant_id VARCHAR, order_id VARCHAR)");
         db.execute("""
                 CREATE TABLE billing_contract_quote (tenant_id VARCHAR, id VARCHAR, buyer_id VARCHAR,
                     sku_json VARCHAR, term VARCHAR, action VARCHAR, bonus_points BIGINT, source_fingerprint VARCHAR)
@@ -148,12 +151,76 @@ class AlipayPageCheckoutTest {
         verify(payments,times(1)).save(any());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings={"START","NEXT","UPGRADE","TOPUP"})
+    void missingTradeBeforeIssuanceIsCancellableOnlyOnExplicitRequest(String action) {
+        configure(action);
+        when(alipay.checkoutUrl(any(),anyString(),anyBoolean(),any(Instant.class)))
+                .thenThrow(new BizException(1610,"签发失败"));
+        assertThrows(BizException.class, () -> service.prepareCheckout(tenant,id,agreement));
+        if(!action.equals("TOPUP"))db.update("UPDATE billing_checkout SET mode='NATIVE'"); // historical failed precreate
+        var pending=service.check(tenant,id);
+        assertEquals("PENDING_PAY",pending.status());
+        assertNull(pending.cancellationNotice());
+        assertEquals("CLOSED",service.close(tenant,id,action.equals("TOPUP")).status());
+        assertEquals("CLOSED",service.close(tenant,id,action.equals("TOPUP")).status());
+        assertEquals(PaymentStatus.FAILED,payments.findById(tenant,attempt).orElseThrow().status());
+        verify(orders,times(1)).save(any());
+        verify(alipay,never()).close(anyString());
+        assertNull(service.prepareCheckout(tenant,id,agreement).payment());
+    }
+
+    @Test
+    void legacyLinkIssuedQrOrReceiptNeverTreatedAsUnissued() {
+        configure("START");
+        service.prepareCheckout(tenant,id,agreement);
+        db.update("UPDATE billing_checkout SET mode='LEGACY_ALI', code_issued_at=NULL");
+        assertThrows(BizException.class, () -> service.close(tenant,id,false));
+        db.update("UPDATE billing_checkout SET mode='NATIVE', code_url='https://qr.alipay.com/issued'");
+        assertThrows(BizException.class, () -> service.close(tenant,id,false));
+        db.update("UPDATE billing_checkout SET code_url=NULL");
+        db.update("INSERT INTO billing_payment_receipt VALUES (?,?)",tenant.value(),id);
+        assertThrows(BizException.class, () -> service.close(tenant,id,false));
+        verify(orders,never()).save(any());
+        verify(alipay,never()).close(anyString());
+    }
+
+    @Test
+    void timeoutOrMismatchedAttemptCannotCancelAndOwnerIsRechecked() {
+        configure("START");
+        service.prepareCheckout(tenant,id,agreement);
+        db.update("UPDATE billing_checkout SET code_issued_at=NULL");
+        when(alipay.query(attempt)).thenThrow(new BizException(1610,"查询超时"))
+                .thenReturn(new AlipayPaymentAdapter.Trade("other",Status.NOT_FOUND,null,null));
+        assertEquals(1610,assertThrows(BizException.class, () -> service.close(tenant,id,false)).code());
+        assertEquals(1609,assertThrows(BizException.class, () -> service.close(tenant,id,false)).code());
+        when(access.require(MemberRole.OWNER)).thenThrow(new BizException(403,"无权限"));
+        assertEquals(403,assertThrows(BizException.class, () -> service.close(tenant,id,false)).code());
+        verify(orders,never()).save(any());
+        verify(alipay,never()).close(anyString());
+    }
+
+    @Test
+    void paymentDuringCancellationWinsEvenWithoutLocalCode() {
+        configure("NEXT");
+        service.prepareCheckout(tenant,id,agreement);
+        db.update("UPDATE billing_checkout SET code_issued_at=NULL");
+        when(alipay.query(attempt)).thenReturn(new AlipayPaymentAdapter.Trade(attempt,Status.WAITING,null,null),
+                new AlipayPaymentAdapter.Trade(attempt,Status.PAID,"trade",79900));
+        when(alipay.close(attempt)).thenReturn(false);
+        assertEquals("PAID",service.close(tenant,id,false).status());
+        assertEquals("PAID",service.close(tenant,id,false).status());
+        verify(contracts).paymentRecorded(any(),eq(false));
+        verify(alipay,times(1)).close(attempt);
+    }
+
     @Test
     void livePageCannotBeCancelledOnMissingTradeAndExpiredQuoteCannotBeExtended() {
         configure("START");
         service.prepareCheckout(tenant,id,agreement);
         var blocked = assertThrows(BizException.class, () -> service.closePackageCheckout(tenant,id));
         assertTrue(blocked.getMessage().contains("失效，届时可取消"));
+        assertEquals(blocked.getMessage(),service.check(tenant,id).cancellationNotice());
         Instant expired = Instant.now().minusSeconds(5);
         db.update("UPDATE billing_checkout SET expires_at=?",java.sql.Timestamp.from(expired));
         when(contracts.orderStatus(tenant,id)).thenReturn(new PlanContractService.Quote(id,null,null,
@@ -163,6 +230,57 @@ class AlipayPageCheckoutTest {
         verify(alipay,never()).close(anyString());
     }
 
+    private void expireQuote() {
+        Instant expired=Instant.now().minusSeconds(5);
+        db.update("UPDATE billing_checkout SET expires_at=?",java.sql.Timestamp.from(expired));
+        when(contracts.orderStatus(tenant,id)).thenReturn(new PlanContractService.Quote(id,null,null,
+                PlanContractService.Action.START,79900,0,null,null,expired,"AWAITING_PAYMENT",null,null));
+    }
+
+    @Test
+    void checkAutomaticallyClosesExpiredUnpaidSubscription() {
+        configure("START");
+        service.prepareCheckout(tenant,id,agreement);
+        expireQuote();
+        assertEquals("CLOSED",service.check(tenant,id).status());
+        assertEquals("CLOSED",service.close(tenant,id,false).status());
+        verify(orders,times(1)).save(any());
+        verify(alipay,never()).close(anyString());
+    }
+
+    @Test
+    void expiredQuoteWithoutPaymentOrCashierReleasesPendingOrder() {
+        configure("START");
+        expireQuote();
+        assertEquals("CLOSED",service.check(tenant,id).status());
+        verifyNoInteractions(alipay);
+    }
+
+    @Test
+    void expiryJobRechecksUnderLockAndRetriesUnknownOutcome() {
+        configure("START");
+        service.prepareCheckout(tenant,id,agreement);
+        expireQuote();
+        var foundation=mock(com.lynx.ad.modules.tenant.application.WorkspaceFoundation.class);
+        ReflectionTestUtils.setField(service,"foundation",foundation);
+        when(foundation.lockForDispatch(tenant.value())).thenReturn(true);
+        db.execute("CREATE TABLE sys_tenant (id VARCHAR, status VARCHAR)");
+        db.execute("CREATE TABLE billing_order (id VARCHAR, tenant_id VARCHAR, status VARCHAR, paid_at TIMESTAMP, type VARCHAR)");
+        db.execute("CREATE TABLE billing_payment (order_id VARCHAR, tenant_id VARCHAR)");
+        db.execute("ALTER TABLE billing_contract_quote ADD status VARCHAR DEFAULT 'AWAITING_PAYMENT'");
+        db.execute("ALTER TABLE billing_contract_quote ADD expires_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP");
+        db.update("INSERT INTO sys_tenant VALUES (?,'ACTIVE')",tenant.value());
+        db.update("INSERT INTO billing_order VALUES (?,?,'PENDING_PAY',NULL,'FIRST_SUBSCRIBE')",id,tenant.value());
+        var worker=new ExpiredCheckoutWorker(db,service);
+        when(alipay.query(attempt)).thenThrow(new BizException(1610,"查询超时"))
+                .thenReturn(new AlipayPaymentAdapter.Trade(attempt,Status.NOT_FOUND,null,null));
+        worker.tick();
+        verify(orders,never()).save(any());
+        worker.tick();
+        verify(orders).save(argThat(o->o.status()==OrderStatus.CLOSED));
+        verify(foundation,times(2)).lockForDispatch(tenant.value());
+    }
+
     @Test
     void expiredTopUpRenewsPaymentOnlyUnderOriginalOrder() {
         configure("TOPUP");
@@ -170,11 +288,33 @@ class AlipayPageCheckoutTest {
         db.update("UPDATE billing_checkout SET expires_at=?",java.sql.Timestamp.from(Instant.now().minusSeconds(5)));
         when(alipay.query(anyString())).thenAnswer(call ->
                 new AlipayPaymentAdapter.Trade(call.getArgument(0),Status.NOT_FOUND,null,null));
+        assertEquals("PENDING_PAY",service.check(tenant,id).status());
         var renewed = service.prepareCheckout(tenant,id,agreement);
         assertEquals(URL,renewed.payment().codeUrl());
         assertNotEquals(attempt,renewed.payment().paymentId());
         assertEquals("ALIPAY_PAGE",db.queryForObject("SELECT mode FROM billing_checkout WHERE order_id=?",String.class,id));
         assertEquals(id,payments.findById(tenant,renewed.payment().paymentId()).orElseThrow().orderId());
+    }
+
+    @Test
+    void wechatRequiresDefinitiveMissingTradeAndNoIssuedQr() {
+        configure("TOPUP");
+        properties.getPayment().setMode("live");
+        var wechat=mock(WechatPaymentAdapter.class);
+        ReflectionTestUtils.setField(service,"wechat",wechat);
+        var payment=id.replace("-","");
+        var missing=new WechatPaymentAdapter.Trade(TradeState.NOT_FOUND,null,null,null);
+        when(wechat.queryPayment(payment)).thenReturn(missing);
+        when(wechat.create(any(),any())).thenThrow(new BizException(1610,"签发失败"));
+        assertThrows(BizException.class, () -> service.prepareCheckout(tenant,id,agreement));
+        when(wechat.queryPayment(payment)).thenReturn(
+                new WechatPaymentAdapter.Trade(TradeState.USER_PAYING,null,null,null),missing);
+        assertThrows(BizException.class, () -> service.close(tenant,id,true));
+        db.update("UPDATE billing_checkout SET code_url='weixin://wxpay/issued'");
+        assertThrows(BizException.class, () -> service.close(tenant,id,true));
+        db.update("UPDATE billing_checkout SET code_url=NULL");
+        assertEquals("CLOSED",service.close(tenant,id,true).status());
+        verify(wechat,never()).closeUnpaid(anyString());
     }
 
     @Test

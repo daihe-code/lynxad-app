@@ -39,6 +39,7 @@ export interface OrderView {
   discountLabel?: string | null;
   status: string;
   paymentExpiresAt?: string | null;
+  cancellationNotice?: string | null;
 }
 
 export interface PaymentView {
