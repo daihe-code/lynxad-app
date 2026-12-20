@@ -329,7 +329,7 @@ public class VideoRemakeService {
             throw input("请在原片中选取 4–120 秒");
         }
         if ("montage".equals(options.mode()) && "native".equals(options.audio()))
-            throw input("纯商品图卡点不支持原生同期声");
+            throw input("商品图卡点不支持现场声（音画同步）");
         payload.put("model_profile", HAPPYWAN);
         var intent = payload.putObject("remake").put("mode", options.mode()).put("audio", options.audio())
                 .put("preview", false);

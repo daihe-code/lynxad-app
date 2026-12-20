@@ -435,7 +435,7 @@
               <h3>{{ task.plan?.title || '复刻成片' }}</h3>
               <div v-if="task.plan?.sound_summary" class="remake-sound-result">
                 <p v-if="task.requestedSound"><span>提交设置</span>{{ describeSound(task.requestedSound) }}</p>
-                <p><span>成片声音</span>{{ task.plan.sound_summary }}</p>
+                <p><span>成片声音</span>{{ deliveredSoundLabel(task.plan.sound_summary) }}</p>
               </div>
               <p class="remake-muted">{{ formatDate(task.createdAt) }}<template v-if="task.outputSpec"> · {{ orientationLabel(task.outputSpec) }} · {{ task.outputSpec.duration_seconds }} 秒 · {{ resolutionLabel(task.outputSpec) }}</template></p>
               <template v-if="task.coverUrl">
@@ -795,15 +795,18 @@ const modes: Record<string, RemakeOption & { borrow: string; redo: string }> = {
 const selectedMode = computed(() => modes[remake.value.mode]);
 const sounds = computed<Record<string, RemakeOption>>(() => ({
   auto: followsSource.value
-    ? { label: '自动（参考节奏）', effect: '根据原片的人声和音乐，自动选择同期声、旁白、仅配乐或静音。' }
+    ? { label: '自动（参考节奏）', effect: '根据原片的人声和音乐，自动选择现场声、旁白、仅配乐或静音。' }
     : { label: '自动（按剧情）', effect: remake.value.mode === 'montage'
       ? '根据商品图切换的节奏安排声音，通常以配乐为主。'
       : '根据新剧情和人物表现安排对白、旁白、配乐或静音。' },
-  native: { label: '原生同期声', effect: '让声音随画面一起生成，适合人物边说边演或需要现场感的镜头。' },
+  native: { label: '现场声（音画同步）', effect: '根据画面同步生成人物对白、动作音效和环境声，适合真人口播、商品演示和沉浸式展示。' },
   narration: { label: '独立旁白', effect: '单独生成画外音讲解商品，画面中的人物无需开口。适合介绍卖点和用法。' },
   silent: { label: '静音', effect: '成片只保留画面，不含人声、环境音和配乐。适合后期自行配音。' },
 }));
 const method = computed(() => '参考' + (referenceSource.value === 'link' ? '抖音视频' : '所选视频') + '的' + selectedMode.value.borrow + '。');
+function deliveredSoundLabel(summary: string) {
+  return summary.replace(/^新同期声/, '新生成的现场声').replace(/^同期声·已参考原音色/, '现场声 · 已参考原音色');
+}
 function describeSound(choice: RemakeSound) {
   if (choice.audio === 'silent') return '静音';
   const music = choice.reuseMusic ? (choice.reuseSinging ? '优先保留原配乐及演唱' : '优先保留原配乐') : '按需选用曲库配乐';

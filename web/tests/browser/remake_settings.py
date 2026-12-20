@@ -44,13 +44,15 @@ def fixture(path, request, submissions):
         submissions.append(request.post_data_json)
         return dict(id="task", phase="PLANNING")
     if path.endswith("/video-remakes/task"):
+        audio = submissions[0]["remake"]["audio"]
+        delivered = "新同期声" if audio == "native" else "新音色配音"
         return dict(id="task", phase="SUCCEEDED", product="示例运动上衣", createdAt="2026-12-20T12:00:00Z",
-                    requestedSound=dict(audio="auto", reuseMusic=True, reuseSinging=False, reuseVoice=False),
-                    plan=dict(sound_summary="新音色配音 · 曲库配乐"))
+                    requestedSound=dict(audio=audio, reuseMusic=True, reuseSinging=False, reuseVoice=False),
+                    plan=dict(sound_summary=delivered + " · 曲库配乐"))
     return []
 
 
-def check(browser, width, height):
+def check(browser, width, height, selected_audio="auto"):
     page = browser.new_page(viewport=dict(width=width, height=height), service_workers="block")
     page.set_default_timeout(5000)
     submissions, errors = [], []
@@ -116,14 +118,17 @@ def check(browser, width, height):
                 expect(audio.locator('[value="native"]')).to_be_disabled()
 
         mode.select_option("edit")
-        for value, effect in (("native", "声音随画面一起生成"), ("narration", "画外音讲解"),
+        for value, effect in (("native", "根据画面同步生成人物对白、动作音效和环境声"), ("narration", "画外音讲解"),
                               ("silent", "不含人声"), ("auto", "原片的人声和音乐")):
             audio.select_option(value)
             expect(audio_tip).to_contain_text(effect)
             expect(mode_tip).to_contain_text("尽量保留原场景")
             if value == "narration":
                 page.screenshot(path=OUT / f"edit-narration-{width}.png", animations="disabled")
-        audio.select_option("native")
+        audio.select_option(label="现场声（音画同步）")
+        expect(audio).to_have_value("native")
+        expect(page.locator(".remake-summary")).to_contain_text("现场声（音画同步）")
+        page.screenshot(path=OUT / f"live-sound-{width}.png", animations="disabled")
         mode.select_option("montage")
         expect(audio).to_have_value("auto")
         expect(audio_tip).to_contain_text("商品图切换")
@@ -146,6 +151,7 @@ def check(browser, width, height):
         music.check()
         expect(controls).to_contain_text("优先保留原配乐")
         page.screenshot(path=OUT / f"music-{width}.png", animations="disabled")
+        audio.select_option(selected_audio)
         orientation.select_option("portrait")
         controls.get_by_label("原片起点").fill("2")
         controls.get_by_label("原片终点").fill("14")
@@ -153,10 +159,14 @@ def check(browser, width, height):
         controls.get_by_label("补充要求").fill("保留开场节奏")
         advance.click()
         result = page.locator(".remake-sound-result")
-        expect(result).to_contain_text("自动 · 优先保留原配乐")
-        expect(result).to_contain_text("新音色配音 · 曲库配乐")
+        if selected_audio == "native":
+            expect(result).to_contain_text("现场声（音画同步） · 优先保留原配乐")
+            expect(result).to_contain_text("新生成的现场声 · 曲库配乐")
+        else:
+            expect(result).to_contain_text("自动 · 优先保留原配乐")
+            expect(result).to_contain_text("新音色配音 · 曲库配乐")
         assert len(submissions) == 1
-        assert submissions[0]["remake"] == dict(mode="auto", audio="auto", reuseMusic=True,
+        assert submissions[0]["remake"] == dict(mode="auto", audio=selected_audio, reuseMusic=True,
                                                reuseVoice=False, reuseSinging=False, start=2, end=14,
                                                orientation="portrait", seconds=10, preview=False,
                                                instruction="保留开场节奏")
@@ -173,6 +183,6 @@ def check(browser, width, height):
 with sync_playwright() as pw:
     browser = pw.chromium.launch(headless=True, executable_path=os.getenv("BROWSER_EXECUTABLE"))
     check(browser, 1440, 900)
-    check(browser, 1280, 720)
+    check(browser, 1280, 720, selected_audio="native")
     check(browser, 390, 844)
     browser.close()
