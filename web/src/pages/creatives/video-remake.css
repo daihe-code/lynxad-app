@@ -472,6 +472,8 @@
 .remake-quote svg { align-self: start; margin-top: 2px; }
 .remake-settings { display: grid; gap: 10px; padding-bottom: 14px; border-bottom: 1px solid var(--remake-border); }
 .remake-settings .remake-direction { gap: 10px; }
+.remake-choice { min-width: 0; }
+.remake-choice p { margin: 6px 0 0; }
 .remake-settings .remake-output { grid-template-columns: repeat(4,minmax(0,1fr)); }
 .remake-settings label { font-size: 14px; }
 .remake-settings :is(input:not([type=checkbox]),select) { margin-top: 0; height: 36px; padding-block: 5px; }
@@ -524,6 +526,6 @@
   .remake-wizard .remake-rights-row .remake-check { white-space: normal; }
   .remake-wizard .remake-quote { grid-template-columns: 18px 60px minmax(0,1fr); }
   .remake-settings .source-sound label { align-items: baseline; }
-  .remake-settings .remake-direction:not(.remake-output) { grid-template-columns: minmax(0,1fr) minmax(0,1.2fr); }
+  .remake-choice { grid-column: 1 / -1; }
   .remake-settings .source-sound strong { display: block; }
 }

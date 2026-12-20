@@ -96,6 +96,40 @@ def check(browser, width, height):
         expect(controls).to_contain_text("按需选用曲库配乐")
         page.screenshot(path=OUT / f"default-{width}.png", animations="disabled")
         mode, audio, orientation = [controls.locator("select").nth(i) for i in range(3)]
+        mode_tip = controls.locator("#remake-mode-effect")
+        audio_tip = controls.locator("#remake-audio-effect")
+        expect(mode_tip).to_contain_text("优先在原片中替换商品")
+        expect(audio_tip).to_contain_text("原片的人声和音乐")
+        for field, tip in ((mode, mode_tip), (audio, audio_tip)):
+            expect(tip).to_be_visible()
+            expect(field).to_have_attribute("aria-describedby", tip.get_attribute("id"))
+            assert tip.bounding_box()["y"] >= field.bounding_box()["y"] + field.bounding_box()["height"] - 1
+
+        for value, effect in (("edit", "尽量保留原场景"), ("reference", "不直接修改原画面"),
+                              ("idea", "重新设计故事和镜头"), ("montage", "展示款式和细节")):
+            mode.select_option(value)
+            expect(mode_tip).to_contain_text(effect)
+            if value == "idea":
+                expect(audio_tip).to_contain_text("新剧情")
+            if value == "montage":
+                expect(audio_tip).to_contain_text("商品图切换")
+                expect(audio.locator('[value="native"]')).to_be_disabled()
+
+        mode.select_option("edit")
+        for value, effect in (("native", "声音随画面一起生成"), ("narration", "画外音讲解"),
+                              ("silent", "不含人声"), ("auto", "原片的人声和音乐")):
+            audio.select_option(value)
+            expect(audio_tip).to_contain_text(effect)
+            expect(mode_tip).to_contain_text("尽量保留原场景")
+            if value == "narration":
+                page.screenshot(path=OUT / f"edit-narration-{width}.png", animations="disabled")
+        audio.select_option("native")
+        mode.select_option("montage")
+        expect(audio).to_have_value("auto")
+        expect(audio_tip).to_contain_text("商品图切换")
+        mode.select_option("auto")
+        expect(mode_tip).to_contain_text("优先在原片中替换商品")
+        expect(audio_tip).to_contain_text("原片的人声和音乐")
         for field, value in ((audio, "silent"), (mode, "idea"), (mode, "montage")):
             music.check()
             singing.check()
