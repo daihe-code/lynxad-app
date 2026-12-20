@@ -6,12 +6,12 @@ public interface SmsGateway {
 
     void send(PhoneNumber phone, String code);
 
-    default void sendClosure(PhoneNumber phone,String code) {
-        throw new com.lynx.ad.common.exception.BizException(1114,"账号注销短信未配置");
+    // 仅复用发送模板，验证码的签发和核验由各业务独立处理。
+    default void sendClosure(PhoneNumber phone, String code) {
+        send(phone, code);
     }
 
-    record Invitation(String team, String role, String operator) {}
-    default void sendTeamJoin(PhoneNumber phone, String code, Invitation invitation) {
-        throw new com.lynx.ad.common.exception.BizException(1114,"团队加入短信未配置");
+    default void sendTeamJoin(PhoneNumber phone, String code) {
+        send(phone, code);
     }
 }

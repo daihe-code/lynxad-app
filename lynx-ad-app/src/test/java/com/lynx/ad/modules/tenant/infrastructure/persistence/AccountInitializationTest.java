@@ -304,6 +304,18 @@ class AccountInitializationTest {
         return cap.getValue();
     }
 
+    private void configureLoginSmsTemplate() {
+        var smsConfig = context.getBean(LynxAdProperties.class).getSms();
+        smsConfig.setMode("live");
+        var live = smsConfig.getLive();
+        live.setVendor("aliyun");
+        live.setEndpoint("dysmsapi.aliyuncs.com");
+        live.setAccessKey("test-key");
+        live.setAccessSecret("test-secret");
+        live.setSignName("测试签名");
+        live.setTemplateCode("SMS_EXISTING_LOGIN");
+    }
+
     private void closureDatabase(String mode) throws Exception {
         database(mode);
         String dir = "MySQL".equals(mode) ? "db/migration-mysql/" : "db/migration/";
@@ -336,8 +348,15 @@ class AccountInitializationTest {
         String id = request.progress().id();
         assertEquals(user, users.findByPhone(new PhoneNumber(number)).orElseThrow().id().value());
         assertThrows(BizException.class, () -> closure.submit(id, null, true));
+        configureLoginSmsTemplate();
+        clearInvocations(otp);
         assertEquals(id, closure.send(preview.preview().scopeRevision()).progress().id());
-        assertEquals("COMPLETED", closure.submit(id, sentClosureCode(number), true).status());
+        String closureCode = sentClosureCode(number);
+        String loginCode = closureCode.equals("123456") ? "654321" : "123456";
+        when(otp.verifyAndConsume(new PhoneNumber(number), loginCode)).thenReturn(true);
+        assertEquals(400, assertThrows(BizException.class, () -> closure.submit(id, loginCode, true)).code());
+        verifyNoInteractions(otp);
+        assertEquals("COMPLETED", closure.submit(id, closureCode, true).status());
         TenantContext.clear();
         assertEquals(number, jdbc.queryForObject("SELECT closed_phone FROM account_closure WHERE id=?", String.class, id));
         assertTrue(users.findByPhone(new PhoneNumber(number)).isEmpty());
@@ -516,7 +535,7 @@ class AccountInitializationTest {
         assertEquals(0,send.path("code").asInt(),send.toString());
         assertEquals(0,call("GET",path,null,owner).path("data").path("used").asInt());
         var captor=org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(phone)),captor.capture(),any());
+        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(phone)),captor.capture());
         String code=captor.getValue();
         var join=path+"/join-codes/"+send.path("data").path("id").asText()+"/join";
         assertEquals(1101,call("POST",join,joinPayload(phone,"ADMIN",code),owner).path("code").asInt());
@@ -545,15 +564,7 @@ class AccountInitializationTest {
     void usesExistingLiveSmsConfigurationWithoutSharingLoginChallenges(String mode) throws Exception {
         database(mode);
         String owner = login("13900008803").path("token").asText();
-        var smsConfig = context.getBean(LynxAdProperties.class).getSms();
-        smsConfig.setMode("live");
-        var live = smsConfig.getLive();
-        live.setVendor("aliyun");
-        live.setEndpoint("dysmsapi.aliyuncs.com");
-        live.setAccessKey("test-key");
-        live.setAccessSecret("test-secret");
-        live.setSignName("测试签名");
-        live.setTemplateCode("SMS_EXISTING_LOGIN");
+        configureLoginSmsTemplate();
 
         String path = "/api/v1/tenant/workspaces/current/team/join-codes";
         String phone = "13900008804";
@@ -562,7 +573,7 @@ class AccountInitializationTest {
         var send = call("POST", path, joinPayload(phone, "MEMBER", null), owner);
         assertEquals(0, send.path("code").asInt(), send.toString());
         var captor = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(target), captor.capture(),any());
+        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(target), captor.capture());
         String joinCode = captor.getValue();
         String loginCode = joinCode.equals("123456") ? "654321" : "123456";
         when(otp.verifyAndConsume(target, joinCode)).thenReturn(false);
@@ -588,14 +599,14 @@ class AccountInitializationTest {
         String adminPhone="13900008804", memberPhone="13900008805";
         var sent=call("POST",path+"/join-codes",joinPayload(adminPhone,"ADMIN",null),owner);
         assertEquals(0,sent.path("code").asInt(),sent.toString());
-        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(adminPhone)),cap.capture(),any());
+        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(adminPhone)),cap.capture());
         var join=path+"/join-codes/"+sent.path("data").path("id").asText()+"/join";
         assertEquals(0,call("POST",join,joinPayload(adminPhone,"ADMIN",cap.getValue()),owner).path("code").asInt());
         var admin=login(adminPhone).path("token").asText();
         assertEquals(403,call("POST",path+"/join-codes",joinPayload(memberPhone,"ADMIN",null),admin).path("code").asInt());
         sent=call("POST",path+"/join-codes",joinPayload(memberPhone,"MEMBER",null),admin);
         assertEquals(0,sent.path("code").asInt(),sent.toString());
-        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(memberPhone)),cap.capture(),any());
+        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(memberPhone)),cap.capture());
         join=path+"/join-codes/"+sent.path("data").path("id").asText()+"/join";
         when(limits.childAccountLimit(any())).thenReturn(1);
         assertEquals(1910,call("POST",join,joinPayload(memberPhone,"MEMBER",cap.getValue()),admin).path("code").asInt());

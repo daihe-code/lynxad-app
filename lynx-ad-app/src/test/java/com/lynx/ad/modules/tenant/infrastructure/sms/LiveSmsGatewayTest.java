@@ -36,34 +36,36 @@ class LiveSmsGatewayTest {
     }
 
     @Test
-    void teamAndClosureRequireDistinctTemplatesAndDoNotUseLoginSms() {
-        var properties = configured();
-        var live = properties.getSms().getLive();
-        var invitation = new com.lynx.ad.modules.tenant.domain.port.SmsGateway.Invitation("测试团队","管理员","139****1234");
+    void teamJoinAndClosureUseLoginTemplateWithOnlyTheCode() {
         var calls = new AtomicInteger();
-        var gateway = new LiveSmsGateway(properties, request -> {
-            assertEquals(PHONE.value(),request.getPhoneNumbers());
-            assertEquals("灵投",request.getSignName());
-            if(calls.incrementAndGet()==1){
-                assertEquals("join",request.getTemplateCode());
-                org.junit.jupiter.api.Assertions.assertTrue(request.getTemplateParam().contains("测试团队"));
-                org.junit.jupiter.api.Assertions.assertTrue(request.getTemplateParam().contains("管理员"));
-                org.junit.jupiter.api.Assertions.assertTrue(request.getTemplateParam().contains("139****1234"));
-            }else{
-                assertEquals("closure",request.getTemplateCode());
-                assertEquals("{\"code\":\"056031\"}",request.getTemplateParam());
-            }
+        var gateway = new LiveSmsGateway(configured(), request -> {
+            assertEquals(PHONE.value(), request.getPhoneNumbers());
+            assertEquals("灵投", request.getSignName());
+            assertEquals("SMS_338901310", request.getTemplateCode());
+            String expectedCode = calls.getAndIncrement() == 0 ? "056031" : "003187";
+            assertEquals("{\"code\":\"" + expectedCode + "\"}", request.getTemplateParam());
             return response("OK");
         });
-        assertEquals(1113,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"12345",invitation)).code());
-        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendTeamJoin(PHONE,"056031",invitation)).code());
-        live.setClosureTemplate(live.getTemplateCode());
-        assertEquals(1114,assertThrows(BizException.class,()->gateway.sendClosure(PHONE,"056031")).code());
-        live.setTeamJoinTemplate("join");
-        live.setClosureTemplate("closure");
-        gateway.sendTeamJoin(PHONE,"056031",invitation);
-        gateway.sendClosure(PHONE,"056031");
-        assertEquals(2,calls.get());
+
+        gateway.sendTeamJoin(PHONE, "056031");
+        gateway.sendClosure(PHONE, "003187");
+        assertEquals(2, calls.get());
+    }
+
+    @Test
+    void rejectsInvalidCodesAndMissingSharedTemplateBeforeSending() {
+        var properties = configured();
+        var gateway = new LiveSmsGateway(properties, request -> {
+            throw new AssertionError("should not call provider");
+        });
+        assertEquals(1113, assertThrows(BizException.class, () -> gateway.send(PHONE, null)).code());
+        assertEquals(1113, assertThrows(BizException.class, () -> gateway.sendTeamJoin(PHONE, "12345")).code());
+        assertEquals(1113, assertThrows(BizException.class, () -> gateway.sendClosure(PHONE, "12345a")).code());
+
+        properties.getSms().getLive().setTemplateCode("EMPTY");
+        assertEquals(1114, assertThrows(BizException.class, () -> gateway.send(PHONE, "123456")).code());
+        assertEquals(1114, assertThrows(BizException.class, () -> gateway.sendTeamJoin(PHONE, "056031")).code());
+        assertEquals(1114, assertThrows(BizException.class, () -> gateway.sendClosure(PHONE, "003187")).code());
     }
 
     @Test

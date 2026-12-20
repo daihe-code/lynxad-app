@@ -86,12 +86,7 @@ public class WorkspaceTeamJoinService {
                     Timestamp.from(now),Timestamp.from(now.plusSeconds(TTL)));
         });
         try {
-            var invitation = jdbc.queryForObject("""
-                    SELECT t.name,u.phone FROM sys_tenant t JOIN sys_user u ON u.id=?
-                    WHERE t.id=?
-                    """, (r,i)->new SmsGateway.Invitation(r.getString(1),role==MemberRole.ADMIN?"管理员":"协作成员",
-                    AuthCommandService.maskPhone(r.getString(2))),initial.userId(),initial.tenantId());
-            sms.sendTeamJoin(phone,code,invitation);
+            sms.sendTeamJoin(phone, code);
         } catch (RuntimeException error) {
             jdbc.update("UPDATE workspace_team_join_code SET status='REVOKED' WHERE id=? AND status='CREATED'",id);
             throw error;

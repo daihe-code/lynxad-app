@@ -33,8 +33,6 @@ lynx:
         access-secret: ${SMS_ACCESS_SECRET:}
         sign-name: ${SMS_SIGN_NAME:}
         template-code: ${SMS_TEMPLATE_CODE:}
-        team-join-template: ${SMS_TEAM_JOIN_TEMPLATE:}
-        closure-template: ${SMS_CLOSURE_TEMPLATE:}
     contact:
       phone: ${LYNX_CONTACT_PHONE:400-000-0000}
       email: ${LYNX_CONTACT_EMAIL:hello@example.com}

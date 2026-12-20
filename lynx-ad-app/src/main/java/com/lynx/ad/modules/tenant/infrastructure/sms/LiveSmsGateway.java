@@ -36,6 +36,9 @@ public class LiveSmsGateway implements SmsGateway {
 
     @Override
     public void send(PhoneNumber phone, String code) {
+        if (code == null || !code.matches("[0-9]{6}")) {
+            throw new BizException(1113, "验证码格式错误");
+        }
         if (!properties.getSms().isLiveConfigured()) {
             throw new BizException(1114, "短信服务未配置");
         }
@@ -46,30 +49,6 @@ public class LiveSmsGateway implements SmsGateway {
                 .setTemplateCode(live.getTemplateCode())
                 .setTemplateParam("{\"code\":\"" + code + "\"}");
         sendRequest(request);
-    }
-
-    @Override public void sendTeamJoin(PhoneNumber phone,String code,Invitation invitation) {
-        var live = properties.getSms().getLive();
-        var params = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
-                .put("team",invitation.team()).put("role",invitation.role()).put("operator",invitation.operator());
-        sendDedicated(phone,code,live.getTeamJoinTemplate(),live.getClosureTemplate(),params);
-    }
-
-    @Override public void sendClosure(PhoneNumber phone,String code) {
-        var live = properties.getSms().getLive();
-        sendDedicated(phone,code,live.getClosureTemplate(),live.getTeamJoinTemplate(),
-                new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode());
-    }
-
-    private void sendDedicated(PhoneNumber phone,String code,String template,String other,
-                               com.fasterxml.jackson.databind.node.ObjectNode parameters) {
-        if (code==null || !code.matches("[0-9]{6}")) throw new BizException(1113,"验证码格式错误");
-        var live=properties.getSms().getLive();
-        if (!properties.getSms().isLiveConfigured() || template==null || template.isBlank()
-                || "EMPTY".equalsIgnoreCase(template) || template.equals(other) || template.equals(live.getTemplateCode()))
-            throw new BizException(1114,"专用短信模板未配置或与其他用途重复");
-        sendRequest(new SendSmsRequest().setPhoneNumbers(phone.value()).setSignName(live.getSignName())
-                .setTemplateCode(template).setTemplateParam(parameters.put("code",code).toString()));
     }
 
     private void sendRequest(SendSmsRequest request) {

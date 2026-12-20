@@ -250,13 +250,6 @@ public class LynxAdProperties {
         private String accessSecret = "";
         private String signName = "";
         private String templateCode = "";
-        private String teamJoinTemplate = "";
-        private String closureTemplate = "";
-
-        public String getTeamJoinTemplate() { return teamJoinTemplate; }
-        public void setTeamJoinTemplate(String value) { teamJoinTemplate = value; }
-        public String getClosureTemplate() { return closureTemplate; }
-        public void setClosureTemplate(String value) { closureTemplate = value; }
 
         public String getVendor() {
             return vendor;

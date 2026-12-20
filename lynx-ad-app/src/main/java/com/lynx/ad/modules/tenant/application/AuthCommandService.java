@@ -28,6 +28,7 @@ import com.lynx.ad.modules.tenant.domain.service.SingleTenantMembershipPolicy;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
@@ -255,6 +256,6 @@ public class AuthCommandService {
     }
 
     private static String randomCode() {
-        return String.format("%06d", RANDOM.nextInt(1_000_000));
+        return String.format(Locale.ROOT, "%06d", RANDOM.nextInt(1_000_000));
     }
 }
