@@ -22,7 +22,7 @@
 
 ## 浏览器验收记录
 
-在 web 下构建后，安装 Python Playwright 和 Chromium，运行 `python tests/browser/subscription_v41.py <独立输出目录>`。可通过 BROWSER_EXECUTABLE 指定测试 Chromium 可执行文件。全部 API 均为隔离测试数据，禁止外部请求，二维码仅为本地占位。原图 01–27 分别对应 1.png–27.png，四张区域图按 28–31 顺序。每项检查页面状态、关键文字或金额、页面异常和横向溢出，不是像素级比对或真实渠道验收。
+在 web 下构建后，安装 Python Playwright、PyYAML 和 Chromium，运行 `python tests/browser/subscription_v41.py <独立输出目录>`。可通过 BROWSER_EXECUTABLE 指定测试 Chromium 可执行文件。全部 API 均为隔离测试数据，禁止外部请求，二维码仅为本地占位。原图 01–27 分别对应 1.png–27.png，四张区域图按 28–31 顺序。每项检查页面状态、关键文字或金额、页面异常和横向溢出，不是像素级比对或真实渠道验收。场景 5、10 对照打包配置逐份核对协议全文，验证阅读不会自动同意或触发下单；申请付款码时校验提交的版本及摘要。
 
 | 输出编号 | 本地检查点 |
 | --- | --- |

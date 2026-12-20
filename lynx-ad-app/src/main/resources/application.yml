@@ -4,6 +4,8 @@ server:
   port: 8080
 
 spring:
+  config:
+    import: optional:classpath:billing/subscription-terms-v4.1.yml
   servlet:
     multipart:
       max-file-size: 1000MB
@@ -47,6 +49,8 @@ lynx:
   delivery:
   ad:
     billing:
+      # Reviewed version and three verbatim bodies. Missing or modified terms must block new checkout.
+      v41-rules-digest: "856819d0a57508044972260da07817d54ef5e9cb8939e8b7d796ab34923d598c"
       approved-refund-wechat-mch-id: ${LYNXAD_APPROVED_REFUND_WECHAT_MCH_ID:}
       approved-refund-alipay-seller-id: ${LYNXAD_APPROVED_REFUND_ALIPAY_SELLER_ID:}
       reconciliation:

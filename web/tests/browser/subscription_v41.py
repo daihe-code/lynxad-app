@@ -2,12 +2,17 @@
 from playwright.sync_api import sync_playwright
 from pathlib import Path
 from urllib.parse import urlparse
-import sys, os
+import sys, os, hashlib, yaml
 DIST = Path("dist").resolve()
 OUT = Path(sys.argv[1])
 OUT.mkdir(exist_ok=True,parents=True)
 assert (DIST/'index.html').is_file(), "Run npm run build first"
 FAILED=[]
+resources=Path(__file__).resolve().parents[3]/'lynx-ad-app/src/main/resources'
+terms=yaml.safe_load((resources/'billing/subscription-terms-v4.1.yml').read_text(encoding='utf-8'))['lynx']['ad']['billing']
+digest=yaml.safe_load((resources/'application.yml').read_text(encoding='utf-8'))['lynx']['ad']['billing']['v41-rules-digest']
+rules=dict(version='subscription-terms-v4.1',digest=digest,service=terms['service-terms'],refund=terms['refund-terms'],points=terms['point-terms'])
+assert hashlib.sha256('\n'.join(rules[k] for k in ('version','service','refund','points')).encode()).hexdigest()==digest
 EXPECTED={
     1:'个人工作',2:'包年一次支付',3:'团队标准版',4:'包年一次支付',5:'¥799.00',6:'¥1,599.00',7:'¥20,389.80',
     8:'¥4,999.00',9:'¥99.00',10:'确认协议后显示付款码',11:'购买 28,800 积分',12:'购买 96,000 积分',
@@ -73,7 +78,7 @@ def fixture(p, req, scene, mode):
                     quoted='2600',reserved='2600',released='200',rateVersion='cny-004-v4.1',
                     items=[dict(unit='video_second',quantity=20,unitPoints='120',points='2400')],
                     batches=[dict(batchId='monthly',source='SUBSCRIPTION',expiresAt=END,held='0',charged='2400',expiredReturn='0',repayment=False)])
-    if p.endswith('/checkout/rules'):return dict(version='subscription-terms-v4.1',digest='a'*64,service='本地测试协议',refund='本地退款条款',points='本地积分条款')
+    if p.endswith('/checkout/rules'):return rules
     if p.endswith('/recharge-catalog'):return dict(availability='AVAILABLE',options=[dict(code='TOPUP_'+str(n)+'_V41',priceFen=n*100,points=n*80,validityMonths=12) for n in (120,360,1200)])
     if p.endswith('/points/summary'):return dict(scope='TENANT',held='2600',used='2400',snapshotAt=NOW,earliestExpiry=END)
     if p.endswith('/workflow-budgets'):return [dict(perTaskCap=10,scope='选品 · 智能组合推荐',workflow='RECOMMENDATION',month='2026-12',enabled=True,limitPoints=0,held=0,spent=0,revision=0,tariff='local')]
@@ -109,6 +114,8 @@ def run(browser,n):
         p=parsed.path
         if '/api/' in p:
             calls.append(p)
+            if p.endswith('/prepare') and r.request.post_data_json.get('version')!=rules['version']+':'+digest:
+                errors.append('incorrect checkout agreement version')
             result=fixture(p,r.request,n,mode)
             r.fulfill(json={'code':0,'data':result})
         elif (DIST/p.lstrip('/')).is_file():
@@ -153,6 +160,15 @@ def run(browser,n):
             if n==18:click('管理开票资料')
             if n in (19,33):click('发票管理')
             if n==33:page.get_by_role('button',name='查看详情',exact=True).last.click()
+        if n in (5,10):
+            for key,title in [('service','付费服务协议'),('refund','订阅与退款规则'),('points','积分使用规则')]:
+                click('《'+title+'》')
+                dialog=page.get_by_role('dialog',name=title,exact=True)
+                dialog.wait_for()
+                if rules[key] not in dialog.text_content():errors.append('incorrect terms: '+key)
+                dialog.locator('.el-dialog__headerbtn').click()
+                dialog.wait_for(state='hidden')
+            if page.locator('.cashier-agreement input').is_checked():errors.append('implicit consent')
         if n in (6,7,8,9,11,12,20,21,22,34):page.locator('input[type=checkbox]:visible').last.check()
         if n==25:click('管理订阅')
         if n==24:page.get_by_text('查看计费规则').first.click()

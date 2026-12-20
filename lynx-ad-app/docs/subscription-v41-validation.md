@@ -16,10 +16,16 @@
 
 回归入口：web 下运行 `npm run build`、`node --test tests/*.test.mjs`；lynx-ad-app 下运行 `mvn test`。核心新增用例为 subscriptionV41.test.mjs、BillingV41Test、ContractCatalogTest。H2 兼容模式不等于在真实 PostgreSQL / MySQL 上验证。
 
+## 已确认的收银台协议
+
+- 三份正文见 `src/main/resources/billing/subscription-terms-v4.1.yml`；《积分使用规则》第 4.4 条明确商品智能组合推荐仅占用月预算，不冻结积分，成功后按实际用量扣分，最多扣至 0。
+- 审批摘要固定在 `application.yml` 的 `lynx.ad.billing.v41-rules-digest`。计算方式为 UTF-8 文本 `subscription-terms-v4.1\n服务协议正文\n退款规则正文\n积分规则正文` 的 SHA-256 小写十六进制。各正文不带末尾换行。更改已审内容需重新确认，不能在运行时自动批准变更。
+- `ApprovedCheckoutRulesTest` 使用生产配置与本地内存数据库检查正文、审批摘要、订单凭据和旧单兼容。
+
 ## 不可直接上线
 
 - 先在隔离数据库验证两套 Flyway V95、V96、V98、V99 和历史订单兼容性。不放大历史余额，不覆盖旧合同或已确认任务价格。
-- 发布审批后的三份协议正文：`lynx.ad.billing.service-terms`、`refund-terms`、`point-terms`（同前缀）。`lynx.ad.billing.v41-rules-digest` 为 UTF-8 文本 `subscription-terms-v4.1\n服务协议正文\n退款规则正文\n积分规则正文` 的 SHA-256 小写十六进制。缺失或不匹配不开放新版付款。
+- 发布前核查目标环境是否覆盖 `lynx.ad.billing.service-terms`、`refund-terms`、`point-terms` 或 `v41-rules-digest`（同前缀）。核对授权所有者读取的 `/api/v1/billing/checkout/rules` 与已审内容一致；正文或摘要缺失、不匹配时不开放新版付款。
 - 实际支付商户、支付码时限、退款、到账与异常补偿仍需沙箱联调；订单时限沿用既有原单校验，不将 10 分钟报价直接延长为 30 分钟。主体目前按用户、手机号及历史支付记录核对，企业实体去重仍需认证数据。
 - 已实现普通票网关适配、签名查单、部分红冲、下载及重发；待实际开票商验证合同、签名、蓝红票和邮箱投递。
 - 已接入选品模型回执及推荐、盯盘追加素材预算。跨模型组合价、其余供应商回执、逐任务确认及超时工单仍需联调。禁止用截图示例值作为自动扣分依据。
