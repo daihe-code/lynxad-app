@@ -367,6 +367,12 @@ public class VideoRemakeService {
         }
         boolean skipPortrait = productPeopleMode != null || request.preserveSourcePeople();
         boolean useProductModel = "auto".equals(productPeopleMode);
+        if (request.preserveSourcePeople() && request.remake() != null) {
+            if (!request.portraitTermsConfirmed()) throw input("请确认原片成年模特的肖像授权");
+            if (!"edit".equals(request.remake().mode()) || !"source".equals(request.remake().orientation())
+                    || request.remake().seconds() != null || !request.followSource())
+                throw input("保留原片模特须使用原片换品，并跟随选段画幅和时长");
+        }
         if ((useProductModel || !skipPortrait) && !request.portraitTermsConfirmed()) {
             throw input(useProductModel ? "请确认商品图模特的肖像使用授权" : "请确认替换人像的使用授权");
         }
@@ -418,7 +424,7 @@ public class VideoRemakeService {
                 throw input("复刻服务暂不可用，请稍后重试");
             }
             if (request.preserveSourcePeople() && !capability.path("source_people_supported").asBoolean()) {
-                throw input("当前复刻服务暂时需要替换人物");
+                throw input("当前复刻服务暂不支持保留原片模特，请刷新后重试");
             }
             if (productPeopleMode != null && !capability.path("product_people_supported").asBoolean()) {
                 throw input("当前复刻服务暂时需要替换人物");
@@ -428,8 +434,9 @@ public class VideoRemakeService {
                     || capability.path("template_single_chat_available").asBoolean();
             if (HAPPYWAN.equals(capability.path("model_profile").asText())) {
                 applyHappyWan(payload, request.remake());
-                if (request.preserveSourcePeople() || (!skipPortrait && (request.portraitImageId() == null
-                        || request.portraitImageId().isBlank()))) throw input("请选择自动选角、不出镜或上传已授权的成年人像");
+                if (request.preserveSourcePeople()) payload.put("source_portrait_confirmed", true);
+                if (!skipPortrait && (request.portraitImageId() == null || request.portraitImageId().isBlank()))
+                    throw input("请选择出镜方式或上传已授权的成年人像");
                 if (!skipPortrait && "montage".equals(request.remake().mode())) throw input("纯商品图卡点不支持自选人像");
             } else if (request.remake() != null) {
                 throw input("复刻方式已更新，请刷新");
@@ -1074,7 +1081,11 @@ public class VideoRemakeService {
         try {
             var data = detail(task);
             String stage = data.path("stage").asText();
-            if ("source_incompatible".equals(stage)) return summary(task, "source_incompatible");
+            if ("source_incompatible".equals(stage)) return summary(task, stage);
+            if (Set.of("source_model_incompatible", "source_model_product_image", "source_model_ratio").contains(stage)
+                    && parse(task.request()).path("source_portrait_confirmed").asBoolean()) {
+                return summary(task, stage);
+            }
             if ((data.path("reference_repair_available").asBoolean(false)||"muse_reference_repair_available".equals(stage))
                     &&!isReferenceRepair(task))
                 return summary(task, "reference_repair_available");

@@ -14,6 +14,7 @@ export interface RemakeCapability {
   modelProfile?: string;
   sourceMatchingAvailable?: boolean;
   sourceMatchingHd?: boolean;
+  sourcePeopleSupported?: boolean;
   productPeopleSupported?: boolean;
 }
 
@@ -77,6 +78,7 @@ export interface RemakeInput {
   rightsConfirmed: boolean;
   portraitTermsConfirmed: boolean;
   followSource: boolean;
+  preserveSourcePeople?: boolean;
   productPeopleMode?: 'auto' | 'none';
   remake?: RemakeSound & {
     mode: string; orientation: string; instruction: string;

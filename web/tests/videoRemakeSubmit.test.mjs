@@ -73,7 +73,7 @@ const eligibility = descriptor.scriptSetup.content.split('const canContinue = ')
 const disabled = (step, fields = {}) => {
   const values = {
     setupStep: step, rights: true, usePhotoPortrait: true, portraitImage: null, portraitTerms: false,
-    productPeopleMode: 'auto', portraitTermsRequired: true, referenceSource: 'upload', reference: { file: { size: 10 } },
+    preserveSourcePeople: false, sourcePeopleSupported: true, productPeopleMode: 'auto', portraitTermsRequired: true, referenceSource: 'upload', reference: { file: { size: 10 } },
     libraryVideo: null, useMuse: true, referenceMetadata: {}, referenceLinkUrl: '', referenceError: '', linkFormatError: '',
     bindingId: 'binding', awemeId: 'aweme', selectedProduct: {}, photos: [{}], choosingProduct: false, rangeError: '',
     busy: false, linkBusy: false, productsPending: false, ...fields,
@@ -104,17 +104,23 @@ test('选品后再验证参考图和肖像授权，确认生成前验证成片�
   assert.equal(disabled(2, { busy: true }), true);
 });
 
-test('新版复刻提供三种选角方式，仅不出镜可免肖像授权，不免素材授权', () => {
+test('新版复刻提供四种选角方式，仅不出镜可免肖像授权，不免素材授权', () => {
   const options = [...source.matchAll(/v-model="portraitMode" type="radio" value="(\w+)"/g)];
-  assert.deepEqual(options.map(m => m[1]), ['auto', 'replace', 'none']);
+  assert.deepEqual(options.map(m => m[1]), ['auto', 'source', 'replace', 'none']);
   const rules = descriptor.scriptSetup.content.split('const productPeopleMode = ')[1].split('const portraitTermsLabel')[0];
-  for (const [mode, expected] of [['auto', 'auto'], ['replace', undefined], ['none', 'none']]) {
+  for (const [mode, expected] of [['auto', 'auto'], ['source', undefined], ['replace', undefined], ['none', 'none']]) {
     const ctx = { computed: fn => ({ value: fn() }), isHappyWan: { value: true },
       portraitMode: { value: mode }, productPeopleSupported: { value: true } };
     const [people, required] = runInNewContext('const productPeopleMode = ' + rules +
       '[productPeopleMode.value, portraitTermsRequired.value]', ctx);
     assert.equal(people, expected);
     assert.equal(required, mode !== 'none');
+    if (mode === 'source') {
+      const fields = { preserveSourcePeople: true, productPeopleMode: people, portraitTerms: true };
+      assert.equal(disabled(1, fields), false);
+      assert.equal(disabled(1, { ...fields, portraitTerms: false }), true);
+      assert.equal(disabled(1, { ...fields, sourcePeopleSupported: false }), true);
+    }
     assert.equal(disabled(0, { rights: false, portraitTermsRequired: required }), true);
   }
 });

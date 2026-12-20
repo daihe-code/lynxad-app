@@ -290,6 +290,14 @@
   gap: 8px;
 }
 
+.remake-person-options:has(input[value="source"]) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 460px) {
+  .remake-person-options:has(input[value="source"]) { grid-template-columns: 1fr; }
+}
+
 .remake-person-hint {
   grid-column: 1 / -1;
   margin: 0;

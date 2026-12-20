@@ -310,6 +310,21 @@ class VideoRemakeServiceTest {
         assertNull(readable.history("tenant", "actor").getFirst().error());
     }
 
+    @ParameterizedTest
+    @CsvSource({"source_model_incompatible", "source_model_product_image", "source_model_ratio"})
+    void sourceModelFailureOnlyExposesActionableStage(String stage) throws Exception {
+        when(store.find("tenant", ID, false)).thenReturn(Optional.of(row("FAILED", """
+                {"model_profile":"happywan_remake_v1","preserve_source_people":true,"source_portrait_confirmed":true}
+                """)));
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.createObjectNode()
+                .put("id", ENGINE).put("store_id", "tenant").put("status", "failed").put("stage", stage)
+                .put("error", "private diagnostic"));
+        var view = service.get("tenant", "actor", ID);
+        assertEquals(stage, view.stage());
+        assertEquals("生成失败", view.error());
+        assertFalse(view.toString().contains("private diagnostic"));
+    }
+
     @Test
     void failedTaskKeepsEngineAuditPrivateAndOffersNeutralRecoveryAction() throws Exception {
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(row("FAILED")));
@@ -778,17 +793,31 @@ class VideoRemakeServiceTest {
                 json.readTree(payload.getValue()).at("/product/image_urls"));
     }
 
-    @Test
-    void retainingSourcePeopleRequiresOnlyTheAuthorizedReferenceVideo() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"false,edit,source,", "true,auto,source,", "true,reference,source,", "true,edit,portrait,", "true,edit,source,20"})
+    void sourceModelRequiresSeparateAuthorizationAndUnchangedSpec(boolean confirmed, String mode, String orientation, Integer seconds) {
+        var request = new VideoRemakeService.Start(ID, "binding", "douyin", "123", "rpa_" + "1".repeat(32),
+                null, null, true, confirmed, 0, null, true, true, null,
+                new VideoRemakeService.RemakeOptions(mode, "auto", "", 0d, null, orientation, seconds, false));
+        assertThrows(BizException.class, () -> service.create("tenant", "actor", request));
+        verifyNoInteractions(engine, catalog);
+        verify(store, never()).create(any(), any(), any(), any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void retainingSourcePeopleRequiresAuthorizedReferenceAndCapableWorker(boolean modern) throws Exception {
         String reference = "rpa_" + "1".repeat(32);
         var product = new Product("p", "123", "水杯", null, null, "https://example.com/cover.png",
                 "家居>水杯", null, List.of(), List.of());
         when(catalog.restorable(new TenantId("tenant"), "binding", "douyin", List.of("123"))).thenReturn(List.of(product));
         when(store.ownsAsset("tenant", "actor", "binding", reference, "video")).thenReturn(true);
         var engineCapabilities = json.createObjectNode().put("source_matching_available", true);
+        if (modern) engineCapabilities.put("model_profile", "happywan_remake_v1");
         when(engine.remake("GET", "/capabilities", null)).thenReturn(engineCapabilities);
         var request = new VideoRemakeService.Start(ID, "binding", "douyin", "123",
-                reference, null, null, true, false, 0, null, true, true, null);
+                reference, null, null, true, modern, 0, null, true, true, null,
+                modern ? new VideoRemakeService.RemakeOptions("edit", "auto", "", 0d, null, "source", null, false) : null);
         assertThrows(BizException.class, () -> service.create("tenant", "actor", request));
         verify(store, never()).create(anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
 
@@ -799,6 +828,9 @@ class VideoRemakeServiceTest {
         verify(store).create(eq("tenant"), eq(ID), eq("actor"), eq("binding"), eq("水杯"), payload.capture());
         var engineInput = json.readTree(payload.getValue());
         assertTrue(engineInput.path("preserve_source_people").asBoolean());
+        assertEquals(modern, engineInput.path("source_portrait_confirmed").asBoolean());
+        assertFalse(engineInput.has("remake_portrait") || engineInput.has("product_people_mode"));
+        assertFalse(engineInput.at("/remake/reuse_voice").asBoolean() || engineInput.at("/remake/reuse_music").asBoolean());
         assertTrue(engineInput.path("require_plan_confirmation").asBoolean());
         assertEquals(reference, engineInput.path("source_material_id").asText());
         assertFalse(engineInput.has("portrait"));

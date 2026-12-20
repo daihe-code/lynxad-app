@@ -36,13 +36,16 @@ def fixture(path, request, submissions):
                                 imageUrl="https://local.test/product.svg")], total=1)
     if path.endswith("/video-remakes/capability"):
         return dict(modelProfile="happywan_remake_v1", ready=True, subscribed=True,
-                    productPeopleSupported=True, sourceMatchingAvailable=True,
+productPeopleSupported=True, sourcePeopleSupported=True, sourceMatchingAvailable=True,
                     pointsPerSecond={"720p": 65}, availablePoints=15000)
     if path.endswith("/uploads/link"):
         return dict(assetId="issued", durationSeconds=17, width=720, height=1280, status="ready")
     if path.endswith("/video-remakes") and request.method == "POST":
         submissions.append(request.post_data_json)
         return dict(id="task", phase="PLANNING")
+    if path.endswith("/video-remakes") or path.endswith("/video-remakes/failed"):
+        failed = dict(id="failed", phase="FAILED", product="示例运动上衣", createdAt="2026-12-20T12:00:00Z")
+        return dict(**failed, stage="source_model_product_image") if path.endswith("/failed") else [failed]
     if path.endswith("/video-remakes/task"):
         audio = submissions[0]["remake"]["audio"]
         delivered = "新同期声" if audio == "native" else "新音色配音"
@@ -52,7 +55,7 @@ def fixture(path, request, submissions):
     return []
 
 
-def check(browser, width, height, selected_audio="auto"):
+def check(browser, width, height, selected_audio="auto", preserve=False):
     page = browser.new_page(viewport=dict(width=width, height=height), service_workers="block")
     page.set_default_timeout(5000)
     submissions, errors = [], []
@@ -85,7 +88,26 @@ def check(browser, width, height, selected_audio="auto"):
         advance.click()
         page.locator(".remake-product").first.click()
         advance.click()
-        page.locator('.remake-person-options input[value="none"]').check()
+        if preserve:
+            actor = page.locator('.remake-person-options input[value="source"]')
+            grant = page.locator(".remake-rights-row input")
+            grant.check()
+            actor.check()
+            expect(grant).not_to_be_checked()
+            expect(advance).to_be_disabled()
+            expect(page.locator(".remake-rights-row")).to_contain_text("原片出镜模特均为成年人")
+            expect(page.get_by_text("上传指定人物图片")).to_have_count(0)
+            grant.check()
+            expect(advance).to_be_enabled()
+            page.locator('.remake-person-options input[value="replace"]').check()
+            expect(grant).not_to_be_checked()
+            expect(advance).to_be_disabled()
+            actor.check()
+            expect(grant).not_to_be_checked()
+            grant.check()
+            page.screenshot(path=OUT / f"source-model-{width}.png", animations="disabled")
+        else:
+            page.locator('.remake-person-options input[value="none"]').check()
         advance.click()
         controls = page.locator(".remake-settings")
         expect(controls).to_be_visible()
@@ -100,6 +122,33 @@ def check(browser, width, height, selected_audio="auto"):
         mode, audio, orientation = [controls.locator("select").nth(i) for i in range(3)]
         mode_tip = controls.locator("#remake-mode-effect")
         audio_tip = controls.locator("#remake-audio-effect")
+        if preserve:
+            expect(mode).to_have_value("edit")
+            expect(mode).to_be_disabled()
+            expect(mode_tip).to_contain_text("保留原片模特")
+            expect(orientation).to_have_value("source")
+            expect(orientation).to_be_disabled()
+            expect(controls.get_by_label("成片时长")).to_be_disabled()
+            expect(audio).to_have_value("auto")
+            expect(audio).to_be_enabled()
+            music.check()
+            voice.check()
+            page.screenshot(path=OUT / f"source-confirm-{width}.png", animations="disabled")
+            advance.click()
+            expect(page.locator(".remake-sound-result")).to_be_visible()
+            assert len(submissions) == 1
+            data = submissions[0]
+            assert data["preserveSourcePeople"] and data["portraitTermsConfirmed"]
+            assert not set(data).intersection({"productPeopleMode", "portraitImageId", "portraitId", "portraitName"})
+            assert data["remake"] == dict(mode="edit", audio="auto", reuseMusic=True, reuseVoice=True,
+                                          reuseSinging=False, start=0, orientation="source", preview=False, instruction="")
+            page.get_by_text("返回任务列表", exact=True).click()
+            page.locator(".remake-history-list").get_by_text("查看任务").click()
+            expect(page.get_by_text("请补充一张不含人脸的同款商品图", exact=False)).to_be_visible()
+            assert len(submissions) == 1
+            assert not errors, errors
+            print("Verified source model", width)
+            return
         expect(mode_tip).to_contain_text("优先在原片中替换商品")
         expect(audio_tip).to_contain_text("原片的人声和音乐")
         for field, tip in ((mode, mode_tip), (audio, audio_tip)):
@@ -185,4 +234,6 @@ with sync_playwright() as pw:
     check(browser, 1440, 900)
     check(browser, 1280, 720, selected_audio="native")
     check(browser, 390, 844)
+    check(browser, 1280, 720, preserve=True)
+    check(browser, 390, 844, preserve=True)
     browser.close()

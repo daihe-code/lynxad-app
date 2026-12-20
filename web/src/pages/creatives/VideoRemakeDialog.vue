@@ -218,10 +218,14 @@
               <label class="remake-display"><input type="checkbox" checked disabled>商品展示 <small>默认开启，镜头呈现由系统判断</small></label>
               <div v-if="isHappyWan && productPeopleSupported" class="remake-person-options">
                 <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="auto" :disabled="busy">自动选角</label>
+                <label v-if="sourcePeopleSupported" class="remake-person-option"><input v-model="portraitMode" type="radio" value="source"
+                  :disabled="busy">保留原片模特</label>
                 <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="replace"
                   :disabled="busy || remake.mode === 'montage'">使用指定人物出镜</label>
                 <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="none" :disabled="busy">不出镜</label>
-                <p class="remake-person-hint">{{ remake.mode === 'montage' ? '商品图卡点不支持指定演员。'
+                <p class="remake-person-hint" aria-live="polite">{{ preserveSourcePeople
+                  ? '仅替换商品，尽量保留原片模特的外貌、服装、动作和表情。请提供不露脸的同款商品图。将使用原片换品，画幅和时长跟随选段；不适合时停止生成，不自动换人。'
+                  : remake.mode === 'montage' ? '商品图卡点不支持指定演员。'
                   : useCustomPortrait ? '上传已获授权的成年人像，作为独立角色参考。商品图卡点不支持自选人像。'
                   : portraitMode === 'none' ? '只展示商品与环境，不安排人物出镜。' : '按剧情决定是否出镜，不复用原片人物身份。' }}</p>
               </div>
@@ -232,7 +236,7 @@
                 </label>
                 <p class="remake-person-hint">不上传时优先使用商品图中的模特。没有模特时，按参考视频中的角色生成表演者。</p>
               </div>
-              <template v-if="!productPeopleMode">
+              <template v-if="!productPeopleMode && !preserveSourcePeople">
                 <RemakeFilePicker v-if="usePhotoPortrait" kind="image" label="上传指定人物图片" :file="portraitImage?.file"
                   :disabled="busy" :uploaded="!!portraitImage?.assetId" @change="selectPortrait">
                   <small v-if="portraitImage && !portraitImage.assetId">{{ uploadProgress?.label.includes('人物图') ? '人物图片上传中…' : '确认授权并点击下一步后上传' }}</small>
@@ -265,12 +269,13 @@
                 <div class="remake-direction">
                   <div class="remake-choice">
                     <label>复刻方式
-                      <select v-model="remake.mode" :disabled="busy" aria-describedby="remake-mode-effect">
+                      <select v-model="remake.mode" :disabled="busy || preserveSourcePeople" aria-describedby="remake-mode-effect">
                         <option v-for="(option, key) in modes" :key="key" :value="key"
                           :disabled="key === 'montage' && useCustomPortrait">{{ option.label }}</option>
                       </select>
                     </label>
-                    <p id="remake-mode-effect" class="remake-muted" aria-live="polite">{{ selectedMode.effect }}</p>
+                    <p id="remake-mode-effect" class="remake-muted" aria-live="polite">{{ preserveSourcePeople
+                      ? '为保留原片模特，已锁定原片换品、画幅和时长。仍可选片段和声音，配乐与音色需另行授权。' : selectedMode.effect }}</p>
                   </div>
                   <div class="remake-choice">
                     <label>声音
@@ -301,10 +306,10 @@
                 <div class="remake-direction remake-output">
                   <label>原片起点（秒）<input v-model.number="remake.start" type="number" min="0" :max="referenceMetadata?.duration" step="0.1" :disabled="busy" placeholder="0"></label>
                   <label>原片终点（秒）<input v-model.number="remake.end" type="number" min="4" :max="referenceMetadata?.duration" step="0.1" :disabled="busy" placeholder="到结尾"></label>
-                  <label>成片画幅<select v-model="remake.orientation" :disabled="busy">
+                  <label>成片画幅<select v-model="remake.orientation" :disabled="busy || preserveSourcePeople">
                     <option value="source">跟随原片</option><option value="portrait">竖屏 9:16</option><option value="landscape">横屏 16:9</option>
                   </select></label>
-                  <label>成片时长（秒）<input v-model.number="remake.seconds" type="number" min="4" max="120" :disabled="busy" placeholder="跟随选段"></label>
+                  <label>成片时长（秒）<input v-model.number="remake.seconds" type="number" min="4" max="120" :disabled="busy || preserveSourcePeople" placeholder="跟随选段"></label>
                   <p v-if="rangeError || fieldError('options')" class="remake-error remake-wide" role="alert">{{ rangeError || fieldError('options') }}</p>
                 </div>
               </section>
@@ -312,6 +317,7 @@
               <ul class="remake-outline">
                 <li>{{ method }}</li>
                 <li v-if="remake.mode === 'montage'">按节奏切换所选商品图，展示{{ highlights.join('、') }}。</li>
+                <li v-else-if="preserveSourcePeople">只换商品，尽量保留原片模特的外貌、服装、动作和表情，无人镜头不新增人物。</li>
                 <li v-else>围绕{{ highlights.join('、') }}，用所选商品参考图重新制作画面与文案。</li>
                 <li>{{ appearance }}，{{ soundPlan }}。</li>
               </ul>
@@ -469,8 +475,8 @@
             <span v-else class="remake-task-icon"><AssetIcon name="info-line" /></span>
             <div class="remake-progress-content">
               <h3 aria-live="polite">{{ taskProgress }}</h3>
-              <p v-if="failedTask && task.stage === 'source_incompatible'" class="remake-muted">
-                选段不适合直接复刻。请检查人物、标识和画幅，或更换选段。未发起视频生成。
+              <p v-if="failedTask && task.stage && sourceIssue[task.stage]" class="remake-muted">
+                {{ sourceIssue[task.stage] }}未发起视频生成。
               </p>
               <div v-if="task.plan?.script" class="remake-plan">
                 <p v-if="task.plan.hook">{{ task.plan.hook }}</p>
@@ -620,7 +626,7 @@ const linkFormatError = computed(() => referenceLinkUrl.value.trim() && !extract
   ? invalidShareLink : '');
 const referenceRights = ref<HTMLInputElement>();
 const portraitId = ref(''), portraitName = ref('');
-const portraitMode = ref<'auto' | 'replace' | 'none'>('auto');
+const portraitMode = ref<'auto' | 'source' | 'replace' | 'none'>('auto');
 const useCustomPortrait = computed({
   get: () => portraitMode.value === 'replace',
   set: (value: boolean) => { portraitMode.value = value ? 'replace' : 'auto'; },
@@ -682,10 +688,13 @@ const rangeError = computed(() => {
 });
 const usePhotoPortrait = computed(() => useKling.value || useMuse.value || isHappyWan.value);
 const productPeopleSupported = computed(() => capability.value?.productPeopleSupported === true);
-const productPeopleMode = computed(() => productPeopleSupported.value && portraitMode.value !== 'replace'
+const sourcePeopleSupported = computed(() => isHappyWan.value && productPeopleSupported.value && capability.value?.sourcePeopleSupported === true);
+const preserveSourcePeople = computed(() => portraitMode.value === 'source');
+const productPeopleMode = computed(() => productPeopleSupported.value && portraitMode.value !== 'replace' && portraitMode.value !== 'source'
   ? (isHappyWan.value && portraitMode.value === 'none' ? 'none' : 'auto') : undefined);
 const portraitTermsRequired = computed(() => productPeopleMode.value !== 'none');
 const portraitTermsLabel = computed(() => {
+  if (preserveSourcePeople.value) return '确认原片出镜模特均为成年人，已取得本人同意，将其肖像用于本次 AI 编辑、生成及商业广告投放';
   if (productPeopleMode.value === 'auto') return '如使用商品图中的模特，我确认其为成年人，且已取得用于 AI 生成视频和广告投放的肖像授权';
   if (usePhotoPortrait.value) return `确认图中人物为成年人，且有权将图片交由${isHappyWan.value ? 'HappyWan' : useMuse.value ? 'Muse' : '可灵'}生成视频，并将成片用于广告投放`;
   return '确认所选人像为成年人，且有权用于生成和广告投放';
@@ -722,8 +731,8 @@ const visiblePages = computed(() => {
   const first = Math.max(1, Math.min(productPage.value - 1, productTotalPages.value - count + 1));
   return Array.from({ length: count }, (_, i) => first + i);
 });
-watch([portraitImage, productPeopleMode], ([image, mode], _, cleanup) => {
-  portraitPreview.value = !mode && image ? URL.createObjectURL(image.file) : '';
+watch([portraitImage, productPeopleMode, preserveSourcePeople], ([image, mode, preserve], _, cleanup) => {
+  portraitPreview.value = !mode && !preserve && image ? URL.createObjectURL(image.file) : '';
   const src = portraitPreview.value;
   if (src) cleanup(() => URL.revokeObjectURL(src));
 });
@@ -748,6 +757,7 @@ const feeLabel = computed(() => estimate.value ? '预估 ' + estimate.value + ' 
 const hasReference = computed(() => !!(reference.value || libraryVideo.value || extractedReferenceLinkUrl.value));
 const appearance = computed(() => {
   if (isHappyWan.value && remake.value.mode === 'montage') return '商品图展示（不额外生成演员）';
+  if (preserveSourcePeople.value) return '保留原片模特';
   if (productPeopleMode.value === 'none') return '仅商品展示（不出镜）';
   if (productPeopleMode.value === 'auto') return isHappyWan.value ? '商品展示（自动选角）' : '商品展示（默认）';
   if (!usePhotoPortrait.value) return portraitName.value || '预置人像（待选择）';
@@ -838,6 +848,10 @@ const hint = computed(() => {
   if (choosingProduct.value) return selectedProduct.value ? '已选择：' + selectedProduct.value.name : '请选择 1 件商品';
   if (setupStep.value === 1) {
     if (!photos.value.length) return '请补充商品参考图';
+    if (preserveSourcePeople.value) {
+      if (!sourcePeopleSupported.value) return '当前服务不支持保留原片模特，请重新选择出镜方式';
+      return portraitTerms.value ? '已选择：保留原片模特' : '请确认原片成年模特的肖像授权';
+    }
     if (!productPeopleMode.value && usePhotoPortrait.value && !portraitImage.value) return '请上传人物图片并确认授权';
     if (!productPeopleMode.value && !usePhotoPortrait.value && (!portraitId.value || !portraitName.value)) return '请填写人像 ID 和名称';
     if (portraitTermsRequired.value && !portraitTerms.value) return '请确认人物素材的使用授权';
@@ -906,6 +920,12 @@ const retryStatusLabel = (status: string) => retryStatuses[status] || '重试中
 // Only older jobs that were deliberately paused before rendering need a start action.
 const legacyPreviewQuote = computed(() => task.value?.phase === 'REVIEW' && (task.value.outputSpec?.remake_driven || task.value.outputSpec?.template_driven)
   ? task.value.quote : undefined);
+const sourceIssue: Record<string, string> = {
+  source_model_incompatible: '无法确认原片模特适合保留。请选择已获授权、成年模特清晰且无其他无关人脸的片段。',
+  source_model_product_image: '为避免混用其他模特，请补充一张不含人脸的同款商品图。',
+  source_model_ratio: '保留原片模特需要 9:16 竖屏或 16:9 横屏视频，请更换参考视频。',
+  source_incompatible: '选段不适合直接复刻。请检查人物、标识和画幅，或更换选段。',
+};
 const taskProgress = computed(() => {
   if (!task.value) return '';
   if (legacyPreviewQuote.value) return phaseLabel('REVIEW');
@@ -1022,13 +1042,26 @@ watch([bindingId, awemeId], () => {
   furthestStep.value = Math.min(furthestStep.value, 1);
   void loadProducts(1);
 });
-watch([productPeopleMode, usePhotoPortrait, portraitId, portraitName, photos, () => selectedProduct.value?.qcProductId], () => {
+let previousSettings: Pick<typeof remake.value, 'mode' | 'orientation' | 'seconds'> | undefined;
+watch(preserveSourcePeople, (preserve) => {
+  if (preserve) {
+    const { mode, orientation, seconds } = remake.value;
+    previousSettings = { mode, orientation, seconds };
+    Object.assign(remake.value, { mode: 'edit', orientation: 'source', seconds: '' });
+  } else if (previousSettings) {
+    if (previousSettings.mode === 'montage' && useCustomPortrait.value) previousSettings.mode = 'auto';
+    Object.assign(remake.value, previousSettings);
+    previousSettings = undefined;
+  }
+});
+watch([portraitMode, productPeopleMode, usePhotoPortrait, portraitId, portraitName, photos, () => selectedProduct.value?.qcProductId,
+  reference, libraryVideo, referenceLinkUrl, referenceSource, rights], () => {
   portraitTerms.value = false;
 });
 watch(referenceMetadata, () => {
   if (setupIssue.value?.field === 'reference') setupIssue.value = undefined;
 });
-watch([reference, portraitImage, productPeopleMode, bindingId, awemeId, () => selectedProduct.value?.qcProductId,
+watch([reference, portraitImage, portraitMode, productPeopleMode, bindingId, awemeId, () => selectedProduct.value?.qcProductId,
   portraitId, portraitName, rights, portraitTerms, referenceLinkUrl, referenceSource, photos, libraryVideo], () => {
   requestId = crypto.randomUUID();
   setupIssue.value = undefined;
@@ -1113,7 +1146,9 @@ function stepIssue(step: number) {
       { when: !bindingId.value || !awemeId.value, field: 'account', message: '请选择千川账户和抖音账号。' },
       { when: !selectedProduct.value, field: 'product', message: '请选择目标商品。' },
       { when: !choosingProduct.value && !photos.value.length, field: 'gallery', message: '请补充至少一张商品参考图。' },
-      { when: !choosingProduct.value && !productPeopleMode.value && portraitMissing,
+      { when: !choosingProduct.value && preserveSourcePeople.value && !sourcePeopleSupported.value,
+        field: 'portraitTerms', message: '当前服务暂不支持保留原片模特，请重新选择出镜方式。' },
+      { when: !choosingProduct.value && !productPeopleMode.value && !preserveSourcePeople.value && portraitMissing,
         field: 'portrait', message: usePhotoPortrait.value ? '请上传已授权的成年人像图。' : '请填写有效的方舟人像 ID 和名称。' },
       { when: !choosingProduct.value && portraitTermsRequired.value && !portraitTerms.value, field: 'portraitTerms', message: '请确认人物素材的使用授权。' },
     ],
@@ -1237,6 +1272,7 @@ async function continueSetup() {
     return;
   }
   const product = selectedProduct.value, kling = usePhotoPortrait.value, peopleMode = productPeopleMode.value;
+  const preserve = preserveSourcePeople.value;
   const portraitTermsConfirmed = portraitTermsRequired.value && portraitTerms.value;
   busy.value = true;
   setupError.value = '';
@@ -1268,7 +1304,7 @@ async function continueSetup() {
       for (const photo of photos.value) {
         if (photo.upload) uploadIds.push(await upload(photo.upload, 'image', '上传商品参考图'));
       }
-      if (!peopleMode && kling && portraitImage.value) {
+      if (!peopleMode && !preserve && kling && portraitImage.value) {
         portraitImageId = await upload(portraitImage.value, 'image', '上传人物图');
       }
     } catch (cause) {
@@ -1285,9 +1321,9 @@ async function continueSetup() {
     uploadProgress.value = undefined;
     const result = await createRemake({ requestId, bindingId: bindingId.value, awemeId: awemeId.value,
       productId: product.qcProductId, referenceId, gallery,
-      portraitId: peopleMode || kling ? undefined : portraitId.value,
-      portraitName: peopleMode || kling ? undefined : portraitName.value, portraitImageId,
-      productPeopleMode: peopleMode, rightsConfirmed: rights.value,
+      portraitId: peopleMode || preserve || kling ? undefined : portraitId.value,
+      portraitName: peopleMode || preserve || kling ? undefined : portraitName.value, portraitImageId,
+      productPeopleMode: peopleMode, preserveSourcePeople: preserve || undefined, rightsConfirmed: rights.value,
       portraitTermsConfirmed, followSource: true,
       remake: isHappyWan.value ? { ...remake.value, preview: false, start: remake.value.start || 0,
         end: remake.value.end || undefined, seconds: remake.value.seconds || undefined } : undefined });
