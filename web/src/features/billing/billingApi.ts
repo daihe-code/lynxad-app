@@ -141,7 +141,8 @@ export function alipayGatewayUrl(payment?: PaymentView) {
     const url = new URL(payment.codeUrl);
     const gateways = ['openapi.alipay.com', 'openapi.alipaydev.com', 'openapi-sandbox.dl.alipaydev.com'];
     if (url.protocol === 'https:' && !url.username && !url.password
-        && gateways.includes(url.hostname) && url.pathname === '/gateway.do') return url.href;
+        && !url.port && !url.hash && gateways.includes(url.hostname) && url.pathname === '/gateway.do'
+        && url.searchParams.get('method') === 'alipay.trade.page.pay') return url.href;
   } catch {
     return undefined;
   }

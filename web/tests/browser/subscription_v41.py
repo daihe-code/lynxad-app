@@ -15,12 +15,13 @@ rules=dict(version='subscription-terms-v4.1',digest=digest,service=terms['servic
 assert hashlib.sha256('\n'.join(rules[k] for k in ('version','service','refund','points')).encode()).hexdigest()==digest
 EXPECTED={
     1:'个人工作',2:'包年一次支付',3:'团队标准版',4:'包年一次支付',5:'¥799.00',6:'¥1,599.00',7:'¥20,389.80',
-    8:'¥4,999.00',9:'¥99.00',10:'确认协议后显示付款码',11:'购买 28,800 积分',12:'购买 96,000 积分',
+    8:'¥4,999.00',9:'¥99.00',10:'确认协议后可继续付款',11:'购买 28,800 积分',12:'购买 96,000 积分',
     13:'20 秒商品视频',14:'全部使用人',15:'20 秒视频 × 120 积分 = 2400 积分',16:'暂占不等于实际扣费',17:'支付账单',
     18:'修改或删除资料不会改变已提交的开票申请',19:'申请开票',20:'渠道正在确认付款',21:'积分已到账 · +28,800 积分',
     22:'¥1,600.00',23:'增购需要有效正式订阅',24:'实际用量超过余额怎么办',25:'变更套餐',26:'20 秒商品视频',
     27:'选择适合你的服务方案',28:'个人工作',29:'包年一次支付',30:'团队标准版',31:'包年一次支付',
-    32:'确认自动扣分预算',33:'原票号 BLUE-1',34:'积分到账状态待核对'
+    32:'确认自动扣分预算',33:'原票号 BLUE-1',34:'积分到账状态待核对',35:'确认下期方案',
+    36:'原订单支付信息暂不可用',37:'请使用支付宝扫码支付'
 }
 NOW = "2026-12-20T01:00:00Z"
 END = "2031-01-20T01:00:00Z"
@@ -35,6 +36,8 @@ plans=[sku('P0','个人体验版',99,99,7500,2),sku('P1','个人入门版',899,7
        sku('P2','个人专业版',1999,1599,96000,10),sku('P3','个人高阶版',5999,4999,408000,20),
        sku('E1','团队标准版',2999,2499,120000,20,3),sku('E2','团队高阶版',5999,4999,288000,50,5),
        sku('E3','团队尊享版',11999,9999,600000,100,10)]
+PAGE_PAY=(6,11,22,35)  # start, top-up, upgrade, next term
+GATEWAY='https://openapi.alipay.com/gateway.do?method=alipay.trade.page.pay&sign=offline'
 def fixture(p, req, scene, mode):
     team = scene in (3,4,8,14,30,31)
     active = scene not in (5,6,7,8,9)
@@ -61,7 +64,8 @@ def fixture(p, req, scene, mode):
         target=next(x for x in plans if x['code']==q['planCode'])
         mode['price']=target['yearFen' if q['term']=='YEAR' else 'monthFen']
         if scene==22:mode['price']=160000
-        return dict(id='offer',sku=target,term=q['term'],action='UPGRADE' if scene==22 else 'START',amountFen=mode['price'],bonusPoints=124800 if scene==22 else 0,
+        if scene==35:mode['price']=target['standardMonthFen']
+        return dict(id='offer',sku=target,term=q['term'],action='UPGRADE' if scene==22 else 'NEXT' if scene==35 else 'START',amountFen=mode['price'],bonusPoints=124800 if scene==22 else 0,
                     startsAt=NOW,endsAt=END,expiresAt=END,status='QUOTE')
     recharge = scene in (11,12,20,21,34)
     if p.endswith('/points/orders'):mode['price']=(1200 if scene==12 else 360)*100
@@ -69,6 +73,9 @@ def fixture(p, req, scene, mode):
                planCode='TOPUP_360_V41' if recharge else 'P2',payableFen=mode.get('price',0),payableYuan=mode.get('price',0)/100)
     if p.endswith(('/checkout','/check-payment','/points/orders')):return order
     if p.endswith('/prepare'):
+        if scene in PAGE_PAY or scene in (36,37):
+            url={36:GATEWAY.replace('alipay.com','alipay.com.invalid'),37:'https://qr.alipay.com/old'}.get(scene,GATEWAY)
+            return dict(order=order,confirming=False,payment=dict(channel='ALIPAY',codeUrl=url,mockReady=False))
         if scene in (21,34):order['status']='PAID'
         return dict(order=order,confirming=scene==20,payment=None if scene in (20,21,34) else
                dict(channel='WECHAT',codeUrl='weixin://wxpay/offline-fixture-only',mockReady=False))
@@ -108,6 +115,9 @@ def run(browser,n):
     mode={}
     def route(r):
         parsed=urlparse(r.request.url)
+        if r.request.url==GATEWAY:
+            r.fulfill(content_type='text/html',body='<title>offline cashier</title>')
+            return
         if parsed.hostname!='local.test':
             r.abort()
             return
@@ -126,7 +136,7 @@ def run(browser,n):
     page.context.route('**/*',route)
     page.add_init_script("localStorage.setItem('lynx.token','fixture');")
     page.on('pageerror',lambda e:errors.append(str(e)[:90]))
-    product={5:'P1',6:'P2',7:'P2',8:'E2',9:'P0',22:'P3'}
+    product={5:'P1',6:'P2',7:'P2',8:'E2',9:'P0',22:'P3',35:'P2',36:'P2',37:'P2'}
     def click(t):page.get_by_text(t,exact=True).first.click()
     try:
         params='?plan='+product[n] if n in product else '?recharge=1' if n==23 else '?source=test'
@@ -169,13 +179,24 @@ def run(browser,n):
                 dialog.locator('.el-dialog__headerbtn').click()
                 dialog.wait_for(state='hidden')
             if page.locator('.cashier-agreement input').is_checked():errors.append('implicit consent')
-        if n in (6,7,8,9,11,12,20,21,22,34):page.locator('input[type=checkbox]:visible').last.check()
+        if n in (6,7,8,9,11,12,20,21,22,34,35,36,37):page.locator('input[type=checkbox]:visible').last.check()
         if n==25:click('管理订阅')
         if n==24:page.get_by_text('查看计费规则').first.click()
         if n in (27,28,29,30,31):page.locator('#subscription-plans').evaluate('el=>el.scrollIntoView()')
         page.get_by_text(EXPECTED[n]).last.wait_for(state='attached')
         if n==15:page.get_by_text('0 / 200 积分').wait_for()
-        if n in (6,7,8,9,11,12,22):page.locator('.cashier-code img').wait_for()
+        if n in (7,8,9,12,37):page.locator('.cashier-code img').wait_for()
+        if n in PAGE_PAY:
+            link=page.get_by_role('link',name='去支付宝付款')
+            link.wait_for()
+            if page.locator('.cashier-code').count():errors.append('unexpected QR')
+            with page.expect_popup() as popup:link.click()
+            popup.value.wait_for_url(GATEWAY)
+            popup.value.close()
+            click('核对支付结果')
+            if sum(p.endswith('/prepare') for p in calls)!=1:errors.append('duplicate payment')
+            if sum(p.endswith(('/checkout','/points/orders')) for p in calls)!=1:errors.append('duplicate order')
+        if n==36 and page.locator('.cashier-alipay a').count():errors.append('untrusted gateway')
         page.wait_for_timeout(360)
     except Exception as e:errors.append(str(e)[:96])
     content=page.locator('body').inner_text()
@@ -198,6 +219,6 @@ def run(browser,n):
 
 with sync_playwright() as engine:
     browser=engine.chromium.launch(headless=True,executable_path=os.getenv('BROWSER_EXECUTABLE'))
-    for n in (list(map(int,sys.argv[2:])) or range(1,35)):run(browser,n)
+    for n in (list(map(int,sys.argv[2:])) or range(1,38)):run(browser,n)
     browser.close()
     if FAILED:raise SystemExit('Failed: '+str(FAILED))

@@ -61,8 +61,24 @@ class AlipayPaymentAdapterTest {
         var order = new ObjectMapper().readTree(params.get("biz_content"));
         assertEquals(PAYMENT_ID, order.path("out_trade_no").asText());
         assertEquals("99.00", order.path("total_amount").asText());
+        assertEquals("FAST_INSTANT_TRADE_PAY", order.path("product_code").asText());
         assertEquals("2", order.path("qr_pay_mode").asText());
         assertEquals("2026-11-17 10:30:00", order.path("time_expire").asText());
+    }
+
+    @Test
+    void pagePaymentCannotExtendTheQuoteOrAttempt() {
+        var created = Instant.parse("2026-12-20T13:10:25Z");
+        var payment = new BillingPayment(PAYMENT_ID, new TenantId("workspace"), ORDER_ID, PayChannel.ALIPAY,
+                PaymentStatus.CREATED, 79900, null, null, created, null);
+        var client = adapter();
+        var url = URLDecoder.decode(client.checkoutUrl(payment, "个人入门版", false, created.plusSeconds(595)), StandardCharsets.UTF_8);
+        assertTrue(url.contains("method=alipay.trade.page.pay"));
+        assertTrue(url.contains("kind=package"));
+        assertTrue(url.contains("2026-12-20 21:20:20"));
+        assertTrue(url.contains("799.00"));
+        var capped = URLDecoder.decode(client.checkoutUrl(payment, "个人入门版", false, created.plusSeconds(3600)), StandardCharsets.UTF_8);
+        assertTrue(capped.contains("2026-12-20 21:40:25"));
     }
 
     @Test

@@ -218,8 +218,8 @@ public class PaymentCommandService {
             var paymentId=channel==PayChannel.ALIPAY?alipayPaymentId(id):channel==PayChannel.WECHAT?id.replace("-",""):UUID.randomUUID().toString();
             String nonce=channel==PayChannel.MOCK?mockPaymentAdapter.expectedNonce(paymentId,order.payableFen(),tenant.value()):null;
             payment=new BillingPayment(paymentId,tenant,id,channel,PaymentStatus.CREATED,order.payableFen(),null,nonce,now,null);
-            mode="NATIVE";
-            expires=nativeExpiry(order,now);
+            mode=checkoutMode(channel);
+            expires=checkoutExpiry(order,now);
             paymentRepository.save(payment);
         } else {
             mode=switch(payment.channel()) { case ALIPAY -> "LEGACY_ALI"; case WECHAT -> "LEGACY_WX"; default -> "NATIVE"; };
@@ -231,10 +231,14 @@ public class PaymentCommandService {
                 INSERT INTO billing_checkout(order_id,tenant_id,payment_id,actor_user_id,agreement_version,amount_fen,mode,accepted_at,expires_at,rules_digest,quote_digest)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?)
                 """,id,tenant.value(),payment.id(),owner.userId(),evidence.version(),order.payableFen(),mode,Timestamp.from(now),ts(expires),evidence.rules(),evidence.quote());
-        return null; // The channel ID and agreement are durable before calling precreate.
+        return null; // Persist the payment ID and consent before issuing a payment link or QR code.
     }
 
-    private Instant nativeExpiry(BillingOrder order,Instant now) {
+    private static String checkoutMode(PayChannel channel) {
+        return channel == PayChannel.ALIPAY ? "ALIPAY_PAGE" : "NATIVE";
+    }
+
+    private Instant checkoutExpiry(BillingOrder order,Instant now) {
         var expires=now.plusSeconds(1800);
         if(contractOrder(order)) {
             var quote=contracts.orderStatus(order.tenantId(),order.id());
@@ -254,7 +258,7 @@ public class PaymentCommandService {
         boolean expired=cashier.expires!=null&&!cashier.expires.isAfter(Instant.now());
         if(!expired&&progress!=ChannelProgress.ATTEMPT_CLOSED)return null;
         requirePayable(order); // In particular, do not extend an expired subscription quote.
-        Instant now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS),expires=nativeExpiry(order,now);
+        Instant now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS),expires=checkoutExpiry(order,now);
         if(progress!=ChannelProgress.ATTEMPT_CLOSED) {
             if(channelClose(payment))markAttemptClosed(payment);
             else {
@@ -262,7 +266,7 @@ public class PaymentCommandService {
                 if(progress==ChannelProgress.TERMINAL||progress==ChannelProgress.CONFIRMING)
                     return checkoutView(order,cashier,null,progress==ChannelProgress.CONFIRMING);
                 if(progress!=ChannelProgress.ATTEMPT_CLOSED)
-                    throw new BizException(1610,"旧付款码尚未确认失效，请核对原单后重试");
+                    throw new BizException(1610,"原付款凭证尚未确认失效，请核对原单后重试");
             }
         }
         String random=UUID.randomUUID().toString(),compact=random.replace("-","");
@@ -271,9 +275,9 @@ public class PaymentCommandService {
         paymentRepository.save(new BillingPayment(newId,order.tenantId(),order.id(),payment.channel(),PaymentStatus.CREATED,
                 order.payableFen(),null,nonce,now,null));
         if(billingJdbc.update("""
-                UPDATE billing_checkout SET payment_id=?,mode='NATIVE',expires_at=?,code_url=NULL,code_issued_at=NULL
+                UPDATE billing_checkout SET payment_id=?,mode=?,expires_at=?,code_url=NULL,code_issued_at=NULL
                 WHERE tenant_id=? AND order_id=? AND payment_id=?
-                """,newId,ts(expires),order.tenantId().value(),order.id(),payment.id())!=1)
+                """,newId,checkoutMode(payment.channel()),ts(expires),order.tenantId().value(),order.id(),payment.id())!=1)
             throw new BizException(1610,"原订单已变化，请重新核对");
         return null;
     }
@@ -293,17 +297,29 @@ public class PaymentCommandService {
         if(payment.channel()==PayChannel.MOCK)
             return checkoutView(order,cashier,PaymentView.from(payment,null,payment.mockNonce()),false);
         String code=cashier.code;
+        if(payment.channel()==PayChannel.ALIPAY) {
+            // Honor any already-issued QR or legacy link. Never start a second payment for it.
+            if(code!=null)return checkoutView(order,cashier,PaymentView.from(payment,code,null),false);
+            if("NATIVE".equals(cashier.mode)&&progress!=ChannelProgress.NOT_FOUND)
+                return checkoutView(order,cashier,null,true);
+            boolean recharge=order.type()==OrderType.POINT_RECHARGE;
+            String title=recharge?"拾个向积分充值":"拾个向 "+order.planCode().displayName();
+            String url=alipay.checkoutUrl(payment,title,recharge,cashier.expires);
+            if(url==null||url.isBlank())throw new BizException(1610,"暂时无法打开支付宝收银台，请稍后重试");
+            // Re-sign on resume using the same payment ID and deadline. Do not store signed URLs.
+            if(cashier.codeIssued==null && billingJdbc.update("""
+                    UPDATE billing_checkout SET mode=?,code_issued_at=?
+                    WHERE tenant_id=? AND order_id=? AND payment_id=?
+                    ""","LEGACY_ALI".equals(cashier.mode)?cashier.mode:checkoutMode(payment.channel()),
+                    Timestamp.from(Instant.now()),tenant.value(),id,payment.id())!=1)
+                throw new BizException(1610,"原订单已变化，请重新核对");
+            return checkoutView(order,cashier,PaymentView.from(payment,url,null),false);
+        }
         if(code==null||"LEGACY_WX".equals(cashier.mode)&&
                 (cashier.codeIssued==null||cashier.codeIssued.plusSeconds(6900).isBefore(Instant.now()))) {
             String title=order.type()==OrderType.POINT_RECHARGE?"拾个向积分充值":order.planCode().displayName();
-            code=switch(payment.channel()) {
-                case ALIPAY -> "LEGACY_ALI".equals(cashier.mode)
-                        ? alipay.checkoutUrl(payment,title,order.type()==OrderType.POINT_RECHARGE)
-                        : alipay.checkoutQr(payment,title,cashier.expires);
-                case WECHAT -> wechat.create(new PaymentPort.PaymentCreateCommand(tenant.value(),id,payment.id(),
-                        order.payableFen(),title,properties.getPayment().getWechat().getNotifyUrl()),cashier.expires).codeUrl();
-                default -> null;
-            };
+            code=wechat.create(new PaymentPort.PaymentCreateCommand(tenant.value(),id,payment.id(),
+                    order.payableFen(),title,properties.getPayment().getWechat().getNotifyUrl()),cashier.expires).codeUrl();
             if(code==null||code.isBlank())throw new BizException(1610,"原订单付款码暂不可用，请核对后重试");
             billingJdbc.update("UPDATE billing_checkout SET code_url=?,code_issued_at=? WHERE tenant_id=? AND order_id=?",
                     code,Timestamp.from(Instant.now()),tenant.value(),id);
@@ -378,6 +394,10 @@ public class PaymentCommandService {
         if(progress==ChannelProgress.CONFIRMING)throw new BizException(1610,"原订单正在确认付款，请稍后核对");
         if(payment.channel()==PayChannel.MOCK||progress==ChannelProgress.ATTEMPT_CLOSED)closeAlipay(order,payment);
         else {
+            if(progress==ChannelProgress.NOT_FOUND && "ALIPAY_PAGE".equals(cashier.mode)
+                    && cashier.codeIssued!=null && cashier.expires!=null)
+                throw new BizException(1610,"支付宝尚未受理。付款链接将于 "
+                        + CHECKOUT_TIME.format(cashier.expires) + "（北京时间）失效，届时可取消。");
             if(progress==ChannelProgress.NOT_FOUND)
                 throw new BizException(1610,"渠道尚未确认原付款单状态，请稍后核对，不要重复付款");
             if(channelClose(payment))closeAlipay(order,payment);

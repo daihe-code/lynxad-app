@@ -122,7 +122,7 @@ public class SubscriptionQueryService {
                 .orElseThrow(() -> new BizException(1604, "当前没有有效订阅"));
         if(sub.planCode().contractSku()&&autoRenew)throw new BizException(1603,"新版套餐只按已确认订单续订，不自动扣款");
         if (autoRenew && (properties.getPayment().isAlipay() || PayChannel.ALIPAY.name().equals(sub.payMethod()))) {
-            throw new BizException(1603, "支付宝扫码订阅需手动续费");
+            throw new BizException(1603, "支付宝订阅需手动续费");
         }
         sub.setAutoRenew(autoRenew, now);
         subscriptionRepository.save(sub);

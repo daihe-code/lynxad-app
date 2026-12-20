@@ -10,14 +10,12 @@ import com.alipay.api.domain.AlipayTradeCloseModel;
 import com.alipay.api.domain.AlipayDataBillSellQueryModel;
 import com.alipay.api.domain.AlipayDataDataserviceBillDownloadurlQueryModel;
 import com.alipay.api.domain.AlipayTradePagePayModel;
-import com.alipay.api.domain.AlipayTradePrecreateModel;
 import com.alipay.api.domain.AlipayTradeQueryModel;
 import com.alipay.api.internal.util.AlipaySignature;
 import com.alipay.api.request.AlipayTradeCloseRequest;
 import com.alipay.api.request.AlipayDataBillSellQueryRequest;
 import com.alipay.api.request.AlipayDataDataserviceBillDownloadurlQueryRequest;
 import com.alipay.api.request.AlipayTradePagePayRequest;
-import com.alipay.api.request.AlipayTradePrecreateRequest;
 import com.alipay.api.request.AlipayTradeQueryRequest;
 import com.alipay.api.response.AlipayDataBillSellQueryResponse;
 import com.alipay.api.response.AlipayTradeFastpayRefundQueryResponse;
@@ -91,6 +89,13 @@ public class AlipayPaymentAdapter {
     }
 
     public String checkoutUrl(BillingPayment payment, String subject, boolean recharge) {
+        return checkoutUrl(payment, subject, recharge, checkoutExpiresAt(payment));
+    }
+
+    public String checkoutUrl(BillingPayment payment, String subject, boolean recharge, Instant expiresAt) {
+        // Page Pay must not outlive the accepted quote or the original payment attempt.
+        Instant limit = checkoutExpiresAt(payment);
+        if (expiresAt == null) throw new BizException(1610, "请先核对原订单的付款有效期");
         if (payment.amountFen() <= 0) throw new BizException(1603, "订单应付金额无效");
         var model = new AlipayTradePagePayModel();
         model.setOutTradeNo(payment.id());
@@ -98,7 +103,7 @@ public class AlipayPaymentAdapter {
         model.setSubject(subject);
         model.setProductCode("FAST_INSTANT_TRADE_PAY");
         model.setQrPayMode("2");
-        model.setTimeExpire(ALIPAY_TIME.format(checkoutExpiresAt(payment)));
+        model.setTimeExpire(ALIPAY_TIME.format(expiresAt.isBefore(limit) ? expiresAt : limit));
         var request = new AlipayTradePagePayRequest();
         request.setBizModel(model);
         request.setNotifyUrl(config.getNotifyUrl());
@@ -110,22 +115,6 @@ public class AlipayPaymentAdapter {
         } catch (AlipayApiException ex) {
             throw new BizException(1610, "暂时无法打开支付宝收银台，请稍后重试");
         }
-    }
-
-    public String checkoutQr(BillingPayment payment,String subject,Instant expiresAt) {
-        var model=new AlipayTradePrecreateModel();
-        model.setOutTradeNo(payment.id());
-        model.setSubject(subject);
-        model.setTotalAmount(BigDecimal.valueOf(payment.amountFen(),2).toPlainString());
-        model.setProductCode("FACE_TO_FACE_PAYMENT");
-        model.setTimeExpire(ALIPAY_TIME.format(expiresAt));
-        var request=new AlipayTradePrecreateRequest();
-        request.setBizModel(model);
-        request.setNotifyUrl(config.getNotifyUrl());
-        var result=execute(request);
-        if(!result.isSuccess()||!payment.id().equals(result.getOutTradeNo())||result.getQrCode()==null||result.getQrCode().isBlank())
-            throw new BizException(1610,"支付宝付款码暂不可用，请核对原单后重试");
-        return result.getQrCode();
     }
 
     public Trade notification(Map<String, String> fields) {
