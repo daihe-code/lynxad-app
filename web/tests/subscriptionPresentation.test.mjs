@@ -85,7 +85,7 @@ test('当前档位独立于预览周期，并区分续订、包年切换、升�
   assert.equal(planAction({ workspaceSeries: 'PERSONAL', ownedTeamId: 'team' }, e2, 'YEAR', false), '进入已有团队');
 });
 
-test('页面将周期传到报价链接，并继续使用原订单及原有权限', () => {
+test('套餐按钮按周期打开所选报价，待付原单独立处理且不放宽权限', () => {
   assert.equal(parseTerm('YEAR'), 'YEAR');
   assert.equal(parseTerm('MONTH'), 'MONTH');
   assert.equal(parseTerm(['MONTH', 'YEAR']), undefined);
@@ -94,7 +94,11 @@ test('页面将周期传到报价链接，并继续使用原订单及原有权�
   assert.match(source, /plan:p\.code,term:cycle/);
   assert.match(source, /onPlan\(agreement\.current\.sku,currentTerm\)/);
   assert.match(source, /q\.term!==checkoutTerm\.value/);
-  assert.match(source, /if\(pendingOrder\.value\)\{openPending\(false\);return;\}/);
+  const checkout = readFileSync(new URL('../src/pages/subscription/UnifiedCheckout.vue', import.meta.url), 'utf8');
+  assert.match(source, /:preview-only="!!pendingOrder && !checkoutOrder"/);
+  assert.match(source, /@view-pending="openPending\(false\)"/);
+  assert.match(checkout, /canAgree=computed\(\(\)=>!previewOnly\.value/);
+  assert.match(checkout, /if\(previewOnly\.value\|\|!agreed\.value/);
   assert.match(source, /<PaymentBills v-if="canManage"/);
   assert.match(source, /workspace\?\.wallet\?\.available/);
   assert.match(source, /agreement\.current\?\.nextGrantAt/);

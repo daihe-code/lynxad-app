@@ -108,12 +108,16 @@
         <span>{{ series === 'TEAM' ? '适合直营企业、代运营及多人投放团队，一套订阅共享积分与容量。' : '适合商家、独立投手及企业内个人经营投放。' }}</span>
       </div>
       <div v-if="cards.length" class="subscription-catalog" :class="{ 'subscription-catalog--team': series === 'TEAM' }">
-        <article v-for="{ sku, price, isCurrent, copy, highlight } in cards" :key="sku.code" :data-plan="sku.code"
-          class="subscription-plan" :class="{ 'subscription-plan--highlight': highlight }">
-          <span v-if="highlight" class="subscription-plan__ribbon">{{ sku.code==='P2'?'推荐·持续经营投放':'推荐·多人多账户协作' }}</span>
+        <article v-for="{ sku, price, isCurrent, copy, selected } in cards" :key="sku.code" :data-plan="sku.code"
+          class="subscription-plan" :class="{ 'subscription-plan--selected': selected }" @click="selectCard(sku)">
+          <span v-if="sku.code===recommendedCode" class="subscription-plan__ribbon">{{ sku.code==='P2'?'推荐·持续经营投放':'推荐·多人多账户协作' }}</span>
           <header>
             <div class="subscription-plan__head">
-              <h3>{{ shortPlanName(sku) }}</h3>
+              <h3>
+                <input type="radio" name="subscription-plan" class="subscription-plan__choice"
+                  :aria-label="sku.name" :checked="selected" @change="selectCard(sku)" />
+                {{ shortPlanName(sku) }}
+              </h3>
               <span class="subscription-plan__series">{{ sku.code==='P0' ? '7天体验' : isCurrent ? '当前使用' : seriesLabel(sku.series) }}</span>
             </div>
             <p class="subscription-muted subscription-plan__note">{{ copy?.intro || `${formatCount(sku.accounts)} 个广告账户 · ${formatCount(sku.members)} 人使用` }}</p>
@@ -124,9 +128,9 @@
             <p class="subscription-muted subscription-plan__payment">{{ price.payment }}</p>
           </div>
           <button v-if="canManage" type="button" class="subscription-button subscription-plan__action"
-            :class="{ 'subscription-button--primary': highlight }"
+            :class="{ 'subscription-button--primary': selected }"
             :disabled="(sku.code==='P0' && !canTrial) || busy || (redirectTeam(sku) ? switchingTeam : !!agreement.next || !!agreement.outstanding)"
-            @click="onPlan(sku)">{{ actionLabel(sku) }}</button>
+            @click.stop="onPlan(sku)">{{ actionLabel(sku) }}</button>
           <div class="subscription-plan__benefits">
             <div class="subscription-plan__points">
               <div><strong>{{ formatCount(sku.monthlyPoints) }}</strong> <small>{{ sku.code==='P0'?'积分/7天':'积分/月' }}</small></div>
@@ -169,10 +173,10 @@
       </header>
       <div class="subscription-table-wrap" tabindex="0" role="region" aria-label="套餐权益对比表">
         <table class="subscription-table">
-          <thead><tr><th scope="col">套餐权益</th><th v-for="plan in cards" :key="plan.sku.code" scope="col" :class="{ 'subscription-table__current': plan.highlight }">{{ shortPlanName(plan.sku) }}</th></tr></thead>
+          <thead><tr><th scope="col">套餐权益</th><th v-for="plan in cards" :key="plan.sku.code" scope="col" :class="{ 'subscription-table__current': plan.selected }">{{ shortPlanName(plan.sku) }}</th></tr></thead>
           <tbody><tr v-for="row in comparison" :key="row.label">
             <th scope="row">{{ row.label }}</th>
-            <td v-for="(value, index) in row.values" :key="index" :class="{ 'subscription-table__current': cards[index]?.highlight }"><span v-if="value==='包含'" aria-hidden="true">✓ </span>{{ value }}</td>
+            <td v-for="(value, index) in row.values" :key="index" :class="{ 'subscription-table__current': cards[index]?.selected }"><span v-if="value==='包含'" aria-hidden="true">✓ </span>{{ value }}</td>
           </tr></tbody>
         </table>
       </div>
@@ -246,21 +250,22 @@
     <template #footer><button class="av4-button" type="button" @click="detailOrder=undefined">关闭</button></template>
   </AccountModal>
   <UnifiedCheckout v-if="checkoutOrder || selectedPlan" :key="checkoutOrder || selectedPlan?.code"
-    :existing-id="checkoutOrder" :cancel-only="checkoutCancel" :purchase="checkoutOrder ? undefined : purchase"
+    :existing-id="checkoutOrder" :existing-title="checkoutOrder ? undefined : selectedPlan?.name"
+    :cancel-only="checkoutCancel" :purchase="checkoutOrder ? undefined : purchase"
+    :preview-only="!!pendingOrder && !checkoutOrder" @view-pending="openPending(false)"
     @close="closeCheckout" @ordered="rememberOrder" @terminal="orderTerminal">
     <template v-if="!checkoutOrder">
       <label v-if="newTeamCheckout" class="flex items-center gap-2">团队名称
-        <el-input v-model="teamName" maxlength="128" placeholder="输入新团队名称" :disabled="!!pendingOrder || quoting" />
+        <el-input v-model="teamName" maxlength="128" placeholder="输入新团队名称" :disabled="quoting" />
       </label>
       <button v-if="newTeamCheckout && !offer" type="button" class="obtn"
-        :disabled="quoting || !teamName.trim() || !!pendingOrder" @click="requestTeamQuote">查看报价</button>
+        :disabled="quoting || !teamName.trim()" @click="requestTeamQuote">查看报价</button>
       <template v-if="downgrade && draftOptions && !offer">
         <RetentionPicker v-model="draftRetention" :options="draftOptions" :disabled="quoting" />
         <button type="button" class="obtn" :disabled="quoting" @click="requestDowngradeQuote">核对保留名单并报价</button>
       </template>
       <p v-if="quoting" role="status">正在核对报价…</p>
       <p v-if="error" class="account-error" role="alert">{{ error }}</p>
-      <p v-if="pendingOrder && !offer">请先处理已有的待支付订单。</p>
     </template>
   </UnifiedCheckout>
   <el-dialog v-model="manageOpen" title="下期保留名单" width="min(620px, 94vw)" :close-on-click-modal="false">
@@ -354,17 +359,32 @@ async function readUsage(){
 watch([active,billRefresh],()=>{if(active.value==='points'){void readUsage();void readOverview();}});
 const aliases:Record<string,string>={basic:'P1',pro:'P2',flagship:'P3'};
 const visiblePlans=computed(() => seriesPlans(plans.value, series.value));
-const recommended=computed(() => visiblePlans.value.find(sku => sku.code===(series.value==='TEAM'?'E2':'P2')));
-const featuredCode=computed(() => recommended.value?.code);
+const recommendedCode=computed(() => series.value==='TEAM'?'E2':'P2');
+// Comparing plans is independent of opening a quote or changing the active subscription.
+const choices=ref<Partial<Record<ContractSeries,string>>>({});
+const chosenCode=computed(() => {
+  const visible=visiblePlans.value;
+  return visible.find(p=>p.code===choices.value[series.value])?.code
+    ?? visible.find(p=>p.code===recommendedCode.value)?.code ?? visible[0]?.code;
+});
+function selectCard(sku:ContractSku) {
+  choices.value[sku.series]=sku.code;
+}
 const savings=computed(() => annualSavings(visiblePlans.value));
 const comparison=computed(() => benefitRows(series.value, visiblePlans.value));
 const cards=computed(() => visiblePlans.value.map(sku => {
   const isCurrentTier=currentTier(agreement.value, sku);
   return {sku, price:catalogCardPrice(sku,term.value), isCurrentTier, isCurrent:isCurrentTier && (sku.code==='P0'||currentTerm.value===term.value),
-    copy:planNotes[sku.code],highlight:sku.code===featuredCode.value};
+    copy:planNotes[sku.code],selected:sku.code===chosenCode.value};
 }));
 const routePlanCode=computed(() => typeof route.query.plan === 'string' ? aliases[route.query.plan] || route.query.plan : undefined);
 const selectedPlan=computed(()=>canManage.value?plans.value.find(p=>p.code===routePlanCode.value):undefined);
+watch(selectedPlan,plan=>{
+  if(plan) {
+    series.value=plan.series;
+    selectCard(plan);
+  }
+});
 const checkoutTerm=computed<ContractTerm>(() => selectedPlan.value?.code==='P0'?'TRIAL':parseTerm(route.query.term) ?? term.value);
 const newTeamCheckout=computed(()=>selectedPlan.value?.series==='TEAM'&&agreement.value.workspaceSeries==='PERSONAL');
 const downgrade=computed(()=>{
@@ -457,11 +477,11 @@ async function reload(){
   finally { loading.value=false; }
 }
 async function onPlan(p:ContractSku,cycle=term.value){
+  selectCard(p);
   showCurrentDetails.value=false;
   error.value='';
   const team=redirectTeam(p);
   if(!team){
-    if(pendingOrder.value){openPending(false);return;}
     teamName.value='';void router.push({query:{...route.query,plan:p.code,term:cycle},hash:route.hash});return;
   }
   switchingTeam.value=true;
@@ -475,11 +495,15 @@ let terminalCheckout=false;
 function closeCheckout(){
   terminalCheckout=false;
   checkoutOrder.value=undefined;checkoutCancel.value=false;
+  clearQuoteRoute();
+}
+function clearQuoteRoute(){
   if(route.query.plan)void router.replace({query:{...route.query,plan:undefined,term:undefined},hash:route.hash});
 }
 function openPending(cancel:boolean){
   if(!pendingOrder.value)return;
   checkoutCancel.value=cancel;checkoutOrder.value=pendingOrder.value.orderId;
+  clearQuoteRoute();
 }
 function rememberOrder(order:OrderView){if(order.status==='PENDING_PAY')pendingOrder.value=order;}
 function viewPaymentResult(orderId:string){detailOrder.value=orderId;}
@@ -551,7 +575,7 @@ watch([selectedPlan,checkoutTerm,newTeamCheckout,teamName,downgrade],([plan,cycl
   teamQuoteRequest?.abort();
   if(terminalCheckout&&plan)return;
   offer.value=undefined;draftOptions.value=undefined;quoting.value=false;error.value='';
-  if(!plan||pendingOrder.value||isNewTeam)return;
+  if(!plan||isNewTeam)return;
   const request=new AbortController();
   onCleanup(()=>request.abort());
   quoting.value=true;
@@ -579,7 +603,7 @@ async function requestDowngradeQuote(){
 }
 async function requestTeamQuote(){
   const plan=selectedPlan.value,name=teamName.value.trim();
-  if(!plan||!newTeamCheckout.value||!name||quoting.value||pendingOrder.value)return;
+  if(!plan||!newTeamCheckout.value||!name||quoting.value)return;
   const request=new AbortController();
   teamQuoteRequest=request;
   quoting.value=true;error.value='';
@@ -683,14 +707,26 @@ onBeforeUnmount(()=>{teamQuoteRequest?.abort();overviewRequest?.abort();usageReq
 .subscription-catalog { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .subscription-catalog--team { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .subscription-plan {
-  box-sizing: border-box; position: relative; display: flex; flex-direction: column; min-width: 0;
+  box-sizing: border-box; position: relative; display: flex; flex-direction: column; min-width: 0; cursor: pointer;
   min-height: 600px; padding: 20px clamp(12px,1.35cqi,17px) 13px;
   border: 1px solid var(--sub-card-line); border-radius: 12px; background: var(--sub-card);
 }
-.subscription-plan--highlight { border-color: var(--sub-accent); background: linear-gradient(180deg,var(--sub-tint),var(--sub-card)); }
+@media (hover:hover) {
+  .subscription-plan:not(.subscription-plan--selected):hover {
+    border-color: color-mix(in srgb, var(--sub-accent) 45%, var(--sub-card-line));
+  }
+}
+.subscription-plan--selected {
+  border-color: var(--sub-accent); box-shadow: inset 0 0 0 1px var(--sub-accent);
+  background: linear-gradient(180deg,var(--sub-tint),var(--sub-card));
+}
+.subscription-plan__choice {
+  margin: 0; width: 17px; height: 17px; cursor: pointer; accent-color: var(--sub-cta);
+}
+.subscription-plan__choice:focus-visible { outline: 2px solid var(--sub-accent); outline-offset: 3px; }
 .subscription-plan__ribbon { position:absolute;inset-block-start:-10px;inset-inline-start:14px;background:var(--sub-accent);color:var(--el-color-white);border-radius:5px;padding:2px 9px;font-size:10px;font-weight:600;line-height:1.5; }
 .subscription-plan__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px; }
-.subscription-plan__head h3 { margin: 0; font-size: 17px; font-weight: 700; }
+.subscription-plan__head h3 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 17px; font-weight: 700; }
 .subscription-plan__series { padding: 1px 4px; border-radius: 3px; color: var(--sub-muted); background: var(--sub-tint); font-size: 9px; white-space: nowrap; }
 .subscription-plan__note { margin-top: 6px; min-height: 1.65em; }
 .subscription-plan__price { margin-top: 28px; }
@@ -719,7 +755,7 @@ onBeforeUnmount(()=>{teamQuoteRequest?.abort();overviewRequest?.abort();usageReq
 .subscription-plan__scenario { margin-top:auto; min-height: 70px; padding: 11px 10px; border-radius: 7px; background:var(--sub-tint); color:var(--sub-muted); font-size: 10px; line-height: 1.6; }
 .subscription-plan__scenario strong { color: var(--sub-accent); font-size: 11px; font-weight: 600; }
 .subscription-plan__scenario p { margin-top: 4px; }
-.subscription-plan--highlight .subscription-plan__scenario { background: var(--sub-selected); }
+.subscription-plan--selected .subscription-plan__scenario { background: var(--sub-selected); }
 .subscription-plan__fineprint { margin-top: 10px; color: var(--sub-muted); font-size: 9px; }
 .subscription-plan__limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 24px 0 0; }
 .subscription-plan__limits > div { display: flex; flex-direction: column-reverse; }

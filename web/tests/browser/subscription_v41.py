@@ -21,7 +21,8 @@ EXPECTED={
     22:'¥1,600.00',23:'增购需要有效正式订阅',24:'实际用量超过余额怎么办',25:'变更套餐',26:'20 秒商品视频',
     27:'选择适合你的服务方案',28:'个人工作',29:'包年一次支付',30:'团队标准版',31:'包年一次支付',
     32:'确认自动扣分预算',33:'原票号 BLUE-1',34:'积分到账状态待核对',35:'确认下期方案',
-    36:'原订单支付信息暂不可用',37:'请使用支付宝扫码支付'
+    36:'原订单支付信息暂不可用',37:'请使用支付宝扫码支付',
+    38:'查看套餐报价',39:'个人工作',40:'原订单号：original',41:'套餐权益',42:'高阶版'
 }
 NOW = "2026-12-20T01:00:00Z"
 END = "2031-01-20T01:00:00Z"
@@ -30,7 +31,7 @@ def sku(code, name, standard, first, points, accounts, members=1):
     return dict(code=code, name=name, standardMonthFen=standard*100, monthFen=first*100,
                 yearFen=standard*1020 if code!='P0' else 0, monthlyPoints=points, accounts=accounts,
                 members=members, rank=int(code[1])+int(code[0]=='P'), monitoring=True, spaces=1,
-                series='PERSONAL' if code.startswith('P') else 'TEAM', version='v4.1', termsVersion='subscription-terms-v4.1')
+                series='PERSONAL' if code.startswith('P') else 'TEAM', version='subscription-v4.1', termsVersion='subscription-terms-v4.1')
 
 plans=[sku('P0','个人体验版',99,99,7500,2),sku('P1','个人入门版',899,799,20000,5),
        sku('P2','个人专业版',1999,1599,96000,10),sku('P3','个人高阶版',5999,4999,408000,20),
@@ -49,6 +50,14 @@ def fixture(p, req, scene, mode):
             subscriptionStatus='ACTIVE' if active else 'NONE',periodStart=NOW,periodEnd=END)
     summary=dict(name=tenant,tenantId='sample',role='OWNER',accountLimit=10,accountsUsed=2,isTeam=team,
                  wallet=dict(available=17820,frozen=2600,consumed=2400))
+    if scene==41:me['memberRole']='MEMBER'
+    if scene in (38,40,42):
+        if scene!=42 and p.endswith(('/orders/pending','/check-payment')):
+            return dict(orderId='original',status='PENDING_PAY',type='FIRST_SUBSCRIBE',planCode='P1',payableFen=79900,payableYuan=799)
+        if scene!=42 and p.endswith('/contracts/orders/original'):
+            return dict(id='original',sku=plans[1],amountFen=79900,term='MONTH',action='START',expiresAt=END)
+        if p.endswith('/contracts'):return dict(trialEligible=False,workspaceSeries='PERSONAL')
+        if p.endswith('/contracts/catalog'):return [dict(x,monthFen=x['standardMonthFen']) for x in plans]
     if p.endswith('/me'): return me
     if p.endswith('/welcome'):return dict(acknowledged=True)
     if p.endswith('/workspaces'):return [summary]
@@ -64,8 +73,10 @@ def fixture(p, req, scene, mode):
         target=next(x for x in plans if x['code']==q['planCode'])
         mode['price']=target['yearFen' if q['term']=='YEAR' else 'monthFen']
         if scene==22:mode['price']=160000
-        if scene==35:mode['price']=target['standardMonthFen']
-        return dict(id='offer',sku=target,term=q['term'],action='UPGRADE' if scene==22 else 'NEXT' if scene==35 else 'START',amountFen=mode['price'],bonusPoints=124800 if scene==22 else 0,
+        if scene in (35,38,40):
+            mode['price']=target['standardMonthFen']
+            target=dict(target,monthFen=mode['price'])
+        return dict(id='offer',sku=target,term=q['term'],action='UPGRADE' if scene==22 else 'NEXT' if scene in (35,38,40,42) else 'START',amountFen=mode['price'],bonusPoints=124800 if scene==22 else 0,
                     startsAt=NOW,endsAt=END,expiresAt=END,status='QUOTE')
     recharge = scene in (11,12,20,21,34)
     if p.endswith('/points/orders'):mode['price']=(1200 if scene==12 else 360)*100
@@ -106,8 +117,79 @@ def fixture(p, req, scene, mode):
         profiles=[dict(id='p',kind='PERSONAL',title='示例用户',taxNo='',email='local@example.invalid',preferred=True,revision=1)],enabled=True,more=False)
     return []
 
+def check_pending_preview(page,card,selected,n,calls):
+    for sku in plans[1:4]:
+        code=sku['code']
+        card(code).locator('button').click()
+        page.locator('.cashier-benefits').wait_for()
+        selected(code)
+        assert page.locator('.cashier-order h3').inner_text()==sku['name']
+        assert page.locator('.cashier-amount').inner_text()==f"¥{sku['standardMonthFen']/100:,.2f}"
+        assert page.locator('.cashier-benefits strong').all_inner_texts()==[f"{sku['accounts']} 个",'1 人',f"{sku['monthlyPoints']:,}"]
+        assert not page.locator('.cashier-agreement').count()
+        if code!='P3':
+            page.locator('.modal__close').click()
+            page.locator('.cashier').wait_for(state='hidden')
+            selected(code)
+    assert not any(p.endswith(('/check-payment','/checkout','/prepare','/close')) for p in calls)
+    if n==40:
+        page.get_by_text('查看待支付订单',exact=True).click()
+        page.locator('.cashier-amount').get_by_text('¥799.00').wait_for()
+        page.locator('.cashier-order h3').get_by_text('个人入门版').wait_for()
+        assert not any(p.endswith(('/checkout','/prepare','/close')) for p in calls)
+
+def check_selection(page,n,calls):
+    def card(code):return page.locator('[data-plan='+code+']')
+    def selected(code):
+        item=card(code)
+        item.locator('.subscription-plan__choice:checked').wait_for(state='attached')
+        assert page.locator('.subscription-plan--selected').count()==1
+        assert 'subscription-plan--selected' in item.get_attribute('class')
+        assert page.locator('thead .subscription-table__current').inner_text()==item.locator('h3').inner_text().strip()
+        if n!=41:assert item.locator('button.subscription-button--primary').count()==1
+    def switch(text):page.locator('.subscription-selectors').get_by_text(text,exact=True).click()
+    selected('P2')
+    card('P0').locator('h3').click()
+    selected('P0')
+    if n!=41:assert card('P0').locator('button').is_disabled()
+    card('P1').locator('.subscription-plan__points').click()
+    selected('P1')
+    assert card('P2').locator('.subscription-plan__ribbon').is_visible()
+    switch('包年')
+    selected('P1')
+    switch('团队协作')
+    selected('E2')
+    card('E3').locator('.subscription-plan__choice').check()
+    selected('E3')
+    switch('个人工作')
+    selected('P1')
+    switch('包月')
+    assert not any(p.endswith(('/quotes','/check-payment','/checkout','/prepare')) for p in calls)
+    if n==41:assert not page.locator('.subscription-plan__action').count()
+    if n in (39,41):
+        card('P1').locator('input').press('ArrowRight')
+        selected('P2')
+        card('P2').locator('input').press('ArrowLeft')
+        selected('P1')
+        card('P1').evaluate('el=>el.scrollIntoView({block:"center"})')
+        return
+    if n==42:
+        switch('包年')
+        card('P3').locator('button').click()
+        page.locator('.cashier-agreement').wait_for()
+        assert page.locator('.cashier-amount').inner_text()==f"¥{plans[3]['yearFen']/100:,.2f}"
+        assert not page.locator('.cashier-agreement input').is_checked()
+        page.locator('.modal__close').click()
+        page.locator('.cashier').wait_for(state='hidden')
+        selected('P3')
+        switch('包月')
+        selected('P3')
+        assert not any(p.endswith(('/checkout','/prepare')) for p in calls)
+        return
+    check_pending_preview(page,card,selected,n,calls)
+
 def run(browser,n):
-    mobile=n in (26,27)
+    mobile=n in (26,27,39)
     page=browser.new_page(viewport=dict(width=390,height=844) if mobile else dict(width=1440,height=1000),timezone_id="Asia/Shanghai",locale="zh-CN",service_workers='block')
     page.set_default_timeout(5000)
     errors=[]
@@ -143,6 +225,7 @@ def run(browser,n):
         page.goto('https://local.test/subscription'+params+'&term='+('YEAR' if n in (2,4,7,29,31) else 'MONTH'))
         page.locator('.billing-tabs').wait_for()
         page.wait_for_timeout(270)
+        if n in (38,39,40,41,42):check_selection(page,n,calls)
         if n in (10,11,12,13,14,15,16,20,21,26,32,34):
             page.locator('.billing-tabs').get_by_text('积分明细').click()
             if n in (10,11,12,20,21,34):
@@ -209,7 +292,7 @@ def run(browser,n):
     width=page.locator('body').evaluate('(el)=>el.scrollWidth - window.innerWidth')
     if width>1:errors.append('overflow '+str(width))
     (OUT/f'{n}.txt').write_text(content+'\n'+str(calls),encoding='utf-8')
-    region=page.locator('#subscription-plans') if 28<=n<=31 else page
+    region=page.locator('#subscription-plans') if 28<=n<=31 or n==42 else page
     if region!=page and not region.count():region=page
     if region==page:page.screenshot(path=OUT/f'{n}.png',full_page=n in (1,2,3,4,13,14,17,19,26,27),animations='disabled')
     else:region.screenshot(path=OUT/f'{n}.png',animations='disabled')
@@ -219,6 +302,6 @@ def run(browser,n):
 
 with sync_playwright() as engine:
     browser=engine.chromium.launch(headless=True,executable_path=os.getenv('BROWSER_EXECUTABLE'))
-    for n in (list(map(int,sys.argv[2:])) or range(1,38)):run(browser,n)
+    for n in (list(map(int,sys.argv[2:])) or sorted(EXPECTED)):run(browser,n)
     browser.close()
     if FAILED:raise SystemExit('Failed: '+str(FAILED))

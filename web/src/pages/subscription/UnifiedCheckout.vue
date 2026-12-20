@@ -19,8 +19,12 @@
         </el-dialog>
       </section>
       <section class="cashier-payment" aria-label="付款方式">
-        <div><small>本次应付</small><p class="cashier-amount">{{ amount }}</p></div>
-        <div v-if="phase==='paid'" role="status" class="cashier-outcome">
+        <div><small>{{ previewOnly ? '套餐报价' : '本次应付' }}</small><p class="cashier-amount">{{ amount }}</p></div>
+        <div v-if="previewOnly" class="cashier-info">
+          <p>已有待支付的套餐订单，请先处理原订单再购买。</p>
+          <button type="button" class="link-act" @click="emit('viewPending')">查看待支付订单</button>
+        </div>
+        <div v-else-if="phase==='paid'" role="status" class="cashier-outcome">
           <strong>支付成功</strong>
           <template v-if="order?.type==='POINT_RECHARGE'">
             <p v-if="credited">积分已到账<span v-if="purchase?.rechargePoints && purchase.payableFen===order.payableFen"> · +{{ purchase.rechargePoints.toLocaleString('zh-CN') }} 积分</span></p>
@@ -83,8 +87,8 @@ import { getContractOrder, type ContractQuote } from '@/features/billing/contrac
 import { checkoutRules,type Rules,prepareCheckout, type CheckoutPurchase } from '@/features/billing/checkoutApi';
 import AccountModal from '@/pages/accounts/AccountModal.vue';
 
-const props=defineProps<{ purchase?:CheckoutPurchase; existingId?:string; existingTitle?:string; cancelOnly?:boolean }>();
-const emit=defineEmits<{ close:[]; ordered:[order:OrderView]; terminal:[order:OrderView] }>();
+const props=defineProps<{ purchase?:CheckoutPurchase; existingId?:string; existingTitle?:string; cancelOnly?:boolean; previewOnly?:boolean }>();
+const emit=defineEmits<{ close:[]; viewPending:[]; ordered:[order:OrderView]; terminal:[order:OrderView] }>();
 const user=useUserStore();
 const scope=[user.me?.tenantId,user.me?.userId].join('/');
 const lifetime=new AbortController();
@@ -109,10 +113,13 @@ const rules=ref<Rules>();
 const article=ref<{title:string;body?:string}>();
 const docs=computed(()=>[{title:'付费服务协议',body:rules.value?.service},{title:'订阅与退款规则',body:rules.value?.refund},{title:'积分使用规则',body:rules.value?.points}]);
 const acceptVersion=computed(()=>rules.value?.digest?rules.value.version+':'+rules.value.digest:rules.value?.version==='cashier-v1'?'cashier-v1':'');
-const canAgree=computed(()=>!!acceptVersion.value && !!workspace.value && phase.value==='waiting'&&(order.value?checked.value:!props.existingId&&!!props.purchase));
+// A newly created order is reported to the parent before its own checkout has finished.
+const previewOnly=computed(()=>props.previewOnly && !order.value);
+const canAgree=computed(()=>!previewOnly.value && !!acceptVersion.value && !!workspace.value && phase.value==='waiting'&&(order.value?checked.value:!props.existingId&&!!props.purchase));
 const title=computed(()=>props.purchase?.title||contract.value?.sku.name||props.existingTitle||'原订单');
 const quote=computed(()=>props.purchase?.quote ?? contract.value);
 const dialogTitle=computed(()=>{
+  if(previewOnly.value)return '查看套餐报价';
   if(title.value==='增购积分'||order.value?.type==='POINT_RECHARGE')return '增购积分';
   const action=quote.value?.action;
   return action==='UPGRADE'?'确认升级':action==='NEXT'?'确认下期方案':action==='START'?'确认订阅':'确认订单';
@@ -197,7 +204,7 @@ async function checkPayment(showError=true) {
 }
 function agree() { if(!agreed.value&&canAgree.value){agreed.value=true;void prepare();} }
 async function prepare() {
-  if(!agreed.value||busy.value||canceling.value||!active())return;
+  if(previewOnly.value||!agreed.value||busy.value||canceling.value||!active())return;
   busy.value=true;error.value='';
   try {
     let original=order.value;
