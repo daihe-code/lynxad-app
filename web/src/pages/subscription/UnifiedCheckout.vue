@@ -19,10 +19,10 @@
         </el-dialog>
       </section>
       <section class="cashier-payment" aria-label="付款方式">
-        <div><small>{{ previewOnly ? '套餐报价' : '本次应付' }}</small><p class="cashier-amount">{{ amount }}</p></div>
+        <div><small>{{ previewOnly ? '套餐报价' : existingId ? '原订单金额' : '本次应付' }}</small><p class="cashier-amount">{{ amount }}</p></div>
         <div v-if="previewOnly" class="cashier-info">
-          <p>已有待支付的套餐订单，请先处理原订单再购买。</p>
-          <button type="button" class="link-act" @click="emit('viewPending')">查看待支付订单</button>
+          <p>本次仅查看报价。购买前请先处理待支付的原订单。</p>
+          <button type="button" class="link-act" @click="emit('viewPending')">继续支付原订单</button>
         </div>
         <div v-else-if="phase==='paid'" role="status" class="cashier-outcome">
           <strong>支付成功</strong>
@@ -119,9 +119,13 @@ const canAgree=computed(()=>!previewOnly.value && !!acceptVersion.value && !!wor
 const title=computed(()=>props.purchase?.title||contract.value?.sku.name||props.existingTitle||'原订单');
 const quote=computed(()=>props.purchase?.quote ?? contract.value);
 const dialogTitle=computed(()=>{
-  if(previewOnly.value)return '查看套餐报价';
-  if(title.value==='增购积分'||order.value?.type==='POINT_RECHARGE')return '增购积分';
   const action=quote.value?.action;
+  if(previewOnly.value) {
+    const label=action==='NEXT'?'下期报价':action==='UPGRADE'?'升级补差':'套餐报价';
+    return title.value+' · '+label;
+  }
+  if(title.value==='增购积分'||order.value?.type==='POINT_RECHARGE')return '增购积分';
+  if(props.existingId)return canceling.value?'取消原订单':'原订单详情';
   return action==='UPGRADE'?'确认升级':action==='NEXT'?'确认下期方案':action==='START'?'确认订阅':'确认订单';
 });
 const details=computed(()=>{

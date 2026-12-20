@@ -22,7 +22,7 @@ EXPECTED={
     27:'选择适合你的服务方案',28:'个人工作',29:'包年一次支付',30:'团队标准版',31:'包年一次支付',
     32:'确认自动扣分预算',33:'原票号 BLUE-1',34:'积分到账状态待核对',35:'确认下期方案',
     36:'原订单支付信息暂不可用',37:'请使用支付宝扫码支付',
-    38:'查看套餐报价',39:'个人工作',40:'原订单号：original',41:'套餐权益',42:'高阶版'
+    38:'个人高阶版 · 下期报价',39:'个人工作',40:'原订单号：original',41:'套餐权益',42:'高阶版',43:'确认下期方案'
 }
 NOW = "2026-12-20T01:00:00Z"
 END = "2031-01-20T01:00:00Z"
@@ -51,10 +51,10 @@ def fixture(p, req, scene, mode):
     summary=dict(name=tenant,tenantId='sample',role='OWNER',accountLimit=10,accountsUsed=2,isTeam=team,
                  wallet=dict(available=17820,frozen=2600,consumed=2400))
     if scene==41:me['memberRole']='MEMBER'
-    if scene in (38,40,42):
-        if scene!=42 and p.endswith(('/orders/pending','/check-payment')):
+    if scene in (38,40,42,43):
+        if scene in (38,40) and p.endswith(('/orders/pending','/check-payment')):
             return dict(orderId='original',status='PENDING_PAY',type='FIRST_SUBSCRIBE',planCode='P1',payableFen=79900,payableYuan=799)
-        if scene!=42 and p.endswith('/contracts/orders/original'):
+        if scene in (38,40) and p.endswith('/contracts/orders/original'):
             return dict(id='original',sku=plans[1],amountFen=79900,term='MONTH',action='START',expiresAt=END)
         if p.endswith('/contracts'):return dict(trialEligible=False,workspaceSeries='PERSONAL')
         if p.endswith('/contracts/catalog'):return [dict(x,monthFen=x['standardMonthFen']) for x in plans]
@@ -73,10 +73,10 @@ def fixture(p, req, scene, mode):
         target=next(x for x in plans if x['code']==q['planCode'])
         mode['price']=target['yearFen' if q['term']=='YEAR' else 'monthFen']
         if scene==22:mode['price']=160000
-        if scene in (35,38,40):
+        if scene in (35,38,40,43):
             mode['price']=target['standardMonthFen']
             target=dict(target,monthFen=mode['price'])
-        return dict(id='offer',sku=target,term=q['term'],action='UPGRADE' if scene==22 else 'NEXT' if scene in (35,38,40,42) else 'START',amountFen=mode['price'],bonusPoints=124800 if scene==22 else 0,
+        return dict(id='offer',sku=target,term=q['term'],action='UPGRADE' if scene==22 else 'NEXT' if scene in (35,38,40,42,43) else 'START',amountFen=mode['price'],bonusPoints=124800 if scene==22 else 0,
                     startsAt=NOW,endsAt=END,expiresAt=END,status='QUOTE')
     recharge = scene in (11,12,20,21,34)
     if p.endswith('/points/orders'):mode['price']=(1200 if scene==12 else 360)*100
@@ -117,7 +117,7 @@ def fixture(p, req, scene, mode):
         profiles=[dict(id='p',kind='PERSONAL',title='示例用户',taxNo='',email='local@example.invalid',preferred=True,revision=1)],enabled=True,more=False)
     return []
 
-def check_pending_preview(page,card,selected,n,calls):
+def check_plan_quotes(page,card,selected,n,calls):
     for sku in plans[1:4]:
         code=sku['code']
         card(code).locator('button').click()
@@ -126,14 +126,26 @@ def check_pending_preview(page,card,selected,n,calls):
         assert page.locator('.cashier-order h3').inner_text()==sku['name']
         assert page.locator('.cashier-amount').inner_text()==f"¥{sku['standardMonthFen']/100:,.2f}"
         assert page.locator('.cashier-benefits strong').all_inner_texts()==[f"{sku['accounts']} 个",'1 人',f"{sku['monthlyPoints']:,}"]
-        assert not page.locator('.cashier-agreement').count()
+        assert '原订单号' not in page.locator('.cashier-order').inner_text()
+        if n==43:
+            agreement=page.locator('.cashier-agreement input')
+            agreement.wait_for()
+            assert not agreement.is_checked()
+        else:
+            assert not page.locator('.cashier-agreement').count()
+            assert page.locator('.modal__title').inner_text()==sku['name']+' · 下期报价'
+        if n==38:
+            page.locator('.modal__box').screenshot(path=OUT/f'quote-{code}.png',animations='disabled')
         if code!='P3':
             page.locator('.modal__close').click()
             page.locator('.cashier').wait_for(state='hidden')
             selected(code)
     assert not any(p.endswith(('/check-payment','/checkout','/prepare','/close')) for p in calls)
+    assert sum(p.endswith('/contracts/quotes') for p in calls)==3
     if n==40:
-        page.get_by_text('查看待支付订单',exact=True).click()
+        page.get_by_text('继续支付原订单',exact=True).click()
+        page.get_by_text('原订单详情',exact=True).wait_for()
+        page.get_by_text('原订单金额',exact=True).wait_for()
         page.locator('.cashier-amount').get_by_text('¥799.00').wait_for()
         page.locator('.cashier-order h3').get_by_text('个人入门版').wait_for()
         assert not any(p.endswith(('/checkout','/prepare','/close')) for p in calls)
@@ -186,7 +198,7 @@ def check_selection(page,n,calls):
         selected('P3')
         assert not any(p.endswith(('/checkout','/prepare')) for p in calls)
         return
-    check_pending_preview(page,card,selected,n,calls)
+    check_plan_quotes(page,card,selected,n,calls)
 
 def run(browser,n):
     mobile=n in (26,27,39)
@@ -225,7 +237,7 @@ def run(browser,n):
         page.goto('https://local.test/subscription'+params+'&term='+('YEAR' if n in (2,4,7,29,31) else 'MONTH'))
         page.locator('.billing-tabs').wait_for()
         page.wait_for_timeout(270)
-        if n in (38,39,40,41,42):check_selection(page,n,calls)
+        if n in (38,39,40,41,42,43):check_selection(page,n,calls)
         if n in (10,11,12,13,14,15,16,20,21,26,32,34):
             page.locator('.billing-tabs').get_by_text('积分明细').click()
             if n in (10,11,12,20,21,34):

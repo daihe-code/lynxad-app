@@ -249,7 +249,7 @@
     <PaymentResult :embedded-order-id="detailOrder" />
     <template #footer><button class="av4-button" type="button" @click="detailOrder=undefined">关闭</button></template>
   </AccountModal>
-  <UnifiedCheckout v-if="checkoutOrder || selectedPlan" :key="checkoutOrder || selectedPlan?.code"
+  <UnifiedCheckout v-if="checkoutOrder || selectedPlan" :key="checkoutOrder || `${selectedPlan?.code}:${checkoutTerm}`"
     :existing-id="checkoutOrder" :existing-title="checkoutOrder ? undefined : selectedPlan?.name"
     :cancel-only="checkoutCancel" :purchase="checkoutOrder ? undefined : purchase"
     :preview-only="!!pendingOrder && !checkoutOrder" @view-pending="openPending(false)"
