@@ -15,6 +15,7 @@ export interface RemakeCapability {
   sourceMatchingAvailable?: boolean;
   sourceMatchingHd?: boolean;
   sourcePeopleSupported?: boolean;
+  cardModelSupported?: boolean;
   productPeopleSupported?: boolean;
 }
 
@@ -59,7 +60,7 @@ export interface RemakeTask {
   createdAt: string;
   assetId?: string;
   plan?: { title?: string; shots?: RemakeShot[]; hook?: string; product_action?: string; script?: string; sound_summary?: string;
-    adapted?: boolean; mode?: string };
+    adapted?: boolean; mode?: string; card_model?: boolean };
   videoUrl?: string;
   coverUrl?: string;
   adNotices?: string[];
@@ -73,7 +74,7 @@ export interface RemakeInput {
   awemeId: string;
   productId: string;
   referenceId: string;
-  gallery?: { catalogUrls: string[]; uploadIds: string[] };
+  gallery?: { catalogUrls: string[]; uploadIds: string[]; cardModelUrl?: string };
   portraitId?: string;
   portraitName?: string;
   portraitImageId?: string;
@@ -81,7 +82,7 @@ export interface RemakeInput {
   portraitTermsConfirmed: boolean;
   followSource: boolean;
   preserveSourcePeople?: boolean;
-  productPeopleMode?: 'auto' | 'none';
+  productPeopleMode?: 'auto' | 'none' | 'card';
   remake?: RemakeSound & {
     mode: string; orientation: string; instruction: string;
     start?: number; end?: number; seconds?: number; preview: false;

@@ -218,6 +218,8 @@
               <label class="remake-display"><input type="checkbox" checked disabled>商品展示 <small>默认开启，镜头呈现由系统判断</small></label>
               <div v-if="isHappyWan && productPeopleSupported" class="remake-person-options">
                 <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="auto" :disabled="busy">自动选角</label>
+                <label v-if="cardModelSupported" class="remake-person-option"><input v-model="portraitMode" type="radio" value="card"
+                  :disabled="busy">使用商品卡模特</label>
                 <label v-if="sourcePeopleSupported" class="remake-person-option"><input v-model="portraitMode" type="radio" value="source"
                   :disabled="busy">保留原片模特</label>
                 <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="replace"
@@ -225,6 +227,7 @@
                 <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="none" :disabled="busy">不出镜</label>
                 <p class="remake-person-hint" aria-live="polite">{{ preserveSourcePeople
                   ? '仅替换商品，尽量保留原片模特的外貌、服装、动作和表情。请提供不露脸的同款商品图。将使用原片换品，画幅和时长跟随选段；不适合时停止生成，不自动换人。'
+                  : useCardModel ? '选择一张仅有一位成年模特、正脸清晰的同款商品图。按所选模特重拍，不沿用原片人脸。'
                   : remake.mode === 'montage' ? '商品图卡点不支持指定演员。'
                   : useCustomPortrait ? '上传已获授权的成年人像，作为独立角色参考。商品图卡点不支持自选人像。'
                   : portraitMode === 'none' ? '只展示商品与环境，不安排人物出镜。' : '按剧情决定是否出镜，不复用原片人物身份。' }}</p>
@@ -236,7 +239,18 @@
                 </label>
                 <p class="remake-person-hint">不上传时优先使用商品图中的模特。没有模特时，按参考视频中的角色生成表演者。</p>
               </div>
-              <template v-if="!productPeopleMode && !preserveSourcePeople">
+              <template v-if="useCardModel">
+                <div v-if="cardPhotos.length" class="remake-card-models" role="radiogroup" aria-label="选择商品卡模特图片">
+                  <label v-for="(photo, index) in cardPhotos" :key="photo.src">
+                    <img :src="photo.src" alt="">
+                    <input v-model="cardModelUrl" type="radio" name="card-model" :value="photo.src" :disabled="busy"
+                      :aria-label="'商品卡模特图 ' + (index + 1)">
+                  </label>
+                </div>
+                <p v-else class="remake-error" role="alert">没有可选的商品卡图，请恢复商品图或改用「使用指定人物出镜」。</p>
+                <p v-if="fieldError('cardModel')" class="remake-error" role="alert">{{ fieldError('cardModel') }}</p>
+              </template>
+              <template v-if="!productPeopleMode && !preserveSourcePeople && !useCardModel">
                 <RemakeFilePicker v-if="usePhotoPortrait" kind="image" label="上传指定人物图片" :file="portraitImage?.file"
                   :disabled="busy" :uploaded="!!portraitImage?.assetId" @change="selectPortrait">
                   <small v-if="portraitImage && !portraitImage.assetId">{{ uploadProgress?.label.includes('人物图') ? '人物图片上传中…' : '确认授权并点击下一步后上传' }}</small>
@@ -271,11 +285,12 @@
                     <label>复刻方式
                       <select v-model="remake.mode" :disabled="busy || preserveSourcePeople" aria-describedby="remake-mode-effect">
                         <option v-for="(option, key) in modes" :key="key" :value="key"
-                          :disabled="key === 'montage' && useCustomPortrait">{{ option.label }}</option>
+                          :disabled="(key === 'montage' && useCustomPortrait) || (useCardModel && (key === 'edit' || key === 'montage'))">{{ option.label }}</option>
                       </select>
                     </label>
                     <p id="remake-mode-effect" class="remake-muted" aria-live="polite">{{ preserveSourcePeople
-                      ? '为保留原片模特，已锁定原片换品、画幅和时长。仍可选片段和声音，配乐与音色需另行授权。' : selectedMode.effect }}</p>
+                      ? '为保留原片模特，已锁定原片换品、画幅和时长。仍可选片段和声音，配乐与音色需另行授权。'
+                      : useCardModel && remake.mode === 'auto' ? '用所选商品卡模特重拍，参考原片动作和运镜，不保留原片人物身份。' : selectedMode.effect }}</p>
                   </div>
                   <div class="remake-choice">
                     <label>声音
@@ -439,6 +454,7 @@
             </div>
             <div class="remake-result-info">
               <h3>{{ task.plan?.title || '复刻成片' }}</h3>
+              <p v-if="task.plan?.card_model" class="remake-muted">出镜设置：使用商品卡模特 · 不沿用原片人物身份</p>
               <p v-if="task.plan?.adapted" class="remake-muted">{{ task.plan.mode === 'idea'
                 ? '原画面不适合直接使用，已按原片节奏用商品图重新创作。'
                 : '原片不适合直接换品，已参考原片拍法重新制作。' }}</p>
@@ -632,8 +648,9 @@ const linkFormatError = computed(() => referenceLinkUrl.value.trim() && !extract
   ? invalidShareLink : '');
 const referenceRights = ref<HTMLInputElement>();
 const portraitId = ref(''), portraitName = ref('');
-const portraitMode = ref<'auto' | 'source' | 'replace' | 'none'>('auto');
-const lastDraft = ref<{ id: string; portrait: typeof portraitMode.value }>();
+const portraitMode = ref<'auto' | 'card' | 'source' | 'replace' | 'none'>('auto');
+const cardModelUrl = ref('');
+const lastDraft = ref<{ id: string; portrait: typeof portraitMode.value; cardUrl: string }>();
 const useCustomPortrait = computed({
   get: () => portraitMode.value === 'replace',
   set: (value: boolean) => { portraitMode.value = value ? 'replace' : 'auto'; },
@@ -697,10 +714,13 @@ const usePhotoPortrait = computed(() => useKling.value || useMuse.value || isHap
 const productPeopleSupported = computed(() => capability.value?.productPeopleSupported === true);
 const sourcePeopleSupported = computed(() => isHappyWan.value && productPeopleSupported.value && capability.value?.sourcePeopleSupported === true);
 const preserveSourcePeople = computed(() => portraitMode.value === 'source');
+const cardModelSupported = computed(() => isHappyWan.value && productPeopleSupported.value && capability.value?.cardModelSupported === true);
+const useCardModel = computed(() => portraitMode.value === 'card');
 const productPeopleMode = computed(() => productPeopleSupported.value && portraitMode.value !== 'replace' && portraitMode.value !== 'source'
-  ? (isHappyWan.value && portraitMode.value === 'none' ? 'none' : 'auto') : undefined);
+  ? (isHappyWan.value && (portraitMode.value === 'none' || portraitMode.value === 'card') ? portraitMode.value : 'auto') : undefined);
 const portraitTermsRequired = computed(() => productPeopleMode.value !== 'none');
 const portraitTermsLabel = computed(() => {
+  if (useCardModel.value) return '确认所选商品卡模特为成年人，已取得本人同意将肖像用于本次 AI 视频生成及商业广告投放';
   if (preserveSourcePeople.value) return '确认原片出镜模特均为成年人，已取得本人同意，将其肖像用于本次 AI 编辑、生成及商业广告投放';
   if (productPeopleMode.value === 'auto') return '如使用商品图中的模特，我确认其为成年人，且已取得用于 AI 生成视频和广告投放的肖像授权';
   if (usePhotoPortrait.value) return `确认图中人物为成年人，且有权将图片交由${isHappyWan.value ? 'HappyWan' : useMuse.value ? 'Muse' : '可灵'}生成视频，并将成片用于广告投放`;
@@ -731,6 +751,8 @@ const pointsRoute = { path: '/accounts', query: { tab: 'workspace' } };
 
 const photoLimit = computed(() => isHappyWan.value ? 48 : 6);
 const { photos, photoError, edited, resetPhotos, removePhoto, supplement } = useRemakeGallery(selectedProduct, photoLimit);
+const cardPhotos = computed(() => photos.value.filter(photo => !photo.upload));
+const selectedCard = computed(() => cardPhotos.value.find(photo => photo.src === cardModelUrl.value));
 const extraInput = ref<HTMLInputElement>(), photoPreview = ref(''), portraitPreview = ref('');
 const productTotal = ref(0);
 const visiblePages = computed(() => {
@@ -738,7 +760,11 @@ const visiblePages = computed(() => {
   const first = Math.max(1, Math.min(productPage.value - 1, productTotalPages.value - count + 1));
   return Array.from({ length: count }, (_, i) => first + i);
 });
-watch([portraitImage, productPeopleMode, preserveSourcePeople], ([image, mode, preserve], _, cleanup) => {
+watch([portraitImage, productPeopleMode, preserveSourcePeople, selectedCard], ([image, mode, preserve, card], _, cleanup) => {
+  if (mode === 'card') {
+    portraitPreview.value = card?.src ?? '';
+    return;
+  }
   portraitPreview.value = !mode && !preserve && image ? URL.createObjectURL(image.file) : '';
   const src = portraitPreview.value;
   if (src) cleanup(() => URL.revokeObjectURL(src));
@@ -765,6 +791,7 @@ const hasReference = computed(() => !!(reference.value || libraryVideo.value || 
 const appearance = computed(() => {
   if (isHappyWan.value && remake.value.mode === 'montage') return '商品图展示（不额外生成演员）';
   if (preserveSourcePeople.value) return '保留原片模特';
+  if (useCardModel.value) return selectedCard.value ? '商品卡模特' : '商品卡模特（待选择）';
   if (productPeopleMode.value === 'none') return '仅商品展示（不出镜）';
   if (productPeopleMode.value === 'auto') return isHappyWan.value ? '商品展示（自动选角）' : '商品展示（默认）';
   if (!usePhotoPortrait.value) return portraitName.value || '预置人像（待选择）';
@@ -855,6 +882,7 @@ const hint = computed(() => {
   if (choosingProduct.value) return selectedProduct.value ? '已选择：' + selectedProduct.value.name : '请选择 1 件商品';
   if (setupStep.value === 1) {
     if (!photos.value.length) return '请补充商品参考图';
+    if (useCardModel.value && !selectedCard.value) return '请选择商品卡模特图片';
     if (preserveSourcePeople.value) {
       if (!sourcePeopleSupported.value) return '当前服务不支持保留原片模特，请重新选择出镜方式';
       return portraitTerms.value ? '已选择：保留原片模特' : '请确认原片成年模特的肖像授权';
@@ -932,7 +960,10 @@ const retryStatusLabel = (status: string) => retryStatuses[status] || '重试中
 const legacyPreviewQuote = computed(() => task.value?.phase === 'REVIEW' && (task.value.outputSpec?.remake_driven || task.value.outputSpec?.template_driven)
   ? task.value.quote : undefined);
 const sourceIssue: Record<string, string> = {
-  source_face: '无法确认人物画面可沿用，请换用已获授权且没有无关人脸的片段。',
+  source_face: '原片人物不适合当前复刻方式，请检查选段有无受限或无关人脸，或改用可重拍的片段。',
+  source_face_uncertain: '未能确认原片中的人物画面是否适合参考，请选择人物清晰、没有无关人脸的片段。无需重复授权。',
+  source_card_image: '所选商品卡模特图无法读取，请刷新商品或重新选图。',
+  source_card_model: '无法确认所选商品卡模特，请选择正脸清晰、仅有一位成年模特的同款商品图。',
   source_logo: '存在无法排除的第三方标识，请调整选段或更换参考视频。',
   source_brand_position: '无法稳定跟踪第三方标识，或打码可能遮挡主体。请选择标识较少的片段。',
   output_brand_unconfirmed: '成片未通过标识检查。请调整选段或换用背景更干净的参考视频。',
@@ -1082,7 +1113,12 @@ watch(preserveSourcePeople, (preserve) => {
     previousSettings = undefined;
   }
 });
-watch([portraitMode, productPeopleMode, usePhotoPortrait, portraitId, portraitName, photos, () => selectedProduct.value?.qcProductId,
+watch(useCardModel, (enabled) => {
+  if (!enabled) cardModelUrl.value = '';
+  else if (['edit', 'montage'].includes(remake.value.mode)) remake.value.mode = 'auto';
+});
+watch(() => selectedProduct.value?.qcProductId, () => { cardModelUrl.value = ''; });
+watch([portraitMode, productPeopleMode, usePhotoPortrait, portraitId, portraitName, photos, cardModelUrl, () => selectedProduct.value?.qcProductId,
   reference, libraryVideo, referenceLinkUrl, referenceSource, rights], () => {
   portraitTerms.value = false;
 });
@@ -1090,7 +1126,7 @@ watch(referenceMetadata, () => {
   if (setupIssue.value?.field === 'reference') setupIssue.value = undefined;
 });
 watch([reference, portraitImage, portraitMode, productPeopleMode, bindingId, awemeId, () => selectedProduct.value?.qcProductId,
-  portraitId, portraitName, rights, portraitTerms, referenceLinkUrl, referenceSource, photos, libraryVideo], () => {
+  portraitId, portraitName, rights, portraitTerms, referenceLinkUrl, referenceSource, photos, libraryVideo, cardModelUrl], () => {
   requestId = crypto.randomUUID();
   setupIssue.value = undefined;
   setupError.value = '';
@@ -1139,6 +1175,7 @@ watch(referenceLinkUrl, (_, old) => {
   furthestStep.value = 0;
 });
 watch(() => photos.value.map(photo => photo.src), () => {
+  if (!selectedCard.value) cardModelUrl.value = '';
   requestId = crypto.randomUUID();
   portraitTerms.value = false;
   setupError.value = '';
@@ -1174,6 +1211,8 @@ function stepIssue(step: number) {
       { when: !bindingId.value || !awemeId.value, field: 'account', message: '请选择千川账户和抖音账号。' },
       { when: !selectedProduct.value, field: 'product', message: '请选择目标商品。' },
       { when: !choosingProduct.value && !photos.value.length, field: 'gallery', message: '请补充至少一张商品参考图。' },
+      { when: !choosingProduct.value && useCardModel.value && (!cardModelSupported.value || !selectedCard.value),
+        field: 'cardModel', message: cardModelSupported.value ? '请选择商品卡模特图片。' : '当前服务暂不支持商品卡模特，请重新选择出镜方式。' },
       { when: !choosingProduct.value && preserveSourcePeople.value && !sourcePeopleSupported.value,
         field: 'portraitTerms', message: '当前服务暂不支持保留原片模特，请重新选择出镜方式。' },
       { when: !choosingProduct.value && !productPeopleMode.value && !preserveSourcePeople.value && portraitMissing,
@@ -1345,7 +1384,8 @@ async function continueSetup() {
       setupStep.value = furthestStep.value = 2;
       return;
     }
-    const gallery = edited.value ? { catalogUrls: photos.value.filter(item => !item.upload).map(item => item.src), uploadIds } : undefined;
+    const gallery = edited.value || useCardModel.value ? { catalogUrls: cardPhotos.value.map(item => item.src), uploadIds,
+      cardModelUrl: useCardModel.value ? selectedCard.value?.src : undefined } : undefined;
     uploadProgress.value = undefined;
     const result = await createRemake({ requestId, bindingId: bindingId.value, awemeId: awemeId.value,
       productId: product.qcProductId, referenceId, gallery,
@@ -1356,7 +1396,7 @@ async function continueSetup() {
       remake: isHappyWan.value ? { ...remake.value, preview: false, start: remake.value.start || 0,
         end: remake.value.end || undefined, seconds: remake.value.seconds || undefined } : undefined });
     requestId = crypto.randomUUID();
-    lastDraft.value = { id: result.id, portrait: portraitMode.value };
+    lastDraft.value = { id: result.id, portrait: portraitMode.value, cardUrl: cardModelUrl.value };
     portraitMode.value = 'auto';
     portraitTerms.value = false;
     configuring.value = false;
@@ -1400,6 +1440,7 @@ async function adjustSource() {
     return;
   }
   portraitMode.value = draft.portrait;
+  cardModelUrl.value = draft.cardUrl;
   portraitTerms.value = false;
   configuring.value = true;
   setupStep.value = furthestStep.value = 1;

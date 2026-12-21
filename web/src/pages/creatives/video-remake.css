@@ -330,6 +330,14 @@
 }
 .remake-person-option:has(:checked) { color: #433bb5; }
 .remake-person-option:has(:disabled) { cursor: not-allowed; }
+.remake-card-models { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0; }
+.remake-form .remake-card-models label {
+  position: relative; flex: 0 0 82px; height: 92px; cursor: pointer; overflow: hidden;
+  border-radius: 8px; border: 2px solid var(--remake-border); background: var(--remake-tint);
+}
+.remake-card-models label:has(:checked) { border-color: var(--remake-accent); }
+.remake-card-models img { width: 100%; height: 100%; object-fit: contain; }
+.remake-card-models input { position: absolute; right: 4px; top: 4px; margin: 0; accent-color: var(--remake-accent); }
 .remake-direction { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .remake-direction label { font-size: 13px; min-width: 0; }
 .remake-direction .source-sound { display: grid; gap: 8px; }

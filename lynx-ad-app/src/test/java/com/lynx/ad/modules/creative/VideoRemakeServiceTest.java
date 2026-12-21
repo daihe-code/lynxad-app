@@ -676,6 +676,50 @@ class VideoRemakeServiceTest {
     }
 
     @Test
+    void cardModelBindsOneAuthorizedCatalogPhotoAndRetriesReuseTheTask() throws Exception {
+        var reference = "rpa_" + "1".repeat(32);
+        var gallery = List.of("https://example.com/product.jpg", "https://example.com/model.jpg");
+        var product = new Product("p", "123", "商品", null, null, gallery.getFirst(),
+                "类目", null, List.of(), List.of(), null, null, null, null, gallery);
+        when(catalog.restorable(new TenantId("tenant"), "binding", "douyin", List.of("123"))).thenReturn(List.of(product));
+        when(store.ownsAsset("tenant", "actor", "binding", reference, "video")).thenReturn(true);
+        var status = json.createObjectNode().put("source_matching_available", true)
+                .put("product_people_supported", true).put("model_profile", "happywan_remake_v1");
+        when(engine.remake("GET", "/capabilities", null)).thenReturn(status);
+        String data = """
+                {"requestId":"%s","bindingId":"binding","awemeId":"douyin","productId":"123","referenceId":"%s",
+                 "productPeopleMode":"card","rightsConfirmed":true,"portraitTermsConfirmed":true,"followSource":true,
+                 "remake":{"mode":"auto","audio":"auto","orientation":"source","start":0,"reuseMusic":true},
+                 "gallery":{"catalogUrls":["%s","%s"],"uploadIds":[],"cardModelUrl":"%s"}}
+                """.formatted(ID, reference, gallery.getFirst(), gallery.getLast(), gallery.getLast());
+        var request = json.readValue(data, VideoRemakeService.Start.class);
+        assertThrows(BizException.class, () -> service.create("tenant", "actor", request));
+        status.put("card_model_supported", true);
+        for (String invalid : List.of(data.replace("portraitTermsConfirmed\":true", "portraitTermsConfirmed\":false"),
+                data.replace("cardModelUrl\":\"https://example.com", "cardModelUrl\":\"https://external.example"),
+                data.replace("product.jpg\",\"https://example.com/model.jpg", "product.jpg"),
+                data.replace("\"auto\"", "\"edit\""), data.replace("\"card\"", "\"none\""),
+                data.replace("\"followSource\"", "\"preserveSourcePeople\":true,\"followSource\""))) {
+            var bad = json.readValue(invalid, VideoRemakeService.Start.class);
+            assertThrows(BizException.class, () -> service.create("tenant", "actor", bad));
+        }
+        verify(charges, never()).admitPlanning(any(), any(), any(), any());
+        when(store.find("tenant", ID, false)).thenReturn(Optional.empty(), Optional.empty(), Optional.of(row("CREATING")));
+        service.create("tenant", "actor", request);
+        service.create("tenant", "actor", request);
+        var captured = ArgumentCaptor.forClass(String.class);
+        verify(store).create(eq("tenant"), eq(ID), eq("actor"), eq("binding"), eq("商品"), captured.capture());
+        verify(charges).admitPlanning("tenant", "postpaid:remake:" + ID, "binding", "actor");
+        var payload = json.readTree(captured.getValue());
+        assertEquals("card", payload.path("product_people_mode").asText());
+        assertEquals(2, payload.at("/card_portrait/catalog_index").intValue());
+        assertTrue(payload.at("/card_portrait/rights_confirmed").booleanValue());
+        assertTrue(payload.at("/card_portrait/adult_confirmed").booleanValue());
+        assertTrue(payload.at("/remake/reuse_music").booleanValue());
+        assertFalse(payload.has("source_portrait_confirmed") || payload.has("remake_portrait"));
+    }
+
+    @Test
     void libraryVideoIsCopiedInTheSelectedBindingWithoutCreatingARender() throws Exception {
         var tenant = new TenantId("tenant");
         var video = mock(com.lynx.ad.modules.creative.infrastructure.persistence.AssetUploadRepository.Asset.class);
@@ -1091,7 +1135,7 @@ class VideoRemakeServiceTest {
 
     @ParameterizedTest
     @CsvSource({"source_logo", "source_watermark", "source_interference", "source_motion", "source_visual_uncertain",
-            "source_brand_position"})
+            "source_brand_position", "source_card_image", "source_card_model", "source_face", "source_face_uncertain"})
     void blockedPreflightHasOnlySafeAdjustmentDataAndReleasesAdmissionOnce(String stage) {
         String req = """
                 {"model_profile":"happywan_remake_v1","_delivery_admitted":true}

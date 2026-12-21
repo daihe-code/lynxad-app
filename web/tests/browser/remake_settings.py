@@ -33,10 +33,12 @@ def fixture(path, request, submissions):
                     statusCounts=dict(all=0), pageInfo=dict(page=1, total=0), qianchuanBound=True)
     if path.endswith("/products"):
         return dict(items=[dict(name="示例运动上衣", qcProductId="123",
-                                imageUrl="https://local.test/product.svg")], total=1)
+                                imageUrl="https://local.test/product.svg",
+                                imageUrls=["https://local.test/product.svg?card=2"])], total=1)
     if path.endswith("/video-remakes/capability"):
         return dict(modelProfile="happywan_remake_v1", ready=True, subscribed=True,
-productPeopleSupported=True, sourcePeopleSupported=True, sourceMatchingAvailable=True,
+                    productPeopleSupported=True, sourcePeopleSupported=True, sourceMatchingAvailable=True,
+                    cardModelSupported=True,
                     pointsPerSecond={"720p": 65}, availablePoints=15000)
     if path.endswith("/uploads/link"):
         return dict(assetId="issued", durationSeconds=17, width=720, height=1280, status="ready")
@@ -51,11 +53,12 @@ productPeopleSupported=True, sourcePeopleSupported=True, sourceMatchingAvailable
         delivered = "新同期声" if audio == "native" else "新音色配音"
         return dict(id="task", phase="SUCCEEDED", product="示例运动上衣", createdAt="2026-12-20T12:00:00Z",
                     requestedSound=dict(audio=audio, reuseMusic=True, reuseSinging=False, reuseVoice=False),
-                    plan=dict(sound_summary=delivered + " · 曲库配乐"))
+                    plan=dict(sound_summary=delivered + " · 曲库配乐",
+                              card_model=submissions[0].get("productPeopleMode") == "card"))
     return []
 
 
-def check(browser, width, height, selected_audio="auto", preserve=False):
+def check(browser, width, height, selected_audio="auto", preserve=False, card=False):
     page = browser.new_page(viewport=dict(width=width, height=height), service_workers="block")
     page.set_default_timeout(5000)
     submissions, errors = [], []
@@ -88,7 +91,29 @@ def check(browser, width, height, selected_audio="auto", preserve=False):
         advance.click()
         page.locator(".remake-product").first.click()
         advance.click()
-        if preserve:
+        if card:
+            grant = page.locator(".remake-rights-row input")
+            page.get_by_role("radio", name="保留原片模特").check()
+            grant.check()
+            page.get_by_role("radio", name="使用商品卡模特").check()
+            expect(grant).not_to_be_checked()
+            expect(advance).to_be_disabled()
+            page.get_by_role("radio", name="商品卡模特图 1").check()
+            grant.check()
+            expect(advance).to_be_enabled()
+            selected = page.get_by_role("radio", name="商品卡模特图 2")
+            selected.check()
+            expect(grant).not_to_be_checked()
+            grant.check()
+            page.get_by_role("button", name="移除商品图 2").click()
+            expect(advance).to_be_disabled()
+            expect(grant).not_to_be_checked()
+            page.get_by_text("恢复原图", exact=True).click()
+            expect(selected).not_to_be_checked()
+            selected.check()
+            grant.check()
+            page.screenshot(path=OUT / f"card-{width}.png", animations="disabled")
+        elif preserve:
             actor = page.locator('.remake-person-options input[value="source"]')
             grant = page.locator(".remake-rights-row input")
             grant.check()
@@ -122,6 +147,26 @@ def check(browser, width, height, selected_audio="auto", preserve=False):
         mode, audio, orientation = [controls.locator("select").nth(i) for i in range(3)]
         mode_tip = controls.locator("#remake-mode-effect")
         audio_tip = controls.locator("#remake-audio-effect")
+        if card:
+            expect(mode).to_have_value("auto")
+            expect(mode.locator('option[value="edit"]')).to_have_js_property("disabled", True)
+            expect(mode.locator('option[value="montage"]')).to_have_js_property("disabled", True)
+            expect(mode.locator('option[value="reference"]')).to_have_js_property("disabled", False)
+            expect(mode_tip).to_contain_text("用所选商品卡模特重拍")
+            music.check()
+            voice.check()
+            advance.click()
+            expect(page.locator(".remake-sound-result")).to_be_visible()
+            expect(page.get_by_text("出镜设置：使用商品卡模特", exact=False)).to_be_visible()
+            assert len(submissions) == 1
+            data = submissions[0]
+            assert data["productPeopleMode"] == "card" and data["portraitTermsConfirmed"]
+            assert data["gallery"]["cardModelUrl"] == "https://local.test/product.svg?card=2"
+            assert data["remake"]["reuseMusic"] and data["remake"]["reuseVoice"]
+            assert not set(data).intersection({"preserveSourcePeople", "portraitImageId", "portraitId", "portraitName"})
+            assert not errors, errors
+            print("Verified card model", width)
+            return
         if preserve:
             expect(mode).to_have_value("edit")
             expect(mode).to_be_disabled()
@@ -149,7 +194,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False):
             assert not errors, errors
             print("Verified source model", width)
             return
-        expect(mode_tip).to_contain_text("优先在原片中替换商品")
+        expect(mode_tip).to_contain_text("优先原片换品，其次参考拍法")
         expect(audio_tip).to_contain_text("原片的人声和音乐")
         for field, tip in ((mode, mode_tip), (audio, audio_tip)):
             expect(tip).to_be_visible()
@@ -164,7 +209,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False):
                 expect(audio_tip).to_contain_text("新剧情")
             if value == "montage":
                 expect(audio_tip).to_contain_text("商品图切换")
-                expect(audio.locator('[value="native"]')).to_be_disabled()
+                expect(audio.locator('[value="native"]')).to_have_js_property("disabled", True)
 
         mode.select_option("edit")
         for value, effect in (("native", "根据画面同步生成人物对白、动作音效和环境声"), ("narration", "画外音讲解"),
@@ -182,7 +227,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False):
         expect(audio).to_have_value("auto")
         expect(audio_tip).to_contain_text("商品图切换")
         mode.select_option("auto")
-        expect(mode_tip).to_contain_text("优先在原片中替换商品")
+        expect(mode_tip).to_contain_text("优先原片换品，其次参考拍法")
         expect(audio_tip).to_contain_text("原片的人声和音乐")
         for field, value in ((audio, "silent"), (mode, "idea"), (mode, "montage")):
             music.check()
@@ -231,6 +276,8 @@ def check(browser, width, height, selected_audio="auto", preserve=False):
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(headless=True, executable_path=os.getenv("BROWSER_EXECUTABLE"))
+    check(browser, 1280, 720, card=True)
+    check(browser, 390, 844, card=True)
     check(browser, 1440, 900)
     check(browser, 1280, 720, selected_audio="native")
     check(browser, 390, 844)
