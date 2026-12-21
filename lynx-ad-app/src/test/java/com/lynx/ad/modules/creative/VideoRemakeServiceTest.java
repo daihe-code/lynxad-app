@@ -1065,18 +1065,19 @@ class VideoRemakeServiceTest {
                 .put("_delivery_admitted", true).toString();
     }
 
-    @Test
-    void blockedPreflightHasOnlySafeAdjustmentDataAndReleasesAdmissionOnce() {
+    @ParameterizedTest
+    @CsvSource({"source_logo", "source_watermark", "source_interference", "source_motion", "source_visual_uncertain"})
+    void blockedPreflightHasOnlySafeAdjustmentDataAndReleasesAdmissionOnce(String stage) {
         String req = """
                 {"model_profile":"happywan_remake_v1","_delivery_admitted":true}
                 """;
         var task = row("PLANNING", req, null);
         var reply = json.createObjectNode().put("id", ENGINE).put("store_id", "tenant").put("status", "failed")
-                .put("stage", "source_logo").put("issue_second", 3.25).put("error", "private diagnostic");
+                .put("stage", stage).put("issue_second", 3.25).put("error", "private diagnostic");
         when(store.due()).thenReturn(List.of(task));
         when(store.claim(eq(task), anyString())).thenReturn(true);
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(reply);
-        when(store.update(eq(task), anyString(), eq("FAILED"), eq(ENGINE), eq("remake_adjust:source_logo"), eq(0L)))
+        when(store.update(eq(task), anyString(), eq("FAILED"), eq(ENGINE), eq("remake_adjust:" + stage), eq(0L)))
                 .thenReturn(true, false);
         service.advance();
         service.advance();
@@ -1085,7 +1086,7 @@ class VideoRemakeServiceTest {
         verify(engine, never()).remake(eq("POST"), anyString(), any());
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(row("FAILED", req, null)));
         var view = service.get("tenant", "actor", ID);
-        assertEquals("source_logo", view.stage());
+        assertEquals(stage, view.stage());
         assertEquals(3.25, view.issueSecond());
         assertFalse(view.toString().contains("private diagnostic"));
         reply.put("issue_second", -1);

@@ -934,6 +934,10 @@ const legacyPreviewQuote = computed(() => task.value?.phase === 'REVIEW' && (tas
 const sourceIssue: Record<string, string> = {
   source_face: '无法确认人物画面可沿用，请换用已获授权且没有无关人脸的片段。',
   source_logo: '存在无法排除的第三方标识，请调整选段或更换参考视频。',
+  source_watermark: '画面含第三方或平台水印，请换用已获授权的无水印原片。',
+  source_interference: '背景标识或遮挡影响画面复刻，请选择背景更干净、商品清晰可见的片段。',
+  source_motion: '原片动作不适合直接展示这件商品，请换个选段，或选择「只学拍法」。',
+  source_visual_uncertain: '复核后仍无法确认画面是否适合复刻，请选取更清晰的片段或更换参考视频。',
   source_safety: '未通过内容或授权检查，请更换合规且已获授权的素材。',
   source_gallery: '商品图与出镜要求不匹配，请补充同款商品单品图。',
   source_edit_mismatch: '原片动作、出镜方式或成片规格不适合直接换品。请调整设置，或自行改选「跟随原片」。',
@@ -950,7 +954,7 @@ const taskProgress = computed(() => {
   const segment = /^segment_(\d+)_of_(\d+)$/.exec(stage);
   if (segment) return '已完成 ' + segment[1] + ' / ' + segment[2] + ' 段';
   const labels: Record<string, string> = { reading_source: '正在读取原片', source_ready: '正在改编',
-    reviewing_source: '正在复核参考画面', source_reviewed: '正在确认复刻方式',
+    analyzing_source: '正在检查参考画面', reviewing_source: '正在复核参考画面', source_reviewed: '正在确认复刻方式',
     receipt_pending: '原提交结果待确认，未重复提交', submitting_video: '正在提交视频',
     received_video: '正在生成视频', composing: '正在合成',
     waiting_network: task.value.phase === 'GENERATING' ? '正在生成视频' : '正在更新进度' };

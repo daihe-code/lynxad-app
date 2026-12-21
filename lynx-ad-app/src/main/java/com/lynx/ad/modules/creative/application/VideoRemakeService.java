@@ -51,6 +51,7 @@ public class VideoRemakeService {
     private static final String ADJUSTMENT_PREFIX = "remake_adjust:";
     private static final Set<String> SOURCE_ISSUES = Set.of("source_incompatible", "source_face", "source_logo",
             "source_safety", "source_edit_mismatch", "source_gallery", "source_model_ratio",
+            "source_watermark", "source_interference", "source_motion", "source_visual_uncertain",
             "source_model_product_image", "source_model_incompatible");
     private static final String NO_DELIVERABLE_VIDEO = "本次未生成可交付的视频。";
     public static final int CHUNK_BYTES = 1024 * 1024;

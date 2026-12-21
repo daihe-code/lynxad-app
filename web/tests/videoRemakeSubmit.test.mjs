@@ -15,12 +15,20 @@ test('复核与待调整只使用允许的原因码，不误报其他失败或�
   const state = runInNewContext(asJs([
     'const needsAdjustment = ' + setup.split('const needsAdjustment = ')[1].split('const phaseLabel')[0],
     'const sourceIssue: ' + setup.split('const sourceIssue: ')[1].split('async function loadCapability')[0],
-    '({ needsAdjustment, taskProgress })',
+    '({ needsAdjustment, taskProgress, sourceIssue })',
   ].join('\n')), { computed: fn => ({ get value() { return fn(); } }), task, legacyPreviewQuote: { value: null } });
   assert.equal(state.taskProgress.value, '正在复核参考画面');
   task.value = { phase: 'FAILED', stage: 'source_logo' };
   assert.equal(state.taskProgress.value, '请调整复刻设置');
   assert.equal(state.needsAdjustment('FAILED', 'source_face'), true);
+  for (const [code, text] of Object.entries({
+    source_watermark: '无水印原片', source_interference: '遮挡', source_motion: '只学拍法',
+    source_visual_uncertain: '复核后仍无法确认',
+  })) {
+    assert.equal(state.needsAdjustment('FAILED', code), true);
+    assert.ok(state.sourceIssue[code].includes(text));
+    assert.equal(state.needsAdjustment('GENERATING', code), false);
+  }
   assert.equal(state.needsAdjustment('FAILED', 'toString'), false);
   assert.equal(state.needsAdjustment('FAILED', 'submit_declined'), false);
   assert.equal(state.needsAdjustment('GENERATING', 'source_face'), false);
