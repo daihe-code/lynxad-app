@@ -675,8 +675,9 @@ class VideoRemakeServiceTest {
         assertEquals(json.valueToTree(List.of(extra)), payload.at("/product/image_asset_ids"));
     }
 
-    @Test
-    void cardModelBindsOneAuthorizedCatalogPhotoAndRetriesReuseTheTask() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void cardModelBindsOneAuthorizedCatalogPhotoAndRetriesReuseTheTask(boolean allowGenerated) throws Exception {
         var reference = "rpa_" + "1".repeat(32);
         var gallery = List.of("https://example.com/product.jpg", "https://example.com/model.jpg");
         var product = new Product("p", "123", "商品", null, null, gallery.getFirst(),
@@ -692,9 +693,14 @@ class VideoRemakeServiceTest {
                  "remake":{"mode":"auto","audio":"auto","orientation":"source","start":0,"reuseMusic":true},
                  "gallery":{"catalogUrls":["%s","%s"],"uploadIds":[],"cardModelUrl":"%s"}}
                 """.formatted(ID, reference, gallery.getFirst(), gallery.getLast(), gallery.getLast());
+        if (allowGenerated) data = data.replace("\"catalogUrls\":", "\"allowGeneratedActor\":true,\"catalogUrls\":");
         var request = json.readValue(data, VideoRemakeService.Start.class);
         assertThrows(BizException.class, () -> service.create("tenant", "actor", request));
         status.put("card_model_supported", true);
+        if (allowGenerated) {
+            assertThrows(BizException.class, () -> service.create("tenant", "actor", request));
+            status.put("card_fallback_supported", true);
+        }
         for (String invalid : List.of(data.replace("portraitTermsConfirmed\":true", "portraitTermsConfirmed\":false"),
                 data.replace("cardModelUrl\":\"https://example.com", "cardModelUrl\":\"https://external.example"),
                 data.replace("product.jpg\",\"https://example.com/model.jpg", "product.jpg"),
@@ -715,6 +721,8 @@ class VideoRemakeServiceTest {
         assertEquals(2, payload.at("/card_portrait/catalog_index").intValue());
         assertTrue(payload.at("/card_portrait/rights_confirmed").booleanValue());
         assertTrue(payload.at("/card_portrait/adult_confirmed").booleanValue());
+        assertEquals(allowGenerated, payload.at("/card_portrait/allow_generated_actor").asBoolean());
+        assertEquals(allowGenerated, payload.path("card_portrait").has("allow_generated_actor"));
         assertTrue(payload.at("/remake/reuse_music").booleanValue());
         assertFalse(payload.has("source_portrait_confirmed") || payload.has("remake_portrait"));
     }

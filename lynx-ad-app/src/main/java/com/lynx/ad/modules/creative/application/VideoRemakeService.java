@@ -102,7 +102,7 @@ public class VideoRemakeService {
                              boolean kling4Available, BigDecimal availablePoints, boolean sourceMatchingHd,
                              boolean sourceMatchingAvailable, boolean sourcePeopleSupported, boolean productPeopleSupported,
                              Map<String, BigDecimal> pointsPerSecond, boolean museAvailable, String modelProfile,
-                             boolean cardModelSupported) {}
+                             boolean cardModelSupported, boolean cardFallbackSupported) {}
     public record Upload(String requestId, String mediaType, String filename, long size, String sha256) {}
     private static final String HAPPYWAN = "happywan_remake_v1";
 
@@ -139,7 +139,7 @@ public class VideoRemakeService {
                 "sourceUrl", url, "sourcePlatform", "douyin", "downloadMethod", "engine",
                 "status", state, "preview", result.path("preview").asText());
     }
-    public record Gallery(List<String> catalogUrls, List<String> uploadIds, String cardModelUrl) {}
+    public record Gallery(List<String> catalogUrls, List<String> uploadIds, String cardModelUrl, boolean allowGeneratedActor) {}
     @JsonIgnoreProperties({"facts", "productImageId", "productImageIds", "productImages", "adNotices"})
     public record Start(String requestId, String bindingId, String awemeId, String productId,
                         String referenceId, String portraitId, String portraitName,
@@ -188,7 +188,7 @@ public class VideoRemakeService {
     public Capability capability(String tenant) {
         var membership = charges.access(tenant);
         var rate = pricing.rate("video");
-        if (!membership.enabled()) return new Capability(false, false, null, rate, false, null, false, false, false, false, Map.of(), false, null, false);
+        if (!membership.enabled()) return new Capability(false, false, null, rate, false, null, false, false, false, false, Map.of(), false, null, false, false);
         var pointsPerSecond = Map.of("720p", pricing.rate(WorkspacePricing.REMAKE_720P_SECOND),
                 "1080p", pricing.rate(WorkspacePricing.REMAKE_1080P_SECOND));
         try {
@@ -199,10 +199,10 @@ public class VideoRemakeService {
                     status.path("source_matching_available").asBoolean(), status.path("source_people_supported").asBoolean(),
                     status.path("product_people_supported").asBoolean(), pointsPerSecond,
                     status.path("muse_available").asBoolean(), status.path("model_profile").asText(null),
-                    status.path("card_model_supported").asBoolean());
+                    status.path("card_model_supported").asBoolean(), status.path("card_fallback_supported").asBoolean());
         } catch (RemakeEngineError ex) {
             return new Capability(false, true, membership.balanceStatus().name(), rate, false,
-                    membership.availablePoints(), false, false, false, false, pointsPerSecond, false, null, false);
+                    membership.availablePoints(), false, false, false, false, pointsPerSecond, false, null, false, false);
         }
     }
 
@@ -379,7 +379,8 @@ public class VideoRemakeService {
         boolean useProductModel = card || "auto".equals(productPeopleMode);
         var selection = request.gallery();
         String cardUrl = selection == null ? null : selection.cardModelUrl();
-        if (card != (cardUrl != null) || (card && (request.remake() == null || !request.followSource()
+        boolean allowGeneratedActor = selection != null && selection.allowGeneratedActor();
+        if ((!card && allowGeneratedActor) || card != (cardUrl != null) || (card && (request.remake() == null || !request.followSource()
                 || !Set.of("auto", "reference", "idea").contains(String.valueOf(request.remake().mode()))))) {
             throw input("请选择商品卡模特图片及兼容的重拍方式");
         }
@@ -449,13 +450,17 @@ public class VideoRemakeService {
                     || "muse_all_v1".equals(capability.path("model_profile").asText())
                     || capability.path("template_single_chat_available").asBoolean();
             if (card && (!HAPPYWAN.equals(capability.path("model_profile").asText())
-                    || !capability.path("card_model_supported").asBoolean())) {
+                    || !capability.path("card_model_supported").asBoolean()
+                    || (allowGeneratedActor && !capability.path("card_fallback_supported").asBoolean()))) {
                 throw input("当前复刻服务暂不支持商品卡模特，请刷新后重试");
             }
             if (HAPPYWAN.equals(capability.path("model_profile").asText())) {
                 applyHappyWan(payload, request.remake());
-                if (card) payload.putObject("card_portrait").put("catalog_index", productImages.indexOf(cardUrl) + 1)
-                        .put("rights_confirmed", true).put("adult_confirmed", true);
+                if (card) {
+                    var cast = payload.putObject("card_portrait").put("catalog_index", productImages.indexOf(cardUrl) + 1)
+                            .put("rights_confirmed", true).put("adult_confirmed", true);
+                    if (allowGeneratedActor) cast.put("allow_generated_actor", true);
+                }
                 if (request.preserveSourcePeople()) payload.put("source_portrait_confirmed", true);
                 if (!skipPortrait && (request.portraitImageId() == null || request.portraitImageId().isBlank()))
                     throw input("请选择出镜方式或上传已授权的成年人像");

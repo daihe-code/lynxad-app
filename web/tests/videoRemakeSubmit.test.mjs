@@ -9,7 +9,8 @@ const source = readFileSync(new URL('../src/pages/creatives/VideoRemakeDialog.vu
 const { descriptor } = parse(source);
 const asJs = code => ts.transpile(code, { target: ts.ScriptTarget.ES2022 });
 
-test('复核与待调整只使用允许的原因码，不误报其他失败或执行生成', () => {
+test('复核在原任务内完成，未交付显示具体原因且不再挂起', () => {
+  assert.doesNotMatch(source, /待调整|待解决/);
   const setup = descriptor.scriptSetup.content;
   const task = { value: { phase: 'PLANNING', stage: 'reviewing_source' } };
   const state = runInNewContext(asJs([
@@ -19,7 +20,7 @@ test('复核与待调整只使用允许的原因码，不误报其他失败或�
   ].join('\n')), { computed: fn => ({ get value() { return fn(); } }), task, legacyPreviewQuote: { value: null } });
   assert.equal(state.taskProgress.value, '正在复核参考画面');
   task.value = { phase: 'FAILED', stage: 'source_logo' };
-  assert.equal(state.taskProgress.value, '请调整复刻设置');
+  assert.equal(state.taskProgress.value, '未生成可交付的成片');
   assert.equal(state.needsAdjustment('FAILED', 'source_face'), true);
   for (const [code, text] of Object.entries({
     source_watermark: '无水印原片', source_interference: '遮挡', source_motion: '只学拍法',

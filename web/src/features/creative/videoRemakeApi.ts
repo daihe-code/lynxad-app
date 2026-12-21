@@ -16,6 +16,7 @@ export interface RemakeCapability {
   sourceMatchingHd?: boolean;
   sourcePeopleSupported?: boolean;
   cardModelSupported?: boolean;
+  cardFallbackSupported?: boolean;
   productPeopleSupported?: boolean;
 }
 
@@ -60,7 +61,7 @@ export interface RemakeTask {
   createdAt: string;
   assetId?: string;
   plan?: { title?: string; shots?: RemakeShot[]; hook?: string; product_action?: string; script?: string; sound_summary?: string;
-    adapted?: boolean; mode?: string; card_model?: boolean };
+    adapted?: boolean; mode?: string; card_model?: boolean; generated_actor?: boolean; image_reshoot?: boolean };
   videoUrl?: string;
   coverUrl?: string;
   adNotices?: string[];
@@ -74,7 +75,7 @@ export interface RemakeInput {
   awemeId: string;
   productId: string;
   referenceId: string;
-  gallery?: { catalogUrls: string[]; uploadIds: string[]; cardModelUrl?: string };
+  gallery?: { catalogUrls: string[]; uploadIds: string[]; cardModelUrl?: string; allowGeneratedActor?: boolean };
   portraitId?: string;
   portraitName?: string;
   portraitImageId?: string;

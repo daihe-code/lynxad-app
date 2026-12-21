@@ -227,7 +227,7 @@
                 <label class="remake-person-option"><input v-model="portraitMode" type="radio" value="none" :disabled="busy">不出镜</label>
                 <p class="remake-person-hint" aria-live="polite">{{ preserveSourcePeople
                   ? '仅替换商品，尽量保留原片模特的外貌、服装、动作和表情。请提供不露脸的同款商品图。将使用原片换品，画幅和时长跟随选段；不适合时停止生成，不自动换人。'
-                  : useCardModel ? '选择一张仅有一位成年模特、正脸清晰的同款商品图。按所选模特重拍，不沿用原片人脸。'
+                  : useCardModel ? '请选择仅有一位成年模特、正脸清晰的同款商品图。原片无人时会补拍模特展示镜头；原片有人时也只用所选模特，不沿用原片人脸。'
                   : remake.mode === 'montage' ? '商品图卡点不支持指定演员。'
                   : useCustomPortrait ? '上传已获授权的成年人像，作为独立角色参考。商品图卡点不支持自选人像。'
                   : portraitMode === 'none' ? '只展示商品与环境，不安排人物出镜。' : '按剧情决定是否出镜，不复用原片人物身份。' }}</p>
@@ -249,6 +249,10 @@
                 </div>
                 <p v-else class="remake-error" role="alert">没有可选的商品卡图，请恢复商品图或改用「使用指定人物出镜」。</p>
                 <p v-if="fieldError('cardModel')" class="remake-error" role="alert">{{ fieldError('cardModel') }}</p>
+                <label v-if="capability?.cardFallbackSupported && selectedCard" class="remake-check">
+                  <input v-model="allowGeneratedActor" type="checkbox" :disabled="busy">
+                  所选图无人时，允许 AI 生成新模特，不沿用原片人物
+                </label>
               </template>
               <template v-if="!productPeopleMode && !preserveSourcePeople && !useCardModel">
                 <RemakeFilePicker v-if="usePhotoPortrait" kind="image" label="上传指定人物图片" :file="portraitImage?.file"
@@ -394,7 +398,7 @@
       <section v-if="panel === 'history'" class="remake-history">
         <div class="remake-history-bar">
           <label><span class="remake-sr-only">搜索任务</span><input v-model="historyQuery" type="search" placeholder="搜索商品名称或任务 ID"></label>
-          <label><span class="remake-sr-only">任务状态</span><select v-model="historyFilter"><option value="all">全部状态</option><option value="running">处理中</option><option value="completed">成片已就绪</option><option value="adjust">待调整</option><option value="failed">复刻失败</option></select></label>
+          <label><span class="remake-sr-only">任务状态</span><select v-model="historyFilter"><option value="all">全部状态</option><option value="running">处理中</option><option value="completed">成片已就绪</option><option value="failed">复刻失败</option></select></label>
           <el-button :loading="historyLoading" @click="history"><AssetIcon name="refresh" />刷新</el-button>
         </div>
         <p v-if="historyError" class="remake-error" role="alert">{{ historyError }}</p>
@@ -407,7 +411,7 @@
           <li v-for="item in filteredTasks" :key="item.id">
             <span class="remake-task-icon"><AssetIcon name="video" /></span>
             <div class="remake-history-name"><strong>{{ item.product }}</strong><small>{{ formatDate(item.createdAt) }} <template v-if="item.assetId">· 已入库</template></small></div>
-            <span class="remake-status" :data-tone="taskTone(item.phase, item.stage)">{{ phaseLabel(item.phase, item.stage) }}</span>
+            <span class="remake-status" :data-tone="taskTone(item.phase)">{{ phaseLabel(item.phase) }}</span>
             <el-button link type="primary" @click="openTask(item.id, item)">{{ taskAction(item.phase) }} <AssetIcon name="chevron-right" /></el-button>
           </li>
         </ul>
@@ -421,7 +425,7 @@
         <div v-if="taskLoading && !task" class="remake-empty" role="status">正在加载任务详情…</div>
         <template v-if="task">
           <div class="remake-task-title"><h3>{{ task.product }}</h3>
-            <span class="remake-status" :data-tone="taskTone(task.phase, task.stage)" role="status">{{ phaseLabel(task.phase, task.stage) }}</span>
+            <span class="remake-status" :data-tone="taskTone(task.phase)" role="status">{{ phaseLabel(task.phase) }}</span>
           </div>
           <details v-if="!failedTask && (task.consistencyIssues?.length || task.auditIssues?.length || task.generationWarnings?.length || task.shotRetries?.length)"
             class="remake-details">
@@ -455,6 +459,8 @@
             <div class="remake-result-info">
               <h3>{{ task.plan?.title || '复刻成片' }}</h3>
               <p v-if="task.plan?.card_model" class="remake-muted">出镜设置：使用商品卡模特 · 不沿用原片人物身份</p>
+              <p v-if="task.plan?.generated_actor" class="remake-muted">所选商品图无人，已按设置使用 AI 新模特。</p>
+              <p v-if="task.plan?.image_reshoot" class="remake-muted">已按原片镜头节奏用商品图重拍，未使用原片画面。</p>
               <p v-if="task.plan?.adapted" class="remake-muted">{{ task.plan.mode === 'idea'
                 ? '原画面不适合直接使用，已按原片节奏用商品图重新创作。'
                 : '原片不适合直接换品，已参考原片拍法重新制作。' }}</p>
@@ -650,6 +656,7 @@ const referenceRights = ref<HTMLInputElement>();
 const portraitId = ref(''), portraitName = ref('');
 const portraitMode = ref<'auto' | 'card' | 'source' | 'replace' | 'none'>('auto');
 const cardModelUrl = ref('');
+const allowGeneratedActor = ref(false);
 const lastDraft = ref<{ id: string; portrait: typeof portraitMode.value; cardUrl: string }>();
 const useCustomPortrait = computed({
   get: () => portraitMode.value === 'replace',
@@ -720,7 +727,7 @@ const productPeopleMode = computed(() => productPeopleSupported.value && portrai
   ? (isHappyWan.value && (portraitMode.value === 'none' || portraitMode.value === 'card') ? portraitMode.value : 'auto') : undefined);
 const portraitTermsRequired = computed(() => productPeopleMode.value !== 'none');
 const portraitTermsLabel = computed(() => {
-  if (useCardModel.value) return '确认所选商品卡模特为成年人，已取得本人同意将肖像用于本次 AI 视频生成及商业广告投放';
+  if (useCardModel.value) return '如所选图有模特，确认其为成年人，已取得本人同意将肖像用于本次 AI 视频生成及商业广告投放';
   if (preserveSourcePeople.value) return '确认原片出镜模特均为成年人，已取得本人同意，将其肖像用于本次 AI 编辑、生成及商业广告投放';
   if (productPeopleMode.value === 'auto') return '如使用商品图中的模特，我确认其为成年人，且已取得用于 AI 生成视频和广告投放的肖像授权';
   if (usePhotoPortrait.value) return `确认图中人物为成年人，且有权将图片交由${isHappyWan.value ? 'HappyWan' : useMuse.value ? 'Muse' : '可灵'}生成视频，并将成片用于广告投放`;
@@ -791,7 +798,8 @@ const hasReference = computed(() => !!(reference.value || libraryVideo.value || 
 const appearance = computed(() => {
   if (isHappyWan.value && remake.value.mode === 'montage') return '商品图展示（不额外生成演员）';
   if (preserveSourcePeople.value) return '保留原片模特';
-  if (useCardModel.value) return selectedCard.value ? '商品卡模特' : '商品卡模特（待选择）';
+  if (useCardModel.value) return !selectedCard.value ? '商品卡模特（待选择）'
+    : allowGeneratedActor.value ? '商品卡模特（图中无人则由 AI 生成）' : '商品卡模特';
   if (productPeopleMode.value === 'none') return '仅商品展示（不出镜）';
   if (productPeopleMode.value === 'auto') return isHappyWan.value ? '商品展示（自动选角）' : '商品展示（默认）';
   if (!usePhotoPortrait.value) return portraitName.value || '预置人像（待选择）';
@@ -911,8 +919,7 @@ const labels: Record<RemakeTask['phase'], string> = {
 const failedTask = computed(() => task.value?.phase === 'FAILED' || task.value?.phase === 'NEEDS_ATTENTION');
 const needsAdjustment = (phase: RemakeTask['phase'], stage?: string) =>
   phase === 'FAILED' && !!stage && Object.hasOwn(sourceIssue, stage);
-const phaseLabel = (phase: RemakeTask['phase'], stage?: string) =>
-  needsAdjustment(phase, stage) ? '待调整' : labels[phase] ?? phase;
+const phaseLabel = (phase: RemakeTask['phase']) => labels[phase] ?? phase;
 const formatDate = (date: string) => new Date(date).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' });
 function message(cause: unknown) {
   const text = cause instanceof Error ? cause.message : '操作未完成，请稍后重试。';
@@ -921,8 +928,7 @@ function message(cause: unknown) {
   return typeof reason === 'string' && reason ? `${text}（原因码：${reason}）` : text;
 }
 
-function taskTone(phase: RemakeTask['phase'], stage?: string) {
-  if (needsAdjustment(phase, stage)) return 'warning';
+function taskTone(phase: RemakeTask['phase']) {
   if (phase === 'SUCCEEDED') return 'success';
   if (phase === 'FAILED' || phase === 'NEEDS_ATTENTION') return 'danger';
   return 'progress';
@@ -934,8 +940,7 @@ function taskAction(phase: RemakeTask['phase']) {
 const filteredTasks = computed(() => {
   const query = historyQuery.value.trim().toLowerCase();
   return tasks.value.filter(item => {
-    const group = inProgress.has(item.phase) ? 'running' : item.phase === 'SUCCEEDED' ? 'completed'
-      : needsAdjustment(item.phase, item.stage) ? 'adjust' : 'failed';
+    const group = inProgress.has(item.phase) ? 'running' : item.phase === 'SUCCEEDED' ? 'completed' : 'failed';
     return (historyFilter.value === 'all' || historyFilter.value === group)
       && (!query || item.product.toLowerCase().includes(query) || item.id.toLowerCase().includes(query));
   });
@@ -961,7 +966,7 @@ const legacyPreviewQuote = computed(() => task.value?.phase === 'REVIEW' && (tas
   ? task.value.quote : undefined);
 const sourceIssue: Record<string, string> = {
   source_face: '原片人物不适合当前复刻方式，请检查选段有无受限或无关人脸，或改用可重拍的片段。',
-  source_face_uncertain: '未能确认原片中的人物画面是否适合参考，请选择人物清晰、没有无关人脸的片段。无需重复授权。',
+  source_face_uncertain: '复核后仍无法确认人物画面是否适合当前出镜方式。请换用清晰、没有无关人脸的选段。',
   source_card_image: '所选商品卡模特图无法读取，请刷新商品或重新选图。',
   source_card_model: '无法确认所选商品卡模特，请选择正脸清晰、仅有一位成年模特的同款商品图。',
   source_logo: '存在无法排除的第三方标识，请调整选段或更换参考视频。',
@@ -983,7 +988,7 @@ const taskProgress = computed(() => {
   if (!task.value) return '';
   if (legacyPreviewQuote.value) return phaseLabel('REVIEW');
   const stage = task.value.stage ?? '';
-  if (task.value.phase === 'FAILED' && needsAdjustment(task.value.phase, stage)) return '请调整复刻设置';
+  if (task.value.phase === 'FAILED' && needsAdjustment(task.value.phase, stage)) return '未生成可交付的成片';
   const segment = /^segment_(\d+)_of_(\d+)$/.exec(stage);
   if (segment) return '已完成 ' + segment[1] + ' / ' + segment[2] + ' 段';
   const labels: Record<string, string> = { reading_source: '正在读取原片', source_ready: '正在改编',
@@ -1118,6 +1123,7 @@ watch(useCardModel, (enabled) => {
   else if (['edit', 'montage'].includes(remake.value.mode)) remake.value.mode = 'auto';
 });
 watch(() => selectedProduct.value?.qcProductId, () => { cardModelUrl.value = ''; });
+watch([cardModelUrl, () => capability.value?.cardFallbackSupported], () => { allowGeneratedActor.value = false; });
 watch([portraitMode, productPeopleMode, usePhotoPortrait, portraitId, portraitName, photos, cardModelUrl, () => selectedProduct.value?.qcProductId,
   reference, libraryVideo, referenceLinkUrl, referenceSource, rights], () => {
   portraitTerms.value = false;
@@ -1126,7 +1132,8 @@ watch(referenceMetadata, () => {
   if (setupIssue.value?.field === 'reference') setupIssue.value = undefined;
 });
 watch([reference, portraitImage, portraitMode, productPeopleMode, bindingId, awemeId, () => selectedProduct.value?.qcProductId,
-  portraitId, portraitName, rights, portraitTerms, referenceLinkUrl, referenceSource, photos, libraryVideo, cardModelUrl], () => {
+  portraitId, portraitName, rights, portraitTerms, referenceLinkUrl, referenceSource, photos, libraryVideo, cardModelUrl,
+  allowGeneratedActor], () => {
   requestId = crypto.randomUUID();
   setupIssue.value = undefined;
   setupError.value = '';
@@ -1385,7 +1392,8 @@ async function continueSetup() {
       return;
     }
     const gallery = edited.value || useCardModel.value ? { catalogUrls: cardPhotos.value.map(item => item.src), uploadIds,
-      cardModelUrl: useCardModel.value ? selectedCard.value?.src : undefined } : undefined;
+      cardModelUrl: useCardModel.value ? selectedCard.value?.src : undefined,
+      allowGeneratedActor: (useCardModel.value && allowGeneratedActor.value) || undefined } : undefined;
     uploadProgress.value = undefined;
     const result = await createRemake({ requestId, bindingId: bindingId.value, awemeId: awemeId.value,
       productId: product.qcProductId, referenceId, gallery,

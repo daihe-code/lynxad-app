@@ -38,7 +38,7 @@ def fixture(path, request, submissions):
     if path.endswith("/video-remakes/capability"):
         return dict(modelProfile="happywan_remake_v1", ready=True, subscribed=True,
                     productPeopleSupported=True, sourcePeopleSupported=True, sourceMatchingAvailable=True,
-                    cardModelSupported=True,
+                    cardModelSupported=True, cardFallbackSupported=True,
                     pointsPerSecond={"720p": 65}, availablePoints=15000)
     if path.endswith("/uploads/link"):
         return dict(assetId="issued", durationSeconds=17, width=720, height=1280, status="ready")
@@ -51,10 +51,12 @@ def fixture(path, request, submissions):
     if path.endswith("/video-remakes/task"):
         audio = submissions[0]["remake"]["audio"]
         delivered = "新同期声" if audio == "native" else "新音色配音"
+        generated = submissions[0].get("gallery", {}).get("allowGeneratedActor") is True
         return dict(id="task", phase="SUCCEEDED", product="示例运动上衣", createdAt="2026-12-20T12:00:00Z",
                     requestedSound=dict(audio=audio, reuseMusic=True, reuseSinging=False, reuseVoice=False),
                     plan=dict(sound_summary=delivered + " · 曲库配乐",
-                              card_model=submissions[0].get("productPeopleMode") == "card"))
+                              generated_actor=generated, image_reshoot=generated,
+                              card_model=submissions[0].get("productPeopleMode") == "card" and not generated))
     return []
 
 
@@ -99,10 +101,14 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             expect(grant).not_to_be_checked()
             expect(advance).to_be_disabled()
             page.get_by_role("radio", name="商品卡模特图 1").check()
+            fallback = page.get_by_role("checkbox", name=re.compile("所选图无人时"))
+            expect(fallback).not_to_be_checked()
+            fallback.check()
             grant.check()
             expect(advance).to_be_enabled()
             selected = page.get_by_role("radio", name="商品卡模特图 2")
             selected.check()
+            expect(fallback).not_to_be_checked()
             expect(grant).not_to_be_checked()
             grant.check()
             page.get_by_role("button", name="移除商品图 2").click()
@@ -111,6 +117,8 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             page.get_by_text("恢复原图", exact=True).click()
             expect(selected).not_to_be_checked()
             selected.check()
+            if width == 1280:
+                fallback.check()
             grant.check()
             page.screenshot(path=OUT / f"card-{width}.png", animations="disabled")
         elif preserve:
@@ -157,11 +165,16 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             voice.check()
             advance.click()
             expect(page.locator(".remake-sound-result")).to_be_visible()
-            expect(page.get_by_text("出镜设置：使用商品卡模特", exact=False)).to_be_visible()
+            if width == 1280:
+                expect(page.get_by_text("已按设置使用 AI 新模特", exact=False)).to_be_visible()
+                expect(page.get_by_text("未使用原片画面", exact=False)).to_be_visible()
+            else:
+                expect(page.get_by_text("出镜设置：使用商品卡模特", exact=False)).to_be_visible()
             assert len(submissions) == 1
             data = submissions[0]
             assert data["productPeopleMode"] == "card" and data["portraitTermsConfirmed"]
             assert data["gallery"]["cardModelUrl"] == "https://local.test/product.svg?card=2"
+            assert data["gallery"].get("allowGeneratedActor") == (True if width == 1280 else None)
             assert data["remake"]["reuseMusic"] and data["remake"]["reuseVoice"]
             assert not set(data).intersection({"preserveSourcePeople", "portraitImageId", "portraitId", "portraitName"})
             assert not errors, errors
