@@ -64,6 +64,14 @@ test('复刻续查只展示生成进度，不展示旧任务中的网络诊断',
   const progress = descriptor.scriptSetup.content.split('const taskProgress = ')[1].split('async function loadCapability')[0];
   const task = { value: { phase: 'GENERATING', stage: 'waiting_network', error: 'ReadError 第1次恢复' } };
   assert.equal(runInNewContext(asJs(progress), { computed: fn => fn(), task, legacyPreviewQuote: { value: null } }), '正在生成视频');
+  for (const [stage, label] of Object.entries({
+    recovering_2_of_3: '正在找回第 2 段，共 3 段', rendering_1_of_2: '正在生成第 1 段，共 2 段',
+    receipt_pending: '原提交结果待确认，未重复提交', reviewing_output: '正在复核成片画面',
+    saving_segment_frame: '正在准备片段衔接画面', restoring_media: '正在恢复已生成的视频',
+  })) {
+    task.value.stage = stage;
+    assert.equal(runInNewContext(asJs(progress), { computed: fn => fn(), task, legacyPreviewQuote: { value: null } }), label);
+  }
   assert.doesNotMatch(source, /shownTaskError|task(?:\.value)?\??\.error\b/);
 });
 

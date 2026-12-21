@@ -419,7 +419,7 @@
           <li v-for="item in filteredTasks" :key="item.id">
             <span class="remake-task-icon"><AssetIcon name="video" /></span>
             <div class="remake-history-name"><strong>{{ item.product }}</strong><small>{{ formatDate(item.createdAt) }} <template v-if="item.assetId">· 已入库</template></small></div>
-            <span class="remake-status" :data-tone="taskTone(item.phase)">{{ phaseLabel(item.phase) }}</span>
+            <span class="remake-status" :data-tone="taskTone(item.phase)">{{ phaseLabel(item.phase, item.stage) }}</span>
             <el-button link type="primary" @click="openTask(item.id, item)">{{ taskAction(item.phase) }} <AssetIcon name="chevron-right" /></el-button>
           </li>
         </ul>
@@ -433,7 +433,7 @@
         <div v-if="taskLoading && !task" class="remake-empty" role="status">正在加载任务详情…</div>
         <template v-if="task">
           <div class="remake-task-title"><h3>{{ task.product }}</h3>
-            <span class="remake-status" :data-tone="taskTone(task.phase)" role="status">{{ phaseLabel(task.phase) }}</span>
+            <span class="remake-status" :data-tone="taskTone(task.phase)" role="status">{{ phaseLabel(task.phase, task.stage) }}</span>
           </div>
           <details v-if="!failedTask && (task.consistencyIssues?.length || task.auditIssues?.length || task.generationWarnings?.length || task.shotRetries?.length)"
             class="remake-details">
@@ -518,7 +518,9 @@
                 <details><summary>展开分镜</summary>{{ task.plan.script }}</details>
               </div>
               <p v-if="task.quote" class="remake-muted">预计 {{ formatPoints(task.quote.points) }} 积分，交付后按实际用量结算。</p>
-              <p v-if="progressStage && !legacyPreviewQuote" class="remake-muted">可关闭弹窗，稍后从任务记录查看进度。</p>
+              <p v-if="task.stage === 'receipt_pending'" class="remake-muted">请勿重复创建。若状态长时间未更新，请将上方任务 ID 提供给客服核对。</p>
+              <p v-else-if="task.stage?.startsWith('recovering_')" class="remake-muted">已保留完成的片段，正在查询原任务，无需重新提交。可关闭弹窗，稍后查看进度。</p>
+              <p v-else-if="progressStage && !legacyPreviewQuote" class="remake-muted">可关闭弹窗，稍后从任务记录查看进度。</p>
               <p v-if="taskError" class="remake-error" role="alert">{{ taskError }}</p>
               <div class="remake-progress-actions">
                 <el-button v-if="legacyPreviewQuote" type="primary" :loading="busy" :disabled="taskLoading" @click="startLegacyPreview">开始生成</el-button>
@@ -940,7 +942,8 @@ const labels: Record<RemakeTask['phase'], string> = {
 const failedTask = computed(() => task.value?.phase === 'FAILED' || task.value?.phase === 'NEEDS_ATTENTION');
 const needsAdjustment = (phase: RemakeTask['phase'], stage?: string) =>
   phase === 'FAILED' && !!stage && Object.hasOwn(sourceIssue, stage);
-const phaseLabel = (phase: RemakeTask['phase']) => labels[phase] ?? phase;
+const phaseLabel = (phase: RemakeTask['phase'], stage?: string) =>
+  stage === 'receipt_pending' && inProgress.has(phase) ? '回执待核对' : labels[phase] ?? phase;
 const formatDate = (date: string) => new Date(date).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' });
 function message(cause: unknown) {
   const text = cause instanceof Error ? cause.message : '操作未完成，请稍后重试。';
@@ -1012,6 +1015,8 @@ const taskProgress = computed(() => {
   if (task.value.phase === 'FAILED' && needsAdjustment(task.value.phase, stage)) return '未生成可交付的成片';
   const segment = /^segment_(\d+)_of_(\d+)$/.exec(stage);
   if (segment) return '已完成 ' + segment[1] + ' / ' + segment[2] + ' 段';
+  const clip = /^(rendering|recovering)_(\d+)_of_(\d+)$/.exec(stage);
+  if (clip) return (clip[1] === 'recovering' ? '正在找回' : '正在生成') + '第 ' + clip[2] + ' 段，共 ' + clip[3] + ' 段';
   const labels: Record<string, string> = { reading_source: '正在读取原片', source_ready: '正在改编',
     analyzing_source: '正在检查参考画面', reviewing_source: '正在复核参考画面', source_reviewed: '正在确认复刻方式',
     masking_source: '正在遮挡参考片中的第三方标识', checking_source_mask: '正在复检参考画面',
@@ -1021,7 +1026,8 @@ const taskProgress = computed(() => {
     received_video: '正在生成视频', composing: '正在合成',
     checking_redraw: '正在检查背景重绘方案', redraw_approved: '正在准备重绘背景',
     checking_final_mask: '正在复检成片标识', repairing_output: '正在修复成片',
-    saving_cover: '正在保存成片封面',
+    reviewing_output: '正在复核成片画面', saving_segment_frame: '正在准备片段衔接画面',
+    restoring_media: '正在恢复已生成的视频', saving_cover: '正在保存成片封面',
     waiting_network: task.value.phase === 'GENERATING' ? '正在生成视频' : '正在更新进度' };
   return labels[stage] ?? progressStages[progressStage.value - 1] ?? phaseLabel(task.value.phase);
 });

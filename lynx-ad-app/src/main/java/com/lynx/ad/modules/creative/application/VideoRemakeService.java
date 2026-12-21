@@ -49,6 +49,7 @@ public class VideoRemakeService {
     private static final String DELIVERY_ADMITTED = "_delivery_admitted";
     private static final String GENERATION_FAILED = "生成失败";
     private static final String ADJUSTMENT_PREFIX = "remake_adjust:";
+    private static final String RECEIPT_PENDING = "原提交结果待确认，未重复提交";
     private static final String OUTPUT_BRAND_ISSUE = "output_brand_unconfirmed";
     private static final Set<String> SOURCE_ISSUES = Set.of("source_incompatible", "source_face", "source_logo",
             "source_safety", "source_edit_mismatch", "source_gallery", "source_model_ratio",
@@ -558,12 +559,28 @@ public class VideoRemakeService {
             var reserved = charges.quote(tenant, chargeKey(task));
             if (reserved != null) quote = new RemakeQuote(reserved.total(), null);
         }
-        return new View(task.id(), task.product(), task.phase(), data.path("stage").asText(null), publicTaskError(task),
+        return new View(task.id(), task.product(), task.phase(), progressStage(task, data), publicTaskError(task),
                 task.createdAt(), task.asset(), data.get("plan"), finished ? result.path("video_url").asText(null) : null,
                 finished ? result.path("cover_url").asText(null) : null, adNotices, data.get("output_spec"),
                 quote, auditIssues(data), auditWarnings(data), productImageUrls(task), consistencyIssues(data),
                 VideoRemakeGeneration.generationWarnings(data), VideoRemakeGeneration.shotRetries(data),
                 VideoRemakeGeneration.progressSteps(data), finished ? requestedSound(task) : null, null);
+    }
+
+    private String progressStage(Task task, JsonNode data) {
+        String stage = data.path("stage").asText(null);
+        if (!"GENERATING".equals(task.phase()) || !HAPPYWAN.equals(data.path("model_profile").asText())
+                || !HAPPYWAN.equals(parse(task.request()).path("model_profile").asText())
+                || stage == null || !Set.of("waiting_network", "received_video", "segment_ready", "submitting_video").contains(stage))
+            return stage;
+        var progress = data.path("clip_progress");
+        var current = progress.path("current");
+        var total = progress.path("total");
+        if (!current.isIntegralNumber() || !total.isIntegralNumber() || !current.canConvertToInt() || !total.canConvertToInt()
+                || current.asInt() < 1 || total.asInt() < current.asInt() || total.asInt() > 60) return stage;
+        boolean recovering = progress.path("recovering").isBoolean() && progress.path("recovering").asBoolean();
+        if (!recovering && total.asInt() == 1) return stage;
+        return (recovering ? "recovering_" : "rendering_") + current.asInt() + "_of_" + total.asInt();
     }
 
     // Authorization is captured per source, independently of the delivered soundtrack.
@@ -973,7 +990,7 @@ public class VideoRemakeService {
                         return;
                     }
                     store.update(task, token, paid ? "GENERATING" : "PLANNING", task.engine(),
-                            "原提交结果待确认，未重复提交", 120);
+                            RECEIPT_PENDING, 120);
                 } else fail(task, token, NO_DELIVERABLE_VIDEO, paid);
             }
             case "queued", "processing", "review_queued", "review_processing" -> store.update(task, token,
@@ -1111,6 +1128,9 @@ public class VideoRemakeService {
     }
 
     private View summary(Task task) {
+        if (RECEIPT_PENDING.equals(task.error()) && Set.of("GENERATING", "PLANNING").contains(task.phase())
+                && HAPPYWAN.equals(parse(task.request()).path("model_profile").asText()))
+            return summary(task, "receipt_pending");
         if ("FAILED".equals(task.phase()) && task.error() != null
                 && task.error().startsWith(ADJUSTMENT_PREFIX)) {
             String stage = task.error().substring(ADJUSTMENT_PREFIX.length());

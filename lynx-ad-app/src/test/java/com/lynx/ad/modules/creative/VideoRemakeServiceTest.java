@@ -290,6 +290,34 @@ class VideoRemakeServiceTest {
     }
 
     @Test
+    void verifiedRemakeProgressKeepsOnlyBoundedCountsAndNoProviderDiagnostics() {
+        var task = new Task("tenant", ID, "actor", "binding", "水杯", ENGINE, "GENERATING",
+                "{\"model_profile\":\"happywan_remake_v1\"}", null, null, "原提交结果待确认，未重复提交", null, Instant.EPOCH);
+        var access = mock(WorkspaceAccess.class);
+        when(access.canReadBinding("tenant", "binding")).thenReturn(true);
+        var readable = new VideoRemakeService(engine, catalog, mock(AccountBindingRegistry.class), access,
+                charges, new WorkspacePricing(), store, mock(CreationAssetImporter.class), mock(AssetUploadService.class),
+                library, mock(TransactionTemplate.class), json);
+        when(store.find("tenant", ID, false)).thenReturn(Optional.of(task));
+        when(store.history("tenant", "actor")).thenReturn(List.of(task));
+        var entry = readable.history("tenant", "actor").getFirst();
+        assertEquals("receipt_pending", entry.stage());
+        assertNull(entry.error());
+        var data = json.createObjectNode().put("id", ENGINE).put("store_id", "tenant").put("status", "review_processing")
+                .put("model_profile", "happywan_remake_v1").put("stage", "waiting_network");
+        var progress = data.putObject("clip_progress").put("current", 2).put("total", 3)
+                .put("recovering", true).put("request_id", "private");
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(data);
+        assertEquals("recovering_2_of_3", readable.get("tenant", "actor", ID).stage());
+        progress.put("recovering", false);
+        assertEquals("rendering_2_of_3", readable.get("tenant", "actor", ID).stage());
+        progress.put("current", 4);
+        assertEquals("waiting_network", readable.get("tenant", "actor", ID).stage());
+        verifyNoInteractions(charges);
+        verify(engine, never()).remake(eq("POST"), anyString(), any());
+    }
+
+    @Test
     void pollingDiagnosticsStayOutOfHistoryAndDetail() {
         var task = new Task("tenant", ID, "actor", "binding", "高跟鞋", ENGINE, "GENERATING",
                 "{}", null, null, "素材读取或模型查询网络异常（ReadError），第1次恢复", null, Instant.EPOCH);

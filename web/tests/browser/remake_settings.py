@@ -45,9 +45,17 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
     if path.endswith("/video-remakes") and request.method == "POST":
         submissions.append(request.post_data_json)
         return dict(id="task", phase="PLANNING")
-    if path.endswith("/video-remakes") or path.endswith("/video-remakes/failed"):
-        failed = dict(id="failed", phase="FAILED", product="示例运动上衣", createdAt="2026-12-20T12:00:00Z")
-        return dict(**failed, stage="source_model_product_image") if path.endswith("/failed") else [failed]
+    history = [
+        dict(id="failed", phase="FAILED", product="示例运动上衣", stage="source_model_product_image"),
+        dict(id="pending", phase="GENERATING", product="回执示例", stage="receipt_pending"),
+        dict(id="restoring", phase="GENERATING", product="分段示例", stage="recovering_2_of_3"),
+    ]
+    for row in history:
+        row["createdAt"] = "2026-12-20T12:00:00Z"
+        if path.endswith("/video-remakes/" + row["id"]):
+            return row
+    if path.endswith("/video-remakes"):
+        return history
     if path.endswith("/video-remakes/task"):
         audio = submissions[0]["remake"]["audio"]
         delivered = "新同期声" if audio == "native" else "新音色配音"
@@ -234,7 +242,17 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             assert data["remake"] == dict(mode="edit", audio="auto", reuseMusic=True, reuseVoice=True,
                                           reuseSinging=False, start=0, orientation="source", preview=False, instruction="")
             page.get_by_text("返回任务列表", exact=True).click()
-            page.locator(".remake-history-list").get_by_text("查看任务").click()
+            rows = page.locator(".remake-history-list li")
+            pending = rows.filter(has_text="回执示例")
+            expect(pending).to_contain_text("回执待核对")
+            pending.get_by_text("查看任务").click()
+            expect(page.locator(".remake-progress-content")).to_contain_text("请勿重复创建")
+            page.get_by_text("返回任务列表", exact=True).click()
+            rows.filter(has_text="分段示例").get_by_text("查看任务").click()
+            expect(page.locator(".remake-progress-content")).to_contain_text("正在找回第 2 段，共 3 段")
+            expect(page.locator(".remake-progress-content")).to_contain_text("无需重新提交")
+            page.get_by_text("返回任务列表", exact=True).click()
+            rows.filter(has_text="示例运动上衣").get_by_text("查看任务").click()
             expect(page.get_by_text("请补充一张不含人脸的同款商品图", exact=False)).to_be_visible()
             assert len(submissions) == 1
             assert not errors, errors
