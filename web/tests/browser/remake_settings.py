@@ -13,7 +13,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 assert (DIST / "index.html").is_file()
 
 
-def fixture(path, request, submissions):
+def fixture(path, request, submissions, fallback_supported, empty_photo):
     if path.endswith("/me"):
         return dict(tenantId="sample", userId="owner", nickname="示例用户", tenantName="个人服务",
                     memberRole="OWNER", teamWorkspace=False, displayPlanName="专业版",
@@ -38,7 +38,7 @@ def fixture(path, request, submissions):
     if path.endswith("/video-remakes/capability"):
         return dict(modelProfile="happywan_remake_v1", ready=True, subscribed=True,
                     productPeopleSupported=True, sourcePeopleSupported=True, sourceMatchingAvailable=True,
-                    cardModelSupported=True, cardFallbackSupported=True,
+                    cardModelSupported=True, cardFallbackSupported=fallback_supported,
                     pointsPerSecond={"720p": 65}, availablePoints=15000)
     if path.endswith("/uploads/link"):
         return dict(assetId="issued", durationSeconds=17, width=720, height=1280, status="ready")
@@ -51,7 +51,10 @@ def fixture(path, request, submissions):
     if path.endswith("/video-remakes/task"):
         audio = submissions[0]["remake"]["audio"]
         delivered = "新同期声" if audio == "native" else "新音色配音"
-        generated = submissions[0].get("gallery", {}).get("allowGeneratedActor") is True
+        generated = empty_photo and submissions[0].get("gallery", {}).get("allowGeneratedActor") is True
+        if empty_photo and not generated:
+            return dict(id="task", phase="FAILED", stage="source_card_model",
+                        product="示例运动上衣", createdAt="2026-12-20T12:00:00Z")
         return dict(id="task", phase="SUCCEEDED", product="示例运动上衣", createdAt="2026-12-20T12:00:00Z",
                     requestedSound=dict(audio=audio, reuseMusic=True, reuseSinging=False, reuseVoice=False),
                     plan=dict(sound_summary=delivered + " · 曲库配乐",
@@ -60,7 +63,8 @@ def fixture(path, request, submissions):
     return []
 
 
-def check(browser, width, height, selected_audio="auto", preserve=False, card=False):
+def check(browser, width, height, selected_audio="auto", preserve=False, card=False,
+          fallback_supported=True, opt_out=False, empty_photo=False):
     page = browser.new_page(viewport=dict(width=width, height=height), service_workers="block")
     page.set_default_timeout(5000)
     submissions, errors = [], []
@@ -71,7 +75,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             return r.abort()
         path = parsed.path
         if "/api/" in path:
-            data = fixture(path, r.request, submissions)
+            data = fixture(path, r.request, submissions, fallback_supported, empty_photo)
             return r.fulfill(json=dict(code=0, data=data))
         if path == "/product.svg":
             return r.fulfill(content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#9191dd" d="M16 4Q24 16 32 4L47 12 42 22 36 19V44H12V19L6 22 1 12Z"/></svg>')
@@ -97,18 +101,29 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             grant = page.locator(".remake-rights-row input")
             page.get_by_role("radio", name="保留原片模特").check()
             grant.check()
-            page.get_by_role("radio", name="使用商品卡模特").check()
+            option = "优先使用商品卡模特" if fallback_supported else "使用商品卡模特"
+            page.get_by_role("radio", name=option, exact=True).check()
             expect(grant).not_to_be_checked()
             expect(advance).to_be_disabled()
-            page.get_by_role("radio", name="商品卡模特图 1").check()
             fallback = page.get_by_role("checkbox", name=re.compile("所选图无人时"))
-            expect(fallback).not_to_be_checked()
-            fallback.check()
+            if fallback_supported:
+                expect(fallback).to_be_checked()
+                expect(page.locator(".remake-person-hint")).to_contain_text("确认图中无人时由 AI 生成新模特")
+            else:
+                expect(fallback).to_have_count(0)
+            page.get_by_role("radio", name="商品卡模特图 1").check()
+            expect(advance).to_be_disabled()
+            if opt_out:
+                grant.check()
+                fallback.uncheck()
+                expect(grant).not_to_be_checked()
+                expect(advance).to_be_disabled()
             grant.check()
             expect(advance).to_be_enabled()
             selected = page.get_by_role("radio", name="商品卡模特图 2")
             selected.check()
-            expect(fallback).not_to_be_checked()
+            if fallback_supported:
+                expect(fallback).to_be_checked(checked=not opt_out)
             expect(grant).not_to_be_checked()
             grant.check()
             page.get_by_role("button", name="移除商品图 2").click()
@@ -117,8 +132,8 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             page.get_by_text("恢复原图", exact=True).click()
             expect(selected).not_to_be_checked()
             selected.check()
-            if width == 1280:
-                fallback.check()
+            if fallback_supported:
+                expect(fallback).to_be_checked(checked=not opt_out)
             grant.check()
             page.screenshot(path=OUT / f"card-{width}.png", animations="disabled")
         elif preserve:
@@ -160,21 +175,32 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             expect(mode.locator('option[value="edit"]')).to_have_js_property("disabled", True)
             expect(mode.locator('option[value="montage"]')).to_have_js_property("disabled", True)
             expect(mode.locator('option[value="reference"]')).to_have_js_property("disabled", False)
-            expect(mode_tip).to_contain_text("用所选商品卡模特重拍")
+            enabled = fallback_supported and not opt_out
+            expect(mode_tip).to_contain_text("确认图中无人时由 AI 生成新模特" if enabled else "只用所选图")
+            expect(page.locator(".remake-summary")).to_contain_text(
+                "无人则用 AI 新模特" if enabled else "仅使用商品卡模特")
             music.check()
             voice.check()
             advance.click()
-            expect(page.locator(".remake-sound-result")).to_be_visible()
-            if width == 1280:
+            if empty_photo and not enabled:
+                expect(page.get_by_text("未发起视频生成，未扣积分", exact=False)).to_be_visible()
+                page.get_by_role("button", name="调整复刻设置").click()
+                expect(selected).to_be_checked()
+                expect(fallback).not_to_be_checked()
+                expect(grant).not_to_be_checked()
+                expect(advance).to_be_disabled()
+            elif empty_photo:
                 expect(page.get_by_text("已按设置使用 AI 新模特", exact=False)).to_be_visible()
                 expect(page.get_by_text("未使用原片画面", exact=False)).to_be_visible()
             else:
                 expect(page.get_by_text("出镜设置：使用商品卡模特", exact=False)).to_be_visible()
+            if enabled or not empty_photo:
+                expect(page.locator(".remake-sound-result")).to_be_visible()
             assert len(submissions) == 1
             data = submissions[0]
             assert data["productPeopleMode"] == "card" and data["portraitTermsConfirmed"]
             assert data["gallery"]["cardModelUrl"] == "https://local.test/product.svg?card=2"
-            assert data["gallery"].get("allowGeneratedActor") == (True if width == 1280 else None)
+            assert data["gallery"].get("allowGeneratedActor") == (True if enabled else None)
             assert data["remake"]["reuseMusic"] and data["remake"]["reuseVoice"]
             assert not set(data).intersection({"preserveSourcePeople", "portraitImageId", "portraitId", "portraitName"})
             assert not errors, errors
@@ -289,8 +315,10 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(headless=True, executable_path=os.getenv("BROWSER_EXECUTABLE"))
-    check(browser, 1280, 720, card=True)
+    check(browser, 1280, 720, card=True, empty_photo=True)
     check(browser, 390, 844, card=True)
+    check(browser, 414, 896, card=True, opt_out=True, empty_photo=True)
+    check(browser, 1366, 768, card=True, fallback_supported=False)
     check(browser, 1440, 900)
     check(browser, 1280, 720, selected_audio="native")
     check(browser, 390, 844)
