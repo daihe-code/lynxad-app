@@ -49,10 +49,11 @@ public class VideoRemakeService {
     private static final String DELIVERY_ADMITTED = "_delivery_admitted";
     private static final String GENERATION_FAILED = "生成失败";
     private static final String ADJUSTMENT_PREFIX = "remake_adjust:";
+    private static final String OUTPUT_BRAND_ISSUE = "output_brand_unconfirmed";
     private static final Set<String> SOURCE_ISSUES = Set.of("source_incompatible", "source_face", "source_logo",
             "source_safety", "source_edit_mismatch", "source_gallery", "source_model_ratio",
             "source_watermark", "source_interference", "source_motion", "source_visual_uncertain",
-            "source_model_product_image", "source_model_incompatible");
+            "source_model_product_image", "source_model_incompatible", "source_brand_position");
     private static final String NO_DELIVERABLE_VIDEO = "本次未生成可交付的视频。";
     public static final int CHUNK_BYTES = 1024 * 1024;
 
@@ -918,9 +919,10 @@ public class VideoRemakeService {
             case "succeeded" -> finishDelivery(task, token, current, paid);
             case "failed" -> {
                 String stage = current.path("stage").asText("");
-                // Carry only an allowlisted preflight code into history, not provider diagnostics.
-                boolean adjustment = !paid && task.confirmation() == null && SOURCE_ISSUES.contains(stage)
-                        && HAPPYWAN.equals(parse(task.request()).path("model_profile").asText());
+                // Keep source and output checks distinct; the latter already has a generation receipt.
+                boolean adjustment = HAPPYWAN.equals(parse(task.request()).path("model_profile").asText())
+                        && (paid ? OUTPUT_BRAND_ISSUE.equals(stage)
+                                 : task.confirmation() == null && SOURCE_ISSUES.contains(stage));
                 fail(task, token, adjustment ? ADJUSTMENT_PREFIX + stage : error(current, "复刻任务执行失败"), paid);
             }
             // The engine no longer schedules this task; a receipt without a verified video is not a delivery.
@@ -1066,10 +1068,11 @@ public class VideoRemakeService {
     }
 
     private View summary(Task task) {
-        if ("FAILED".equals(task.phase()) && task.confirmation() == null && task.error() != null
+        if ("FAILED".equals(task.phase()) && task.error() != null
                 && task.error().startsWith(ADJUSTMENT_PREFIX)) {
             String stage = task.error().substring(ADJUSTMENT_PREFIX.length());
-            if (SOURCE_ISSUES.contains(stage)) return summary(task, stage);
+            if (OUTPUT_BRAND_ISSUE.equals(stage) || (task.confirmation() == null && SOURCE_ISSUES.contains(stage)))
+                return summary(task, stage);
         }
         return summary(task, null);
     }
@@ -1101,6 +1104,8 @@ public class VideoRemakeService {
         try {
             var data = detail(task);
             String stage = data.path("stage").asText();
+            if (OUTPUT_BRAND_ISSUE.equals(stage) && HAPPYWAN.equals(parse(task.request()).path("model_profile").asText()))
+                return summary(task, stage);
             if (SOURCE_ISSUES.contains(stage) && (!stage.startsWith("source_model_")
                     || parse(task.request()).path("source_portrait_confirmed").asBoolean())) {
                 var time = data.path("issue_second");

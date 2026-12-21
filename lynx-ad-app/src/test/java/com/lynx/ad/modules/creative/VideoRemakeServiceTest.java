@@ -1060,13 +1060,38 @@ class VideoRemakeServiceTest {
         verify(engine, never()).remake(eq("POST"), anyString(), any());
     }
 
+    @Test
+    void brandCheckFailureAfterRenderNeverResubmitsOrChargesTwice() {
+        String request = "{\"model_profile\":\"happywan_remake_v1\"}";
+        var task = row("GENERATING", request);
+        String stage = "output_brand_unconfirmed";
+        when(store.due()).thenReturn(List.of(task));
+        when(store.claim(eq(task), anyString())).thenReturn(true);
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(
+                json.createObjectNode().put("id", ENGINE).put("store_id", "tenant").put("status", "failed")
+                        .put("stage", stage).put("issue_second", 2.5).put("error", "sensitive details"));
+        when(store.update(eq(task), anyString(), eq("FAILED"), eq(ENGINE), eq("remake_adjust:" + stage), eq(0L)))
+                .thenReturn(true, false);
+        service.advance();
+        service.advance();
+        verify(charges).finish("tenant", "remake:" + ID, Map.of());
+        verifyNoMoreInteractions(charges);
+        verify(engine, never()).remake(eq("POST"), anyString(), any());
+        when(store.find("tenant", ID, false)).thenReturn(Optional.of(row("FAILED", request)));
+        var view = service.get("tenant", "actor", ID);
+        assertEquals(stage, view.stage());
+        assertNull(view.issueSecond());
+        assertFalse(view.toString().contains("sensitive details"));
+    }
+
     private String admittedTemplate() throws Exception {
         return json.readValue(AUTO_TEMPLATE_REQUEST, com.fasterxml.jackson.databind.node.ObjectNode.class)
                 .put("_delivery_admitted", true).toString();
     }
 
     @ParameterizedTest
-    @CsvSource({"source_logo", "source_watermark", "source_interference", "source_motion", "source_visual_uncertain"})
+    @CsvSource({"source_logo", "source_watermark", "source_interference", "source_motion", "source_visual_uncertain",
+            "source_brand_position"})
     void blockedPreflightHasOnlySafeAdjustmentDataAndReleasesAdmissionOnce(String stage) {
         String req = """
                 {"model_profile":"happywan_remake_v1","_delivery_admitted":true}

@@ -24,6 +24,7 @@ test('复核与待调整只使用允许的原因码，不误报其他失败或�
   for (const [code, text] of Object.entries({
     source_watermark: '无水印原片', source_interference: '遮挡', source_motion: '只学拍法',
     source_visual_uncertain: '复核后仍无法确认',
+    source_brand_position: '稳定跟踪', output_brand_unconfirmed: '成片未通过标识检查',
   })) {
     assert.equal(state.needsAdjustment('FAILED', code), true);
     assert.ok(state.sourceIssue[code].includes(text));
