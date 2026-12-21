@@ -16,9 +16,22 @@ test('复核在原任务内完成，未交付显示具体原因且不再挂起',
   const state = runInNewContext(asJs([
     'const needsAdjustment = ' + setup.split('const needsAdjustment = ')[1].split('const phaseLabel')[0],
     'const sourceIssue: ' + setup.split('const sourceIssue: ')[1].split('async function loadCapability')[0],
-    '({ needsAdjustment, taskProgress, sourceIssue })',
+    '({ needsAdjustment, taskProgress, sourceIssue, adjustmentMessage })',
   ].join('\n')), { computed: fn => ({ get value() { return fn(); } }), task, legacyPreviewQuote: { value: null } });
   assert.equal(state.taskProgress.value, '正在复核参考画面');
+  task.value.stage = 'reviewing_gallery';
+  assert.equal(state.taskProgress.value, '正在复核商品参考图');
+  task.value.stage = 'reviewing_portrait';
+  assert.equal(state.taskProgress.value, '正在复核指定人物图');
+  assert.equal(state.needsAdjustment('FAILED', 'source_safety_uncertain'), true);
+  const issue = { stage: 'source_safety', issueSecond: 0 };
+  assert.match(state.adjustmentMessage(issue), /^原片约第 0 秒/);
+  for (const [subject, prefix] of [['gallery', '商品参考图第 2 张'], ['upload', '补充图片第 2 张'], ['portrait', '指定人物图']]) {
+    const message = state.adjustmentMessage({ ...issue, sourceIssue: { subject, image: 2, reason: 'rights' } });
+    assert.ok(message.startsWith(prefix) && message.includes('授权冲突'));
+    assert.doesNotMatch(message, /原片|0 秒/);
+  }
+  assert.doesNotMatch(state.adjustmentMessage({ ...issue, sourceIssue: { subject: 'gallery', reason: 'secret' } }), /secret/);
   task.value = { phase: 'FAILED', stage: 'source_logo' };
   assert.equal(state.taskProgress.value, '未生成可交付的成片');
   assert.equal(state.needsAdjustment('FAILED', 'source_face'), true);

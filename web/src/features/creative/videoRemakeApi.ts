@@ -52,6 +52,11 @@ export interface RemakeTask {
   phase: 'CREATING' | 'PLANNING' | 'REVIEW' | 'CONFIRMING' | 'SENDING' | 'GENERATING' | 'SUCCEEDED' | 'FAILED' | 'NEEDS_ATTENTION';
   stage?: string;
   issueSecond?: number | null;
+  sourceIssue?: {
+    subject: 'source' | 'gallery' | 'upload' | 'portrait';
+    reason?: 'restricted_face' | 'content' | 'rights' | 'watermark' | 'fixed_logo' | 'uncertain' | null;
+    image?: number | null;
+  } | null;
   error?: string;
   auditIssues?: string[];
   auditWarnings?: string[];

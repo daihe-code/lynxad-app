@@ -509,8 +509,7 @@
             <div class="remake-progress-content">
               <h3 aria-live="polite">{{ taskProgress }}</h3>
               <p v-if="needsAdjustment(task.phase, task.stage) && task.stage" class="remake-muted">
-                <template v-if="task.issueSecond != null">原片约第 {{ task.issueSecond }} 秒： </template>
-                {{ sourceIssue[task.stage] }}{{ task.stage === 'output_brand_unconfirmed' ? '未交付成片，未扣积分。' : '未发起视频生成，未扣积分。' }}
+                {{ adjustmentMessage(task) }}{{ task.stage === 'output_brand_unconfirmed' ? '未交付成片，未扣积分。' : '未发起视频生成，未扣积分。' }}
               </p>
               <div v-if="task.plan?.script" class="remake-plan">
                 <p v-if="task.plan.hook">{{ task.plan.hook }}</p>
@@ -1001,6 +1000,7 @@ const sourceIssue: Record<string, string> = {
   source_motion: '原片动作不适合直接展示这件商品，请换个选段，或选择「只学拍法」。',
   source_visual_uncertain: '复核后仍无法确认画面是否适合复刻，请选取更清晰的片段或更换参考视频。',
   source_safety: '未通过内容或授权检查，请更换合规且已获授权的素材。',
+  source_safety_uncertain: '未能确认素材内容和授权是否符合要求，请检查或更换相关素材。',
   source_gallery: '商品图与出镜要求不匹配，请补充同款商品单品图。',
   source_edit_mismatch: '原片动作、出镜方式或成片规格不适合直接换品。请调整设置，或自行改选「跟随原片」。',
   source_model_incompatible: '无法确认原片模特适合保留。请选择已获授权、成年模特清晰且无其他无关人脸的片段。',
@@ -1008,6 +1008,25 @@ const sourceIssue: Record<string, string> = {
   source_model_ratio: '保留原片模特需要 9:16 竖屏或 16:9 横屏视频，请更换参考视频。',
   source_incompatible: '选段不适合直接复刻。请检查人物、标识和画幅，或更换选段。',
 };
+function adjustmentMessage(item: RemakeTask) {
+  const issue = item.sourceIssue;
+  const fallback = sourceIssue[item.stage ?? ''] ?? '';
+  const source = !issue || issue.subject === 'source';
+  const position = source
+    ? item.issueSecond != null ? `原片约第 ${item.issueSecond} 秒：` : issue ? '原片：' : ''
+    : issue.subject === 'portrait' ? '指定人物图：'
+    : (issue.subject === 'gallery' ? '商品参考图' : '补充图片') + (issue.image ? `第 ${issue.image} 张` : '') + '：';
+  if (!issue) return position + fallback;
+  const reasons = {
+    restricted_face: '人物不符合当前出镜要求', content: '未通过内容检查', rights: '存在授权冲突',
+    watermark: '检测到第三方或平台水印', fixed_logo: '存在无法排除的第三方标识', uncertain: '复核后仍无法确认素材是否可用',
+  };
+  const reason = issue.reason && Object.hasOwn(reasons, issue.reason) ? reasons[issue.reason] : null;
+  if (source && !reason) return position + fallback;
+  const action = source ? '请调整选段或更换已授权的原片。'
+    : issue.subject === 'portrait' ? '请更换清晰、已获授权的成年人物图。' : '请更换已获授权的同款商品图。';
+  return position + (reason ?? '未能确认图片是否可用') + '，' + action;
+}
 const taskProgress = computed(() => {
   if (!task.value) return '';
   if (legacyPreviewQuote.value) return phaseLabel('REVIEW');
@@ -1019,6 +1038,7 @@ const taskProgress = computed(() => {
   if (clip) return (clip[1] === 'recovering' ? '正在找回' : '正在生成') + '第 ' + clip[2] + ' 段，共 ' + clip[3] + ' 段';
   const labels: Record<string, string> = { reading_source: '正在读取原片', source_ready: '正在改编',
     analyzing_source: '正在检查参考画面', reviewing_source: '正在复核参考画面', source_reviewed: '正在确认复刻方式',
+    reviewing_gallery: '正在复核商品参考图', reviewing_portrait: '正在复核指定人物图',
     masking_source: '正在遮挡参考片中的第三方标识', checking_source_mask: '正在复检参考画面',
     source_mask_checked: '正在确认复刻方式', checking_brands: '正在检查成片标识',
     masking_brands: '正在遮挡成片中的第三方标识', checking_brand_mask: '正在复检成片标识',

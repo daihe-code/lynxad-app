@@ -52,7 +52,7 @@ public class VideoRemakeService {
     private static final String RECEIPT_PENDING = "原提交结果待确认，未重复提交";
     private static final String OUTPUT_BRAND_ISSUE = "output_brand_unconfirmed";
     private static final Set<String> SOURCE_ISSUES = Set.of("source_incompatible", "source_face", "source_logo",
-            "source_safety", "source_edit_mismatch", "source_gallery", "source_model_ratio",
+            "source_safety", "source_safety_uncertain", "source_edit_mismatch", "source_gallery", "source_model_ratio",
             "source_watermark", "source_interference", "source_motion", "source_visual_uncertain",
             "source_model_product_image", "source_model_incompatible", "source_brand_position",
             "source_card_model", "source_card_image", "source_face_uncertain");
@@ -169,12 +169,13 @@ public class VideoRemakeService {
                                   int remainingImages, BigDecimal points, boolean referenceRepair) {}
     public record RemakeQuote(BigDecimal points, BigDecimal pointsPerSecond) {}
     public record RequestedSound(String audio, boolean reuseMusic, boolean reuseSinging, boolean reuseVoice) {}
+    public record SourceIssue(String subject, String reason, Integer image) {}
     public record View(String id, String product, String phase, String stage, String error, Instant createdAt,
                        String assetId, JsonNode plan, String videoUrl, String coverUrl, List<String> adNotices,
                        JsonNode outputSpec, RemakeQuote quote, List<String> auditIssues, List<String> auditWarnings,
                        List<String> productImageUrls, List<String> consistencyIssues, List<String> generationWarnings,
                        List<VideoRemakeGeneration.ShotRetry> shotRetries, List<String> progressSteps,
-                       RequestedSound requestedSound, Double issueSecond) {}
+                       RequestedSound requestedSound, Double issueSecond, SourceIssue sourceIssue) {}
 
     private record RemakeCharge(String kind, int quantity, BigDecimal rate, int images, BigDecimal imageRate) {
         Map<String, Integer> units() {
@@ -564,7 +565,7 @@ public class VideoRemakeService {
                 finished ? result.path("cover_url").asText(null) : null, adNotices, data.get("output_spec"),
                 quote, auditIssues(data), auditWarnings(data), productImageUrls(task), consistencyIssues(data),
                 VideoRemakeGeneration.generationWarnings(data), VideoRemakeGeneration.shotRetries(data),
-                VideoRemakeGeneration.progressSteps(data), finished ? requestedSound(task) : null, null);
+                VideoRemakeGeneration.progressSteps(data), finished ? requestedSound(task) : null, null, null);
     }
 
     private String progressStage(Task task, JsonNode data) {
@@ -1141,15 +1142,15 @@ public class VideoRemakeService {
     }
 
     private View summary(Task task, String stage) {
-        return summary(task, stage, null);
+        return summary(task, stage, null, null);
     }
 
-    private View summary(Task task, String stage, Double issueSecond) {
+    private View summary(Task task, String stage, Double issueSecond, SourceIssue issue) {
         boolean legacyFailure = "NEEDS_ATTENTION".equals(task.phase());
         return new View(task.id(), task.product(), legacyFailure ? "FAILED" : task.phase(), stage,
                 publicTaskError(task),
                 task.createdAt(), task.asset(), null, null, null, List.of(), null, null, List.of(), List.of(),
-                productImageUrls(task), List.of(), List.of(), List.of(), List.of(), null, issueSecond);
+                productImageUrls(task), List.of(), List.of(), List.of(), List.of(), null, issueSecond, issue);
     }
 
     private static boolean insufficientPoints(String message) {
@@ -1159,6 +1160,27 @@ public class VideoRemakeService {
     // Keep engine diagnostics in the task record, not in the user-facing error.
     private static String publicTaskError(Task task) {
         return "FAILED".equals(task.phase()) || "NEEDS_ATTENTION".equals(task.phase()) ? GENERATION_FAILED : null;
+    }
+
+    private SourceIssue sourceIssue(Task task, JsonNode node) {
+        var subject = node.path("subject").asText("");
+        if (!Set.of("source", "gallery", "upload", "portrait").contains(subject)) return null;
+        var request = parse(task.request());
+        if (!HAPPYWAN.equals(request.path("model_profile").asText()) || task.confirmation() != null) return null;
+        if ("portrait".equals(subject) && !request.hasNonNull("remake_portrait") && !request.hasNonNull("kling_portrait"))
+            return null;
+        var reason = node.path("reason").asText("");
+        if (!Set.of("restricted_face", "content", "rights", "watermark", "fixed_logo", "uncertain").contains(reason))
+            reason = null;
+        int count = switch (subject) {
+            case "gallery" -> productImageUrls(task).size();
+            case "upload" -> request.path("product").path("image_asset_ids").size();
+            default -> 0;
+        };
+        var image = node.path("image");
+        Integer index = image.isIntegralNumber() && image.canConvertToInt() && image.asInt() >= 1
+                && image.asInt() <= Math.min(count, 48) ? image.asInt() : null;
+        return new SourceIssue(subject, reason, index);
     }
 
     // Recovery actions remain available without exposing the underlying failure details.
@@ -1173,7 +1195,10 @@ public class VideoRemakeService {
                     || parse(task.request()).path("source_portrait_confirmed").asBoolean())) {
                 var time = data.path("issue_second");
                 double seconds = time.asDouble(-1);
-                return summary(task, stage, time.isNumber() && seconds >= 0 && seconds <= 86400 ? seconds : null);
+                var issue = sourceIssue(task, data.path("source_issue"));
+                boolean onTimeline = issue == null || "source".equals(issue.subject());
+                return summary(task, stage, onTimeline && time.isNumber() && seconds >= 0 && seconds <= 86400
+                        ? seconds : null, issue);
             }
             if ((data.path("reference_repair_available").asBoolean(false)||"muse_reference_repair_available".equals(stage))
                     &&!isReferenceRepair(task))

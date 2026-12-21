@@ -1210,7 +1210,8 @@ class VideoRemakeServiceTest {
 
     @ParameterizedTest
     @CsvSource({"source_logo", "source_watermark", "source_interference", "source_motion", "source_visual_uncertain",
-            "source_brand_position", "source_card_image", "source_card_model", "source_face", "source_face_uncertain"})
+            "source_brand_position", "source_card_image", "source_card_model", "source_face", "source_face_uncertain",
+            "source_safety", "source_safety_uncertain"})
     void blockedPreflightHasOnlySafeAdjustmentDataAndReleasesAdmissionOnce(String stage) {
         String req = """
                 {"model_profile":"happywan_remake_v1","_delivery_admitted":true}
@@ -1235,6 +1236,29 @@ class VideoRemakeServiceTest {
         assertFalse(view.toString().contains("private diagnostic"));
         reply.put("issue_second", -1);
         assertNull(service.get("tenant", "actor", ID).issueSecond());
+    }
+
+    @Test
+    void sourceIssueExposesOnlyVerifiedPositionsAndReasons() {
+        var req = """
+                {"model_profile":"happywan_remake_v1","product":{"image_urls":["https://example.com/model.jpg"]}}
+                """;
+        when(store.find("tenant", ID, false)).thenReturn(Optional.of(row("FAILED", req, null)));
+        var data = json.createObjectNode().put("id", ENGINE).put("store_id", "tenant").put("status", "failed")
+                .put("stage", "source_safety").put("issue_second", 0);
+        var issue = data.putObject("source_issue").put("subject", "gallery").put("reason", "rights")
+                .put("image", 1).put("request_id", "private-provider-id");
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(data);
+        var result = service.get("tenant", "actor", ID);
+        assertNull(result.issueSecond());
+        assertEquals(new VideoRemakeService.SourceIssue("gallery", "rights", 1), result.sourceIssue());
+        assertFalse(result.toString().contains("private-provider-id"));
+        issue.put("image", 2).put("reason", "private model description");
+        assertEquals(new VideoRemakeService.SourceIssue("gallery", null, null),
+                service.get("tenant", "actor", ID).sourceIssue());
+        issue.put("subject", "portrait");
+        assertNull(service.get("tenant", "actor", ID).sourceIssue());
+        verifyNoInteractions(charges);
     }
 
     @Test
