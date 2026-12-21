@@ -583,7 +583,7 @@ import { useAdvertisingAccountsStore } from '@/stores/advertisingAccounts';
 import { creationProducts, type CreationProduct } from '@/features/delivery/creationApi';
 import {
   createRemake, confirmTemplateRemake, getRemake, getRemakeCapability, getRemakeResumeQuote, resumeRemake, importRemakeLink, listRemakes, saveRemake, uploadRemakeMedia,
-  type RemakeCapability, type RemakeTask, type RemakeSound, type RemakeUpload, type RemakeVideoSpec,
+  type RemakeCapability, type RemakeInput, type RemakeTask, type RemakeSound, type RemakeUpload, type RemakeVideoSpec,
 } from '@/features/creative/videoRemakeApi';
 import AssetIcon from './AssetIcon.vue';
 import RemakeFilePicker from './RemakeFilePicker.vue';
@@ -1386,6 +1386,31 @@ async function upload(session: RemakeUpload, kind: 'video' | 'image', label: str
   }
 }
 
+async function createWithReminder(input: RemakeInput) {
+  const current = () => alive && input.requestId === requestId && bindingId.value === input.bindingId;
+  let result = await createRemake(input);
+  while (current() && (result.stage === 'duplicate_active' || result.stage === 'duplicate_receipt_pending')) {
+    const pending = result.stage === 'duplicate_receipt_pending';
+    try {
+      await ElMessageBox.confirm(pending
+        ? '相同任务的提交回执尚未确认，未重复创建。请先查看原任务进度。'
+        : '相同素材和设置的任务正在处理。再次新建将分别生成，成功交付后分别扣分。',
+      pending ? '原任务回执待核对' : '已有相同复刻任务', {
+        confirmButtonText: pending ? '查看原任务' : '仍要新建', cancelButtonText: pending ? '返回修改' : '查看原任务',
+        distinguishCancelAndClose: true, closeOnClickModal: false, autofocus: false, type: 'warning',
+      });
+    } catch (action) {
+      if (action === 'cancel' && !pending && current()) await openTask(result.id);
+      else if (action !== 'cancel' && action !== 'close') throw action;
+      return;
+    }
+    if (!current()) return;
+    if (pending) { await openTask(result.id); return; }
+    result = await createRemake(input, result.id);
+  }
+  return current() ? result : undefined;
+}
+
 async function continueSetup() {
   if (busy.value || linkBusy.value || productsPending.value || !sourceMatchingReady.value) return;
   const current = setupStep.value;
@@ -1447,7 +1472,7 @@ async function continueSetup() {
       allowGeneratedActor: allowGeneratedActor.value || undefined,
       allowAlternateCard: allowAlternateCard.value || undefined } : undefined;
     uploadProgress.value = undefined;
-    const result = await createRemake({ requestId, bindingId: bindingId.value, awemeId: awemeId.value,
+    const result = await createWithReminder({ requestId, bindingId: bindingId.value, awemeId: awemeId.value,
       productId: product.qcProductId, referenceId, gallery,
       portraitId: peopleMode || preserve || kling ? undefined : portraitId.value,
       portraitName: peopleMode || preserve || kling ? undefined : portraitName.value, portraitImageId,
@@ -1456,6 +1481,7 @@ async function continueSetup() {
       remake: isHappyWan.value ? { ...remake.value, preview: false, start: remake.value.start || 0,
         mode: !preserve && remake.value.mode === 'edit' && adaptEdit.value ? 'auto' : remake.value.mode,
         end: remake.value.end || undefined, seconds: remake.value.seconds || undefined } : undefined });
+    if (!result) return;
     requestId = crypto.randomUUID();
     lastDraft.value = { id: result.id, portrait: portraitMode.value, cardUrl: cardModelUrl.value,
       generateIfEmpty: useCardModel.value ? allowGeneratedActor.value : generateIfEmpty.value };

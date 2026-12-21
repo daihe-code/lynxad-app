@@ -134,7 +134,9 @@ export const getRemakeResumeQuote = (id: string) =>
 export const resumeRemake = (id: string, quote: RemakeResumeQuote) =>
   apiPost<RemakeTask>(root + '/' + encodeURIComponent(id) + '/resume',
     { checkpoint: quote.checkpoint, points: quote.points }, { ...quiet, timeout: 30000 });
-export const createRemake = (body: RemakeInput) => apiPost<RemakeTask>(root, body, { ...quiet, timeout: 60000 });
+export const createRemake = (body: RemakeInput, acknowledgedTaskId?: string) =>
+  apiPost<RemakeTask>(acknowledgedTaskId ? `${root}?acknowledgedTaskId=${encodeURIComponent(acknowledgedTaskId)}` : root,
+    body, { ...quiet, timeout: 60000 });
 export const confirmTemplateRemake = (id: string, points: number) =>
   apiPost<RemakeTask>(root + '/' + encodeURIComponent(id) + '/confirm',
     { accepted: true, points }, { ...quiet, timeout: 30000 });

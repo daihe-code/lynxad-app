@@ -9,6 +9,38 @@ const source = readFileSync(new URL('../src/pages/creatives/VideoRemakeDialog.vu
 const { descriptor } = parse(source);
 const asJs = code => ts.transpile(code, { target: ts.ScriptTarget.ES2022 });
 
+test('重复任务：查看或关闭不新建，回执未明不能重发，明确再建绑定原 ID 和本次请求', async () => {
+  const body = descriptor.scriptSetup.content.split('async function createWithReminder')[1].split('async function continueSetup')[0];
+  for (const [stage, action, view, repeat] of [
+    ['duplicate_active', 'cancel', true, false],
+    ['duplicate_active', 'close', false, false],
+    ['duplicate_active', 'confirm', false, true],
+    ['duplicate_active', 'changed', false, false],
+    ['duplicate_receipt_pending', 'confirm', true, false],
+    ['duplicate_receipt_pending', 'cancel', false, false],
+  ]) {
+    const calls = [], opened = [], bindingId = { value: 'binding' };
+    const input = { requestId: 'request', bindingId: 'binding' };
+    const submit = runInNewContext(asJs('async function createWithReminder' + body + '; createWithReminder'), {
+      alive: true, requestId: 'request', bindingId,
+      createRemake: async (body, ack) => {
+        calls.push([body, ack]);
+        return ack ? { id: 'new' } : { id: 'original', stage };
+      },
+      openTask: async id => opened.push(id),
+      ElMessageBox: { confirm: async (message, title, options) => {
+        assert.equal(options.distinguishCancelAndClose, true);
+        if (action === 'changed') bindingId.value = 'changed';
+        if (action === 'close' || action === 'cancel') throw action;
+      } },
+    });
+    const created = await submit(input);
+    assert.equal(created?.id, repeat ? 'new' : undefined);
+    assert.deepEqual(opened, view ? ['original'] : []);
+    assert.deepEqual(calls, repeat ? [[input, undefined], [input, 'original']] : [[input, undefined]]);
+  }
+});
+
 test('复核在原任务内完成，未交付显示具体原因且不再挂起', () => {
   assert.doesNotMatch(source, /待调整|待解决/);
   const setup = descriptor.scriptSetup.content;

@@ -28,8 +28,9 @@ public class VideoRemakeController {
     public ApiResponse<VideoRemakeService.View> task(@PathVariable String id) { return ApiResponse.ok(service.get(tenant(), actor(), id)); }
 
     @PostMapping
-    public ApiResponse<VideoRemakeService.View> create(@RequestBody VideoRemakeService.Start request) {
-        return ApiResponse.ok(service.create(tenant(), actor(), request));
+    public ApiResponse<VideoRemakeService.View> create(@RequestBody VideoRemakeService.Start request,
+            @RequestParam(required = false) String acknowledgedTaskId) {
+        return ApiResponse.ok(service.create(tenant(), actor(), request, acknowledgedTaskId));
     }
 
     @PostMapping("/{id}/confirm")

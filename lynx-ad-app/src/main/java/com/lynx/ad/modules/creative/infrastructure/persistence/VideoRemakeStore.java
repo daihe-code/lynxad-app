@@ -5,8 +5,12 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -61,6 +65,36 @@ public class VideoRemakeStore {
     public void finishUpload(String tenant, String id, String asset) {
         jdbc.update("UPDATE creative_video_remake_upload SET asset_id=? WHERE tenant_id=? AND upload_id=?",
                 asset, tenant, id);
+    }
+
+    public void recordDigest(String tenant, String id, String asset, String digest) {
+        jdbc.update("""
+                UPDATE creative_video_remake_upload SET content_sha256=?
+                WHERE tenant_id=? AND upload_id=? AND asset_id=? AND content_sha256 IS NULL
+                """, digest, tenant, id, asset);
+    }
+
+    public Map<String, String> assetKeys(String tenant, String actor, String binding, Set<String> ids) {
+        Map<String, String> keys = new HashMap<>();
+        if (ids.isEmpty()) return keys;
+        new NamedParameterJdbcTemplate(jdbc).query("""
+                SELECT asset_id,content_sha256,source_url FROM creative_video_remake_upload
+                WHERE tenant_id=:tenant AND actor_id=:actor AND binding_id=:binding AND asset_id IN (:ids)
+                """, Map.of("tenant", tenant, "actor", actor, "binding", binding, "ids", ids), row -> {
+            var digest = row.getString("content_sha256");
+            var url = row.getString("source_url");
+            if (digest != null) keys.put(row.getString("asset_id"), "sha256:" + digest);
+            else if (url != null && !url.isBlank()) keys.put(row.getString("asset_id"), "url:" + url);
+        });
+        return keys;
+    }
+
+    public List<Task> inProgress(String tenant, String actor, String binding) {
+        return jdbc.query("""
+                SELECT * FROM creative_video_remake WHERE tenant_id=? AND actor_id=? AND binding_id=?
+                AND phase IN ('CREATING','PLANNING','REVIEW','CONFIRMING','SENDING','GENERATING')
+                ORDER BY created_at DESC,id DESC
+                """, this::task, tenant, actor, binding);
     }
 
     public boolean ownsAsset(String tenant, String actor, String binding, String asset, String kind) {

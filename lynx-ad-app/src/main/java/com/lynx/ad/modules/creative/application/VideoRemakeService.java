@@ -3,6 +3,7 @@ package com.lynx.ad.modules.creative.application;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.common.domain.Ids.UserId;
@@ -28,6 +29,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -134,7 +136,7 @@ public class VideoRemakeService {
         String url = result.path("url").asText();
         store.recordUpload(tenant, actor, binding, id, "video");
         store.recordUploadSource(tenant, id, url, "douyin", "engine");
-        store.finishUpload(tenant, id, asset);
+        finishVerifiedUpload(tenant, id, asset, result.path("sha256").asText(""));
         return Map.of("assetId", asset, "durationSeconds", result.path("duration_seconds").asDouble(),
                 "width", result.path("width").asInt(), "height", result.path("height").asInt(),
                 "sourceUrl", url, "sourcePlatform", "douyin", "downloadMethod", "engine",
@@ -245,8 +247,13 @@ public class VideoRemakeService {
         requireUpload(tenant, actor, binding, id);
         var result = engine.remake("POST", "/uploads/" + id + "/finish" + scope(tenant), null);
         String asset = identifier(result.path("id").asText(), "rpa_");
-        store.finishUpload(tenant, id, asset);
+        finishVerifiedUpload(tenant, id, asset, result.at("/metadata/sha256").asText(""));
         return result;
+    }
+
+    private void finishVerifiedUpload(String tenant, String id, String asset, String digest) {
+        store.finishUpload(tenant, id, asset);
+        if (digest.matches("[0-9a-f]{64}")) store.recordDigest(tenant, id, asset, digest);
     }
 
     private void sendChunks(String tenant, String actor, String binding, String id, Path file) {
@@ -366,6 +373,10 @@ public class VideoRemakeService {
     }
 
     public View create(String tenant, String actor, Start request) {
+        return create(tenant, actor, request, null);
+    }
+
+    public View create(String tenant, String actor, Start request, String acknowledgedTaskId) {
         String id = uuid(request.requestId());
         var existing = store.find(tenant, id, false);
         if (existing.isPresent()) return summary(owned(tenant, actor, id));
@@ -525,12 +536,68 @@ public class VideoRemakeService {
             store.lockWorkspace(tenant);
             var previous = store.find(tenant, id, false);
             if (previous.isPresent()) return summary(owned(tenant, actor, id));
+            var duplicate = matchingTask(tenant, actor, request.bindingId(), payload);
+            if (duplicate != null) {
+                access.requireReadableBinding(tenant, duplicate.binding());
+                if (RECEIPT_PENDING.equals(duplicate.error())) return summary(duplicate, "duplicate_receipt_pending");
+                if (!duplicate.id().equals(acknowledgedTaskId)) return summary(duplicate, "duplicate_active");
+            }
             // The user starts one job here. Its final specification is not known until analysis returns.
             charges.admitPlanning(tenant, admissionKey(id), request.bindingId(), actor);
             payload.put(DELIVERY_ADMITTED, true);
             store.create(tenant, id, actor, request.bindingId(), productName, payload.toString());
             return summary(owned(tenant, actor, id));
         });
+    }
+
+    // Called under the workspace lock. Compare rendered intent, not short-lived
+    // upload IDs, catalog signatures or admission markers. Never mutate the payload.
+    private Task matchingTask(String tenant, String actor, String binding, ObjectNode payload) {
+        var active = store.inProgress(tenant, actor, binding);
+        if (active.isEmpty()) return null;
+        var requested = payload.deepCopy();
+        var candidates = active.stream().map(task -> (ObjectNode) parse(task.request())).toList();
+        var assets = new HashSet<String>();
+        Stream.concat(Stream.of(requested), candidates.stream()).forEach(body -> {
+            assets.add(body.path("source_material_id").asText());
+            body.at("/product/image_asset_ids").forEach(id -> assets.add(id.asText()));
+            assets.addAll(body.findValuesAsText("image_asset_id"));
+        });
+        var keys = store.assetKeys(tenant, actor, binding, assets);
+        normalizeIntent(requested, keys);
+        Task newest = null;
+        for (int i = 0; i < active.size(); i++) {
+            var candidate = candidates.get(i);
+            normalizeIntent(candidate, keys);
+            if (!requested.equals(candidate)) continue;
+            Task match = active.get(i);
+            if (RECEIPT_PENDING.equals(match.error())) return match;
+            if (newest == null) newest = match;
+        }
+        return newest;
+    }
+
+    private static void normalizeIntent(ObjectNode body, Map<String, String> keys) {
+        body.remove(List.of("request_id", DELIVERY_ADMITTED));
+        if (body.hasNonNull("source_material_id")) {
+            String id = body.get("source_material_id").asText();
+            body.put("source_material_id", keys.getOrDefault(id, id));
+        }
+        for (var field : List.of("remake_portrait", "kling_portrait")) {
+            if (body.get(field) instanceof ObjectNode portrait && portrait.hasNonNull("image_asset_id")) {
+                String id = portrait.get("image_asset_id").asText();
+                portrait.put("image_asset_id", keys.getOrDefault(id, id));
+            }
+        }
+        if (body.at("/product/image_asset_ids") instanceof ArrayNode images) {
+            for (int i = 0; i < images.size(); i++) {
+                String id = images.get(i).asText();
+                images.set(i, images.textNode(keys.getOrDefault(id, id)));
+            }
+        }
+        if (body.at("/product/image_urls") instanceof ArrayNode urls) {
+            for (int i = 0; i < urls.size(); i++) urls.set(i, urls.textNode(catalogKey(urls.get(i).asText())));
+        }
     }
 
     public List<View> history(String tenant, String actor) {

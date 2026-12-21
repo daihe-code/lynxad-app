@@ -37,6 +37,10 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
 import org.springframework.core.type.filter.AssignableTypeFilter;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
@@ -57,13 +61,79 @@ class VideoRemakeServiceTest {
     private final CreationQianchuanGateway catalog = mock(CreationQianchuanGateway.class);
     private final LibraryQueryService library = mock(LibraryQueryService.class);
     private final AssetUploadService assets = mock(AssetUploadService.class);
-    private final VideoRemakeService service = new VideoRemakeService(engine, catalog,
+    private final VideoRemakeService service = serviceWith(store);
+
+    private VideoRemakeService serviceWith(VideoRemakeStore store) {
+        return new VideoRemakeService(engine, catalog,
             mock(AccountBindingRegistry.class), mock(WorkspaceAccess.class), charges, new WorkspacePricing(), store,
             mock(CreationAssetImporter.class), assets, library, new TransactionTemplate() {
                 @Override public <T> T execute(TransactionCallback<T> action) {
                     return action.doInTransaction(new SimpleTransactionStatus());
                 }
             }, json);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PostgreSQL", "MySQL"})
+    void warnsWithinSameAccountBeforeAdmissionAndNeverRepostsAnUnknownReceipt(String mode) throws Exception {
+        var ds = new DriverManagerDataSource("jdbc:h2:mem:remake_" + java.util.UUID.randomUUID() + ";MODE=" + mode, "sa", "");
+        try (var connection = ds.getConnection()) {
+            var jdbc = new JdbcTemplate(ds);
+            String folder = "db/migration" + ("MySQL".equals(mode) ? "-mysql/" : "/");
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource(folder + "V59__creative_video_remake.sql"));
+            jdbc.execute("ALTER TABLE creative_video_remake_upload ADD COLUMN source_url VARCHAR(1024)");
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource(folder + "V101__remake_upload_digest.sql"));
+            jdbc.execute("CREATE TABLE sys_tenant(id VARCHAR(128) PRIMARY KEY)");
+            jdbc.update("INSERT INTO sys_tenant(id) VALUES('tenant')");
+            var db = new VideoRemakeStore(jdbc);
+            var api = serviceWith(db);
+            String original = "rpa_" + "1".repeat(32), reupload = "rpa_" + "2".repeat(32);
+            for (String asset : List.of(original, reupload)) {
+                db.recordUpload("tenant", "actor", "binding", asset, "video");
+                db.finishUpload("tenant", asset, asset);
+                db.recordDigest("tenant", asset, asset, "f".repeat(64));
+            }
+            var product = new Product("p", "123", "水杯", null, null, "https://example.com/cover.png",
+                    "家居", null, List.of(), List.of());
+            when(catalog.restorable(new TenantId("tenant"), "binding", "douyin", List.of("123"))).thenReturn(List.of(product));
+            when(engine.remake("GET", "/capabilities", null)).thenReturn(json.createObjectNode()
+                    .put("source_matching_available", true).put("product_people_supported", true)
+                    .put("model_profile", "happywan_remake_v1"));
+            String body = """
+                    {"requestId":"%s","bindingId":"binding","awemeId":"douyin","productId":"123","referenceId":"%s",
+                     "productPeopleMode":"none","rightsConfirmed":true,"followSource":true,
+                     "remake":{"mode":"auto","audio":"%s","orientation":"source","start":0}}
+                    """;
+            var type = VideoRemakeService.Start.class;
+            var first = json.readValue(body.formatted(ID, original, "auto"), type);
+            String next = java.util.UUID.randomUUID().toString();
+            var matching = json.readValue(body.formatted(next, reupload, "auto"), type);
+            assertEquals(ID, api.create("tenant", "actor", first).id());
+            assertNull(api.create("tenant", "actor", first).stage());
+            assertTrue(db.inProgress("tenant", "other", "binding").isEmpty());
+            assertTrue(db.inProgress("tenant", "actor", "other").isEmpty());
+            assertTrue(db.inProgress("other", "actor", "binding").isEmpty());
+            assertThrows(BizException.class, () -> api.create("tenant", "other", matching, ID));
+            var warning = api.create("tenant", "actor", matching);
+            assertEquals("duplicate_active", warning.stage());
+            assertEquals(ID, warning.id());
+            assertEquals(ID, api.create("tenant", "actor", matching, next).id());
+            verify(charges, times(1)).admitPlanning(any(), any(), any(), any());
+            assertEquals(next, api.create("tenant", "actor", matching, ID).id());
+            jdbc.update("UPDATE creative_video_remake SET phase='GENERATING',error_message=? WHERE id=?",
+                    "原提交结果待确认，未重复提交", ID);
+            String third = java.util.UUID.randomUUID().toString();
+            var retry = json.readValue(body.formatted(third, reupload, "auto"), type);
+            assertEquals("duplicate_receipt_pending", api.create("tenant", "actor", retry, ID).stage());
+            verify(charges, times(2)).admitPlanning(any(), any(), any(), any());
+            var changed = json.readValue(body.formatted(third, reupload, "silent"), type);
+            assertEquals(third, api.create("tenant", "actor", changed).id());
+            jdbc.update("UPDATE creative_video_remake SET phase='SUCCEEDED'");
+            String finalId = java.util.UUID.randomUUID().toString();
+            assertEquals(finalId, api.create("tenant", "actor", json.readValue(body.formatted(finalId, reupload, "auto"), type)).id());
+            verify(charges, times(4)).admitPlanning(any(), any(), any(), any());
+        }
+    }
 
     @Test
     void resumeUsesReviewedCheckpointAndOnlyReservesTheUnfinishedWork() {
