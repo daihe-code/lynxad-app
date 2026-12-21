@@ -701,6 +701,12 @@ class VideoRemakeServiceTest {
             assertThrows(BizException.class, () -> service.create("tenant", "actor", request));
             status.put("card_fallback_supported", true);
         }
+        if (allowGenerated) {
+            var alternate = json.readValue(data.replace("\"catalogUrls\":",
+                    "\"allowAlternateCard\":true,\"catalogUrls\":").replace("model.jpg", "model.jpg?signature=old"), VideoRemakeService.Start.class);
+            assertThrows(BizException.class, () -> service.create("tenant", "actor", alternate));
+            status.put("alternate_card_supported", true);
+        }
         for (String invalid : List.of(data.replace("portraitTermsConfirmed\":true", "portraitTermsConfirmed\":false"),
                 data.replace("cardModelUrl\":\"https://example.com", "cardModelUrl\":\"https://external.example"),
                 data.replace("product.jpg\",\"https://example.com/model.jpg", "product.jpg"),
@@ -723,6 +729,21 @@ class VideoRemakeServiceTest {
         assertTrue(payload.at("/card_portrait/adult_confirmed").booleanValue());
         assertEquals(allowGenerated, payload.at("/card_portrait/allow_generated_actor").asBoolean());
         assertEquals(allowGenerated, payload.path("card_portrait").has("allow_generated_actor"));
+        assertFalse(payload.path("card_portrait").has("allow_alternate_card"));
+        if (allowGenerated) {
+            for (int i = 0; i < 12; i++) {
+                String next = java.util.UUID.randomUUID().toString();
+                when(store.find("tenant", next, false)).thenReturn(Optional.empty(), Optional.empty(), Optional.of(row("CREATING")));
+                var alternate = json.readValue(data.replace(ID, next).replace("\"catalogUrls\":",
+                        "\"allowAlternateCard\":true,\"catalogUrls\":").replace("model.jpg", "model.jpg?signature=old"),
+                        VideoRemakeService.Start.class);
+                service.create("tenant", "actor", alternate);
+                verify(store).create(eq("tenant"), eq(next), eq("actor"), eq("binding"), eq("商品"), captured.capture());
+                var sent = json.readTree(captured.getValue());
+                assertTrue(sent.at("/card_portrait/allow_alternate_card").asBoolean());
+                assertEquals(gallery.getLast(), sent.at("/product/image_urls/1").asText());
+            }
+        }
         assertTrue(payload.at("/remake/reuse_music").booleanValue());
         assertFalse(payload.has("source_portrait_confirmed") || payload.has("remake_portrait"));
     }
@@ -1097,6 +1118,24 @@ class VideoRemakeServiceTest {
         verify(store).update(eq(waiting), anyString(), eq("REVIEW"), eq(ENGINE), isNull(), eq(30L));
         verifyNoInteractions(charges);
         verify(engine, never()).remake(eq("POST"), anyString(), any());
+    }
+
+    @Test
+    void happyWanNetworkRecoveryValidatesAuthorizationAndUsesOneRecoveryKey() {
+        var task = row("GENERATING", "{\"model_profile\":\"happywan_remake_v1\"}");
+        when(store.due()).thenReturn(List.of(task));
+        when(store.claim(eq(task), anyString())).thenReturn(true);
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(
+                json.createObjectNode().put("id", ENGINE).put("store_id", "tenant").put("status", "needs_attention")
+                        .put("model_profile", "happywan_remake_v1").put("stage","waiting_network").put("receipt_recoverable", true));
+        var body = json.createObjectNode().put("store_id","tenant").put("request_id","receipt-" + ID);
+        when(engine.remake("POST", TASK_PATH + "/resume", body)).thenReturn(
+                json.createObjectNode().put("id", ENGINE).put("store_id","tenant").put("status","review_queued"));
+        service.advance();
+        verify(charges).validate(eq("tenant"), anyString());
+        verify(engine).remake("POST", TASK_PATH + "/resume", body);
+        verify(store).update(eq(task), anyString(), eq("GENERATING"), eq(ENGINE), isNull(), eq(8L));
+        verify(charges, never()).finish(anyString(), anyString(), any());
     }
 
     @Test

@@ -166,11 +166,19 @@ test('复刻提交直接生成，选段和旧表单数据不会开启预算确�
   assert.doesNotMatch(descriptor.template.content, /remake\.preview|确认预算并生成|确认后再生成/);
   const options = descriptor.scriptSetup.content.split('remake: isHappyWan.value ? ')[1].split(' : undefined });')[0];
   const input = runInNewContext('(' + options + ')', {
+    preserve: false, adaptEdit: { value: false },
     remake: { value: { start: 12, end: 37, seconds: 25, mode: 'reference', preview: true } },
   });
   assert.equal(input.preview, false);
   assert.equal(input.mode, 'reference');
   assert.equal(input.end - input.start, input.seconds);
+  for (const [preserve, adapt, expected] of [[true, true, 'edit'], [false, false, 'edit'], [false, true, 'auto']]) {
+    const payload = runInNewContext('(' + options + ')', {
+      preserve, adaptEdit: { value: adapt }, remake: { value: { mode: 'edit', audio: 'auto' } },
+    });
+    assert.equal(payload.mode, expected);
+    assert.equal(payload.preview, false);
+  }
 });
 
 test('长参考片按选段长度校验，不限制起点为前 120 秒', () => {

@@ -38,7 +38,7 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
     if path.endswith("/video-remakes/capability"):
         return dict(modelProfile="happywan_remake_v1", ready=True, subscribed=True,
                     productPeopleSupported=True, sourcePeopleSupported=True, sourceMatchingAvailable=True,
-                    cardModelSupported=True, cardFallbackSupported=fallback_supported,
+                    cardModelSupported=True, cardFallbackSupported=fallback_supported, alternateCardSupported=True,
                     pointsPerSecond={"720p": 65}, availablePoints=15000)
     if path.endswith("/uploads/link"):
         return dict(assetId="issued", durationSeconds=17, width=720, height=1280, status="ready")
@@ -135,6 +135,12 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             if fallback_supported:
                 expect(fallback).to_be_checked(checked=not opt_out)
             grant.check()
+            other = page.get_by_role("checkbox", name=re.compile("首选图不可用时"))
+            other.check()
+            expect(grant).not_to_be_checked()
+            expect(advance).to_be_disabled()
+            other.uncheck()
+            grant.check()
             page.screenshot(path=OUT / f"card-{width}.png", animations="disabled")
         elif preserve:
             actor = page.locator('.remake-person-options input[value="source"]')
@@ -201,6 +207,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             assert data["productPeopleMode"] == "card" and data["portraitTermsConfirmed"]
             assert data["gallery"]["cardModelUrl"] == "https://local.test/product.svg?card=2"
             assert data["gallery"].get("allowGeneratedActor") == (True if enabled else None)
+            assert "allowAlternateCard" not in data["gallery"]
             assert data["remake"]["reuseMusic"] and data["remake"]["reuseVoice"]
             assert not set(data).intersection({"preserveSourcePeople", "portraitImageId", "portraitId", "portraitName"})
             assert not errors, errors
@@ -251,6 +258,12 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
                 expect(audio.locator('[value="native"]')).to_have_js_property("disabled", True)
 
         mode.select_option("edit")
+        adapt = page.get_by_role("checkbox", name=re.compile("无法直接换品时"))
+        expect(adapt).not_to_be_checked()
+        adapt.check()
+        mode.select_option("reference")
+        mode.select_option("edit")
+        expect(adapt).not_to_be_checked()
         for value, effect in (("native", "根据画面同步生成人物对白、动作音效和环境声"), ("narration", "画外音讲解"),
                               ("silent", "不含人声"), ("auto", "原片的人声和音乐")):
             audio.select_option(value)

@@ -17,6 +17,7 @@ export interface RemakeCapability {
   sourcePeopleSupported?: boolean;
   cardModelSupported?: boolean;
   cardFallbackSupported?: boolean;
+  alternateCardSupported?: boolean;
   productPeopleSupported?: boolean;
 }
 
@@ -75,7 +76,7 @@ export interface RemakeInput {
   awemeId: string;
   productId: string;
   referenceId: string;
-  gallery?: { catalogUrls: string[]; uploadIds: string[]; cardModelUrl?: string; allowGeneratedActor?: boolean };
+  gallery?: { catalogUrls: string[]; uploadIds: string[]; cardModelUrl?: string; allowGeneratedActor?: boolean; allowAlternateCard?: boolean };
   portraitId?: string;
   portraitName?: string;
   portraitImageId?: string;

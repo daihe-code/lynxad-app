@@ -30,12 +30,6 @@ public class VideoRemakeStore {
         jdbc.queryForList("SELECT id FROM sys_tenant WHERE id=? FOR UPDATE", String.class, tenant);
     }
 
-    public int recent(String tenant, String actor) {
-        return jdbc.queryForObject("""
-                SELECT COUNT(*) FROM creative_video_remake WHERE tenant_id=? AND actor_id=? AND created_at>=?
-                """, Integer.class, tenant, actor, Timestamp.from(Instant.now().minusSeconds(86400)));
-    }
-
     public void recordUpload(String tenant, String actor, String binding, String id, String kind) {
         try {
             jdbc.update("""

@@ -102,7 +102,7 @@ public class VideoRemakeService {
                              boolean kling4Available, BigDecimal availablePoints, boolean sourceMatchingHd,
                              boolean sourceMatchingAvailable, boolean sourcePeopleSupported, boolean productPeopleSupported,
                              Map<String, BigDecimal> pointsPerSecond, boolean museAvailable, String modelProfile,
-                             boolean cardModelSupported, boolean cardFallbackSupported) {}
+                             boolean cardModelSupported, boolean cardFallbackSupported, boolean alternateCardSupported) {}
     public record Upload(String requestId, String mediaType, String filename, long size, String sha256) {}
     private static final String HAPPYWAN = "happywan_remake_v1";
 
@@ -139,7 +139,8 @@ public class VideoRemakeService {
                 "sourceUrl", url, "sourcePlatform", "douyin", "downloadMethod", "engine",
                 "status", state, "preview", result.path("preview").asText());
     }
-    public record Gallery(List<String> catalogUrls, List<String> uploadIds, String cardModelUrl, boolean allowGeneratedActor) {}
+    public record Gallery(List<String> catalogUrls, List<String> uploadIds, String cardModelUrl,
+                          boolean allowGeneratedActor, boolean allowAlternateCard) {}
     @JsonIgnoreProperties({"facts", "productImageId", "productImageIds", "productImages", "adNotices"})
     public record Start(String requestId, String bindingId, String awemeId, String productId,
                         String referenceId, String portraitId, String portraitName,
@@ -188,7 +189,7 @@ public class VideoRemakeService {
     public Capability capability(String tenant) {
         var membership = charges.access(tenant);
         var rate = pricing.rate("video");
-        if (!membership.enabled()) return new Capability(false, false, null, rate, false, null, false, false, false, false, Map.of(), false, null, false, false);
+        if (!membership.enabled()) return new Capability(false, false, null, rate, false, null, false, false, false, false, Map.of(), false, null, false, false, false);
         var pointsPerSecond = Map.of("720p", pricing.rate(WorkspacePricing.REMAKE_720P_SECOND),
                 "1080p", pricing.rate(WorkspacePricing.REMAKE_1080P_SECOND));
         try {
@@ -199,10 +200,11 @@ public class VideoRemakeService {
                     status.path("source_matching_available").asBoolean(), status.path("source_people_supported").asBoolean(),
                     status.path("product_people_supported").asBoolean(), pointsPerSecond,
                     status.path("muse_available").asBoolean(), status.path("model_profile").asText(null),
-                    status.path("card_model_supported").asBoolean(), status.path("card_fallback_supported").asBoolean());
+                    status.path("card_model_supported").asBoolean(), status.path("card_fallback_supported").asBoolean(),
+                    status.path("alternate_card_supported").asBoolean());
         } catch (RemakeEngineError ex) {
             return new Capability(false, true, membership.balanceStatus().name(), rate, false,
-                    membership.availablePoints(), false, false, false, false, pointsPerSecond, false, null, false, false);
+                    membership.availablePoints(), false, false, false, false, pointsPerSecond, false, null, false, false, false);
         }
     }
 
@@ -380,6 +382,9 @@ public class VideoRemakeService {
         var selection = request.gallery();
         String cardUrl = selection == null ? null : selection.cardModelUrl();
         boolean allowGeneratedActor = selection != null && selection.allowGeneratedActor();
+        boolean alternateCard = selection != null && selection.allowAlternateCard();
+        if (alternateCard && (!card || selection.catalogUrls() == null || selection.catalogUrls().size() < 2))
+            throw input("请选择至少两张已授权的同款商品卡图");
         if ((!card && allowGeneratedActor) || card != (cardUrl != null) || (card && (request.remake() == null || !request.followSource()
                 || !Set.of("auto", "reference", "idea").contains(String.valueOf(request.remake().mode()))))) {
             throw input("请选择商品卡模特图片及兼容的重拍方式");
@@ -416,10 +421,13 @@ public class VideoRemakeService {
                     || urls.size() + ids.size() == 0 || urls.stream().distinct().count() != urls.size()
                     || ids.stream().distinct().count() != ids.size()) throw input("请检查商品参考图数量");
             // No client URL may reach the engine unless present in the current product catalog.
-            if (urls.stream().anyMatch(java.util.Objects::isNull) || !productImages.containsAll(urls))
+            if (card && !urls.contains(cardUrl)) throw input("请选择当前商品卡中的模特图片");
+            int selectedIndex = card ? urls.indexOf(cardUrl) : -1;
+            var catalog = productImages;
+            productImages = urls.stream().map(url -> currentCatalogUrl(url, catalog)).toList();
+            if (productImages.stream().distinct().count() != urls.size())
                 throw input("商品图片已更新，请重新选择商品");
-            productImages = urls;
-            if (card && !productImages.contains(cardUrl)) throw input("请选择当前商品卡中的模特图片");
+            if (card) cardUrl = productImages.get(selectedIndex);
             if (!ids.isEmpty()) {
                 var uploads = target.putArray("image_asset_ids");
                 for (String upload : ids) {
@@ -451,6 +459,7 @@ public class VideoRemakeService {
                     || capability.path("template_single_chat_available").asBoolean();
             if (card && (!HAPPYWAN.equals(capability.path("model_profile").asText())
                     || !capability.path("card_model_supported").asBoolean()
+                    || (alternateCard && !capability.path("alternate_card_supported").asBoolean())
                     || (allowGeneratedActor && !capability.path("card_fallback_supported").asBoolean()))) {
                 throw input("当前复刻服务暂不支持商品卡模特，请刷新后重试");
             }
@@ -460,6 +469,7 @@ public class VideoRemakeService {
                     var cast = payload.putObject("card_portrait").put("catalog_index", productImages.indexOf(cardUrl) + 1)
                             .put("rights_confirmed", true).put("adult_confirmed", true);
                     if (allowGeneratedActor) cast.put("allow_generated_actor", true);
+                    if (alternateCard) cast.put("allow_alternate_card", true);
                 }
                 if (request.preserveSourcePeople()) payload.put("source_portrait_confirmed", true);
                 if (!skipPortrait && (request.portraitImageId() == null || request.portraitImageId().isBlank()))
@@ -513,7 +523,6 @@ public class VideoRemakeService {
             store.lockWorkspace(tenant);
             var previous = store.find(tenant, id, false);
             if (previous.isPresent()) return summary(owned(tenant, actor, id));
-            if (store.recent(tenant, actor) >= 10) throw input("近 24 小时的复刻分析次数已用完");
             // The user starts one job here. Its final specification is not known until analysis returns.
             charges.admitPlanning(tenant, admissionKey(id), request.bindingId(), actor);
             payload.put(DELIVERY_ADMITTED, true);
@@ -949,7 +958,20 @@ public class VideoRemakeService {
             // The engine no longer schedules this task; a receipt without a verified video is not a delivery.
             case "needs_attention" -> {
                 if (HAPPYWAN.equals(parse(task.request()).path("model_profile").asText())) {
-                    // Poll the original task only. Do not release or settle against an unknown submission.
+                    // Resume the same job once, only on a verified receipt after exhausted GETs.
+                    // A lost /resume response can safely reuse this request key.
+                    if (!stopping && paid && task.confirmation() != null
+                            && HAPPYWAN.equals(current.path("model_profile").asText())
+                            && "waiting_network".equals(current.path("stage").asText())
+                            && current.path("receipt_recoverable").isBoolean() && current.path("receipt_recoverable").asBoolean()) {
+                        charges.validate(task.tenant(), chargeKey(task));
+                        var body = json.createObjectNode().put("store_id", task.tenant()).put("request_id", "receipt-" + task.id());
+                        var resumed = engine.remake("POST", path(task) + "/resume", body);
+                        if (!task.engine().equals(resumed.path("id").asText()) || !task.tenant().equals(resumed.path("store_id").asText()))
+                            throw input("复刻恢复回执待核对");
+                        store.update(task, token, "GENERATING", task.engine(), null, 8);
+                        return;
+                    }
                     store.update(task, token, paid ? "GENERATING" : "PLANNING", task.engine(),
                             "原提交结果待确认，未重复提交", 120);
                 } else fail(task, token, NO_DELIVERABLE_VIDEO, paid);
@@ -1273,6 +1295,25 @@ public class VideoRemakeService {
     private JsonNode parse(String value) {
         try { return json.readTree(value); }
         catch (java.io.IOException ex) { throw new IllegalStateException("Invalid stored remake request", ex); }
+    }
+
+    // Refresh expiring signatures only. Never guess a different path, variant, host or product.
+    private String currentCatalogUrl(String url, List<String> catalog) {
+        if (url != null && catalog.contains(url)) return url;
+        if (url != null && isProductImageUrl(url)) {
+            var matches = catalog.stream().filter(item -> catalogKey(item).equals(catalogKey(url))).toList();
+            if (matches.size() == 1) return matches.getFirst();
+        }
+        throw input("商品图片已更新，请重新选择商品");
+    }
+
+    private static String catalogKey(String url) {
+        int query = url.indexOf('?');
+        if (query < 0) return url;
+        String params = String.join("&", Arrays.stream(url.substring(query + 1).split("&"))
+                .filter(p -> !p.matches("(?i)(expires|signature|ossaccesskeyid|x-expires|x-signature|x-oss-signature|x-oss-date|x-oss-expires)=.*"))
+                .toList());
+        return url.substring(0, query) + (params.isEmpty() ? "" : "?" + params);
     }
 
     private static boolean isProductImageUrl(String url) {
