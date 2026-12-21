@@ -55,7 +55,8 @@ public class VideoRemakeService {
     private static final String OUTPUT_BRAND_ISSUE = "output_brand_unconfirmed";
     private static final Set<String> SOURCE_ISSUES = Set.of("source_incompatible", "source_face", "source_logo",
             "source_safety", "source_safety_uncertain", "source_edit_mismatch", "source_gallery", "source_model_ratio",
-            "source_watermark", "source_interference", "source_motion", "source_visual_uncertain",
+            "source_watermark", "source_overlay_uncertain", "source_overlay_short",
+            "source_interference", "source_motion", "source_visual_uncertain",
             "source_model_product_image", "source_model_incompatible", "source_brand_position",
             "source_card_model", "source_card_image", "source_face_uncertain");
     private static final String NO_DELIVERABLE_VIDEO = "本次未生成可交付的视频。";
@@ -105,7 +106,8 @@ public class VideoRemakeService {
                              boolean kling4Available, BigDecimal availablePoints, boolean sourceMatchingHd,
                              boolean sourceMatchingAvailable, boolean sourcePeopleSupported, boolean productPeopleSupported,
                              Map<String, BigDecimal> pointsPerSecond, boolean museAvailable, String modelProfile,
-                             boolean cardModelSupported, boolean cardFallbackSupported, boolean alternateCardSupported) {}
+                             boolean cardModelSupported, boolean cardFallbackSupported, boolean alternateCardSupported,
+                             boolean platformOverlaySupported) {}
     public record Upload(String requestId, String mediaType, String filename, long size, String sha256) {}
     private static final String HAPPYWAN = "happywan_remake_v1";
 
@@ -114,7 +116,12 @@ public class VideoRemakeService {
     }
     public record RemakeOptions(String mode, String audio, String instruction, Double start, Double end,
                                 String orientation, Integer seconds, Boolean preview, Boolean reuseMusic, Boolean reuseVoice,
-                                Boolean reuseSinging) {
+                                Boolean reuseSinging, Boolean processPlatformOverlay) {
+        public RemakeOptions(String mode, String audio, String instruction, Double start, Double end,
+                             String orientation, Integer seconds, Boolean preview, Boolean reuseMusic, Boolean reuseVoice,
+                             Boolean reuseSinging) {
+            this(mode, audio, instruction, start, end, orientation, seconds, preview, reuseMusic, reuseVoice, reuseSinging, false);
+        }
         public RemakeOptions(String mode, String audio, String instruction, Double start, Double end,
                              String orientation, Integer seconds, Boolean preview) {
             this(mode, audio, instruction, start, end, orientation, seconds, preview, false, false, false);
@@ -193,7 +200,7 @@ public class VideoRemakeService {
     public Capability capability(String tenant) {
         var membership = charges.access(tenant);
         var rate = pricing.rate("video");
-        if (!membership.enabled()) return new Capability(false, false, null, rate, false, null, false, false, false, false, Map.of(), false, null, false, false, false);
+        if (!membership.enabled()) return new Capability(false, false, null, rate, false, null, false, false, false, false, Map.of(), false, null, false, false, false, false);
         var pointsPerSecond = Map.of("720p", pricing.rate(WorkspacePricing.REMAKE_720P_SECOND),
                 "1080p", pricing.rate(WorkspacePricing.REMAKE_1080P_SECOND));
         try {
@@ -205,10 +212,10 @@ public class VideoRemakeService {
                     status.path("product_people_supported").asBoolean(), pointsPerSecond,
                     status.path("muse_available").asBoolean(), status.path("model_profile").asText(null),
                     status.path("card_model_supported").asBoolean(), status.path("card_fallback_supported").asBoolean(),
-                    status.path("alternate_card_supported").asBoolean());
+                    status.path("alternate_card_supported").asBoolean(), status.path("platform_overlay_supported").asBoolean());
         } catch (RemakeEngineError ex) {
             return new Capability(false, true, membership.balanceStatus().name(), rate, false,
-                    membership.availablePoints(), false, false, false, false, pointsPerSecond, false, null, false, false, false);
+                    membership.availablePoints(), false, false, false, false, pointsPerSecond, false, null, false, false, false, false);
         }
     }
 
@@ -478,6 +485,14 @@ public class VideoRemakeService {
             }
             if (HAPPYWAN.equals(capability.path("model_profile").asText())) {
                 applyHappyWan(payload, request.remake());
+                if (Boolean.TRUE.equals(request.remake().processPlatformOverlay())) {
+                    if (!capability.path("platform_overlay_supported").asBoolean())
+                        throw input("平台角标处理服务尚未就绪，请刷新后重试");
+                    var intent = (ObjectNode) payload.get("remake");
+                    intent.put("process_platform_overlay", true);
+                    store.matchingVideo(tenant, actor, request.bindingId(), request.referenceId())
+                            .ifPresent(match -> intent.put("matching_source_id", match));
+                }
                 if (card) {
                     var cast = payload.putObject("card_portrait").put("catalog_index", productImages.indexOf(cardUrl) + 1)
                             .put("rights_confirmed", true).put("adult_confirmed", true);
@@ -579,6 +594,8 @@ public class VideoRemakeService {
 
     private static void normalizeIntent(ObjectNode body, Map<String, String> keys) {
         body.remove(List.of("request_id", DELIVERY_ADMITTED));
+        // A newly available local candidate must not hide an existing in-flight submission.
+        if (body.get("remake") instanceof ObjectNode intent) intent.remove("matching_source_id");
         if (body.hasNonNull("source_material_id")) {
             String id = body.get("source_material_id").asText();
             body.put("source_material_id", keys.getOrDefault(id, id));

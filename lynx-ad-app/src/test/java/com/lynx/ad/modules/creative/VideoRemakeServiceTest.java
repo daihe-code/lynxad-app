@@ -75,6 +75,56 @@ class VideoRemakeServiceTest {
 
     @ParameterizedTest
     @CsvSource({"PostgreSQL", "MySQL"})
+    void overlayConsentOnlyAdmitsSameActorsMatchingVideoWhenWorkerReady(String mode) throws Exception {
+        var ds = new DriverManagerDataSource("jdbc:h2:mem:overlay_" + java.util.UUID.randomUUID() + ";MODE=" + mode, "sa", "");
+        try (var connection = ds.getConnection()) {
+            var jdbc = new JdbcTemplate(ds);
+            String folder = "db/migration" + ("MySQL".equals(mode) ? "-mysql/" : "/");
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource(folder + "V59__creative_video_remake.sql"));
+            for (var column : List.of("source_url", "source_platform", "download_method", "content_sha256"))
+                jdbc.execute("ALTER TABLE creative_video_remake_upload ADD COLUMN " + column + " VARCHAR(1024)");
+            jdbc.execute("CREATE TABLE sys_tenant(id VARCHAR(128) PRIMARY KEY)");
+            jdbc.update("INSERT INTO sys_tenant(id) VALUES('tenant')");
+            var db = new VideoRemakeStore(jdbc);
+            String source = "rpa_" + "0".repeat(32), matched = "rpa_" + "5".repeat(32);
+            for (int n = 0; n <= 5; n++) {
+                String id = "rpa_" + String.valueOf(n).repeat(32);
+                var tenant = n == 1 ? "other" : "tenant";
+                db.recordUpload(tenant, n == 2 ? "other" : "actor", n == 3 ? "other" : "binding", id, "video");
+                db.finishUpload(tenant, id, id);
+                db.recordUploadSource(tenant, id, n == 4 ? "other" : "same-link", "douyin", "engine");
+                db.recordDigest(tenant, id, id, String.valueOf(n).repeat(64));
+            }
+            var api = serviceWith(db);
+            var product = new Product("p", "123", "水杯", null, null, "https://example.com/cover.png",
+                    "家居", null, List.of(), List.of());
+            when(catalog.restorable(new TenantId("tenant"), "binding", "douyin", List.of("123"))).thenReturn(List.of(product));
+            var capabilities = json.createObjectNode().put("source_matching_available", true)
+                    .put("product_people_supported", true).put("model_profile", "happywan_remake_v1");
+            when(engine.remake("GET", "/capabilities", null)).thenReturn(capabilities);
+            var body = """
+                    {"requestId":"%s","bindingId":"binding","awemeId":"douyin","productId":"123","referenceId":"%s",
+                     "productPeopleMode":"none","rightsConfirmed":true,"followSource":true,
+                     "remake":{"mode":"auto","audio":"silent","orientation":"source","start":0,"processPlatformOverlay":true}}
+                    """;
+            var request = json.readValue(body.formatted(ID, source), VideoRemakeService.Start.class);
+            assertThrows(BizException.class, () -> api.create("tenant", "actor", request));
+            verify(charges, never()).admitPlanning(any(), any(), any(), any());
+            capabilities.put("platform_overlay_supported", true);
+            api.create("tenant", "actor", request);
+            var intent = json.readTree(db.find("tenant", ID, false).orElseThrow().request()).path("remake");
+            assertTrue(intent.path("process_platform_overlay").asBoolean());
+            assertEquals(matched, intent.path("matching_source_id").asText());
+            jdbc.update("DELETE FROM creative_video_remake_upload WHERE asset_id=?", matched);
+            assertTrue(db.matchingVideo("tenant", "actor", "binding", source).isEmpty());
+            var retry = json.readValue(body.formatted(java.util.UUID.randomUUID(), source), VideoRemakeService.Start.class);
+            assertEquals("duplicate_active", api.create("tenant", "actor", retry).stage());
+            verify(charges, times(1)).admitPlanning(any(), any(), any(), any());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PostgreSQL", "MySQL"})
     void warnsWithinSameAccountBeforeAdmissionAndNeverRepostsAnUnknownReceipt(String mode) throws Exception {
         var ds = new DriverManagerDataSource("jdbc:h2:mem:remake_" + java.util.UUID.randomUUID() + ";MODE=" + mode, "sa", "");
         try (var connection = ds.getConnection()) {

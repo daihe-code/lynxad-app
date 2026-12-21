@@ -89,11 +89,17 @@ test('原片声音分项授权，换片、撤回授权或切到静音/创意模�
   const form = runInNewContext(asJs('const remake = ' + code + '; remake.value'), {
     ref: value => ({ value }), computed: fn => ({ get value() { return fn(); } }),
     watch: (_, callback) => watches.push(callback), crypto: { randomUUID: () => 'id' },
-    rights: {}, referenceLinkUrl: {}, referenceSource: {}, reference: {}, bindingId: {},
+    rights: {}, referenceLinkUrl: {}, referenceSource: {}, reference: {}, libraryVideo: {}, bindingId: {},
     referenceLinkAssetId: {}, requestId: '', setupIssue: {},
   });
   assert.equal(form.reuseVoice || form.reuseMusic || form.reuseSinging, false);
-  const [revoke, replace, update] = watches;
+  const [clearOverlay, revoke, replace, update] = watches;
+  assert.equal(form.processPlatformOverlay, false);
+  form.processPlatformOverlay = true;
+  update();
+  assert.equal(form.processPlatformOverlay, true);
+  clearOverlay();
+  assert.equal(form.processPlatformOverlay, false);
   form.reuseSinging = true;
   update();
   assert.equal(form.reuseSinging, false);

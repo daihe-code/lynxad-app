@@ -18,6 +18,7 @@ export interface RemakeCapability {
   cardModelSupported?: boolean;
   cardFallbackSupported?: boolean;
   alternateCardSupported?: boolean;
+  platformOverlaySupported?: boolean;
   productPeopleSupported?: boolean;
 }
 
@@ -67,7 +68,8 @@ export interface RemakeTask {
   createdAt: string;
   assetId?: string;
   plan?: { title?: string; shots?: RemakeShot[]; hook?: string; product_action?: string; script?: string; sound_summary?: string;
-    adapted?: boolean; mode?: string; card_model?: boolean; generated_actor?: boolean; image_reshoot?: boolean };
+    adapted?: boolean; mode?: string; card_model?: boolean; generated_actor?: boolean; image_reshoot?: boolean;
+    platform_overlay?: { method: 'local' | 'matched' | 'tail'; trimmed_seconds: number; reshoot?: number[][] } };
   videoUrl?: string;
   coverUrl?: string;
   adNotices?: string[];
@@ -91,6 +93,7 @@ export interface RemakeInput {
   preserveSourcePeople?: boolean;
   productPeopleMode?: 'auto' | 'none' | 'card';
   remake?: RemakeSound & {
+    processPlatformOverlay?: boolean;
     mode: string; orientation: string; instruction: string;
     start?: number; end?: number; seconds?: number; preview: false;
   };

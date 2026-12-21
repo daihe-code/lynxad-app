@@ -39,6 +39,7 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
         return dict(modelProfile="happywan_remake_v1", ready=True, subscribed=True,
                     productPeopleSupported=True, sourcePeopleSupported=True, sourceMatchingAvailable=True,
                     cardModelSupported=True, cardFallbackSupported=fallback_supported, alternateCardSupported=True,
+                    platformOverlaySupported=fallback_supported,
                     pointsPerSecond={"720p": 65}, availablePoints=15000)
     if path.endswith("/uploads/link"):
         return dict(assetId="issued", durationSeconds=17, width=720, height=1280, status="ready")
@@ -66,6 +67,8 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
         return dict(id="task", phase="SUCCEEDED", product="示例运动上衣", createdAt="2026-12-20T12:00:00Z",
                     requestedSound=dict(audio=audio, reuseMusic=True, reuseSinging=False, reuseVoice=False),
                     plan=dict(sound_summary=delivered + " · 曲库配乐",
+                              platform_overlay=(dict(method="local", trimmed_seconds=3.08)
+                                                if submissions[0]["remake"].get("processPlatformOverlay") else None),
                               generated_actor=generated, image_reshoot=generated,
                               card_model=submissions[0].get("productPeopleMode") == "card" and not generated))
     return []
@@ -173,6 +176,13 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
         advance.click()
         controls = page.locator(".remake-settings")
         expect(controls).to_be_visible()
+        overlay = controls.get_by_role("checkbox", name=re.compile("处理抖音角标"))
+        if fallback_supported:
+            expect(overlay).not_to_be_checked()
+            if card:
+                overlay.check()
+        else:
+            expect(overlay).to_have_count(0)
         music, singing, voice = [controls.get_by_role("checkbox", name=re.compile("^" + label))
                                  for label in ("保留原配乐", "保留歌曲演唱", "沿用原片音色")]
         for option in [music, singing, voice]:
@@ -212,6 +222,9 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
                 expect(page.locator(".remake-sound-result")).to_be_visible()
             assert len(submissions) == 1
             data = submissions[0]
+            assert data["remake"].get("processPlatformOverlay") == (True if fallback_supported else None)
+            if fallback_supported and not empty_photo:
+                expect(page.get_by_text("已去除 3.08 秒独立片尾", exact=False)).to_be_visible()
             assert data["productPeopleMode"] == "card" and data["portraitTermsConfirmed"]
             assert data["gallery"]["cardModelUrl"] == "https://local.test/product.svg?card=2"
             assert data["gallery"].get("allowGeneratedActor") == (True if enabled else None)

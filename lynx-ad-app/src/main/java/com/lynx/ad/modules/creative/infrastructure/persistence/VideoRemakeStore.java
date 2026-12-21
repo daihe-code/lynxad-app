@@ -89,6 +89,21 @@ public class VideoRemakeStore {
         return keys;
     }
 
+    /** Only a previously imported variant of this exact link within the current user's binding. */
+    public Optional<String> matchingVideo(String tenant, String actor, String binding, String asset) {
+        return jdbc.queryForList("""
+                SELECT other.asset_id FROM creative_video_remake_upload src
+                JOIN creative_video_remake_upload other ON other.tenant_id=src.tenant_id
+                    AND other.actor_id=src.actor_id AND other.binding_id=src.binding_id
+                    AND other.source_platform=src.source_platform AND other.source_url=src.source_url
+                    AND other.media_type='video' AND other.asset_id<>src.asset_id
+                    AND other.content_sha256<>src.content_sha256
+                WHERE src.tenant_id=? AND src.actor_id=? AND src.binding_id=? AND src.asset_id=?
+                    AND src.media_type='video' AND src.source_platform='douyin' AND src.source_url<>''
+                ORDER BY other.asset_id LIMIT 1
+                """, String.class, tenant, actor, binding, asset).stream().findFirst();
+    }
+
     public List<Task> inProgress(String tenant, String actor, String binding) {
         return jdbc.query("""
                 SELECT * FROM creative_video_remake WHERE tenant_id=? AND actor_id=? AND binding_id=?
