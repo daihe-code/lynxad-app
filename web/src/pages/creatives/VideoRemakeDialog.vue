@@ -379,7 +379,7 @@
       <section v-if="panel === 'history'" class="remake-history">
         <div class="remake-history-bar">
           <label><span class="remake-sr-only">搜索任务</span><input v-model="historyQuery" type="search" placeholder="搜索商品名称或任务 ID"></label>
-          <label><span class="remake-sr-only">任务状态</span><select v-model="historyFilter"><option value="all">全部状态</option><option value="running">处理中</option><option value="completed">成片已就绪</option><option value="failed">复刻失败</option></select></label>
+          <label><span class="remake-sr-only">任务状态</span><select v-model="historyFilter"><option value="all">全部状态</option><option value="running">处理中</option><option value="completed">成片已就绪</option><option value="adjust">待调整</option><option value="failed">复刻失败</option></select></label>
           <el-button :loading="historyLoading" @click="history"><AssetIcon name="refresh" />刷新</el-button>
         </div>
         <p v-if="historyError" class="remake-error" role="alert">{{ historyError }}</p>
@@ -392,7 +392,7 @@
           <li v-for="item in filteredTasks" :key="item.id">
             <span class="remake-task-icon"><AssetIcon name="video" /></span>
             <div class="remake-history-name"><strong>{{ item.product }}</strong><small>{{ formatDate(item.createdAt) }} <template v-if="item.assetId">· 已入库</template></small></div>
-            <span class="remake-status" :data-tone="taskTone(item.phase)">{{ phaseLabel(item.phase) }}</span>
+            <span class="remake-status" :data-tone="taskTone(item.phase, item.stage)">{{ phaseLabel(item.phase, item.stage) }}</span>
             <el-button link type="primary" @click="openTask(item.id, item)">{{ taskAction(item.phase) }} <AssetIcon name="chevron-right" /></el-button>
           </li>
         </ul>
@@ -406,7 +406,7 @@
         <div v-if="taskLoading && !task" class="remake-empty" role="status">正在加载任务详情…</div>
         <template v-if="task">
           <div class="remake-task-title"><h3>{{ task.product }}</h3>
-            <span class="remake-status" :data-tone="taskTone(task.phase)" role="status">{{ phaseLabel(task.phase) }}</span>
+            <span class="remake-status" :data-tone="taskTone(task.phase, task.stage)" role="status">{{ phaseLabel(task.phase, task.stage) }}</span>
           </div>
           <details v-if="!failedTask && (task.consistencyIssues?.length || task.auditIssues?.length || task.generationWarnings?.length || task.shotRetries?.length)"
             class="remake-details">
@@ -439,6 +439,9 @@
             </div>
             <div class="remake-result-info">
               <h3>{{ task.plan?.title || '复刻成片' }}</h3>
+              <p v-if="task.plan?.adapted" class="remake-muted">{{ task.plan.mode === 'idea'
+                ? '原画面不适合直接使用，已按原片节奏用商品图重新创作。'
+                : '原片不适合直接换品，已参考原片拍法重新制作。' }}</p>
               <div v-if="task.plan?.sound_summary" class="remake-sound-result">
                 <p v-if="task.requestedSound"><span>提交设置</span>{{ describeSound(task.requestedSound) }}</p>
                 <p><span>成片声音</span>{{ deliveredSoundLabel(task.plan.sound_summary) }}</p>
@@ -476,7 +479,8 @@
             <div class="remake-progress-content">
               <h3 aria-live="polite">{{ taskProgress }}</h3>
               <p v-if="failedTask && task.stage && sourceIssue[task.stage]" class="remake-muted">
-                {{ sourceIssue[task.stage] }}未发起视频生成。
+                <template v-if="task.issueSecond != null">原片约第 {{ task.issueSecond }} 秒： </template>
+                {{ sourceIssue[task.stage] }}未发起视频生成，未扣积分。
               </p>
               <div v-if="task.plan?.script" class="remake-plan">
                 <p v-if="task.plan.hook">{{ task.plan.hook }}</p>
@@ -492,6 +496,8 @@
                 <el-button v-else-if="resumableStage(task.stage)" type="primary" :loading="busy" @click="resumeCheckpoint">
                   {{ referenceRepairAvailable(task.stage) ? '修复参考图并继续' : '从审核断点继续' }}
                 </el-button>
+                <el-button v-else-if="needsAdjustment(task.phase, task.stage)" type="primary" :disabled="busy"
+                  @click="adjustSource">{{ lastDraft?.id === task.id ? '调整复刻设置' : '重新选择素材' }}</el-button>
                 <el-button v-else :disabled="busy" @click="newTask">新建复刻</el-button>
               </div>
             </div>
@@ -627,6 +633,7 @@ const linkFormatError = computed(() => referenceLinkUrl.value.trim() && !extract
 const referenceRights = ref<HTMLInputElement>();
 const portraitId = ref(''), portraitName = ref('');
 const portraitMode = ref<'auto' | 'source' | 'replace' | 'none'>('auto');
+const lastDraft = ref<{ id: string; portrait: typeof portraitMode.value }>();
 const useCustomPortrait = computed({
   get: () => portraitMode.value === 'replace',
   set: (value: boolean) => { portraitMode.value = value ? 'replace' : 'auto'; },
@@ -783,7 +790,7 @@ interface RemakeOption { label: string; effect: string }
 const modes: Record<string, RemakeOption & { borrow: string; redo: string }> = {
   auto: {
     label: '跟随原片', borrow: '开场方式、演示顺序与镜头节奏', redo: '商品画面与文案，必要时重拍场景',
-    effect: '优先在原片中替换商品。若动作或画幅不适合换品，就参考原片拍法重新生成。',
+    effect: '优先原片换品，其次参考拍法。画面干扰且复核允许时，仅按原片节奏用商品图重创，不沿用原画面和声音。',
   },
   edit: {
     label: '原片换品', borrow: '原片构图、动作与节奏', redo: '商品外观与相关口播',
@@ -874,7 +881,10 @@ const labels: Record<RemakeTask['phase'], string> = {
   SENDING: '正在提交生成', GENERATING: '正在生成', SUCCEEDED: '成片已就绪', FAILED: '生成失败', NEEDS_ATTENTION: '生成失败',
 };
 const failedTask = computed(() => task.value?.phase === 'FAILED' || task.value?.phase === 'NEEDS_ATTENTION');
-const phaseLabel = (phase: RemakeTask['phase']) => labels[phase] ?? phase;
+const needsAdjustment = (phase: RemakeTask['phase'], stage?: string) =>
+  phase === 'FAILED' && !!stage && Object.hasOwn(sourceIssue, stage);
+const phaseLabel = (phase: RemakeTask['phase'], stage?: string) =>
+  needsAdjustment(phase, stage) ? '待调整' : labels[phase] ?? phase;
 const formatDate = (date: string) => new Date(date).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' });
 function message(cause: unknown) {
   const text = cause instanceof Error ? cause.message : '操作未完成，请稍后重试。';
@@ -883,7 +893,8 @@ function message(cause: unknown) {
   return typeof reason === 'string' && reason ? `${text}（原因码：${reason}）` : text;
 }
 
-function taskTone(phase: RemakeTask['phase']) {
+function taskTone(phase: RemakeTask['phase'], stage?: string) {
+  if (needsAdjustment(phase, stage)) return 'warning';
   if (phase === 'SUCCEEDED') return 'success';
   if (phase === 'FAILED' || phase === 'NEEDS_ATTENTION') return 'danger';
   return 'progress';
@@ -896,7 +907,7 @@ const filteredTasks = computed(() => {
   const query = historyQuery.value.trim().toLowerCase();
   return tasks.value.filter(item => {
     const group = inProgress.has(item.phase) ? 'running' : item.phase === 'SUCCEEDED' ? 'completed'
-      : 'failed';
+      : needsAdjustment(item.phase, item.stage) ? 'adjust' : 'failed';
     return (historyFilter.value === 'all' || historyFilter.value === group)
       && (!query || item.product.toLowerCase().includes(query) || item.id.toLowerCase().includes(query));
   });
@@ -921,6 +932,11 @@ const retryStatusLabel = (status: string) => retryStatuses[status] || '重试中
 const legacyPreviewQuote = computed(() => task.value?.phase === 'REVIEW' && (task.value.outputSpec?.remake_driven || task.value.outputSpec?.template_driven)
   ? task.value.quote : undefined);
 const sourceIssue: Record<string, string> = {
+  source_face: '无法确认人物画面可沿用，请换用已获授权且没有无关人脸的片段。',
+  source_logo: '存在无法排除的第三方标识，请调整选段或更换参考视频。',
+  source_safety: '未通过内容或授权检查，请更换合规且已获授权的素材。',
+  source_gallery: '商品图与出镜要求不匹配，请补充同款商品单品图。',
+  source_edit_mismatch: '原片动作、出镜方式或成片规格不适合直接换品。请调整设置，或自行改选「跟随原片」。',
   source_model_incompatible: '无法确认原片模特适合保留。请选择已获授权、成年模特清晰且无其他无关人脸的片段。',
   source_model_product_image: '为避免混用其他模特，请补充一张不含人脸的同款商品图。',
   source_model_ratio: '保留原片模特需要 9:16 竖屏或 16:9 横屏视频，请更换参考视频。',
@@ -930,9 +946,11 @@ const taskProgress = computed(() => {
   if (!task.value) return '';
   if (legacyPreviewQuote.value) return phaseLabel('REVIEW');
   const stage = task.value.stage ?? '';
+  if (task.value.phase === 'FAILED' && needsAdjustment(task.value.phase, stage)) return '请调整复刻设置';
   const segment = /^segment_(\d+)_of_(\d+)$/.exec(stage);
   if (segment) return '已完成 ' + segment[1] + ' / ' + segment[2] + ' 段';
   const labels: Record<string, string> = { reading_source: '正在读取原片', source_ready: '正在改编',
+    reviewing_source: '正在复核参考画面', source_reviewed: '正在确认复刻方式',
     receipt_pending: '原提交结果待确认，未重复提交', submitting_video: '正在提交视频',
     received_video: '正在生成视频', composing: '正在合成',
     waiting_network: task.value.phase === 'GENERATING' ? '正在生成视频' : '正在更新进度' };
@@ -1025,6 +1043,7 @@ watch(bindingId, () => {
   if (referenceSource.value === 'link') referenceMetadata.value = undefined;
 });
 watch([bindingId, awemeId], () => {
+  lastDraft.value = undefined;
   ++productRequest;
   keyword.value = '';
   productQuery = '';
@@ -1328,6 +1347,7 @@ async function continueSetup() {
       remake: isHappyWan.value ? { ...remake.value, preview: false, start: remake.value.start || 0,
         end: remake.value.end || undefined, seconds: remake.value.seconds || undefined } : undefined });
     requestId = crypto.randomUUID();
+    lastDraft.value = { id: result.id, portrait: portraitMode.value };
     portraitMode.value = 'auto';
     portraitTerms.value = false;
     configuring.value = false;
@@ -1348,8 +1368,33 @@ function changePanel(next: typeof panel.value) {
 }
 async function newTask() {
   if (panel.value === 'new') return;
+  lastDraft.value = undefined;
   changePanel('new');
   await loadCapability();
+}
+async function adjustSource() {
+  const draft = lastDraft.value;
+  if (!draft || draft.id !== task.value?.id) {
+    // Never present a different, still mounted draft as this history entry.
+    selectReference();
+    libraryVideo.value = undefined;
+    rights.value = false;
+    portraitTerms.value = false;
+    portraitMode.value = 'auto';
+    portraitImage.value = undefined;
+    configuring.value = false;
+    setupStep.value = 0;
+    Object.assign(remake.value, { mode: 'auto', audio: 'auto', orientation: 'source', instruction: '',
+      reuseMusic: false, reuseVoice: false, reuseSinging: false, start: '', end: '', seconds: '' });
+    selectedProduct.value = undefined;
+    await newTask();
+    return;
+  }
+  portraitMode.value = draft.portrait;
+  portraitTerms.value = false;
+  configuring.value = true;
+  setupStep.value = furthestStep.value = 1;
+  await newTask();
 }
 async function history() {
   changePanel('history');

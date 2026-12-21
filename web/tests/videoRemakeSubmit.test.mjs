@@ -9,6 +9,25 @@ const source = readFileSync(new URL('../src/pages/creatives/VideoRemakeDialog.vu
 const { descriptor } = parse(source);
 const asJs = code => ts.transpile(code, { target: ts.ScriptTarget.ES2022 });
 
+test('复核与待调整只使用允许的原因码，不误报其他失败或执行生成', () => {
+  const setup = descriptor.scriptSetup.content;
+  const task = { value: { phase: 'PLANNING', stage: 'reviewing_source' } };
+  const state = runInNewContext(asJs([
+    'const needsAdjustment = ' + setup.split('const needsAdjustment = ')[1].split('const phaseLabel')[0],
+    'const sourceIssue: ' + setup.split('const sourceIssue: ')[1].split('async function loadCapability')[0],
+    '({ needsAdjustment, taskProgress })',
+  ].join('\n')), { computed: fn => ({ get value() { return fn(); } }), task, legacyPreviewQuote: { value: null } });
+  assert.equal(state.taskProgress.value, '正在复核参考画面');
+  task.value = { phase: 'FAILED', stage: 'source_logo' };
+  assert.equal(state.taskProgress.value, '请调整复刻设置');
+  assert.equal(state.needsAdjustment('FAILED', 'source_face'), true);
+  assert.equal(state.needsAdjustment('FAILED', 'toString'), false);
+  assert.equal(state.needsAdjustment('FAILED', 'submit_declined'), false);
+  assert.equal(state.needsAdjustment('GENERATING', 'source_face'), false);
+  assert.doesNotMatch(setup.split('async function adjustSource()')[1].split('async function history')[0],
+    /createRemake|continueSetup|resumeCheckpoint/);
+});
+
 test('原片声音分项授权，换片、撤回授权或切到静音/创意模式即清空', () => {
   const code = descriptor.scriptSetup.content.split('const remake = ')[1].split('const rangeError = ')[0];
   const watches = [];

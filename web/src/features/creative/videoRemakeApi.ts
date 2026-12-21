@@ -48,6 +48,7 @@ export interface RemakeTask {
   productImageUrls?: string[];
   phase: 'CREATING' | 'PLANNING' | 'REVIEW' | 'CONFIRMING' | 'SENDING' | 'GENERATING' | 'SUCCEEDED' | 'FAILED' | 'NEEDS_ATTENTION';
   stage?: string;
+  issueSecond?: number | null;
   error?: string;
   auditIssues?: string[];
   auditWarnings?: string[];
@@ -57,7 +58,8 @@ export interface RemakeTask {
   progressSteps?: string[];
   createdAt: string;
   assetId?: string;
-  plan?: { title?: string; shots?: RemakeShot[]; hook?: string; product_action?: string; script?: string; sound_summary?: string };
+  plan?: { title?: string; shots?: RemakeShot[]; hook?: string; product_action?: string; script?: string; sound_summary?: string;
+    adapted?: boolean; mode?: string };
   videoUrl?: string;
   coverUrl?: string;
   adNotices?: string[];

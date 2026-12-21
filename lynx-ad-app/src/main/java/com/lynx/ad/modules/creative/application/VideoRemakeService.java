@@ -48,6 +48,10 @@ public class VideoRemakeService {
     private static final String TEMPLATE_AUTO_CONFIRM = "_template_auto_confirm";
     private static final String DELIVERY_ADMITTED = "_delivery_admitted";
     private static final String GENERATION_FAILED = "生成失败";
+    private static final String ADJUSTMENT_PREFIX = "remake_adjust:";
+    private static final Set<String> SOURCE_ISSUES = Set.of("source_incompatible", "source_face", "source_logo",
+            "source_safety", "source_edit_mismatch", "source_gallery", "source_model_ratio",
+            "source_model_product_image", "source_model_incompatible");
     private static final String NO_DELIVERABLE_VIDEO = "本次未生成可交付的视频。";
     public static final int CHUNK_BYTES = 1024 * 1024;
 
@@ -164,7 +168,7 @@ public class VideoRemakeService {
                        JsonNode outputSpec, RemakeQuote quote, List<String> auditIssues, List<String> auditWarnings,
                        List<String> productImageUrls, List<String> consistencyIssues, List<String> generationWarnings,
                        List<VideoRemakeGeneration.ShotRetry> shotRetries, List<String> progressSteps,
-                       RequestedSound requestedSound) {}
+                       RequestedSound requestedSound, Double issueSecond) {}
 
     private record RemakeCharge(String kind, int quantity, BigDecimal rate, int images, BigDecimal imageRate) {
         Map<String, Integer> units() {
@@ -527,7 +531,7 @@ public class VideoRemakeService {
                 finished ? result.path("cover_url").asText(null) : null, adNotices, data.get("output_spec"),
                 quote, auditIssues(data), auditWarnings(data), productImageUrls(task), consistencyIssues(data),
                 VideoRemakeGeneration.generationWarnings(data), VideoRemakeGeneration.shotRetries(data),
-                VideoRemakeGeneration.progressSteps(data), finished ? requestedSound(task) : null);
+                VideoRemakeGeneration.progressSteps(data), finished ? requestedSound(task) : null, null);
     }
 
     // Authorization is captured per source, independently of the delivered soundtrack.
@@ -911,7 +915,13 @@ public class VideoRemakeService {
                 } else autoConfirm(task, token, current);
             }
             case "succeeded" -> finishDelivery(task, token, current, paid);
-            case "failed" -> fail(task, token, error(current, "复刻任务执行失败"), paid);
+            case "failed" -> {
+                String stage = current.path("stage").asText("");
+                // Carry only an allowlisted preflight code into history, not provider diagnostics.
+                boolean adjustment = !paid && task.confirmation() == null && SOURCE_ISSUES.contains(stage)
+                        && HAPPYWAN.equals(parse(task.request()).path("model_profile").asText());
+                fail(task, token, adjustment ? ADJUSTMENT_PREFIX + stage : error(current, "复刻任务执行失败"), paid);
+            }
             // The engine no longer schedules this task; a receipt without a verified video is not a delivery.
             case "needs_attention" -> {
                 if (HAPPYWAN.equals(parse(task.request()).path("model_profile").asText())) {
@@ -1055,15 +1065,24 @@ public class VideoRemakeService {
     }
 
     private View summary(Task task) {
+        if ("FAILED".equals(task.phase()) && task.confirmation() == null && task.error() != null
+                && task.error().startsWith(ADJUSTMENT_PREFIX)) {
+            String stage = task.error().substring(ADJUSTMENT_PREFIX.length());
+            if (SOURCE_ISSUES.contains(stage)) return summary(task, stage);
+        }
         return summary(task, null);
     }
 
     private View summary(Task task, String stage) {
+        return summary(task, stage, null);
+    }
+
+    private View summary(Task task, String stage, Double issueSecond) {
         boolean legacyFailure = "NEEDS_ATTENTION".equals(task.phase());
         return new View(task.id(), task.product(), legacyFailure ? "FAILED" : task.phase(), stage,
                 publicTaskError(task),
                 task.createdAt(), task.asset(), null, null, null, List.of(), null, null, List.of(), List.of(),
-                productImageUrls(task), List.of(), List.of(), List.of(), List.of(), null);
+                productImageUrls(task), List.of(), List.of(), List.of(), List.of(), null, issueSecond);
     }
 
     private static boolean insufficientPoints(String message) {
@@ -1081,10 +1100,11 @@ public class VideoRemakeService {
         try {
             var data = detail(task);
             String stage = data.path("stage").asText();
-            if ("source_incompatible".equals(stage)) return summary(task, stage);
-            if (Set.of("source_model_incompatible", "source_model_product_image", "source_model_ratio").contains(stage)
-                    && parse(task.request()).path("source_portrait_confirmed").asBoolean()) {
-                return summary(task, stage);
+            if (SOURCE_ISSUES.contains(stage) && (!stage.startsWith("source_model_")
+                    || parse(task.request()).path("source_portrait_confirmed").asBoolean())) {
+                var time = data.path("issue_second");
+                double seconds = time.asDouble(-1);
+                return summary(task, stage, time.isNumber() && seconds >= 0 && seconds <= 86400 ? seconds : null);
             }
             if ((data.path("reference_repair_available").asBoolean(false)||"muse_reference_repair_available".equals(stage))
                     &&!isReferenceRepair(task))
