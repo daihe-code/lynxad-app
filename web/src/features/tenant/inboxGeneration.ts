@@ -29,11 +29,15 @@ export function unreadAdditionResults(inbox: InboxMessage[]) {
   const results = new Map<string, { title: string; failed: boolean; item: InboxMessage }>();
   for (const item of inbox) {
     if (!item.bizId || seen.has(item.bizId)) continue;
-    if (item.result?.outcome !== 'NEW_VERSION' && !/^(addition|revision):/.test(item.result?.operationId ?? '')) continue;
+    const operation = item.result?.operationId ?? '';
+    const addition = operation.startsWith('addition:');
+    if (!addition && !operation.startsWith('revision:') && item.result?.outcome !== 'NEW_VERSION') continue;
     const notice = generationNotice(item);
     if (!notice) continue;
     seen.add(item.bizId);
-    if (item.unread) results.set(item.bizId, { title: notice.title, failed: notice.outcome === 'FAILED', item });
+    // Additions stay in the inbox, but still supersede stale results for this plan.
+    if (addition || !item.unread) continue;
+    results.set(item.bizId, { title: notice.title, failed: notice.outcome === 'FAILED', item });
   }
   return results;
 }
