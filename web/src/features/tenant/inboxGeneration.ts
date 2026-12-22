@@ -23,25 +23,6 @@ export function generationNotice(item: InboxMessage) {
   return { title, planName, body, outcome, action: outcome === 'NEW_VERSION' ? '查看新版本' : '查看素材结果' };
 }
 
-// The inbox is newest first. Once the latest result is read, never resurface an older failure.
-export function unreadAdditionResults(inbox: InboxMessage[]) {
-  const seen = new Set<string>();
-  const results = new Map<string, { title: string; failed: boolean; item: InboxMessage }>();
-  for (const item of inbox) {
-    if (!item.bizId || seen.has(item.bizId)) continue;
-    const operation = item.result?.operationId ?? '';
-    const addition = operation.startsWith('addition:');
-    if (!addition && !operation.startsWith('revision:') && item.result?.outcome !== 'NEW_VERSION') continue;
-    const notice = generationNotice(item);
-    if (!notice) continue;
-    seen.add(item.bizId);
-    // Additions stay in the inbox, but still supersede stale results for this plan.
-    if (addition || !item.unread) continue;
-    results.set(item.bizId, { title: notice.title, failed: notice.outcome === 'FAILED', item });
-  }
-  return results;
-}
-
 export function generationNoticeRoute(item: InboxMessage) {
   if (!generationNotice(item)) return null;
   const id = item.result?.creationPlanId || item.bizId;

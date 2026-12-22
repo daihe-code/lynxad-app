@@ -69,10 +69,6 @@
                   <span v-if="isDeleted(row)" class="plan-name" :title="row.name">{{ row.name }}</span>
                   <router-link v-else class="plan-name" :to="insightsLink(row.planId)" :title="row.name">{{ row.name }}</router-link>
                 <div class="plan-id" :title="row.qcPlanId || row.planId">ID：{{ row.qcPlanId || row.planId }}</div>
-                <button v-if="!isDeleted(row) && additions.has(row.planId)" type="button" class="addition-result"
-                  :class="{ failed: additions.get(row.planId)?.failed }" @click.stop="additionInbox?.visit(additions.get(row.planId)!.item)">
-                  {{ additions.get(row.planId)?.title }} · 查看结果
-                </button>
                 <PlanContentSummary :plan="row" :account="accounts.find(account => account.accountId === row.accountId)" :disabled="isDeleted(row)" :products-link="isDraft(row) && !readOnlyRole ? `/campaigns/${row.planId}/edit?step=1` : `/campaigns/${row.planId}?step=1`" :materials-link="`/campaigns/${row.planId}?step=3`" />
                 <router-link v-if="!isDeleted(row) && alertsOf(row.planId).length" :to="`/campaigns/${row.planId}`" class="alert-link">{{ alertsOf(row.planId).map(ruleLabel).join(' · ') }}</router-link>
               </td>
@@ -138,8 +134,7 @@
 
 <script setup lang="ts">
 import { attributionTime, bindingPeriodFingerprint, bindingUsageLabel } from '@/features/delivery/bindingUsage';
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { additionInboxKey } from '@/features/tenant/inboxRefresh';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { campaignTableColumns, columnWidthsPreferenceKey, maximumColumnWidth } from '@/features/delivery/campaignTableColumns';
 import { useCampaignColumnResize } from '@/features/delivery/useCampaignColumnResize';
 import { getOptimizationStatuses, type PlanOptimizationStatus } from '@/features/delivery/optimizationApi';
@@ -201,8 +196,6 @@ const loading = ref(false), summaryLoading = ref(false), loadFailed = ref(false)
 const syncing = ref(false), syncWarning = ref(''), total = ref(0);
 const { accounts, accountId } = storeToRefs(useAdvertisingAccountsStore());
 const keyword = ref(''), status = ref(''), bidType = ref('');
-const additionInbox = inject(additionInboxKey, null);
-const additions = computed(() => additionInbox?.value?.additionResults ?? new Map());
 const statusPicker = ref<CascaderInstance>();
 function closeStatusFilter() { statusPicker.value?.togglePopperVisible(false); }
 function selectStatusLabel(option: PlanStatusOption, event: MouseEvent) {
@@ -640,9 +633,6 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.addition-result { display: block; margin: 4px 0; padding: 2px 8px; border-radius: 6px; font-size: 12px; color: #11713a; background: #e4f9ed; }
-.addition-result.failed { color: #bc2842; background: #ffebef; }
-.addition-result:hover { text-decoration: underline; }
 .plan-table th { position: relative; }
 .column-resizer { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; z-index: 2; cursor: col-resize; touch-action: none; outline: none; }
 .plan-table th:last-child > .column-resizer { right: 0; }
