@@ -203,13 +203,8 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
         advance.click()
         controls = page.locator(".remake-settings")
         expect(controls).to_be_visible()
-        overlay = controls.get_by_role("checkbox", name=re.compile("处理抖音角标"))
-        if fallback_supported:
-            expect(overlay).not_to_be_checked()
-            if card:
-                overlay.check()
-        else:
-            expect(overlay).to_have_count(0)
+        expect(controls.get_by_role("checkbox", name=re.compile("处理抖音角标"))).to_have_count(0)
+        expect(controls).not_to_contain_text("优先匹配同源无水印视频")
         music, singing, voice = [controls.get_by_role("checkbox", name=re.compile("^" + label))
                                  for label in ("保留原配乐", "保留歌曲演唱", "沿用原片音色")]
         for option in [music, singing, voice]:
@@ -279,7 +274,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             data = submissions[0]
             assert data["preserveSourcePeople"] and data["portraitTermsConfirmed"]
             assert not set(data).intersection({"productPeopleMode", "portraitImageId", "portraitId", "portraitName"})
-            assert data["remake"] == dict(mode="edit", audio="auto", reuseMusic=True, reuseVoice=True,
+            assert data["remake"] == dict(mode="edit", audio="auto", processPlatformOverlay=True, reuseMusic=True, reuseVoice=True,
                                           reuseSinging=False, start=0, orientation="source", preview=False, instruction="")
             page.get_by_text("返回任务列表", exact=True).click()
             rows = page.locator(".remake-history-list li")
@@ -370,7 +365,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             expect(result).to_contain_text("自动 · 优先保留原配乐")
             expect(result).to_contain_text("新音色配音 · 曲库配乐")
         assert len(submissions) == 1
-        assert submissions[0]["remake"] == dict(mode="auto", audio=selected_audio, reuseMusic=True,
+        assert submissions[0]["remake"] == dict(mode="auto", audio=selected_audio, processPlatformOverlay=True, reuseMusic=True,
                                                reuseVoice=False, reuseSinging=False, start=2, end=14,
                                                orientation="portrait", seconds=10, preview=False,
                                                instruction="保留开场节奏")

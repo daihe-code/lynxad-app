@@ -127,7 +127,7 @@
               </p>
               <div class="remake-rights-row">
                 <label class="remake-check"><input ref="referenceRights" v-model="rights" type="checkbox" :disabled="busy"
-                  :aria-describedby="fieldError('rights') ? 'remake-video-rights-error' : undefined">我已阅读并同意协议，确认有权使用此参考视频及本次使用的商品图</label>
+                  :aria-describedby="fieldError('rights') ? 'remake-video-rights-error' : undefined">我已阅读并同意协议，确认有权编辑参考视频和商品图并用于商业广告</label>
                 <button type="button" class="remake-agreement-link" aria-haspopup="dialog" :disabled="busy"
                   @click="rightsAgreementOpen = true">《素材授权与责任协议》</button>
               </div>
@@ -306,13 +306,6 @@
                       </select>
                     </label>
                     <p id="remake-audio-effect" class="remake-muted" aria-live="polite">{{ sounds[remake.audio].effect }}</p>
-                  </div>
-                  <div v-if="capability?.platformOverlaySupported" class="remake-wide source-sound">
-                    <label><input v-model="remake.processPlatformOverlay" type="checkbox" :disabled="busy || !rights">
-                      <span><strong>处理抖音角标和独立片尾</strong>我已获相应编辑及商用授权</span></label>
-                    <p class="remake-muted">优先匹配同源无水印视频，仅处理参考副本。剪去独立片尾时同步截短原声，跟随原片的时长和报价将按有效选段计算。不处理作者署名或版权声明。</p>
-                    <p v-if="remake.processPlatformOverlay && (['auto', 'reference'].includes(remake.mode) || adaptEdit)"
-                      class="remake-muted">角标遮挡主体时，允许按当前出镜设置重拍受影响的独立镜头。</p>
                   </div>
                   <div class="remake-wide source-sound" role="group" aria-label="原片声音授权">
                     <div class="remake-sound-title"><AssetIcon name="audio" />原片声音<span role="status">{{ soundPlan }}</span></div>
@@ -697,14 +690,10 @@ const useKling = computed(() => capability.value?.kling4Available === true);
 const useMuse = computed(() => capability.value?.museAvailable === true);
 const isHappyWan = computed(() => capability.value?.modelProfile === 'happywan_remake_v1');
 const remake = ref({ mode: 'auto', audio: 'auto', orientation: 'source', instruction: '',
-  processPlatformOverlay: false,
   reuseMusic: false, reuseVoice: false, reuseSinging: false,
   start: '' as number | '', end: '' as number | '', seconds: '' as number | '' });
 const followsSource = computed(() => !['idea', 'montage'].includes(remake.value.mode));
 const canReuseSound = computed(() => followsSource.value && remake.value.audio !== 'silent');
-watch([rights, referenceLinkUrl, referenceSource, reference, libraryVideo, bindingId], () => {
-  remake.value.processPlatformOverlay = false;
-}, { flush: 'sync' });
 watch(rights, (allowed) => {
   if (!allowed) remake.value.reuseMusic = remake.value.reuseVoice = remake.value.reuseSinging = false;
 }, { flush: 'sync' });
@@ -1006,7 +995,7 @@ const sourceIssue: Record<string, string> = {
   source_logo: '存在无法排除的第三方标识，请调整选段或更换参考视频。',
   source_brand_position: '无法稳定跟踪第三方标识，或打码可能遮挡主体。请选择标识较少的片段。',
   output_brand_unconfirmed: '成片未通过标识检查。请调整选段或换用背景更干净的参考视频。',
-  source_watermark: '请使用已获授权的无水印原片。若仅有抖音角标或独立片尾，可在「设置与确认」中确认处理授权。',
+  source_watermark: '请调整选段或更换已获授权的无水印原片。',
   source_overlay_uncertain: '无法安全处理平台标识或复检未通过。请调整选段或使用已获授权的无水印原片。',
   source_overlay_short: '去除独立片尾后不足 4 秒，请延长正文选段。',
   source_interference: '背景标识或遮挡影响画面复刻，请选择背景更干净、商品清晰可见的片段。',
@@ -1484,7 +1473,7 @@ async function continueSetup() {
       productPeopleMode: peopleMode, preserveSourcePeople: preserve || undefined, rightsConfirmed: rights.value,
       portraitTermsConfirmed, followSource: true,
       remake: isHappyWan.value ? { ...remake.value, preview: false, start: remake.value.start || 0,
-        processPlatformOverlay: remake.value.processPlatformOverlay || undefined,
+        processPlatformOverlay: rights.value && capability.value?.platformOverlaySupported === true ? true : undefined,
         mode: !preserve && remake.value.mode === 'edit' && adaptEdit.value ? 'auto' : remake.value.mode,
         end: remake.value.end || undefined, seconds: remake.value.seconds || undefined } : undefined });
     if (!result) return;
@@ -1528,7 +1517,6 @@ function resetSetup() {
   configuring.value = false;
   setupStep.value = 0;
   Object.assign(remake.value, { mode: 'auto', audio: 'auto', orientation: 'source', instruction: '',
-    processPlatformOverlay: false,
     reuseMusic: false, reuseVoice: false, reuseSinging: false, start: '', end: '', seconds: '' });
   selectedProduct.value = undefined;
 }

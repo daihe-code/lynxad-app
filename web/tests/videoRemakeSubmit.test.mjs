@@ -122,13 +122,7 @@ test('原片声音分项授权，换片、撤回授权或切到静音/创意模�
     referenceLinkAssetId: {}, requestId: '', setupIssue: {},
   });
   assert.equal(form.reuseVoice || form.reuseMusic || form.reuseSinging, false);
-  const [clearOverlay, revoke, replace, update] = watches;
-  assert.equal(form.processPlatformOverlay, false);
-  form.processPlatformOverlay = true;
-  update();
-  assert.equal(form.processPlatformOverlay, true);
-  clearOverlay();
-  assert.equal(form.processPlatformOverlay, false);
+  const [revoke, replace, update] = watches;
   form.reuseSinging = true;
   update();
   assert.equal(form.reuseSinging, false);
@@ -254,10 +248,27 @@ test('新版复刻提供五种选角方式，仅不出镜可免肖像授权，�
   }
 });
 
+test('抖音角标与独立片尾不再单独勾选，按当前授权和服务能力自动开启', () => {
+  assert.doesNotMatch(descriptor.template.content, /processPlatformOverlay|处理抖音角标和独立片尾|角标遮挡主体时/);
+  assert.doesNotMatch(source, /在「设置与确认」中确认处理授权/);
+  const options = descriptor.scriptSetup.content.split('remake: isHappyWan.value ? ')[1].split(' : undefined });')[0];
+  for (const [authorized, supported, expected] of [
+    [true, true, true], [false, true, undefined], [true, false, undefined], [true, undefined, undefined],
+  ]) {
+    const payload = runInNewContext('(' + options + ')', {
+      preserve: false, adaptEdit: { value: false }, rights: { value: authorized },
+      capability: { value: { platformOverlaySupported: supported } },
+      remake: { value: { mode: 'auto', processPlatformOverlay: !expected } },
+    });
+    assert.equal(payload.processPlatformOverlay, expected);
+  }
+});
+
 test('复刻提交直接生成，选段和旧表单数据不会开启预算确认', () => {
   assert.doesNotMatch(descriptor.template.content, /remake\.preview|确认预算并生成|确认后再生成/);
   const options = descriptor.scriptSetup.content.split('remake: isHappyWan.value ? ')[1].split(' : undefined });')[0];
   const input = runInNewContext('(' + options + ')', {
+    rights: { value: true }, capability: { value: { platformOverlaySupported: true } },
     preserve: false, adaptEdit: { value: false },
     remake: { value: { start: 12, end: 37, seconds: 25, mode: 'reference', preview: true } },
   });
@@ -266,8 +277,10 @@ test('复刻提交直接生成，选段和旧表单数据不会开启预算确�
   assert.equal(input.end - input.start, input.seconds);
   for (const [preserve, adapt, expected] of [[true, true, 'edit'], [false, false, 'edit'], [false, true, 'auto']]) {
     const payload = runInNewContext('(' + options + ')', {
+      rights: { value: true }, capability: { value: { platformOverlaySupported: true } },
       preserve, adaptEdit: { value: adapt }, remake: { value: { mode: 'edit', audio: 'auto' } },
     });
+    assert.equal(payload.processPlatformOverlay, true);
     assert.equal(payload.mode, expected);
     assert.equal(payload.preview, false);
   }
