@@ -1,6 +1,6 @@
 <template>
   <AccountShell active="team">
-    <template #head-actions><button type="button" class="av4-button av4-button--primary" :disabled="busy || !directory || !user.paidAccess || available===0" @click="invite=true">＋ 添加成员</button></template>
+    <template #head-actions><button type="button" class="av4-button av4-button--primary" :disabled="busy || !directory || !user.paidAccess" @click="invite=true">＋ 添加成员</button></template>
   <div v-loading="loading" class="av4-stack">
     <section class="av4-card" aria-label="团队成员">
       <div class="av4-card-head"><h2>团队成员</h2></div>
@@ -24,13 +24,13 @@
                   <span><strong>{{ name(row) }}</strong> <small v-if="self(row)" class="av4-badge av4-badge--neutral">我</small><br><small class="av4-muted">{{ row.phone || '—' }}</small></span>
                 </div></td>
                 <td><span class="av4-badge" :class="{'av4-badge--neutral':row.role==='MEMBER'}">{{ teamRoleLabel(row.role) }}</span></td>
-                <td><span class="mobile-caption">绑定账户：</span>{{ accountsError?'—':bound(row).length+' 个' }}<br><small v-if="!accountsError && bound(row).length" class="av4-muted">本人唯一绑定</small></td>
+                <td><span class="mobile-caption">绑定账户：</span>{{ accountsError?'—':bound(row).length+' 个' }}<br><small v-if="!accountsError && bound(row).length" class="av4-muted">{{ row.status==='DISABLED'?'已停服待交接':'本人唯一绑定' }}</small></td>
                 <td><span class="av4-badge" :class="row.status==='ACTIVE'?'av4-badge--ok':'av4-badge--neutral'">{{ row.status==='ACTIVE'?'正常':'已停用' }}</span></td>
                 <td><div class="av4-inline member-actions">
                   <router-link v-if="self(row)" class="av4-link" :to="accountSecurityPath">个人信息</router-link>
                   <button v-if="!self(row) && bound(row).length" type="button" class="av4-link" @click="viewing=row">查看绑定广告账户</button>
                   <button v-if="actions(row).changeRole && row.status==='ACTIVE'" type="button" class="av4-link" :disabled="busy" @click="editing=row">修改角色</button>
-                  <button v-if="actions(row).manageable" type="button" class="av4-link" :disabled="busy" @click="row.status==='ACTIVE' ? disabling=row : restore(row)">{{ row.status==='ACTIVE'?'停用':'恢复' }}</button>
+                  <button v-if="actions(row).manageable" type="button" class="av4-link" :disabled="busy" @click="row.status==='ACTIVE' ? disabling=row : restoring=row">{{ row.status==='ACTIVE'?'停用':'恢复' }}</button>
                   <button v-if="actions(row).manageable && row.status==='DISABLED'" type="button" class="av4-link" :disabled="busy" @click="remove(row)">移除</button>
                   <router-link v-if="!self(row) && owner && row.status==='DISABLED'" class="av4-link" :to="{path:'/accounts',query:{tab:'benefits',actor:row.userId}}">积分明细</router-link>
                   <span v-if="!self(row)&&!actions(row).manageable&&!bound(row).length" class="av4-muted">不可修改</span>
@@ -68,9 +68,25 @@
       <router-link class="av4-link" to="/accounts?tab=benefits">查看团队用量</router-link>
     </div>
 
-    <TeamMemberDialog v-if="invite || editing" :owner="owner" :workspace-name="workspaceName" :member="editing" :remaining-seats="available" @capacity="load" @close="closeForm" @saved="closeForm();load()" />
+    <TeamMemberDialog v-if="invite || editing" :owner="owner" :workspace-name="workspaceName" :member="editing" :directory="directory" :remaining-seats="available" @capacity="load" @close="closeForm" @saved="closeForm();load()" />
     <AccountRolePermissions v-if="permissions" @close="permissions=false" />
     <OwnershipTransferDialog v-if="transferring" :recipients="recipients" @close="transferring=false" @sent="transferring=false" />
+    <TeamCapacityDialog v-if="restoring && available===0" :owner="owner" :workspace-name="workspaceName" :directory="directory" @close="restoring=undefined" />
+    <AccountModal v-else-if="restoring" :title="'恢复'+teamRoleLabel(restoring.role)" description="恢复原角色，平台授权与自动操作另行核验。" :busy="busy" @close="restoring=undefined">
+      <div class="av4-stack">
+        <dl class="av4-kv">
+          <div><dt>成员</dt><dd>{{ name(restoring) }}</dd></div>
+          <div><dt>保留的角色</dt><dd>{{ teamRoleLabel(restoring.role) }}</dd></div>
+          <div v-if="directory"><dt>恢复后人数</dt><dd>{{ directory.used+2 }} / {{ directory.limit+1 }} 人</dd></div>
+        </dl>
+        <div class="av4-callout av4-callout--warn">恢复成员身份不自动恢复账户服务、旧自动操作确认或人工暂停计划；需要本人重新核验平台授权。</div>
+        <p v-if="actionError" class="av4-error" role="alert">{{ actionError }}</p>
+      </div>
+      <template #footer>
+        <button class="av4-button" type="button" :disabled="busy" @click="restoring=undefined">取消</button>
+        <button class="av4-button av4-button--primary" type="button" :disabled="busy || !directory" @click="restore(restoring)">恢复成员身份</button>
+      </template>
+    </AccountModal>
     <AccountModal v-if="disabling" class="av4-member-modal" expanded :title="'停用'+teamRoleLabel(disabling.role)" :busy="busy"
       :description="name(disabling)+' 将失去当前团队访问权；原角色保留，无需先降级。'" @close="disabling=undefined">
       <div class="av4-stack">
@@ -103,12 +119,14 @@ import AccountModal from './AccountModal.vue';
 import AccountRolePermissions from './AccountRolePermissions.vue';
 import AccountSpendDrawer from './AccountSpendDrawer.vue';
 import OwnershipTransferDialog from './OwnershipTransferDialog.vue';
+import TeamCapacityDialog from './TeamCapacityDialog.vue';
 import TeamMemberDialog from './TeamMemberDialog.vue';
 const user=useUserStore(),owner=computed(()=>user.me?.memberRole==='OWNER'),workspaceName=computed(()=>user.me?.tenantName||'当前团队');
 const directory=ref<WorkspaceDirectory>(),accounts=ref<AccountBinding[]>([]),loading=ref(true),busy=ref(false),error=ref(''),actionError=ref(''),accountsError=ref('');
+const restoring=ref<WorkspaceDirectoryMember>();
 const invite=ref(false),editing=ref<WorkspaceDirectoryMember>(),disabling=ref<WorkspaceDirectoryMember>(),viewing=ref<WorkspaceDirectoryMember>(),detail=ref<AccountBinding>();
 const permissions=ref(false),transferring=ref(false),failedAvatars=reactive(new Set<string>());
-const status=ref<'ACTIVE'|'DISABLED'>('ACTIVE'),pageSize=20,page=ref(1);
+const status=ref<'ACTIVE'|'DISABLED'>('ACTIVE'),pageSize=10,page=ref(1);
 const active=computed(()=>directory.value?.members.filter(r=>r.status==='ACTIVE')??[]);
 const inactive=computed(()=>directory.value?.members.filter(r=>r.status==='DISABLED')??[]);
 const filtered=computed(()=>status.value==='ACTIVE'?active.value:inactive.value);
@@ -122,6 +140,7 @@ const bound=(row:WorkspaceDirectoryMember)=>accounts.value.filter(a=>a.bound_use
 const name=(row:WorkspaceDirectoryMember)=>row.nickname||row.phone||'团队成员';
 function setStatus(next:'ACTIVE'|'DISABLED'){status.value=next;page.value=1;}
 function closeForm(){invite.value=false;editing.value=undefined;}
+watch(restoring,()=>{actionError.value='';});
 watch(pages,count=>{page.value=Math.min(page.value,count);});
 async function load(){
   loading.value=true;error.value='';accountsError.value='';
@@ -137,7 +156,13 @@ async function mutate(action:()=>Promise<unknown>){
   finally{busy.value=false;}
 }
 async function disable(row:WorkspaceDirectoryMember){if(actions(row).manageable&&await mutate(()=>changeChild(row.id,{active:false}))){disabling.value=undefined;setStatus('DISABLED');}}
-async function restore(row:WorkspaceDirectoryMember){if(actions(row).manageable)await mutate(()=>changeChild(row.id,{active:true}));}
+async function restore(row:WorkspaceDirectoryMember){
+  if(!actions(row).manageable||row.status!=='DISABLED'||!available.value)return;
+  if(await mutate(()=>changeChild(row.id,{active:true}))){
+    restoring.value=undefined;
+    setStatus('ACTIVE');
+  }else await load();
+}
 async function remove(row:WorkspaceDirectoryMember){
   if(!actions(row).manageable||row.status!=='DISABLED'||busy.value)return;
   try{await ElMessageBox.confirm('移除成员不会删除已有素材、账务或投放记录。','移除成员',{type:'warning'});}catch{return;}

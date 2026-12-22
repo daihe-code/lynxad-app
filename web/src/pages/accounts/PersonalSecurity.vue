@@ -2,7 +2,7 @@
   <div class="av4-stack">
     <section class="av4-card">
       <div class="av4-card-head"><h2>个人信息</h2><button class="av4-link" @click="nickname=user.me?.nickname||'';error='';modal='nickname'">编辑昵称</button></div>
-      <dl class="av4-kv"><div><dt>昵称</dt><dd>{{ user.me?.nickname || '未设置' }}</dd></div><div><dt>绑定手机</dt><dd>{{ phoneLabel }}</dd></div></dl>
+      <dl class="av4-kv"><div><dt>姓名（昵称）</dt><dd>{{ user.me?.nickname || '未设置' }}</dd></div><div><dt>绑定手机</dt><dd>{{ phoneLabel }}</dd></div></dl>
     </section>
 
     <section class="av4-card">
@@ -25,11 +25,11 @@
       <div class="av4-card-head"><h2>当前服务</h2></div>
       <dl class="av4-kv">
         <div><dt>服务名称</dt><dd>{{ accountServiceName(team,user.me?.tenantName,user.me?.nickname) }}</dd></div>
-        <div><dt>套餐状态</dt><dd>{{ team?'团队协作':'个人工作' }} · {{ user.me?.displayPlanName || '无有效套餐' }}</dd></div>
+        <div><dt>套餐状态</dt><dd>{{ team?'团队协作':'个人工作' }} · {{ user.paidAccess ? user.me?.displayPlanName : user.me?.subscriptionPlanCode?'订阅已到期或暂停':'未开通套餐' }}</dd></div>
         <div><dt>{{ team?'本人角色':'使用方式' }}</dt><dd>{{ team?teamRoleLabel(user.me?.memberRole):'仅本人使用' }}</dd></div>
       </dl>
       <div v-if="team && user.me?.memberRole!=='OWNER'" class="security-service-actions">
-        <button class="av4-button" type="button" :disabled="leaving" @click="leave">退出当前团队</button>
+        <button class="av4-button" type="button" :disabled="leaving" @click="reviewLeave">退出当前团队</button>
       </div>
     </section>
 
@@ -42,6 +42,22 @@
     </section>
   </div>
 
+  <AccountModal v-if="modal==='leave'" expanded title="退出当前团队" description="退出前请核对本人账户，并安排广告业务交接。" :busy="leaving" @close="modal=''">
+    <div class="av4-stack">
+      <dl class="av4-kv">
+        <div><dt>当前团队</dt><dd>{{ user.me?.tenantName }}</dd></div>
+        <div><dt>本人身份</dt><dd>{{ teamRoleLabel(user.me?.memberRole) }}</dd></div>
+        <div><dt>本人绑定账户</dt><dd>{{ ownBindings }}</dd></div>
+      </dl>
+      <div class="av4-callout av4-callout--warn">退出后收回当前团队访问权，不转移平台授权。已有千川投放不会自动暂停，在途任务仍归原团队。</div>
+      <label class="av4-choice"><input v-model="acknowledged" type="checkbox" :disabled="leaving">我确认退出并已安排账户与广告业务交接。</label>
+      <p v-if="leaveError" class="av4-error" role="alert">{{ leaveError }}</p>
+    </div>
+    <template #footer>
+      <button type="button" class="av4-button" :disabled="leaving" @click="modal=''">继续协作</button>
+      <button type="button" class="av4-button av4-button--danger" :disabled="!acknowledged || leaving" @click="leave">确认退出</button>
+    </template>
+  </AccountModal>
   <AccountModal v-if="modal==='nickname'" class="av4-member-modal" title="编辑昵称" :busy="busy" @close="modal='';error=''">
     <form :id="formId" class="av4-stack" @submit.prevent="saveName">
       <label class="security-field">昵称<input v-model.trim="nickname" class="av4-input" required maxlength="32" :disabled="busy"></label>
@@ -80,12 +96,12 @@
 <script setup lang="ts">
 import { computed,onUnmounted,ref,useId } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage,ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
 import { resetPassword,sendSms,updateNickname } from '@/features/tenant/authApi';
 import { teamRoleLabel } from '@/features/tenant/accountNavigation';
-import { leaveTeam } from '@/features/tenant/workspaceApi';
+import { leaveTeam,workspaceAccounts } from '@/features/tenant/workspaceApi';
 import { resetPasswordError } from '@/pages/login/loginRecovery';
 import { accountServiceName,maskedPhone,time } from './accountFormat';
 import AccountIcon from './AccountIcon.vue';
@@ -100,7 +116,7 @@ async function saveName(){
   catch(e){error.value=requestFailure(e).message;}
   finally{busy.value=false;}
 }
-const modal=ref<''|'nickname'|'device'|'password'>(''),leaving=ref(false),busy=ref(false),error=ref(''),code=ref(''),password=ref(''),cooldown=ref(0);
+const modal=ref<''|'leave'|'nickname'|'device'|'password'>(''),leaving=ref(false),busy=ref(false),error=ref(''),code=ref(''),password=ref(''),cooldown=ref(0);
 let timer:ReturnType<typeof setInterval>|undefined;
 const ua=navigator.userAgent;
 const platform=/iPhone|iPad/.test(ua)?'iOS':/Android/.test(ua)?'Android':/Windows/.test(ua)?'Windows':/Mac/.test(ua)?'Mac':/Linux/.test(ua)?'Linux':'未知系统';
@@ -133,11 +149,21 @@ async function save(){
   catch(e){error.value=requestFailure(e,{method:'POST'}).message;}
   finally{busy.value=false;}
 }
-async function leave(){
+const acknowledged=ref(false),ownBindings=ref(''),leaveError=ref('');
+async function reviewLeave(){
   if(leaving.value)return;
-  try{await ElMessageBox.confirm('退出后将收回当前团队访问权。已有千川投放不会自动暂停。','退出当前团队',{type:'warning',confirmButtonText:'确认退出'});}catch{return;}
+  acknowledged.value=false;leaveError.value='';ownBindings.value='读取中…';
+  modal.value='leave';leaving.value=true;
+  try{
+    const accounts=await workspaceAccounts();
+    ownBindings.value=accounts.filter(a=>a.bound_user_id===user.me?.userId && a.status!=='RELEASED').map(a=>a.account_name||a.advertiser_id).join('、')||'无';
+  }catch{ownBindings.value='暂时无法读取，请先在广告账户与授权中核对';}
+  finally{leaving.value=false;}
+}
+async function leave(){
+  if(leaving.value||!acknowledged.value||!team.value||user.me?.memberRole==='OWNER')return;
   leaving.value=true;
-  try{await leaveTeam();await user.logout();await router.replace('/login');}catch(e){ElMessage.error(requestFailure(e).message);}
+  try{await leaveTeam();await user.logout();await router.replace('/login');}catch(e){leaveError.value=requestFailure(e).message;}
   finally{leaving.value=false;}
 }
 onUnmounted(()=>clearInterval(timer));

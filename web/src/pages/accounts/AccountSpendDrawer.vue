@@ -1,5 +1,5 @@
 <template>
-  <el-drawer :model-value="true" :size="'min(520px, 100vw)'" class="account-v4 account-spend-drawer"
+  <el-drawer :model-value="true" :size="'min(620px, 100vw)'" class="account-v4 account-spend-drawer"
     modal-class="account-spend-overlay" append-to-body @close="emit('close')">
     <template #header="{ titleId }"><div><h2 :id="titleId">{{ account.account_name || '广告账户详情' }}</h2><p class="drawer-subtitle drawer-muted">{{ mine ? '本人绑定账户' : '团队账户 · 只读' }} · 绑定与消耗记录</p></div></template>
     <div class="drawer-stack">
@@ -40,6 +40,11 @@
         <p v-if="spendError || pointsError" role="status" class="drawer-warning">{{ [spendError,pointsError].filter(Boolean).join('；') }}</p>
         <p>账户管理只处理绑定、授权与使用记录；广告创建和投放操作请进入「广告投放」。</p>
       </div>
+      <section v-if="mine && state==='服务中'" class="drawer-note">
+        <h3>本人绑定管理</h3>
+        <p>解除后核实在途任务，名额保护 24 小时；不会暂停千川广告。</p>
+      </section>
+      <p v-if="!mine" class="drawer-muted">你可以查看业务数据与积分记录，不取得该成员的平台投放操作权。</p>
       <section v-if="mayStop && !mine && account.status==='ACTIVE'" class="drawer-note">
         <h3>团队服务管理</h3>
         <p>停止该绑定的新增操作，不暂停平台广告，也不释放账户名额。恢复需绑定人重新授权。</p>
@@ -50,7 +55,14 @@
         {{ account.holder_deleted?'原成员已注销，当前绑定待处理，不可继承原授权。':'已停止新增操作，名额仍保留，恢复需绑定人重新授权。' }}
       </div>
     </div>
-    <template #footer><el-button class="drawer-close" @click="emit('close')">关闭</el-button></template>
+    <template #footer>
+      <div class="av4-actions">
+        <router-link v-if="mine && state==='服务中'" class="av4-button av4-button--danger" :to="{path:'/accounts',query:{tab:'oauth',cancel:account.id}}" @click="emit('close')">解除本人绑定</router-link>
+        <router-link v-else-if="mine && user.paidAccess && (state==='待重新授权'||account.status==='MEMBER_SUSPENDED')" class="av4-button" to="/accounts?tab=oauth&modal=add" @click="emit('close')">重新授权</router-link>
+        <router-link v-if="account.status==='HANDOFF_PENDING' || (mayStop && account.status==='MEMBER_SUSPENDED')" class="av4-button" to="/accounts?tab=workspace-tools" @click="emit('close')">查看交接</router-link>
+        <el-button class="drawer-close" @click="emit('close')">关闭</el-button>
+      </div>
+    </template>
   </el-drawer>
 </template>
 <script setup lang="ts">

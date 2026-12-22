@@ -19,10 +19,10 @@ export const workspaceOverview = (signal?: AbortSignal) => apiGet<WorkspaceOverv
   signal ? { signal, headers: { 'X-Quiet-Request': 'true' } } : undefined);
 export const workspaceAccounts = () => apiGet<AccountBinding[]>(`${base}/current/accounts`);
 export interface AccountPlan {
-  planId: string; qcPlanId?: string; name: string; status: string; qcStatus?: string; createdAt: string;
+  planId: string; qcPlanId?: string; name: string; status: string; qcStatus?: string; createdAt: string; budget?: number | null; todayCost?: number | null;
 }
 export const accountPlans = (id: string, page: number, signal: AbortSignal) =>
-  apiGet<{ records: AccountPlan[]; total: number }>(`${base}/current/accounts/${encodeURIComponent(id)}/plans`,
+  apiGet<{ records: AccountPlan[]; total: number; fetchedAt?: string | null }>(`${base}/current/accounts/${encodeURIComponent(id)}/plans`,
     { params: { page }, signal, headers: { 'X-Quiet-Request': 'true' } });
 export const closureAccounts = (closure:string) => apiGet<AccountBinding[]>(`${base}/current/accounts`, {params:{closure}});
 export interface AccountSpend { cost: number | null; bindingStartedAt: string | null; fetchedAt: string | null; warning: string | null }

@@ -7,6 +7,12 @@ import com.lynx.ad.modules.billing.application.*;
 import com.lynx.ad.modules.tenant.api.dto.LoginResponse;
 import com.lynx.ad.modules.tenant.domain.port.UserRepository;
 import com.lynx.ad.common.config.LynxAdProperties;
+import com.lynx.ad.modules.delivery.application.PlanStatisticsService;
+import com.lynx.ad.modules.delivery.domain.model.PlanStatisticsRange;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -111,8 +117,11 @@ public class WorkspaceQueryService {
         if (!m.equals(access.current())) throw new BizException(403,"团队权限已变化，请重新查询");
         return rows;
     }
-    public record AccountPlan(String planId,String qcPlanId,String name,String status,String qcStatus,java.time.Instant createdAt) {}
-    public record AccountPlans(List<AccountPlan> records,long total) {}
+    @org.springframework.beans.factory.annotation.Autowired private PlanStatisticsService statistics;
+
+    public record AccountPlan(String planId, String qcPlanId, String name, String status, String qcStatus,
+                              Instant createdAt, BigDecimal budget, BigDecimal todayCost) {}
+    public record AccountPlans(List<AccountPlan> records, long total, Instant fetchedAt) {}
 
     /** A local, read-only projection: viewing another member's plans grants no delivery credentials or actions. */
     public AccountPlans accountPlans(String account, int page) {
@@ -125,13 +134,26 @@ public class WorkspaceQueryService {
                  WHERE p.tenant_id=? AND b.id=? AND b.binding_version=? AND b.status<>'RELEASED'
                 """;
         long total=jdbc.queryForObject("SELECT COUNT(*)"+scope,Long.class,tenant,account,binding.version());
-        var records=jdbc.query("SELECT p.id,p.qc_plan_id,p.name,p.status,p.qc_status,p.created_at"+scope+
+        var today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        var snapshot = total == 0 ? null : statistics.accountSummaryArchive(
+                new TenantId(tenant), account, new PlanStatisticsRange(today, today)).snapshot();
+        var records=jdbc.query("SELECT p.id,p.qc_plan_id,p.name,p.status,p.qc_status,p.created_at,p.budget"+scope+
                 " ORDER BY p.created_at DESC,p.id DESC LIMIT 20 OFFSET ?",
-                (r,i)->new AccountPlan(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),
-                        r.getTimestamp(6).toInstant()),tenant,account,binding.version(),(page-1L)*20);
+                (r,i)-> {
+                    String qcId = r.getString("qc_plan_id");
+                    var metrics = snapshot == null || qcId == null ? null : snapshot.plans().get(qcId);
+                    return new AccountPlan(r.getString("id"), qcId, r.getString("name"), r.getString("status"),
+                            r.getString("qc_status"), r.getTimestamp("created_at").toInstant(),
+                            r.getBigDecimal("budget"), metrics == null ? null : metrics.cost());
+                },tenant,account,binding.version(),(page-1L)*20);
         if (!actor.equals(access.current()) || !binding.equals(access.requireAccountSummary(actor, account)))
             throw new BizException(403,"账户权限已变化，请重新查询");
-        return new AccountPlans(records,total);
+        // Audit successful supervisory opens only. Paging does not start a new viewing session.
+        if (page == 1 && !actor.userId().equals(binding.boundUserId())) {
+            jdbc.update("INSERT INTO workspace_team_event(id,tenant_id,actor_user_id,target_id,event_type) VALUES(?,?,?,?,?)",
+                    UUID.randomUUID().toString(),tenant,actor.userId(),account,"VIEW_TEAM_PLANS");
+        }
+        return new AccountPlans(records,total,snapshot == null ? null : snapshot.fetchedAt());
     }
 
     public List<Map<String,Object>> handoffRecipients() {

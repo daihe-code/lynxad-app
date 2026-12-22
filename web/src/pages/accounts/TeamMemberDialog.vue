@@ -1,5 +1,17 @@
 <template>
-  <AccountModal class="av4-member-modal" :title="member?'修改成员角色':'添加成员'" :description="description" expanded :busy="busy" @close="emit('close')">
+  <AccountModal v-if="added" title="成员已添加" description="验证通过，协作者现在可以使用本人手机号登录。" @close="emit('saved')">
+    <div class="av4-stack">
+      <dl class="av4-kv">
+        <div><dt>当前团队</dt><dd>{{ workspaceName }}</dd></div>
+        <div><dt>手机号</dt><dd>{{ maskedPhone(phone) }}</dd></div>
+        <div><dt>成员角色</dt><dd>{{ teamRoleLabel(role) }}</dd></div>
+      </dl>
+      <div class="av4-callout">请成员切换到本团队，自行绑定本人有权操作的广告账户，付费任务使用团队共享积分。</div>
+    </div>
+    <template #footer><button class="av4-button av4-button--primary" type="button" @click="emit('saved')">完成</button></template>
+  </AccountModal>
+  <TeamCapacityDialog v-else-if="!member && (full || remainingSeats===0)" :during-join="full" :owner="owner" :workspace-name="workspaceName" :directory="directory" @close="emit('close')" />
+  <AccountModal v-else class="av4-member-modal" :title="member?'修改成员角色':'添加成员'" :description="description" expanded :busy="busy" @close="emit('close')">
     <form :id="formId" class="av4-stack" novalidate @submit.prevent="submit">
       <fieldset class="av4-role-grid member-role">
         <legend v-if="!member">成员角色</legend>
@@ -50,11 +62,14 @@ import { ElMessage } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { isCnMobile } from '@/utils/phone';
 import { teamRoleLabel } from '@/features/tenant/accountNavigation';
-import { cancelTeamJoinCode,changeChild,childRoleDescriptions,joinTeam,sendTeamJoinCode,type ChildRole,type FixedTeamRole,type WorkspaceDirectoryMember } from '@/features/tenant/workspaceApi';
+import { cancelTeamJoinCode,changeChild,childRoleDescriptions,joinTeam,sendTeamJoinCode,type ChildRole,type FixedTeamRole,type WorkspaceDirectory,type WorkspaceDirectoryMember } from '@/features/tenant/workspaceApi';
+import { maskedPhone } from './accountFormat';
+import TeamCapacityDialog from './TeamCapacityDialog.vue';
 import AccountIcon from './AccountIcon.vue';
 import AccountModal from './AccountModal.vue';
-const props=defineProps<{owner:boolean;workspaceName:string;member?:WorkspaceDirectoryMember;remainingSeats?:number}>();
+const props=defineProps<{owner:boolean;workspaceName:string;member?:WorkspaceDirectoryMember;remainingSeats?:number;directory?:WorkspaceDirectory}>();
 const emit=defineEmits<{close:[];saved:[];capacity:[]}>();
+const full=ref(false),added=ref(false);
 const formId=useId(),codeId=useId(),busy=ref(false),phone=ref(''),phoneError=ref(''),code=ref(''),error=ref(''),challenge=ref(''),cooldown=ref(0);
 const roles=computed<FixedTeamRole[]>(()=>props.owner?['MEMBER','ADMIN']:['MEMBER']);
 const legacyOptions=Object.keys(childRoleDescriptions) as ChildRole[];
@@ -85,7 +100,7 @@ async function send(){
     const until=Date.now()+response.cooldownSec*1000;
     cooldown.value=response.cooldownSec;
     timer=setInterval(()=>{cooldown.value=Math.max(0,Math.ceil((until-Date.now())/1000));if(!cooldown.value)clearInterval(timer);},250);
-  }catch(e){const failure=requestFailure(e,{method:'POST'});if(failure.code===1910)emit('capacity');if(failure.code===1911||failure.code===1001)phoneError.value=failure.message;else error.value=failure.message;}
+  }catch(e){const failure=requestFailure(e,{method:'POST'});if(failure.code===1910){full.value=true;emit('capacity');return;}if(failure.code===1911||failure.code===1001)phoneError.value=failure.message;else error.value=failure.message;}
   finally{busy.value=false;}
 }
 async function changeDetails(){
@@ -95,15 +110,15 @@ async function changeDetails(){
   finally{busy.value=false;}
 }
 async function submit(){
-  if(busy.value||!canSubmit.value)return;
+  if(added.value||full.value||busy.value||!canSubmit.value)return;
   busy.value=true;error.value='';
   try{
     if(props.member)await changeChild(props.member.id,role.value?{role:role.value}:{roles:legacy.value});
-    else if(role.value){await joinTeam(challenge.value,phone.value,role.value,code.value);clearChallenge();}
-    ElMessage.success(props.member?'角色已保存':'成员已添加');emit('saved');
+    else if(role.value){await joinTeam(challenge.value,phone.value,role.value,code.value);clearChallenge();added.value=true;return;}
+    ElMessage.success('角色已保存');emit('saved');
   }catch(e){
     const failure=requestFailure(e,{method:props.member?'PUT':'POST'});
-    if(failure.code===1910)emit('capacity');
+    if(failure.code===1910){full.value=true;emit('capacity');return;}
     error.value=failure.message;
   }
   finally{busy.value=false;}

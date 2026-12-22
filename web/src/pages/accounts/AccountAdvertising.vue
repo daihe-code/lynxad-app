@@ -1,9 +1,19 @@
 <template>
   <div class="av4-stack">
-    <section v-loading="loading" class="av4-card av4-stack accounts-list">
+    <section v-if="!loading && !error && !closure && !accounts.length && !user.paidAccess && !user.me?.subscriptionPlanCode" class="av4-card av4-stack">
+      <h2>开通后添加广告账户</h2>
+      <p>尚无可用广告账户名额</p>
+      <p class="av4-muted">套餐决定可接入账户数。支付并开通后，你可以自行授权和绑定。</p>
+      <div><router-link v-if="user.me?.memberRole==='OWNER'" class="av4-button av4-button--primary" to="/subscription">查看套餐</router-link>
+        <span v-else>请联系团队所有者开通服务。</span></div>
+    </section>
+    <section v-else v-loading="loading" class="av4-card av4-stack accounts-list">
       <div class="av4-inline av4-between">
         <h2>已绑定广告账户</h2>
-        <router-link class="av4-link" to="/accounts?tab=workspace-tools">绑定与交接管理</router-link>
+        <div class="av4-inline">
+          <button class="av4-link" type="button" @click="rules=true">查看绑定规则</button>
+          <router-link class="av4-link" to="/accounts?tab=workspace-tools">绑定与交接管理</router-link>
+        </div>
       </div>
       <nav v-if="teamManager" aria-label="广告账户范围">
         <router-link :class="{selected:!all}" to="/accounts?tab=oauth">我的账户 {{ closure?'':own.length }}</router-link>
@@ -21,7 +31,7 @@
       <p v-if="error" class="av4-error" role="alert">{{ error }} <button type="button" class="av4-link" @click="load">重试</button></p>
       <div v-else class="av4-table-scroll">
         <table class="av4-table">
-          <thead><tr><th>广告账户</th><th>绑定人</th><th>服务状态</th><th>当前权限</th><th>操作</th></tr></thead>
+          <thead><tr><th>广告账户</th><th>绑定成员</th><th>服务状态</th><th>当前权限</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="row in visible" :key="row.id">
               <td><div class="account-id">
@@ -35,7 +45,12 @@
                 <small v-if="row.reusable_at">保护至 {{ time(row.reusable_at) }}</small>
                 <small v-else-if="row.authorized_at">授权于 {{ time(row.authorized_at) }}</small>
               </td>
-              <td><span class="av4-badge" :class="{'av4-badge--neutral':!mine(row)}">{{ mine(row)?'本人绑定':'只读查看' }}</span></td>
+              <td><span class="av4-badge" :class="{'av4-badge--neutral':!mine(row)}">{{ mine(row)?'本人绑定':'其他成员 · 只读' }}</span>
+                <small v-if="!mine(row)">数据与计划状态可查看</small>
+                <small v-else-if="!user.paidAccess">套餐权益暂不可用</small>
+                <small v-else-if="serviceState(row)==='待重新授权'">需本人重新授权</small>
+                <small v-else-if="serviceState(row)==='服务中'">素材、创建及投放确认</small>
+              </td>
               <td><div class="av4-inline">
                 <button type="button" class="av4-link" @click="detail=row">详情</button>
                 <button type="button" class="av4-link" @click="plansFor=row">查看计划</button>
@@ -51,15 +66,23 @@
       </div>
       <div class="av4-inline av4-between">
         <span class="av4-muted">共 {{ filtered.length }} 条记录</span>
-        <el-pagination v-model:current-page="page" small background :page-size="size" :total="filtered.length" layout="prev,pager,next" />
+        <el-pagination v-model:current-page="page" size="small" background :page-size="size" :total="filtered.length" layout="prev,pager,next" />
       </div>
       <div class="av4-callout"><AccountIcon name="sparkle"/>{{ teamManager?'团队其他成员的账户仅供查看。':'' }}每个广告账户同时只能绑定一名用户。停止服务或解绑不会暂停平台广告。</div>
     </section>
     <div class="av4-inline"><router-link class="av4-link" to="/accounts?tab=logs">操作记录</router-link>
       <router-link v-if="!user.paidAccess && user.me?.memberRole==='OWNER'" class="av4-link" to="/subscription">开通套餐后即可绑定广告账户</router-link>
     </div>
-    <AccountAuthorization v-if="!closure" :bindings="accounts" @changed="load" />
-    <AccountPlansDialog v-if="plansFor" :key="plansFor.id" :account="plansFor" @close="plansFor=undefined" />
+    <AccountModal v-if="rules" title="绑定与查看规则" description="按实际广告账户 ID 识别唯一资源。" @close="rules=false">
+      <div class="av4-stack">
+        <p>同一个广告账户同一时间只能绑定一名成员，不同身份或授权路径不会产生第二份绑定。</p>
+        <p v-if="user.me?.teamWorkspace">所有者和管理员可只读查看团队账户，不能代其他绑定成员发布、调整预算或启停广告。交接后接收人需自行授权。</p>
+        <div class="av4-callout">解除绑定后，名额保护 24 小时。平台广告不会自动停止，仍可能产生费用。</div>
+      </div>
+      <template #footer><button class="av4-button av4-button--primary" type="button" @click="rules=false">知道了</button></template>
+    </AccountModal>
+    <AccountAuthorization v-if="!closure" :bindings="accounts" :overview="overview" @changed="load" />
+    <AccountPlansDialog v-if="plansFor" :key="plansFor.id" :account="plansFor" :binding-name="holder(plansFor)" @close="plansFor=undefined" />
     <AccountSpendDrawer v-if="detail" :account="detail" :binding-name="holder(detail)" :workspace-name="overview?.name"
       :may-stop="teamManager && canStopAccount(user.me?.memberRole,member(detail)?.role)" @close="detail=undefined" @stopped="detail=undefined;load()" />
   </div>
@@ -72,6 +95,7 @@ import { useUserStore } from '@/stores/user';
 import { canSuperviseTeam,teamRoleLabel } from '@/features/tenant/accountNavigation';
 import { accountPath,serviceState,matchingAccounts,canStopAccount } from '@/features/tenant/accountBindingDisplay';
 import { closureAccounts,workspaceAccounts,workspaceDirectory,workspaceOverview,type WorkspaceOverview,type AccountBinding,type WorkspaceDirectoryMember } from '@/features/tenant/workspaceApi';
+import AccountModal from './AccountModal.vue';
 import AccountAuthorization from './AccountAuthorization.vue';
 import AccountPlansDialog from './AccountPlansDialog.vue';
 import AccountSpendDrawer from './AccountSpendDrawer.vue';
@@ -83,8 +107,9 @@ const teamManager=computed(()=>!!user.me?.teamWorkspace&&canSuperviseTeam(user.m
 const all=computed(()=>teamManager.value&&route.query.scope==='team');
 const closure=computed(()=>all.value && typeof route.query.closure==='string'?route.query.closure:'');
 const overview=ref<WorkspaceOverview>(), accounts=ref<AccountBinding[]>([]),members=ref<WorkspaceDirectoryMember[]>([]);
+const rules=ref(false);
 const plansFor=ref<AccountBinding>(),detail=ref<AccountBinding>(),loading=ref(false),error=ref('');
-const search=ref(''),path=ref(''),page=ref(1),size=20;
+const search=ref(''),path=ref(''),page=ref(1),size=10;
 const member=(row:AccountBinding)=>members.value.find(m=>m.userId===row.bound_user_id);
 const mine=(row:AccountBinding)=>row.bound_user_id===user.me?.userId;
 function holder(row:AccountBinding) {

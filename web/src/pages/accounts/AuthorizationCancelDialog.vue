@@ -5,7 +5,7 @@
       <span>{{ title }}</span>
     </template>
 
-    <p class="cancel-intro">取消后，我将无法继续为该账户提供以下服务：</p>
+    <p class="cancel-intro">解除本人绑定后，停止新任务与写操作，已提交任务仍在原服务核实、结算。以下服务将停止：</p>
     <ul class="cancel-impacts">
       <li v-for="item in impacts" :key="item.title">
         <span class="cancel-impacts__icon" aria-hidden="true"><AccountIcon :name="item.icon" /></span>
@@ -15,13 +15,13 @@
 
     <aside class="cancel-notice" aria-label="广告投放提醒">
       <AccountIcon name="warn-fill" />
-      <p><strong>取消授权不会自动停止广告投放。</strong><span>取消后 24 小时内不能重新绑定。已在千川投放的广告仍可能产生费用，需要你自行查看和管理。</span></p>
+      <p><strong>解除绑定不会自动停止广告投放，也不等于撤销平台授权。</strong><span>取消后 24 小时内不能重新绑定。已在千川投放的广告仍可能产生费用，需要你自行查看和管理。</span></p>
     </aside>
-    <p class="cancel-recommendation">建议保留授权，让我继续帮你制作素材、盯住投放、及时提醒异常。</p>
+    <label class="av4-choice cancel-recommendation"><input v-model="confirmed" type="checkbox" :disabled="busy">我了解原平台广告可能继续运行，并确认解除本人绑定。</label>
     <p v-if="error" class="account-error cancel-error" role="alert">{{ error }}</p>
 
     <template #footer>
-      <button class="btn-modal-ghost" type="button" :disabled="busy" @click="emit('confirm')">{{ busy ? '取消中…' : '仍要取消' }}</button>
+      <button class="btn-modal-ghost" type="button" :disabled="busy || !confirmed" @click="confirmed && emit('confirm')">{{ busy ? '处理中…' : '确认解除绑定' }}</button>
       <button ref="keepButton" class="btn-modal-primary" type="button" :disabled="busy" @click="emit('close')">保留授权</button>
     </template>
   </AccountModal>
@@ -34,7 +34,8 @@ import AccountModal from './AccountModal.vue';
 
 const props = defineProps<{ accountName: string; busy: boolean; error?: string }>();
 const emit = defineEmits<{ close: []; confirm: [] }>();
-const title = computed(() => `确定取消「${props.accountName}」的授权吗？`);
+const title = computed(() => `解除本人账户绑定 · ${props.accountName}`);
+const confirmed = ref(false);
 const keepButton = ref<HTMLButtonElement>();
 const impacts = [
   { icon: 'video', title: '素材智能生成', description: '无法继续为该账户智能生成投放素材' },

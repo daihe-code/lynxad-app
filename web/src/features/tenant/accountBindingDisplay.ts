@@ -10,7 +10,7 @@ export function serviceState(row:AccountBinding) {
   return row.authorization_status === 'ACTIVE' && !row.grant_expired ? '服务中' : '待重新授权';
 }
 
-export function accountPath(row:AccountBinding) {
+export function accountPath(row:Pick<AccountBinding,'platform'|'account_role'>) {
   if (row.platform === 'LOCAL') return '本地推';
   if (row.account_role === 'ADVERTISER') return '直投';
   if (row.account_role === 'AGENT' || row.account_role === 'PLATFORM_ROLE_AGENT') return '代理投放';

@@ -1,0 +1,70 @@
+/* 账户工作区共用尺寸。订阅、收银台和全站页脚沿用各自样式。 */
+html:not(.dark):not([data-theme="dark"]) .account-reference {
+  --av4-bg: #f7f7fd;
+  --av4-ink: #25243d;
+  --av4-muted: #85859b;
+  --av4-line: #ececf5;
+  --av4-soft: #f8f7ff;
+  --av4-brand: #6256f6;
+  --av4-selected: #f0edff;
+  --av4-ok: #178867;
+}
+.account-reference .acct-shell {
+  font: 15px/1.65 Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--av4-ink);
+}
+.account-pages.account-reference .acct-head { margin: 4px 0 26px; }
+.account-reference .acct-head__h { font-size: 26px; line-height: 1.35; letter-spacing: -.6px; }
+.account-reference .acct-head__d { margin-top: 7px; line-height: 1.65; }
+.account-reference .av4-card {
+  padding: 24px 26px;
+  border-radius: 15px;
+  box-shadow: 0 2px 6px rgb(43 31 105 / 2%);
+}
+.account-reference .av4-stack { gap: 20px; }
+.account-reference.account-v4 .av4-card h2 { font-size: 17px; line-height: 1.65; font-weight: 700; }
+.account-reference.account-v4 .av4-card h3 { font-size: 15px; }
+.account-reference .av4-card-head { margin-bottom: 19px; }
+.account-reference.account-v4 .av4-button { font-size: 13px; min-height: 38px; padding: 7px 14px; font-weight: 500; }
+.account-reference .av4-callout { padding: 12px 15px; font-size: 13px; line-height: 1.7; }
+.account-reference .av4-table th { background: color-mix(in srgb, var(--av4-soft) 67%, var(--av4-card)); font-size: 12px; padding: 10px 12px; font-weight: 400; }
+@media (min-width: 801px) {
+  .account-reference .av4-table td { padding: 17px 12px; vertical-align: middle; }
+}
+@media (max-width: 900px) {
+  .account-reference .account-v4__service:has(button) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 16px;
+    padding: 10px 0;
+  }
+  .account-reference .account-v4__service strong { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .account-reference .account-v4__service :is(small, .av4-badge) { display:none; }
+  .account-reference .account-v4__service button { flex:none; }
+}
+.account-reference .av4-table tr:last-child td { border-bottom: none; }
+.account-reference .av4-table-scroll { min-width: 0; max-width: 100%; }
+@media (min-width: 1024px) {
+  .account-pages.account-reference .acct-side { width: 214px; padding: 30px 16px; }
+  .account-reference .acct-side__brand { padding: 0 9px 18px; }
+  .account-reference .acct-menu { gap: 10px; }
+  .account-reference .acct-menu__i { padding: 12px 14px; min-height: 47px; gap: 12px; border-radius: 10px; font-size: 14px; }
+  .account-reference .acct-menu__i svg { height: 19px; width: 19px; }
+  .account-reference .account-v4__service { margin: 35px 0 0; padding: 17px 12px; gap: 8px; }
+  .account-reference .account-v4__service strong { font-size: 12px; }
+  .account-reference .acct-main { padding: 32px 0 38px; }
+  .account-pages.account-v4.account-reference .acct-wrap { padding-inline: 40px; max-width: 1370px; }
+}
+@media (min-width: 1024px) and (max-width: 1250px) {
+  .account-pages.account-reference .acct-side { width: 195px; }
+  .account-pages.account-v4.account-reference .acct-wrap { padding-inline: 28px; }
+}
+@media (max-width: 639px) {
+  .account-pages.account-v4.account-reference .acct-wrap { padding-inline: 12px; }
+  .account-reference .acct-head__h { font-size: 22px; }
+  .account-reference .av4-card { padding: 16px 14px; }
+  .account-reference .av4-card-head { margin-bottom: 14px; }
+  .account-reference .acct-menu__i { padding-inline: 6px; gap: 6px; font-size: 13px; }
+  .account-reference .av4-actions { gap: 8px; }
+}

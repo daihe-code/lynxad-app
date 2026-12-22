@@ -129,11 +129,17 @@
         <el-button type="primary" :loading="saving" @click="saveClient">保存</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="handoffOpen" title="交接广告账户" width="min(460px, calc(100vw - 32px))">
+    <el-dialog v-model="handoffOpen" title="账户交接 · 接收人重新授权" width="min(520px, calc(100vw - 32px))">
+      <dl v-if="handoffRow" class="av4-kv">
+        <div><dt>实际广告账户</dt><dd>{{ handoffRow.account_name }} · {{ handoffRow.advertiser_id }}</dd></div>
+        <div><dt>所属服务</dt><dd>{{ overview?.name }}</dd></div>
+        <div><dt>当前状态</dt><dd>{{ serviceState(handoffRow) }}</dd></div>
+        <div><dt>接收条件</dt><dd>具备本人平台操作权限，且符合当前团队名额</dd></div>
+      </dl>
       <el-select v-model="recipient" placeholder="选择接收人" aria-label="选择接收人">
         <el-option v-for="item of recipients" :key="item.membership_id" :value="item.membership_id" :label="item.nickname ? `${item.nickname} · ${item.phone}` : item.phone" />
       </el-select>
-      <p>交接不会自动暂停已有投放。保护期结束后，由接收人使用自己的千川账号授权。</p>
+      <p class="av4-callout">发起后停止原绑定的新操作，核实在途请求。不会自动暂停已有投放，保护期结束后由接收人使用自己的千川账号授权，不继承原授权。</p>
       <template #footer>
         <el-button @click="handoffOpen = false">取消</el-button>
         <el-button type="primary" :disabled="!recipient" :loading="teamBusy" @click="saveHandoff">确认交接</el-button>
@@ -145,6 +151,7 @@
 import WorkspaceTerminationModal from './WorkspaceTerminationModal.vue';
 import CrossTeamHandoffs from './CrossTeamHandoffs.vue';
 import { computed, onMounted, ref, watch } from 'vue';
+import { serviceState } from '@/features/tenant/accountBindingDisplay';
 import { useRoute, useRouter } from 'vue-router';
 import { isPointBatchId } from '@/features/tenant/inboxPresentation';
 import { ElMessage, ElMessageBox } from 'element-plus';

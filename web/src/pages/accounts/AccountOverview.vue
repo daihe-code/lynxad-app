@@ -2,7 +2,19 @@
   <div v-loading="loading" class="av4-stack overview">
     <p v-if="error" class="av4-error" role="alert">{{ error }} <button class="av4-link" type="button" @click="load">重试</button></p>
     <template v-if="overview">
-      <section class="av4-card">
+      <section v-if="unopened" class="av4-card av4-stack">
+        <div class="av4-inline av4-between">
+          <h2>{{ isTeam?'为团队开通服务':'先选一份适合你的套餐' }}</h2><span class="av4-badge av4-badge--neutral">尚未开通套餐</span>
+        </div>
+        <p class="av4-muted">{{ isTeam?'当前团队尚无生效套餐，购买成功后按人数与广告账户名额使用。':'当前已完成注册，尚无可用套餐权益。你可以先了解方案，购买后再绑定广告账户。' }}</p>
+        <div class="av4-inline">
+          <router-link v-if="commercial" class="av4-button av4-button--primary" to="/subscription">选择套餐</router-link>
+          <span v-else class="av4-muted">请联系团队所有者开通服务。</span>
+          <router-link class="av4-button" :to="accountSecurityPath">个人信息与安全</router-link>
+        </div>
+        <div class="av4-callout"><AccountIcon name="sparkle" />登录身份已可使用，投放与付费生成权益将在套餐支付成功并开通后生效。</div>
+      </section>
+      <section v-else class="av4-card">
         <div class="av4-inline av4-between overview-heading">
           <div class="overview-identity">
             <span class="av4-icon overview-icon"><AccountIcon :name="isTeam?'users':'home'" /></span>
@@ -10,7 +22,7 @@
               <p class="av4-muted">{{ isTeam?'成员各自绑定和操作账户，团队统一使用套餐与积分。':'个人工作套餐 · 仅本人登录使用' }}</p>
             </div>
           </div>
-          <span class="av4-badge" :class="{'av4-badge--ok':user.paidAccess}">{{ user.me?.subscriptionPlanCode ? (user.paidAccess?'订阅有效':'订阅不可用') : '未开通有效套餐' }}</span>
+          <span class="av4-badge" :class="{'av4-badge--ok':user.paidAccess}">{{ user.paidAccess?'订阅有效':'订阅已到期或暂停' }}</span>
         </div>
         <div class="overview-metrics" :class="{'overview-metrics--personal':!isTeam}">
           <div v-for="metric in metrics" :key="metric.label">
@@ -28,10 +40,11 @@
             isTeam?'每个广告账户同一时间只有一名绑定成员。团队其他成员账户仅可查看，不能代为发布、调预算或启停。':'我是小灵。这里的套餐仅供你本人使用。你添加的多个广告账户，共用本服务的积分。' }}
         </span></div>
       </section>
-      <div class="av4-grid">
+      <div v-if="!unopened || transfer" class="av4-grid">
         <section v-if="role!=='FINANCE'" class="av4-card">
-          <div class="av4-card-head"><h2>我的广告账户</h2><router-link v-if="role!=='VIEWER' && user.paidAccess" class="av4-button" :to="{path:'/accounts',query:{tab:'oauth',modal:'add'}}">自行绑定</router-link></div>
+          <div class="av4-card-head"><h2>{{ firstBinding ? (personalMember?'开始你的投放工作':'添加第一个广告账户') : '我的广告账户' }}</h2><router-link v-if="role!=='VIEWER' && user.paidAccess" class="av4-button" :to="{path:'/accounts',query:{tab:'oauth',modal:'add'}}">{{ firstBinding?'绑定我的账户':'自行绑定' }}</router-link></div>
           <p v-if="bindError" class="av4-error" role="status">{{ bindError }}</p>
+          <p v-else-if="firstBinding" class="av4-muted">{{ personalMember?'加入成功，现在可以自行绑定广告账户。':'接入后在“广告投放”中创建计划；广告媒体费用由平台另行收取。' }}</p>
           <p v-else-if="!ownAccounts.length" class="av4-muted">暂无本人绑定的广告账户</p>
           <div v-for="binding in ownAccounts" :key="binding.id" class="overview-binding">
             <span class="overview-platform"><AccountIcon name="douyin" /></span>
@@ -50,7 +63,7 @@
             <div><dt>个人信息与安全</dt><dd><router-link class="av4-link" :to="accountSecurityPath">管理本人登录信息</router-link></dd></div>
           </dl>
           <div v-if="teamManager" class="overview-shortcuts">
-            <button class="av4-button" type="button" :disabled="!directory || !user.paidAccess || seatsLeft===0" @click="invite=true"><AccountIcon name="users" />添加协作者</button>
+            <button class="av4-button" type="button" :disabled="!directory || !user.paidAccess" @click="invite=true"><AccountIcon name="users" />添加协作者</button>
             <router-link class="av4-button" to="/accounts?tab=oauth&scope=team"><AccountIcon name="id-card" />查看团队账户</router-link>
           </div>
           <div v-if="(personalMember || !isTeam) && periodEnd" class="av4-callout overview-note">
@@ -65,7 +78,7 @@
         </section>
       </div>
       <AccountSpendDrawer v-if="detail" :account="detail" :workspace-name="overview.name" :binding-name="person" @close="detail=undefined" />
-      <TeamMemberDialog v-if="invite" :owner="owner" :workspace-name="overview.name" :remaining-seats="seatsLeft" @capacity="load" @close="invite=false" @saved="invite=false;load()" />
+      <TeamMemberDialog v-if="invite" :owner="owner" :workspace-name="overview.name" :directory="directory" :remaining-seats="seatsLeft" @capacity="load" @close="invite=false" @saved="invite=false;load()" />
       <PointBatchDetails v-if="focusedBatch && overview.wallet" :focus-batch="focusedBatch" @close="closeBatch" />
     </template>
   </div>
@@ -115,9 +128,12 @@ const commercial=computed(()=>owner.value||role.value==='FINANCE'||user.me?.memb
 const personalMember=computed(()=>isTeam.value&&!manager.value&&role.value!=='FINANCE');
 const person=computed(()=>user.me?.nickname||maskedPhone(user.me?.phone));
 const ownAccounts=computed(()=>accounts.value.filter(a=>a.bound_user_id===user.me?.userId&&a.status!=='RELEASED'));
+const unopened=computed(()=>!user.paidAccess&&!user.me?.subscriptionPlanCode&&!bindError.value&&!accounts.value.length&&!overview.value?.accountsUsed);
+const firstBinding=computed(()=>!loading.value&&!bindError.value&&!ownAccounts.value.length&&user.paidAccess&&role.value!=='VIEWER');
 const seatsLeft=computed(()=>directory.value?Math.max(0,directory.value.limit-directory.value.used):undefined);
 const n=(v?:number)=>v==null?'—':Number(v).toLocaleString('zh-CN',{maximumFractionDigits:4});
 interface Metric {label:string;value:string;suffix?:string;to?:string;detail?:string;cta?:string;accent?:boolean}
+const protectedCount=computed(()=>accounts.value.filter(b=>b.status==='RELEASING').length);
 const metrics=computed<Metric[]>(()=>{
   const available=overview.value?.wallet?.available??overview.value?.availablePoints;
   if(personalMember.value)return [
@@ -130,7 +146,7 @@ const metrics=computed<Metric[]>(()=>{
     {label:'当前套餐',value:user.me?.displayPlanName||'—',cta:commercial.value?'管理订阅':'查看权益',to:commercial.value?'/subscription':'/accounts?tab=benefits'},
     {label:'广告账户名额',value:n(overview.value?.accountsUsed),suffix:overview.value?.accountLimit?'/ '+n(overview.value.accountLimit)+' 个':'个',
       detail:loading.value||bindError.value?undefined:teamManager.value
-        ?'保护期占位 '+accounts.value.filter(b=>b.status==='RELEASING').length+' 个'
+        ?'本人绑定 '+ownAccounts.value.length+' 个'+(protectedCount.value?' · 保护期占位 '+protectedCount.value+' 个':'')
         :!isTeam.value?'本人绑定 '+ownAccounts.value.length+' 个':undefined,
       cta:role.value==='FINANCE'?'':'管理账户',to:role.value==='FINANCE'?undefined:'/accounts?tab=oauth'},
     ...(teamManager.value ? [{label:'团队成员',value:directory.value?n(directory.value.used+1):'—',suffix:directory.value?'/ '+n(directory.value.limit+1)+' 人':undefined,cta:'管理成员',to:accountTeamPath}] : []),
@@ -163,9 +179,9 @@ onMounted(load);
 .overview .av4-card { border: 1px solid var(--av4-line); box-shadow: 0 2px 6px rgb(43 31 105 / 2%); }
 .overview-heading { padding-bottom: 20px; border-bottom: 1px solid var(--av4-line); }
 .overview-identity { display: flex; align-items: center; gap: 11px; min-width: 0; overflow-wrap: anywhere; }
-.overview-identity .overview-name { font-size: 18px; font-weight: 650; }
+.account-v4 .overview .overview-identity .overview-name { font-size: 21px; font-weight: 700; }
 .overview-identity p { margin-top: 3px; }
-.overview-icon { width: 44px; height: 44px; border-radius: 12px; }
+.overview-icon { width: 51px; height: 51px; border-radius: 12px; }
 .overview-icon svg { width: 22px; height: 22px; }
 .overview-metrics {
   display: grid;
@@ -180,9 +196,9 @@ onMounted(load);
   overflow-wrap: anywhere;
 }
 .overview-metrics > div + div { padding-left: 20px; border-left: 1px solid var(--av4-line); }
-.overview-metrics strong { font-size: 25px; line-height: 32px; font-variant-numeric: tabular-nums; }
+.overview-metrics strong { font-size: 29px; line-height: 40px; font-variant-numeric: tabular-nums; }
 .overview-metrics strong small { color: var(--av4-muted); font-size: 11px; line-height: 1.5; font-weight: 400; }
-.overview-metrics--personal > div:first-child strong { font-size: 19px; }
+.overview-metrics > div:first-child strong { font-size: 22px; }
 .overview-primary { color: var(--av4-brand); }
 @media (min-width: 641px) {
   .overview-metrics { grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); }
@@ -194,11 +210,11 @@ onMounted(load);
 .overview .av4-card-head { min-height: 28px; margin-bottom: 14px; }
 .overview .av4-card-head h2 { font-size: 15px; }
 .overview .av4-card-head .av4-button { min-height: 28px; padding: 4px 10px; }
-.overview .av4-kv { gap: 11px; font-size: 12px; }
+.overview .av4-kv { gap: 12px; font-size: 13px; }
 .overview .av4-kv dd { font-weight: 600; }
 .overview-binding {
   display: grid;
-  grid-template-columns: 30px minmax(0,1fr) auto;
+  grid-template-columns: 35px minmax(0,1fr) auto;
   gap: 10px;
   align-items: center;
   padding: 11px 0;
@@ -207,7 +223,7 @@ onMounted(load);
 }
 .overview-binding + .overview-binding { border-top: 1px solid var(--av4-line); }
 .overview-binding small { display: block; color: var(--av4-muted); font-size: 11px; }
-.overview-platform { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 8px; background: #252335; color: white; }
+.overview-platform { display: grid; width: 35px; height: 35px; place-items: center; border-radius: 8px; background: #252335; color: white; }
 .overview-platform svg { filter: drop-shadow(-1px -1px #20d5de) drop-shadow(1px 1px #fe2858); }
 @media (max-width: 900px) {
   .overview .av4-grid { grid-template-columns: minmax(0,1fr); }

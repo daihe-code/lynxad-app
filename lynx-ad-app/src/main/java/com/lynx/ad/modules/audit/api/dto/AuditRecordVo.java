@@ -8,4 +8,7 @@ public record AuditRecordVo(
         String actorName,
         String actionType,
         String objectLabel,
-        String ipMasked) {}
+        String ipMasked,
+        String executor,
+        String authority,
+        String result) {}

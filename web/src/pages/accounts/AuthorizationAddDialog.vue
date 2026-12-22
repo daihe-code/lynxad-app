@@ -1,13 +1,30 @@
 <template>
-  <AccountModal class="authorization-add-modal" :class="{ 'authorization-add-modal--guide': guideOpen }" :title="guideOpen ? '查看授权页面操作示例' : '添加广告投放账户'" expanded :busy="busy" @close="emit('close')">
+  <AccountModal class="authorization-add-modal" :class="{ 'authorization-add-modal--guide': guideOpen }" :title="guideOpen ? '查看授权页面操作示例' : '绑定我的广告账户 · 1/3'" expanded :busy="busy" @close="emit('close')">
     <form v-if="!guideOpen" :id="formId" class="add-authorization" @submit.prevent="emit('authorize', false)">
+      <p class="add-intro">{{ accountServiceName(!!user.me?.teamWorkspace,user.me?.tenantName,user.me?.nickname) }} · {{ user.me?.nickname || '本人' }} 自行绑定</p>
       <p class="add-intro">授权后，我就能为你的账户生成投放素材、持续盯盘并提供优化建议，发现投放异常时及时提醒你。</p>
 
+      <div v-if="overview && overview.accountLimit>0" class="av4-callout" :class="{'av4-callout--warn':overview.accountsUsed>=overview.accountLimit}">
+        <div><strong>{{ overview.accountsUsed>=overview.accountLimit?'广告账户名额已满':'广告账户名额' }} · {{ overview.accountsUsed }} / {{ overview.accountLimit }} 个</strong>
+          <p v-if="protectedCount">其中 {{ protectedCount }} 个名额在解绑保护期。</p>
+          <p>提交绑定时重新核验名额。本人原账户重新授权不额外占用名额。</p>
+          <template v-if="overview.accountsUsed>=overview.accountLimit">
+            <router-link v-if="user.me?.memberRole==='OWNER'" class="av4-link" to="/subscription">查看套餐</router-link>
+            <span v-else>如需增加名额，请联系所有者。</span>
+          </template>
+        </div>
+      </div>
       <section class="add-platform" aria-label="授权平台">
         <h3>授权平台</h3>
         <p><span class="add-platform__logo" aria-hidden="true"><AccountIcon name="douyin" /></span><strong>巨量千川 · 商品全域投放</strong></p>
       </section>
 
+      <div class="av4-callout">
+        <div><strong>平台身份路径</strong>
+          <p>请使用本人有权操作的千川身份授权。直投、代理投放等账户按平台实际返回的授权路径选择。</p>
+          <p>{{ user.me?.teamWorkspace?'占用团队账户名额，共享团队积分。所有者和管理员可查看业务，不能代你投放。':'占用个人账户名额，使用个人服务积分。同一广告账户不能与团队重复绑定。' }}</p>
+        </div>
+      </div>
       <section class="add-benefits" aria-labelledby="add-benefits-title">
         <h3 id="add-benefits-title">授权后，我可以帮你</h3>
         <ul>
@@ -54,12 +71,16 @@
 
 <script setup lang="ts">
 import { nextTick, ref, useId } from 'vue';
+import { useUserStore } from '@/stores/user';
+import { accountServiceName } from './accountFormat';
 import AccountIcon from './AccountIcon.vue';
 import AccountModal from './AccountModal.vue';
 import QianchuanAuthorizationGuide from './QianchuanAuthorizationGuide.vue';
 
-const props = defineProps<{ busy: boolean; error?: string; canDemo?: boolean }>();
+import type { WorkspaceOverview } from '@/features/tenant/workspaceApi';
+const props = defineProps<{ overview?: WorkspaceOverview; protectedCount?: number; busy: boolean; error?: string; canDemo?: boolean }>();
 const emit = defineEmits<{ close: []; authorize: [demo: boolean] }>();
+const user=useUserStore();
 const formId = useId(), guideOpen = ref(false);
 const guideLink = ref<HTMLButtonElement>(), guideContent = ref<HTMLElement>();
 const benefits = [

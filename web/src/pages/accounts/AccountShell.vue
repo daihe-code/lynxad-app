@@ -1,5 +1,5 @@
 <template>
-  <div class="account-pages acct account-v4" :class="{ 'acct--overview': active === 'workspace', 'acct--log': active === 'logs', 'acct--billing': active === 'billing' }">
+  <div class="account-pages acct account-v4" :class="{ 'account-reference': ['workspace','oauth','logs','security','closure','team'].includes(active), 'acct--overview': active === 'workspace', 'acct--log': active === 'logs', 'acct--billing': active === 'billing' }">
     <div class="acct-shell">
       <aside class="acct-side">
         <div class="acct-side__brand"><span class="acct-side__ic"><AccountIcon name="grid" /></span><span class="acct-side__t">账户管理</span></div>
@@ -11,15 +11,15 @@
         <slot name="sidebar-context" :can-switch="canSwitch" :open-switch="openSwitch">
           <div v-if="user.me" class="account-v4__service">
             <strong>{{ accountServiceName(isTeam, user.me.tenantName, user.me.nickname) }}</strong>
-            <small>{{ isTeam ? teamRoleLabel(user.me.memberRole)+' · 团队共享积分' : '仅本人使用' }}</small>
-            <span v-if="user.me.displayPlanName" class="av4-badge">{{ user.me.displayPlanName }}</span>
+            <small>{{ isTeam ? teamRoleLabel(user.me.memberRole)+' · '+(unopened?'服务未开通':'团队共享积分') : '仅本人使用' }}</small>
+            <span v-if="user.me.displayPlanName || active!=='billing'" class="av4-badge">{{ active==='billing' || user.paidAccess ? user.me.displayPlanName : unopened?'未开通套餐':'套餐已到期' }}</span>
             <button v-if="canSwitch" class="av4-link" type="button" @click="openSwitch">切换个人或团队</button>
           </div>
         </slot>
       </aside>
       <section class="acct-main"><div class="acct-wrap">
         <header class="acct-head" :class="{ 'acct-head--actions': $slots['head-actions'] }">
-          <div><h1 class="acct-head__h">{{ title || current?.label }}</h1><p v-if="description || current?.description" class="acct-head__d">{{ description || current?.description }}</p></div>
+          <div><h1 class="acct-head__h">{{ title || current?.label }}</h1><p v-if="description || current?.description" class="acct-head__d">{{ description || subtitle }}</p></div>
           <slot name="head-actions" />
         </header>
         <slot />
@@ -40,6 +40,7 @@ import AccountWorkspaceSwitch from './AccountWorkspaceSwitch.vue';
 import { useUserStore } from '@/stores/user';
 import './account.css';
 import './account-v4.css';
+import './account-reference.css';
 const props = defineProps<{
     active: string;
     title?: string;
@@ -47,37 +48,22 @@ const props = defineProps<{
 }>();
 const user = useUserStore();
 const isTeam = computed(() => user.me?.teamWorkspace ?? (!!user.me?.memberRole && user.me.memberRole !== 'OWNER'));
+const unopened = computed(() => !user.paidAccess && !user.me?.subscriptionPlanCode);
 const menus = computed(() => accountNavigationForRole(user.me?.memberRole, user.me?.memberRoles,isTeam.value));
 const sideItems = computed(() => menus.value.filter(item => item.sidebar));
 const current = computed(() => menus.value.find(item => item.key === props.active));
+const subtitle = computed(() => {
+  if (unopened.value && props.active==='workspace') return '查看服务开通状态，选择适合的套餐。';
+  if (unopened.value && props.active==='oauth') return '当前服务尚未开通，暂无已绑定广告账户。';
+  if (unopened.value && props.active==='logs') return '仅展示当前服务真实发生的操作。';
+  return current.value?.description;
+});
 const {canSwitch}=useAccountWorkspaces(),switching=ref(false);
 function openSwitch(){switching.value=true;}
 </script>
 <style scoped>
 .acct-head--actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
-.acct--overview .acct-head { margin-bottom: 22px; }
-.acct--overview .acct-head__h { font-size: 22px; line-height: 1.25; }
-.acct--overview .acct-head__d { font-size: 12px; margin-top: 8px; }
-.acct--overview .account-v4__service .av4-badge {
-  border: 1px solid var(--av4-selected);
-  background: var(--av4-card);
-  color: var(--av4-muted);
-}
-@media (min-width: 1024px) {
-  .acct--overview {
-    --side-width: clamp(178px, 14.4vw, 214px);
-    --page-gutter: clamp(24px, 2.75vw, 54px);
-  }
-  .acct--overview .acct-side { width: var(--side-width); padding-inline: 14px; }
-  .acct--overview .acct-side__brand { padding: 0 7px 22px; }
-  .acct--overview .acct-side__t { color: var(--av4-ink); font-size: 15px; }
-  .acct--overview .acct-side__ic { width: 34px; height: 34px; }
-  .acct--overview .acct-menu { gap: 12px; }
-  .acct--overview .acct-menu__i { font-size: 13px; padding-inline: 12px; }
-  .acct--overview .account-v4__service { margin: 34px 0 0; gap: 9px; border-top: 1px solid var(--av4-line); }
-  .acct--overview .account-v4__service strong { font-size: 12px; }
-  .acct--overview .acct-wrap { padding-inline: var(--page-gutter); }
-}
+.account-reference .account-v4__service .av4-badge { border: 1px solid var(--av4-selected); background: var(--av4-card); color: var(--av4-muted); }
 @media (max-width: 639px) {
   .acct--overview .acct-menu { padding-inline: 12px; }
   .acct--overview .acct-menu__i { padding-inline: 4px; font-size: 13px; gap: 6px; }

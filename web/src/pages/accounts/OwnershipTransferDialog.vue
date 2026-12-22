@@ -1,5 +1,5 @@
 <template>
-  <AccountModal title="转让所有权" description="接收人确认前，你仍是所有者；广告账户、投放与账务归属不变。" small :busy="busy" @close="close">
+  <AccountModal title="转让团队所有权" description="接收人确认前，你仍是所有者；广告账户、投放与账务归属不变。" small :busy="busy" @close="close">
     <form :id="formId" class="av4-stack" @submit.prevent="challenge ? confirm() : send()">
       <label>接收人
         <select v-model="member" class="av4-input" :disabled="busy||!!challenge">
@@ -7,6 +7,11 @@
           <option v-for="person in recipients" :key="person.id" :value="person.id">{{ person.nickname || person.phone }} · {{ teamRoleLabel(person.role) }}</option>
         </select>
       </label>
+      <dl class="av4-kv">
+        <div><dt>接收后</dt><dd>接收人成为唯一所有者，你转为管理员</dd></div>
+        <div><dt>广告账户绑定</dt><dd>原绑定成员保持不变</dd></div>
+        <div><dt>团队资源</dt><dd>套餐、积分及订单仍归当前团队</dd></div>
+      </dl>
       <label v-if="challenge">本人验证码
         <input v-model.trim="code" class="av4-input" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="输入本人收到的 6 位验证码" :disabled="busy">
       </label>

@@ -89,7 +89,7 @@ class AccountInitializationTest {
         jdbc.execute("CREATE TABLE account_grant_path(binding_id VARCHAR(36))");
         jdbc.execute("CREATE TABLE workspace_cross_team_handoff(source_binding_id VARCHAR(36),source_tenant_id VARCHAR(36),status VARCHAR(20))");
         jdbc.execute("CREATE TABLE real_ad_account(id VARCHAR(64),advertiser_id VARCHAR(64))");
-        jdbc.execute("CREATE TABLE ad_plan(tenant_id VARCHAR(36),status VARCHAR(24),oauth_account_id VARCHAR(36),id VARCHAR(36),name VARCHAR(50),qc_status VARCHAR(32),qc_plan_id VARCHAR(32),created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
+        jdbc.execute("CREATE TABLE ad_plan(tenant_id VARCHAR(36),status VARCHAR(24),oauth_account_id VARCHAR(36),id VARCHAR(36),name VARCHAR(50),qc_status VARCHAR(32),qc_plan_id VARCHAR(32),budget DECIMAL(14,2),created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
         jdbc.execute("CREATE TABLE billing_order(tenant_id VARCHAR(36),status VARCHAR(24))");
         jdbc.execute("CREATE TABLE billing_subscription(tenant_id VARCHAR(36),plan_code VARCHAR(16),status VARCHAR(24),period_end TIMESTAMP)");
         new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
@@ -633,17 +633,36 @@ class AccountInitializationTest {
         String plan="INSERT INTO ad_plan(tenant_id,oauth_account_id,id,name,status) VALUES(?,'a',?,?,'RUNNING')";
         jdbc.update(plan,tenant.value(),"1","Current");
         jdbc.update(plan,"another","2","Foreign");
+        jdbc.update("UPDATE ad_plan SET budget=135.50,qc_plan_id='qc-id' WHERE id='1'");
         var query=new WorkspaceQueryService(jdbc,context.getBean(WorkspaceAccess.class),null,users,jwt,null,null,null);
+        var cached = mock(com.lynx.ad.modules.delivery.application.PlanStatisticsService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(query, "statistics", cached);
+        var data = new com.lynx.ad.modules.delivery.application.PlanStatisticsService.Snapshot(java.util.Map.of(
+                "qc-id", new com.lynx.ad.modules.delivery.application.PlanStatisticsService.Metrics(
+                        new java.math.BigDecimal("13.60"), null, null, null)), java.time.Instant.now());
+        when(cached.accountSummaryArchive(eq(tenant),eq("a"),any()))
+                .thenReturn(new com.lynx.ad.modules.delivery.application.PlanStatisticsService.ArchivedBinding(null,null))
+                .thenReturn(new com.lynx.ad.modules.delivery.application.PlanStatisticsService.ArchivedBinding(null,data));
         TenantContext.set(jwt.parse(jwt.issueForUser(user,Optional.of(tenant),MemberRole.MEMBER)));
         assertThrows(BizException.class,()->query.accountPlans("a",1));
         jdbc.update("UPDATE tenant_member SET member_role='ADMIN',permission_version=permission_version+1 WHERE membership_id='staff'");
         TenantContext.set(jwt.parse(jwt.issueForUser(user,Optional.of(tenant),MemberRole.ADMIN)));
-        assertEquals(1,query.accountPlans("a",1).total());
-        assertEquals("Current",query.accountPlans("a",1).records().get(0).name());
+        verifyNoInteractions(cached);
+        var views = "SELECT COUNT(*) FROM workspace_team_event WHERE tenant_id=? AND actor_user_id=? AND target_id='a' AND event_type='VIEW_TEAM_PLANS'";
+        assertEquals(0,jdbc.queryForObject(views,Integer.class,tenant.value(),user.id().value()));
+        var initial = query.accountPlans("a",1);
+        assertEquals(1,initial.total());
+        assertEquals(1,jdbc.queryForObject(views,Integer.class,tenant.value(),user.id().value()));
+        assertNull(initial.records().get(0).todayCost());
+        var current = query.accountPlans("a",1).records().get(0);
+        assertEquals("Current",current.name());
+        assertEquals("135.50",current.budget().toPlainString());
+        assertEquals("13.60",current.todayCost().toPlainString());
         assertTrue(query.accountPlans("a",2).records().isEmpty());
         assertThrows(BizException.class,()->query.accountPlans("a",0));
         jdbc.update("UPDATE ad_account_binding SET status='RELEASED' WHERE id='a'");
         assertThrows(BizException.class,()->query.accountPlans("a",1));
+        assertEquals(2,jdbc.queryForObject(views,Integer.class,tenant.value(),user.id().value()));
     }
 
     @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})

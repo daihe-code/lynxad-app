@@ -1,5 +1,5 @@
 <template>
-  <div class="app-shell" :class="{ 'campaign-shell': route.path === '/campaigns' || isReference, 'create-shell': isCreate, 'asset-shell': isAsset, 'account-shell': isAccount, 'reference-content': isReference, 'reference-header': usesReferenceHeader }">
+  <div class="app-shell" :class="{ 'campaign-shell': route.path === '/campaigns' || isReference, 'create-shell': isCreate, 'asset-shell': isAsset, 'account-shell': isAccount, 'account-reference-header': route.path === '/accounts', 'reference-content': isReference, 'reference-header': usesReferenceHeader }">
     <header class="topbar" :class="{ 'campaign-list-topbar': showAdvertisingAccount }">
       <div class="topbar-inner">
       <div class="left">
@@ -188,5 +188,11 @@ const active = computed(() => {
   .reference-header .campaign-list-topbar .topbar-inner { padding: 0 12px; }
   .reference-header .campaign-list-topbar :deep(.user-menu-name) { display: none; }
   .reference-header .campaign-list-topbar :deep(.user-menu-trigger) { padding-right: 4px; }
+}
+@media (min-width: 1024px) {
+  .account-reference-header .topbar { height: 72px; }
+  .account-reference-header :deep(.el-menu) { gap: 10px; }
+  .account-reference-header :deep(.el-menu-item) { font-weight: 600; }
+  .account-reference-header :deep(.el-menu-item.is-active::after) { bottom: -21px; }
 }
 </style>

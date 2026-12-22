@@ -28,6 +28,9 @@ export interface AuditRecord {
   actionType: AuditActionType | string;
   objectLabel: string;
   ipMasked: string;
+  executor?: string | null;
+  authority?: string | null;
+  result?: string | null;
 }
 
 export interface AuditPage {

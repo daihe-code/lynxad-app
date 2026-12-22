@@ -30,7 +30,7 @@
     <p class="authorization-boundaries__note"><AccountIcon name="info-line" /><span>你可以随时取消授权。取消后，拾个向将停止该账户的投放管理；平台上的广告仍可能继续运行并产生费用，需要你自行查看和管理。</span></p>
   </section>
   </details>
-  <AuthorizationAddDialog v-if="route.query.modal === 'add' && user.paidAccess" :busy="authorizing" :error="error" :can-demo="user.me?.mockQianchuan && user.paidAccess" @close="close" @authorize="authorize" />
+  <AuthorizationAddDialog v-if="route.query.modal === 'add' && user.paidAccess" :busy="authorizing" :overview="overview" :protected-count="bindings.filter(a=>a.status==='RELEASING').length" :error="error" :can-demo="user.me?.mockQianchuan && user.paidAccess" @close="close" @authorize="authorize" />
   <AccountModal v-else-if="detail" title="授权详情" expanded :busy="!!busyId" @close="close">
     <div class="authdet__hd"><span class="authrow__ic authrow__ic--orange"><AccountIcon name="douyin" /></span><div class="min-w-0"><p class="authrow__n">{{ detail.accountName }}</p><p class="authrow__m">{{ scope(detail) }}</p></div><span class="authbadge ml-auto" :class="active(detail) ? 'authbadge--valid' : 'authbadge--expired'">{{ status(detail) }}</span></div>
     <p v-if="detailLoading" class="authorization-detail-loading" role="status">正在读取授权身份信息…</p>
@@ -49,7 +49,10 @@
     <p class="modal__desc">权限由平台授权结果决定，刷新不会扩大权限。已取消的账户需要重新完成平台授权。</p>
     <template #footer><button class="btn-modal-ghost" :disabled="!!busyId" @click="close">关闭</button><button v-if="active(detail)" class="btn-modal-primary" :disabled="!user.paidAccess || !!busyId" @click="refresh(detail)">{{ busyId ? '刷新中…' : '刷新授权状态' }}</button><button v-else class="btn-modal-primary" :disabled="!user.paidAccess" @click="open({ modal: 'add' })">重新授权</button></template>
   </AccountModal>
-  <AuthorizationCancelDialog v-else-if="target && route.query.cancel" :account-name="target.accountName" :busy="!!busyId" :error="error" @close="close" @confirm="confirm" />
+  <AuthorizationCancelDialog v-else-if="target && route.query.cancel" :key="target.accountId" :account-name="target.accountName" :busy="!!busyId" :error="error" @close="close" @confirm="confirm" />
+  <AccountModal v-else-if="route.query.cancel && !loading" title="暂时无法解除绑定" :description="loadError || '未找到本人可操作的账户，请核对当前服务和绑定状态。'" @close="close">
+    <template #footer><button class="av4-button" @click="close">返回账户列表</button></template>
+  </AccountModal>
   <AccountModal v-else-if="target" title="删除授权记录" :description="`确定删除「${target.accountName}」的失效授权记录？该记录将从列表移除，历史投放与日志仍保留。此操作不会删除千川账户或广告计划，重新使用需再次授权。`" small :busy="!!busyId" @close="close">
     <p v-if="error" class="account-error" role="alert">{{ error }}</p>
     <template #footer><button class="btn-modal-ghost" :disabled="!!busyId" @click="close">返回</button><button class="btn-modal-primary" :disabled="!!busyId" @click="confirm">{{ busyId ? '处理中…' : '确认删除' }}</button></template>
@@ -69,7 +72,8 @@ import AuthorizationAddDialog from './AuthorizationAddDialog.vue';
 import AuthorizationCancelDialog from './AuthorizationCancelDialog.vue';
 import AuthorizationAvatar from './AuthorizationAvatar.vue';
 import { time } from './accountFormat';
-const props=defineProps<{bindings:import('@/features/tenant/workspaceApi').AccountBinding[]}>();
+import type { AccountBinding,WorkspaceOverview } from '@/features/tenant/workspaceApi';
+const props=defineProps<{bindings:AccountBinding[];overview?:WorkspaceOverview}>();
 const emit = defineEmits<{ changed: [] }>();
 const route = useRoute(), router = useRouter(), user = useUserStore();
 const source = ref<AccountVo[]>([]);
