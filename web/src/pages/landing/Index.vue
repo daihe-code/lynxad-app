@@ -32,11 +32,11 @@
     <header class="sticky top-0 z-40 h-header border-b border-line/70 bg-white/90 backdrop-blur-md">
       <div class="container-page relative flex h-full items-center">
         <router-link to="/#top" class="flex shrink-0 items-center gap-2" aria-label="拾个向 · 返回首页" @click="menuOpen = false">
-          <img src="/shigexiang-logo.svg" alt="" width="32" height="32">
-          <span class="text-[18px] font-semibold tracking-tight text-ink">拾个向</span>
+          <img class="header-mark" src="/shigexiang-logo.svg" alt="" width="32" height="32">
+          <span class="home-brand text-ink">拾个向</span>
         </router-link>
 
-        <nav class="absolute left-1/2 hidden -translate-x-1/2 items-center gap-7 lg:flex" aria-label="主导航">
+        <nav class="absolute left-1/2 hidden -translate-x-1/2 items-center gap-8 lg:flex" aria-label="主导航">
           <router-link class="nav-link" to="/#features" @click="menuOpen = false">产品功能</router-link>
           <router-link class="nav-link" to="/#industries" @click="menuOpen = false">解决方案</router-link>
           <router-link class="nav-link" to="/#faq" @click="menuOpen = false">帮助中心</router-link>
@@ -44,7 +44,7 @@
 
         <div class="ml-auto flex items-center gap-2 sm:gap-3">
           <template v-if="verifiedLogin">
-            <a class="home-workspace" href="/campaigns" :aria-busy="checkingTrial" @click.prevent="goTrial"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.7"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.7"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.7"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.7"/></svg><span>进入工作台</span></a>
+            <a class="home-workspace" href="/campaigns" :aria-busy="checkingTrial" @click.prevent="goTrial">进入工作台</a>
             <span class="home-account hidden sm:inline-flex"><UserMenu appearance="home" /></span>
           </template>
           <template v-else>
@@ -71,7 +71,7 @@
     <main id="top">
 
     <section class="bg-hero" aria-labelledby="hero-title">
-      <div class="hero-layout">
+      <div class="container-page hero-layout">
         <div class="hero-copy text-center">
           <span class="badge-pill hero-badge">
             <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-sparkles"/></svg>
@@ -88,13 +88,15 @@
           </p>
 
           <div class="hero-actions">
-            <a class="btn btn--primary hero-start" :href="verifiedLogin ? '/campaigns' : '/login'" :aria-busy="checkingTrial" @click.prevent="goTrial">开始使用</a>
+            <a class="btn btn--primary hero-start" :href="verifiedLogin ? '/campaigns' : '/login'" :aria-busy="checkingTrial" @click.prevent="goTrial">
+              {{ verifiedLogin ? '进入工作台' : '开始使用' }} <span aria-hidden="true">→</span>
+            </a>
             <router-link class="hero-plans" :to="verifiedLogin ? '/subscription' : { path: '/login', query: { redirect: '/subscription' } }">
               {{ verifiedLogin ? '查看服务套餐' : '登录后查看服务套餐' }}
             </router-link>
           </div>
 
-          <p class="hero-platforms">当前支持 · 巨量引擎／巨量千川</p>
+          <p class="hero-platforms">当前支持 · 巨量引擎·巨量千川</p>
           <dl class="hero-features" aria-label="产品核心功能">
             <div>
               <dt>智能素材生成</dt>
@@ -111,58 +113,23 @@
           </dl>
         </div>
 
-        <div class="hero-preview relative">
-          <div class="h-full w-full rounded-[22px] bg-dark p-[11px] shadow-device">
-            <div class="flex h-full w-full flex-col overflow-hidden rounded-[14px] bg-white">
-
-              <div class="flex shrink-0 items-center gap-1.5 px-3 py-2.5">
-                <span class="h-2 w-2 rounded-full bg-[#FF5F57]"></span>
-                <span class="h-2 w-2 rounded-full bg-[#FEBC2E]"></span>
-                <span class="h-2 w-2 rounded-full bg-[#28C840]"></span>
-              </div>
-
-              <div class="hero-examples grid flex-1 grid-cols-2 gap-x-3 gap-y-2 px-3 pb-3.5">
-                <figure class="flex min-h-0 flex-col">
-                  <img class="min-h-0 w-full flex-1 rounded-[8px] object-cover" :src="hero1" alt="手冲咖啡与甜点素材示例" loading="lazy" decoding="async">
-                  <figcaption class="mt-1.5 flex items-center justify-between text-[9px] leading-none text-ink-3"><span>食品饮料</span><span class="tnum font-medium text-primary-ink">CTR XX.XX%</span></figcaption>
-                </figure>
-                <figure class="flex min-h-0 flex-col">
-                  <img class="min-h-0 w-full flex-1 rounded-[8px] object-cover" :src="hero2" alt="行李箱出行场景素材示例" loading="lazy" decoding="async">
-                  <figcaption class="mt-1.5 flex items-center justify-between text-[9px] leading-none text-ink-3"><span>箱包出行</span><span class="tnum font-medium text-primary-ink">CTR XX.XX%</span></figcaption>
-                </figure>
-                <figure class="flex min-h-0 flex-col">
-                  <img class="min-h-0 w-full flex-1 rounded-[8px] object-cover" :src="hero3" alt="复古汽车素材示例" loading="lazy" decoding="async">
-                  <figcaption class="mt-1.5 flex items-center justify-between text-[9px] leading-none text-ink-3"><span>汽车用品</span><span class="tnum font-medium text-primary-ink">CTR XX.XX%</span></figcaption>
-                </figure>
-                <figure class="flex min-h-0 flex-col">
-                  <img class="min-h-0 w-full flex-1 rounded-[8px] object-cover" :src="hero4" alt="服装挂架素材示例" loading="lazy" decoding="async">
-                  <figcaption class="mt-1.5 flex items-center justify-between text-[9px] leading-none text-ink-3"><span>服饰鞋包</span><span class="tnum font-medium text-primary-ink">CTR XX.XX%</span></figcaption>
-                </figure>
-              </div>
-            </div>
+        <div class="hero-preview demo-window">
+          <div class="window-dots" aria-hidden="true"></div>
+          <div class="hero-examples">
+            <figure v-for="example in creativeExamples" :key="example.category">
+              <img :src="example.image" :alt="example.alt" decoding="async">
+              <figcaption>{{ example.category }}<span>创意示例</span></figcaption>
+            </figure>
           </div>
-
-          <div class="hero-efficiency absolute flex items-center gap-2 rounded-[14px] border border-line/70 bg-white shadow-float">
-            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#7C6CF7] to-[#575CF6] text-white">
-              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-sparkles"/></svg>
-            </span>
-            <span class="block">
-              <span class="block text-[9px] leading-none text-ink-3">AI 优化效率</span>
-              <span class="tnum mt-1 block text-[14px] font-bold leading-none text-ink">+XX.XX%</span>
-            </span>
+          <div class="demo-float hero-ready">
+            <span class="demo-sparkle" aria-hidden="true">✦</span>
+            <span>AI 素材生成<strong>创意已就绪</strong></span>
           </div>
-
-          <div class="hero-metrics absolute rounded-[16px] border border-line/70 bg-white p-3 shadow-float">
-            <div class="text-[10px] leading-none text-ink-3">今日消耗 / 成交</div>
-            <div class="mt-1.5 flex items-end justify-between gap-2">
-              <div>
-                <div class="tnum text-[18px] font-bold leading-none text-success">¥XX.XX</div>
-                <div class="tnum mt-1 text-[9px] leading-none text-ink-3">ROI XX.XX · 成交 XX 单</div>
-              </div>
-              <span class="grid h-7 w-7 shrink-0 place-items-center rounded-[8px] bg-dark text-white">
-                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-pause"/></svg>
-              </span>
-            </div>
+          <div class="demo-float hero-monitor">
+            <span>智能盯盘 · 演示<strong>持续监测消耗</strong></span>
+            <svg viewBox="0 0 70 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+              <path d="M1 27l11-8 10 4 12-15 10 7 12-11 6 5 7-7"/>
+            </svg>
           </div>
         </div>
       </div>
@@ -262,106 +229,61 @@
       </div>
     </section>
 
-    <section class="bg-surface py-20">
-      <div class="container-page">
-        <div class="grid items-center gap-12 lg:grid-cols-[minmax(0,540px)_minmax(0,1fr)] lg:gap-16">
-
-          <div>
-            <span class="badge-pill bg-[rgb(var(--a-purple-bg))] text-[rgb(var(--a-purple))]">数据看板</span>
-            <h2 class="sec-title mt-4">数据一目了然<br>决策快人一步</h2>
-            <p class="mt-4 max-w-[500px] text-[16px] leading-[1.75] text-ink-2">消耗、成交、投产比、素材表现都在同一屏，每个数字都能追到具体的计划和素材</p>
-
-            <ul class="mt-8 space-y-6">
-              <li class="flex gap-3.5">
-                <span class="icon-tile h-9 w-9 rounded-[10px] bg-white text-accent-indigo shadow-card">
-                  <svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-chart"/></svg>
-                </span>
-                <span>
-                  <b class="block text-[16px] font-semibold text-ink">六大核心指标</b>
-                  <span class="mt-1 block text-[14px] leading-[1.7] text-ink-2">消耗、成交金额、ROI、成交订单数、点击率、转化成本，一屏看全。</span>
-                </span>
-              </li>
-              <li class="flex gap-3.5">
-                <span class="icon-tile h-9 w-9 rounded-[10px] bg-white text-accent-indigo shadow-card">
-                  <svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-refresh"/></svg>
-                </span>
-                <span>
-                  <b class="block text-[16px] font-semibold text-ink">分钟级自动刷新</b>
-                  <span class="mt-1 block text-[14px] leading-[1.7] text-ink-2">不用守着后台手动拉数据，指标变化即时同步。</span>
-                </span>
-              </li>
-              <li class="flex gap-3.5">
-                <span class="icon-tile h-9 w-9 rounded-[10px] bg-white text-accent-indigo shadow-card">
-                  <svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-layers"/></svg>
-                </span>
-                <span>
-                  <b class="block text-[16px] font-semibold text-ink">向下钻取到计划</b>
-                  <span class="mt-1 block text-[14px] leading-[1.7] text-ink-2">指标异常直接下钻到计划与素材，知道该动哪一条。</span>
-                </span>
-              </li>
-            </ul>
-          </div>
-
-          <div class="relative mx-auto w-full max-w-[560px] lg:ml-auto lg:mr-0">
-            <div class="rounded-[20px] bg-dark p-[10px] shadow-device">
-              <div class="rounded-[12px] bg-white px-4 pb-4 pt-3">
-
-                <div class="flex items-center gap-1.5 pb-3">
-                  <span class="h-2 w-2 rounded-full bg-[#FF5F57]"></span>
-                  <span class="h-2 w-2 rounded-full bg-[#FEBC2E]"></span>
-                  <span class="h-2 w-2 rounded-full bg-[#28C840]"></span>
-                </div>
-
-                <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  <div class="rounded-[10px] bg-primary-soft-3 p-3">
-                    <div class="text-[10px] leading-none text-ink-3">消耗</div>
-                    <div class="tnum mt-2 text-[19px] font-bold leading-none text-ink">¥XX.XX</div>
-                    <div class="tnum mt-2 text-[10px] leading-none text-success">▲ XX.XX%</div>
-                  </div>
-                  <div class="rounded-[10px] bg-primary-soft-3 p-3">
-                    <div class="text-[10px] leading-none text-ink-3">成交金额</div>
-                    <div class="tnum mt-2 text-[19px] font-bold leading-none text-ink">¥XX.XX</div>
-                    <div class="tnum mt-2 text-[10px] leading-none text-success">▲ XX.XX%</div>
-                  </div>
-                  <div class="rounded-[10px] bg-primary-soft-3 p-3">
-                    <div class="text-[10px] leading-none text-ink-3">投产比</div>
-                    <div class="tnum mt-2 text-[19px] font-bold leading-none text-ink">XX.XX</div>
-                    <div class="tnum mt-2 text-[10px] leading-none text-ink-3">持平</div>
-                  </div>
-                  <div class="rounded-[10px] bg-primary-soft-3 p-3">
-                    <div class="text-[10px] leading-none text-ink-3">成交订单</div>
-                    <div class="tnum mt-2 text-[19px] font-bold leading-none text-ink">XX</div>
-                    <div class="tnum mt-2 text-[10px] leading-none text-success">▲ XX.XX%</div>
-                  </div>
-                </div>
-
-                <div class="mt-3 rounded-[10px] bg-primary-soft-3 p-4">
-                  <div class="text-[11px] font-medium leading-none text-ink-2">近 8 日消耗趋势</div>
-                  <div class="mt-4 flex h-[92px] items-end gap-2">
-                    <span class="flex-1 rounded-t-[3px] bg-primary/15" style="height:42%"></span>
-                    <span class="flex-1 rounded-t-[3px] bg-primary/15" style="height:56%"></span>
-                    <span class="flex-1 rounded-t-[3px] bg-primary/15" style="height:38%"></span>
-                    <span class="flex-1 rounded-t-[3px] bg-primary/15" style="height:66%"></span>
-                    <span class="flex-1 rounded-t-[3px] bg-primary/15" style="height:52%"></span>
-                    <span class="flex-1 rounded-t-[3px] bg-primary/15" style="height:74%"></span>
-                    <span class="flex-1 rounded-t-[3px] bg-primary/15" style="height:61%"></span>
-                    <span class="flex-1 rounded-t-[3px] bg-primary" style="height:92%"></span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="absolute -bottom-5 right-0 flex w-[58%] max-w-[300px] items-center gap-2.5 rounded-[14px] border border-line/70 bg-white p-3 shadow-float">
-              <span class="grid h-10 w-10 shrink-0 place-items-center rounded-[11px] bg-gradient-to-br from-primary to-[#A165EF] text-white">
-                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-sparkles"/></svg>
+    <section class="dashboard-demo" aria-labelledby="dashboard-title">
+      <div class="container-page dashboard-layout">
+        <div>
+          <span class="badge-pill">数据看板</span>
+          <h2 id="dashboard-title" class="sec-title">数据一目了然<br>决策快人一步</h2>
+          <p class="sec-sub">消耗、成交、投产比、素材表现都在同一屏，每个数字都能追到具体的计划和素材</p>
+          <ul class="dashboard-points">
+            <li class="flex gap-3.5">
+              <span class="icon-tile h-9 w-9 rounded-[10px] bg-white text-accent-indigo shadow-card">
+                <svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-chart"/></svg>
               </span>
-              <span class="min-w-0">
-                <span class="block truncate text-[11px] leading-tight text-ink-3">今日自动优化动作</span>
-                <span class="tnum mt-0.5 block text-[16px] font-bold leading-tight text-ink">XX 笔</span>
+              <span>
+                <b class="block text-[16px] font-semibold text-ink">六大核心指标</b>
+                <span class="mt-1 block text-[14px] leading-[1.7] text-ink-2">消耗、成交金额、ROI、成交订单数、点击率、转化成本，一屏看全。</span>
               </span>
+            </li>
+            <li class="flex gap-3.5">
+              <span class="icon-tile h-9 w-9 rounded-[10px] bg-white text-accent-indigo shadow-card">
+                <svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-refresh"/></svg>
+              </span>
+              <span>
+                <b class="block text-[16px] font-semibold text-ink">分钟级自动刷新</b>
+                <span class="mt-1 block text-[14px] leading-[1.7] text-ink-2">不用守着后台手动拉数据，指标变化即时同步。</span>
+              </span>
+            </li>
+            <li class="flex gap-3.5">
+              <span class="icon-tile h-9 w-9 rounded-[10px] bg-white text-accent-indigo shadow-card">
+                <svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-layers"/></svg>
+              </span>
+              <span>
+                <b class="block text-[16px] font-semibold text-ink">向下钻取到计划</b>
+                <span class="mt-1 block text-[14px] leading-[1.7] text-ink-2">指标异常直接下钻到计划与素材，知道该动哪一条。</span>
+              </span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="dashboard-preview demo-window">
+          <div class="window-dots" aria-hidden="true"></div>
+          <dl class="demo-stats">
+            <div><dt>消耗</dt><dd>¥860</dd></div>
+            <div><dt>成交金额</dt><dd>¥3,612</dd></div>
+            <div><dt>投产比</dt><dd>4.20</dd></div>
+            <div><dt>成交订单</dt><dd>43</dd></div>
+          </dl>
+          <div class="demo-trend">
+            近 8 日消耗趋势 · 演示数据
+            <div class="demo-bars" aria-hidden="true">
+              <span v-for="(height, index) in [36, 53, 43, 65, 52, 79, 72, 100]" :key="index" :style="{ height: height + '%' }"></span>
             </div>
           </div>
-
+          <div class="demo-float demo-alert">
+            <span class="demo-sparkle" aria-hidden="true">✦</span>
+            今日优化提醒 <strong>3 条</strong>
+          </div>
         </div>
       </div>
     </section>
@@ -369,25 +291,29 @@
     <section class="why-choose bg-deep" aria-labelledby="why-choose-title">
       <div class="container-page">
         <div class="text-center">
-          <h2 id="why-choose-title" class="text-white font-bold">为什么选择拾个向？</h2>
+          <h2 id="why-choose-title" class="sec-title text-white">为什么选择拾个向？</h2>
           <p>无需承诺，试试就知道值不值</p>
         </div>
 
         <div class="reason-grid grid sm:grid-cols-2 lg:grid-cols-4">
           <article class="bg-deep-card">
-            <h3 class="reason-assistant">您在AI时代的<br>专属投流助手</h3>
-            <p>集选品分析、素材制作、广告投放与数据复盘于一体，让一个人也能拥有团队般的投放<span>能力。</span></p>
+            <span class="icon-tile reason-assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-ad-specialist"/></svg></span>
+            <h3>您在 AI 时代的<br>专属投流助手</h3>
+            <p>集选品分析、素材制作、广告投放与数据复盘于一体，让一个人也能拥有团队般的投放能力。</p>
           </article>
           <article class="bg-deep-card">
-            <h3 class="reason-creative">创意素材“不限量”</h3>
+            <span class="icon-tile reason-creative"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-wand"/></svg></span>
+            <h3>创意素材“不限量”</h3>
             <p>围绕商品卖点，持续生成视频、图片与图文，多种创意反复尝试，让素材跟得上投放，不再为缺素材发愁。</p>
           </article>
           <article class="bg-deep-card">
-            <h3 class="reason-security">安全合规</h3>
+            <span class="icon-tile reason-security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3.5 5v6q0 7 8.5 11 8.5-4 8.5-11V5Z"/><path d="m8.5 12 2.5 2.5 5-5"/></svg></span>
+            <h3>安全合规</h3>
             <p>通过官方接口授权接入，按授权范围使用账户数据，投放前检查素材风险，关键操作有记录、可查看。</p>
           </article>
           <article class="bg-deep-card">
-            <h3 class="reason-refund">不满意随时退</h3>
+            <span class="icon-tile reason-refund"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h4"/></svg></span>
+            <h3>不满意随时退</h3>
             <p>服务不合适，可申请退订退款，适用套餐、退款范围与计算方式清晰展示，让你选择前明白，使用后放心。</p>
           </article>
         </div>
@@ -396,14 +322,14 @@
 
 
 
-    <section id="faq" class="bg-white py-20">
+    <section id="faq" class="bg-white">
       <div class="container-page">
         <div class="text-center">
           <h2 class="sec-title">常见问题</h2>
           <p class="sec-sub mt-3">关于拾个向，你可能想先了解这些</p>
         </div>
 
-        <div class="mx-auto mt-10 max-w-[1160px] space-y-3">
+        <div class="faq-list mx-auto space-y-3">
           <details class="faq-item" open>
             <summary class="flex items-center gap-4 px-7 py-5">
               <span class="flex-1 text-[16px] font-medium text-ink">拾个向和巨量千川官方后台是什么关系？</span>
@@ -467,23 +393,17 @@
       </div>
     </section>
 
-    <section id="cta" class="relative overflow-hidden py-16 lg:py-[80px]">
-
-      <div class="absolute inset-0 -z-10" style="background:
-            radial-gradient(58% 92% at 80% 26%, rgba(139,92,246,.55) 0%, rgba(139,92,246,0) 68%),
-            radial-gradient(70% 120% at 12% 88%, rgba(120,132,255,.42) 0%, rgba(120,132,255,0) 70%),
-            linear-gradient(118deg, #5A5BF4 0%, #4A4CDD 34%, #4543CB 66%, #3634A8 100%);"></div>
-
+    <section id="cta">
       <div class="container-page text-center">
-        <h2 class="mx-auto max-w-[860px] text-[30px] font-bold leading-[1.24] tracking-tight text-white sm:text-[37px] lg:text-[50px]">
+        <h2 class="sec-title">
           准备好让拾个向<br>接管你的广告投放了吗？
         </h2>
-        <p class="mx-auto mt-5 max-w-[560px] text-[15px] leading-[1.7] text-white/75 sm:text-[16px]">
+        <p>
           提供专属体验版，<span>无忧尝试后再选择是否长期订阅</span>
         </p>
-        <div class="mt-9 flex flex-wrap items-center justify-center gap-4">
-          <a class="btn btn--light btn--lg px-9" href="#" :aria-busy="checkingTrial" @click.prevent="goTrial">立即体验</a>
-          <a class="btn btn--glass btn--lg px-9" href="#" @click.prevent="openContact">联系客服咨询</a>
+        <div class="cta-actions">
+          <a class="btn btn--light" href="#" :aria-busy="checkingTrial" @click.prevent="goTrial">{{ verifiedLogin ? '进入工作台' : '立即体验' }}</a>
+          <a class="btn btn--glass" href="#" @click.prevent="openContact">联系客服咨询</a>
         </div>
       </div>
     </section>
@@ -492,13 +412,11 @@
 
     <footer class="foot-surface">
       <div class="container-page">
-        <div class="flex flex-col gap-8 sm:flex-row sm:items-end sm:justify-between">
+        <div class="footer-main">
 
           <div>
             <div class="flex items-center gap-2.5">
-              <span class="grid h-7 w-7 shrink-0 place-items-center rounded-[8px] bg-white text-primary-ink">
-                <img src="/shigexiang-logo.svg" alt="" width="27" height="27">
-              </span>
+              <img class="footer-mark" src="/shigexiang-logo.svg" alt="" width="28" height="28">
               <span class="text-[19px] font-semibold tracking-tight text-white">拾个向</span>
             </div>
             <p class="mt-3 text-[14px] text-white/85">让中小微企业也能获得专家级广告投放效果</p>
@@ -511,9 +429,9 @@
           </nav>
         </div>
 
-        <hr class="mt-10 border-white/25">
+        <hr class="border-white/25">
 
-        <div class="footer-records mt-7 text-[14px] leading-6 text-white/70">
+        <div class="footer-records leading-6 text-white/70">
           <div class="footer-record-group">
             <span class="footer-company">北京坤境科技有限公司 <span aria-hidden="true">｜</span> 营业执照</span>
             <a href="https://beian.mps.gov.cn/#/query/webSearch?code=11010802050988" target="_blank" rel="noopener noreferrer"><img src="/images/police-beian.png" alt="" width="18" height="20" />京公网安备11010802050988号</a>
@@ -577,6 +495,13 @@ import hero2 from "@/assets/landing/hero-2.jpg";
 import hero3 from "@/assets/landing/hero-3.jpg";
 import hero4 from "@/assets/landing/hero-4.jpg";
 
+const creativeExamples = [
+  { image: hero1, category: "食品饮料", alt: "手冲咖啡与甜点素材示例" },
+  { image: hero2, category: "箱包出行", alt: "行李箱出行场景素材示例" },
+  { image: hero3, category: "汽车出行", alt: "复古汽车素材示例" },
+  { image: hero4, category: "服饰鞋包", alt: "服装挂架素材示例" },
+];
+
 const productFeatures = [
   {
     icon: "#ic-pulse", color: "bg-tint-indigo text-accent-indigo",
@@ -618,12 +543,12 @@ const productFeatures = [
 
 const audiences = [
   {
-    title: "电商商家", icon: "#ic-shop", theme: "audience-commerce",
+    title: "电商商家", icon: "#ic-bag", theme: "audience-commerce",
     description: "想把商品卖出去，却缺专业人手和精力。从选品分析、素材制作到投放优化，拾个向持续协助，让你更专注商品与生意。",
     tags: ["选品有参考", "素材跟得上", "投放有人盯"],
   },
   {
-    title: "本地生活商家", icon: "#ic-storefront", theme: "audience-local",
+    title: "本地生活商家", icon: "#ic-shop", theme: "audience-local",
     status: "投放接入筹备中",
     description: "想让更多顾客了解门店，却头疼内容怎么做、广告怎么投。围绕门店特色与消费场景，借助AI准备推广内容，降低日常获客的操作门槛。",
     tags: ["突出门店特色", "减轻内容负担", "推广更省心"],
