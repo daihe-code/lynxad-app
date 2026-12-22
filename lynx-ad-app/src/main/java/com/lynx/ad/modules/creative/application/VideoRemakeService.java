@@ -172,7 +172,11 @@ public class VideoRemakeService {
         }
     }
     public record ShotEdit(String visualPrompt, String narration, String caption) {}
-    public record Confirm(String title, List<ShotEdit> shots, boolean accepted, BigDecimal points) {}
+    public record Confirm(String title, List<ShotEdit> shots, boolean accepted, BigDecimal points, boolean acceptSceneChange) {
+        public Confirm(String title, List<ShotEdit> shots, boolean accepted, BigDecimal points) {
+            this(title, shots, accepted, points, false);
+        }
+    }
     public record ContinueCheckpoint(String checkpoint, BigDecimal points) {}
     public record CheckpointQuote(String checkpoint, int retainedSeconds, int remainingSeconds, int totalSeconds,
                                   int remainingImages, BigDecimal points, boolean referenceRepair) {}
@@ -485,6 +489,11 @@ public class VideoRemakeService {
             }
             if (HAPPYWAN.equals(capability.path("model_profile").asText())) {
                 applyHappyWan(payload, request.remake());
+                if ("auto".equals(productPeopleMode) && "auto".equals(request.remake().mode())
+                        && request.portraitTermsConfirmed() && !productImages.isEmpty()
+                        && capability.path("catalog_cast_supported").asBoolean(false)) {
+                    payload.put("catalog_portrait_confirmed", true);
+                }
                 if (Boolean.TRUE.equals(request.remake().processPlatformOverlay())) {
                     if (!capability.path("platform_overlay_supported").asBoolean())
                         throw input("平台角标处理服务尚未就绪，请刷新后重试");
@@ -679,11 +688,15 @@ public class VideoRemakeService {
 
     public View confirm(String tenant, String actor, String id, Confirm request) {
         var task = owned(tenant, actor, id);
-        if (!"REVIEW".equals(task.phase()) || autoConfirmQuote(task)) return summary(task);
+        if (!"REVIEW".equals(task.phase())) return summary(task);
+        var data = detail(task);
+        boolean change = needsSceneConsent(task, data);
+        if (!change && autoConfirmQuote(task)) return summary(task);
+        if (change && !request.acceptSceneChange()) throw input("请先确认是否接受重拍方案");
+        if (change) requireGeneration(tenant, actor, task.binding());
         boolean template = requiresQuote(task);
         if (!request.accepted() || request.points() == null)
             throw input(template ? "请确认本次复刻的积分预算" : "请重新核对分镜及本次生成所需积分");
-        var data = detail(task);
         var charge = remakeCharge(task, data);
         if (charge == null) throw input("成片规格尚未确认，请刷新后再试");
         if (charge.quote().points().compareTo(request.points()) != 0)
@@ -693,6 +706,7 @@ public class VideoRemakeService {
             String quote = quoteOf(task, data).path("quote_token").asText("");
             if (!quote.matches("[a-f0-9]{64}")) throw input("复刻报价已变化，请刷新");
             payload.put("quote_token", quote);
+            if (change) payload.put("accept_scene_change", true);
             return queueConfirmation(task, payload, charge, request.points());
         }
         var plan = data.path("plan");
@@ -802,6 +816,11 @@ public class VideoRemakeService {
     private String confirmationPath(Task task) {
         if (HAPPYWAN.equals(parse(task.request()).path("model_profile").asText())) return "/confirm-remake";
         return requiresQuote(task) ? "/confirm-template" : "/confirm-plan";
+    }
+
+    private boolean needsSceneConsent(Task task, JsonNode data) {
+        return HAPPYWAN.equals(parse(task.request()).path("model_profile").asText())
+                && data.path("plan").hasNonNull("scene_change");
     }
 
     private boolean autoConfirmQuote(Task task) {
@@ -1042,8 +1061,7 @@ public class VideoRemakeService {
         switch (remote) {
             case "awaiting_confirmation" -> {
                 if (!"PLANNING".equals(task.phase()) && !"REVIEW".equals(task.phase())) throw input("引擎确认记录待核对");
-                // Only historical preview/quote requests can still require a manual start.
-                if (requiresQuote(task) && !autoConfirmQuote(task)) {
+                if (requiresQuote(task) && (!autoConfirmQuote(task) || needsSceneConsent(task, current))) {
                     if (remakeCharge(task, current) == null) throw input("复刻预算尚未核对");
                     store.update(task, token, "REVIEW", task.engine(), null, 30);
                 } else autoConfirm(task, token, current);

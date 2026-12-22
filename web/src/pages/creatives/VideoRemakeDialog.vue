@@ -224,7 +224,9 @@
                   : useCardModel ? cardCastingHint
                   : remake.mode === 'montage' ? '商品图卡点不支持指定演员。'
                   : useCustomPortrait ? '上传已获授权的成年人像，作为独立角色参考。商品图卡点不支持自选人像。'
-                  : portraitMode === 'none' ? '只展示商品与环境，不安排人物出镜。' : '按剧情决定是否出镜，不复用原片人物身份。' }}</p>
+                  : portraitMode === 'none' ? '只展示商品与环境，不安排人物出镜。'
+                  : remake.mode === 'auto' ? '原片有人时，优先用同款商品卡中已授权的成年模特替换原演员。要指定人选，请选「使用商品卡模特」。'
+                  : '按剧情决定是否出镜，不复用原片人物身份。' }}</p>
               </div>
               <div v-else-if="productPeopleSupported" class="remake-person-options">
                 <label class="remake-person-option">
@@ -292,10 +294,10 @@
                     </label>
                     <p id="remake-mode-effect" class="remake-muted" aria-live="polite">{{ preserveSourcePeople
                       ? '为保留原片模特，已锁定原片换品、画幅和时长。仍可选片段和声音，配乐与音色需另行授权。'
-                      : useCardModel && remake.mode === 'auto' ? cardCastingHint : selectedMode.effect }}</p>
+                      : selectedMode.effect }}</p>
                     <label v-if="remake.mode === 'edit' && !preserveSourcePeople" class="remake-check">
                       <input v-model="adaptEdit" type="checkbox" :disabled="busy">
-                      无法直接换品时，允许按原片节奏重拍，不沿用原片人物身份
+                      无法直接换品时，改用跟随原片，不沿用原片人物身份
                     </label>
                   </div>
                   <div class="remake-choice">
@@ -469,6 +471,8 @@
                   v-if="task.plan.platform_overlay.trimmed_seconds">，已去除 {{ task.plan.platform_overlay.trimmed_seconds }} 秒独立片尾</template>。
               </p>
               <p v-if="task.plan?.card_model" class="remake-muted">出镜设置：使用商品卡模特 · 不沿用原片人物身份</p>
+              <p v-if="task.plan?.follow_scene" class="remake-muted">已使用完整选段作视频参考，跟随原片场景、运镜和动作。</p>
+              <p v-if="task.plan?.scene_change === 'idea'" class="remake-muted">经确认，已按原片节奏用商品图重创，未使用原片画面和声音。</p>
               <p v-if="task.plan?.platform_overlay?.reshoot?.length" class="remake-muted">已单独重拍角标遮挡的镜头，其余镜头继续参考原片。</p>
               <p v-if="task.plan?.generated_actor" class="remake-muted">已使用同款无人商品图，已按设置使用 AI 新模特。</p>
               <p v-if="task.plan?.image_reshoot" class="remake-muted">已按原片镜头节奏用商品图重拍，未使用原片画面。</p>
@@ -511,6 +515,7 @@
             <span v-else class="remake-task-icon"><AssetIcon name="info-line" /></span>
             <div class="remake-progress-content">
               <h3 aria-live="polite">{{ taskProgress }}</h3>
+              <p v-if="sceneChange" class="remake-muted" role="status">{{ sceneChange }} 确认前不会生成视频或扣积分。</p>
               <p v-if="needsAdjustment(task.phase, task.stage) && task.stage" class="remake-muted">
                 {{ adjustmentMessage(task) }}{{ task.stage.startsWith('output_') ? '未交付成片，未扣积分。' : '未发起视频生成，未扣积分。' }}
               </p>
@@ -525,7 +530,8 @@
               <p v-else-if="progressStage && !legacyPreviewQuote" class="remake-muted">可关闭弹窗，稍后从任务记录查看进度。</p>
               <p v-if="taskError" class="remake-error" role="alert">{{ taskError }}</p>
               <div class="remake-progress-actions">
-                <el-button v-if="legacyPreviewQuote" type="primary" :loading="busy" :disabled="taskLoading" @click="startLegacyPreview">开始生成</el-button>
+                <el-button v-if="sceneChange" :disabled="busy || taskLoading" @click="adjustSource">暂不重拍，调整设置</el-button>
+                <el-button v-if="legacyPreviewQuote" type="primary" :loading="busy" :disabled="taskLoading" @click="startLegacyPreview">{{ sceneChange ? '同意重拍并生成' : '开始生成' }}</el-button>
                 <el-button v-if="inProgress.has(task.phase)" :loading="taskLoading" :disabled="busy" @click="refreshTask">刷新状态</el-button>
                 <el-button v-else-if="resumableStage(task.stage)" type="primary" :loading="busy" @click="resumeCheckpoint">
                   {{ referenceRepairAvailable(task.stage) ? '修复参考图并继续' : '从审核断点继续' }}
@@ -852,8 +858,8 @@ const summaryRows = computed(() => {
 interface RemakeOption { label: string; effect: string }
 const modes: Record<string, RemakeOption & { borrow: string; redo: string }> = {
   auto: {
-    label: '跟随原片', borrow: '开场方式、演示顺序与镜头节奏', redo: '商品画面与文案，必要时重拍场景',
-    effect: '优先原片换品，其次参考拍法。画面干扰且复核允许时，仅按原片节奏用商品图重创，不沿用原画面和声音。',
+    label: '跟随原片', borrow: '场景、构图、运镜、动作与节奏', redo: '商品、选定的人物与文案',
+    effect: '用完整选段作参考，尽量保留原场景、运镜和动作。若需改用商品图重拍，会先请你确认。',
   },
   edit: {
     label: '原片换品', borrow: '原片构图、动作与节奏', redo: '商品外观与相关口播',
@@ -942,7 +948,7 @@ let productRequest = 0, taskRequest = 0, capabilityRequest = 0, alive = true;
 let poll: ReturnType<typeof setTimeout> | undefined;
 const inProgress = new Set<RemakeTask['phase']>(['CREATING', 'PLANNING', 'REVIEW', 'CONFIRMING', 'SENDING', 'GENERATING']);
 const labels: Record<RemakeTask['phase'], string> = {
-  CREATING: '等待分析', PLANNING: '正在分析视频', REVIEW: '方案已就绪', CONFIRMING: '正在准备生成',
+  CREATING: '等待分析', PLANNING: '正在分析视频', REVIEW: '方案待确认', CONFIRMING: '正在准备生成',
   SENDING: '正在提交生成', GENERATING: '正在生成', SUCCEEDED: '成片已就绪', FAILED: '生成失败', NEEDS_ATTENTION: '生成失败',
 };
 const failedTask = computed(() => task.value?.phase === 'FAILED' || task.value?.phase === 'NEEDS_ATTENTION');
@@ -964,6 +970,7 @@ function taskTone(phase: RemakeTask['phase']) {
   return 'progress';
 }
 function taskAction(phase: RemakeTask['phase']) {
+  if (phase === 'REVIEW') return '查看方案';
   if (phase === 'SUCCEEDED') return '查看成片';
   return '查看任务';
 }
@@ -991,7 +998,13 @@ const retryStatuses: Record<string, string> = {
 };
 const retryReasonLabel = (reason: string) => retryReasons[reason] || '视频一致性检查未通过';
 const retryStatusLabel = (status: string) => retryStatuses[status] || '重试中';
-// Only older jobs that were deliberately paused before rendering need a start action.
+const sceneChange = computed(() => {
+  const change = task.value?.phase === 'REVIEW' && task.value.plan?.scene_change;
+  if (!change) return '';
+  if (change === 'partial') return '部分镜头无法保留原场景。是否仅用商品图重拍这些镜头，其余镜头继续参考原片？';
+  if (change === 'idea') return '无法沿用原场景。是否改用商品图重新创作？不会使用原片画面和声音。';
+  return '无法保留原场景。是否仅按原片节奏用商品图重拍？重拍不会使用原片画面。';
+});
 const legacyPreviewQuote = computed(() => task.value?.phase === 'REVIEW' && (task.value.outputSpec?.remake_driven || task.value.outputSpec?.template_driven)
   ? task.value.quote : undefined);
 const sourceIssue: Record<string, string> = {
@@ -1566,7 +1579,7 @@ async function fetchTask(id: string, revision: number, keepPolling: boolean) {
     if (!alive || revision !== taskRequest) return;
     taskError.value = '';
     show(result);
-    again = inProgress.has(result.phase);
+    again = inProgress.has(result.phase) && !sceneChange.value;
   } catch {
     if (alive && revision === taskRequest && !keepPolling) taskError.value = '暂未获取任务进度，请稍后刷新。';
   } finally {
@@ -1601,7 +1614,7 @@ async function startLegacyPreview() {
   const revision = ++taskRequest;
   taskError.value = '';
   try {
-    const result = await confirmTemplateRemake(id, quote.points);
+    const result = await confirmTemplateRemake(id, quote.points, !!sceneChange.value);
     if (alive && revision === taskRequest) await openTask(id, result);
   } catch (cause) {
     if (alive && revision === taskRequest) taskError.value = message(cause);

@@ -10,6 +10,32 @@ const source = readFileSync(new URL('../src/pages/creatives/VideoRemakeDialog.vu
 const { descriptor } = parse(source);
 const asJs = code => ts.transpile(code, { target: ts.ScriptTarget.ES2022 });
 
+test('场景变更需明确同意，展示变化范围，不重复确认或新建，历史预览不附加授权', async () => {
+  const setup = descriptor.scriptSetup.content;
+  const logic = [
+    setup.slice(setup.indexOf('const sceneChange ='), setup.indexOf('const sourceIssue:')),
+    setup.slice(setup.indexOf('async function startLegacyPreview'), setup.indexOf('async function resumeCheckpoint')),
+    '({sceneChange, startLegacyPreview})',
+  ].join('\n');
+  const task = ref({ id: 'same', phase: 'REVIEW', outputSpec: { remake_driven: true }, quote: { points: 1680 } });
+  const calls = [];
+  const api = runInNewContext(asJs(logic), {
+    task, computed, busy: ref(false), taskRequest: 0, poll: null, clearTimeout, alive: true, taskError: ref(''),
+    confirmTemplateRemake: async (...args) => { calls.push(args); }, openTask: async () => {},
+  });
+  assert.match(descriptor.template.content, /同意重拍并生成/);
+  for (const [change, expected] of [['full', /不会使用原片画面/], ['partial', /部分镜头/], ['idea', /画面和声音/]]) {
+    task.value.plan = { scene_change: change };
+    assert.match(api.sceneChange.value, expected);
+    assert.equal(calls.length, 0);
+  }
+  await Promise.all([api.startLegacyPreview(), api.startLegacyPreview()]);
+  assert.deepEqual(calls, [['same', 1680, true]]);
+  task.value.plan = {};
+  await api.startLegacyPreview();
+  assert.deepEqual(calls[1], ['same', 1680, false]);
+});
+
 test('主站切换店铺时重置选品，迟到的旧商品响应不能覆盖当前店铺', async () => {
   const setup = descriptor.scriptSetup.content;
   const code = setup.slice(setup.indexOf('async function loadProducts('), setup.indexOf('let previousSettings:'));

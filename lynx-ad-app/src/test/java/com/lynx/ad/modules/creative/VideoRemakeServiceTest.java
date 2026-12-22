@@ -115,11 +115,20 @@ class VideoRemakeServiceTest {
             var intent = json.readTree(db.find("tenant", ID, false).orElseThrow().request()).path("remake");
             assertTrue(intent.path("process_platform_overlay").asBoolean());
             assertEquals(matched, intent.path("matching_source_id").asText());
+            assertFalse(json.readTree(db.find("tenant", ID, false).orElseThrow().request()).has("catalog_portrait_confirmed"));
             jdbc.update("DELETE FROM creative_video_remake_upload WHERE asset_id=?", matched);
             assertTrue(db.matchingVideo("tenant", "actor", "binding", source).isEmpty());
             var retry = json.readValue(body.formatted(java.util.UUID.randomUUID(), source), VideoRemakeService.Start.class);
             assertEquals("duplicate_active", api.create("tenant", "actor", retry).stage());
             verify(charges, times(1)).admitPlanning(any(), any(), any(), any());
+            capabilities.put("catalog_cast_supported", true);
+            String job = java.util.UUID.randomUUID().toString();
+            var auto = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(body.formatted(job, source));
+            auto.put("productPeopleMode", "auto");
+            assertThrows(BizException.class, () -> api.create("tenant", "actor", json.treeToValue(auto, VideoRemakeService.Start.class)));
+            auto.put("portraitTermsConfirmed", true);
+            api.create("tenant", "actor", json.treeToValue(auto, VideoRemakeService.Start.class));
+            assertTrue(json.readTree(db.find("tenant", job, false).orElseThrow().request()).path("catalog_portrait_confirmed").asBoolean());
         }
     }
 
@@ -610,6 +619,45 @@ class VideoRemakeServiceTest {
         verify(store).queueConfirmation(eq(review), confirmation.capture());
         assertEquals("a".repeat(64), json.readTree(confirmation.getValue()).path("quote_token").asText());
         assertFalse(json.readTree(confirmation.getValue()).has("plan"));
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"full", "partial", "idea"})
+    void sceneChangeRequiresExplicitConsentOnOriginalQuote(String change) throws Exception {
+        String request = """
+                {"model_profile":"happywan_remake_v1","follow_source":true,"_delivery_admitted":true,
+                 "remake":{"mode":"auto","preview":false}}
+                """;
+        var planning = row("PLANNING", request);
+        var review = row("REVIEW", request);
+        var data = (com.fasterxml.jackson.databind.node.ObjectNode) awaitingTemplateQuote("a".repeat(64), 14, 720);
+        data.put("model_profile", "happywan_remake_v1");
+        data.putObject("plan").put("scene_change", change);
+        data.set("remake_quote", data.remove("template_quote"));
+        when(store.due()).thenReturn(List.of(planning));
+        when(store.claim(eq(planning), anyString())).thenReturn(true);
+        when(store.find("tenant", ID, false)).thenReturn(Optional.of(review));
+        when(store.find("tenant", ID, true)).thenReturn(Optional.of(review), Optional.of(row("CONFIRMING", request)));
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(data);
+        service.advance();
+        verify(store).update(eq(planning), anyString(), eq("REVIEW"), eq(ENGINE), isNull(), eq(30L));
+        var points = BigDecimal.valueOf(1680);
+        assertThrows(BizException.class, () -> service.confirm("tenant", "actor", ID,
+                new VideoRemakeService.Confirm(null, null, true, points)));
+        verifyNoInteractions(charges);
+        var unit = WorkspacePricing.REMAKE_720P_SECOND;
+        var units = Map.of(unit, 14);
+        when(charges.quote("tenant", "remake:" + ID)).thenReturn(
+                new GenerationCharges.Quote(null, units, Map.of(unit, BigDecimal.valueOf(120))));
+        var consent = new VideoRemakeService.Confirm(null, null, true, points, true);
+        service.confirm("tenant", "actor", ID, consent);
+        service.confirm("tenant", "actor", ID, consent);
+        var confirmation = ArgumentCaptor.forClass(String.class);
+        verify(store).queueConfirmation(eq(review), confirmation.capture());
+        verify(charges).holdAdmittedPlanned("tenant", "remake:" + ID, "binding", "actor", units, "postpaid:remake:" + ID);
+        var payload = json.readTree(confirmation.getValue());
+        assertTrue(payload.path("accept_scene_change").asBoolean());
+        assertEquals("a".repeat(64), payload.path("quote_token").asText());
     }
 
     @ParameterizedTest

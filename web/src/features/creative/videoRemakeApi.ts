@@ -69,6 +69,7 @@ export interface RemakeTask {
   assetId?: string;
   plan?: { title?: string; shots?: RemakeShot[]; hook?: string; product_action?: string; script?: string; sound_summary?: string;
     adapted?: boolean; mode?: string; card_model?: boolean; generated_actor?: boolean; image_reshoot?: boolean;
+    follow_scene?: boolean; scene_change?: 'full' | 'partial' | 'idea';
     platform_overlay?: { method: 'local' | 'matched' | 'tail'; trimmed_seconds: number; reshoot?: number[][] } };
   videoUrl?: string;
   coverUrl?: string;
@@ -140,9 +141,9 @@ export const resumeRemake = (id: string, quote: RemakeResumeQuote) =>
 export const createRemake = (body: RemakeInput, acknowledgedTaskId?: string) =>
   apiPost<RemakeTask>(acknowledgedTaskId ? `${root}?acknowledgedTaskId=${encodeURIComponent(acknowledgedTaskId)}` : root,
     body, { ...quiet, timeout: 60000 });
-export const confirmTemplateRemake = (id: string, points: number) =>
+export const confirmTemplateRemake = (id: string, points: number, acceptSceneChange = false) =>
   apiPost<RemakeTask>(root + '/' + encodeURIComponent(id) + '/confirm',
-    { accepted: true, points }, { ...quiet, timeout: 30000 });
+    { accepted: true, points, ...(acceptSceneChange ? { acceptSceneChange: true } : {}) }, { ...quiet, timeout: 30000 });
 export const saveRemake = (id: string) =>
   apiPost<{ assetId: string }>(root + '/' + encodeURIComponent(id) + '/save', null, { ...quiet, timeout: 90000 });
 
