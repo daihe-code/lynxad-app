@@ -468,7 +468,14 @@ async function addUploadBatch(body: LocalUploadBatch, receipt: UploadBatchReceip
   if (!started) receipt.done('暂时无法添加素材，请稍后重试。');
 }
 function openAction(kind: 'regenerate'|'delete', id: string) { if (!busy.value) action.value = { kind, id }; }
-async function resolveVersion(id: string, decision: 'REPLACE' | 'KEEP_BOTH' | 'DISCARD') { await run(async () => { const next=await api.creationResolveVersion(state.value!,id,decision);acceptWrite(next);if(decision==='DISCARD')notices.deleted(next,id);schedulePoll(); }); }
+async function resolveVersion(id: string, decision: 'REPLACE' | 'KEEP_BOTH' | 'DISCARD', sourceId: string) {
+  await run(async () => {
+    const next = await api.creationResolveVersion(state.value!, id, decision, sourceId);
+    acceptWrite(next);
+    if (decision === 'DISCARD') notices.deleted(next, id);
+    schedulePoll();
+  });
+}
 async function feedback(body: MaterialFeedback) {
   const a = action.value, id = a?.id;
   if (!a || !id || a.kind === 'cancel') return;

@@ -87,9 +87,35 @@ final class CreationRegeneration {
         var r=s.regeneration;if(r==null||!"SUCCEEDED".equals(r.status))return true;
         if(!identifier(r.resultMaterialId))return false;
         if(!s.tenantId.equals(job.path("store_id").asText())||!r.planTaskId.equals(job.path("ai_plan_task_id").asText()))return false;
-        for(var group:job.path("groups"))if(r.groupId.equals(group.path("group_id").asText()))for(var item:group.path("materials"))
-            if(r.resultMaterialId.equals(item.path("material_id").asText())&&r.target.equals(item.path("material_type").asText())&&"succeeded".equals(item.path("status").asText())&&"v1".equals(item.path("version").asText())&&r.parentId.equals(item.path("detail").path("parent_material_id").asText()))return true;
-        return false;
+        int matches=0;
+        for(var group:job.path("groups"))for(var item:group.path("materials"))
+            if(matchesRevision(r,group.path("group_id").asText(),item))matches++;
+        return matches==1;
+    }
+    // The job also contains the original batch and may include previous revisions.
+    static boolean matchesRevision(CreationState.Regeneration r,String groupId,JsonNode item) {
+        return r.groupId.equals(groupId)&&r.resultMaterialId.equals(item.path("material_id").asText())
+            &&r.target.equals(item.path("material_type").asText())&&"succeeded".equals(item.path("status").asText())
+            &&"v1".equals(item.path("version").asText())&&!item.path("detail").path("preview_only").asBoolean(false)
+            &&r.parentId.equals(item.path("detail").path("parent_material_id").asText());
+    }
+    static void requirePair(CreationState state,CreationState.Material source,CreationState.Material next) {
+        if(source.id.equals(next.id)||!source.id.equals(next.reviewSourceId)||source.pendingVersion()||!next.pendingVersion()
+                ||!source.productId.equals(next.productId)||!source.type.equals(next.type)||!"READY".equals(next.status)
+                ||source.excludedFromDelivery||next.excludedFromDelivery||state.removedMaterialIds.contains(source.id)||state.removedMaterialIds.contains(next.id))
+            throw new BizException(1404,"素材版本已变化，请刷新后核对");
+    }
+    static void applyDecision(CreationState state,String sourceId,String versionId,boolean keepBoth) {
+        var source=state.materials.stream().filter(m->sourceId.equals(m.id)).findFirst().orElseThrow(()->new BizException(1404,"原素材记录已变化"));
+        var next=state.materials.stream().filter(m->versionId.equals(m.id)).findFirst().orElseThrow(()->new BizException(1404,"新版本记录已变化"));
+        requirePair(state,source,next);
+        if(!keepBoth){
+            // Keep the source slot even if another video with the same title was added meanwhile.
+            state.materials.remove(next);
+            state.materials.set(state.materials.indexOf(source),next);
+            state.removedMaterialIds.add(source.id);
+        }
+        next.versionDecision=keepBoth?"KEEP_BOTH":"REPLACE";
     }
     private static boolean matches(CreationState s,CreationState.Regeneration r,JsonNode row) {
         return s.tenantId.equals(row.path("store_id").asText())&&r.parentId.equals(row.path("parent_material_id").asText())&&r.jobId.equals(row.path("generation_job_id").asText())

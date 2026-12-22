@@ -150,7 +150,12 @@ public class PublishedMaterialService {
             var edit=s.materialEdit;var source=s.materials.stream().filter(m->edit.sourceId.equals(m.id)).findFirst().orElseThrow(()->new BizException(1404,"原素材记录缺失，请核查"));
             if("GENERATING".equals(edit.status)) {
                 if(!Set.of("SUCCEEDED","FAILED").contains(s.generationStatus))return s;
-                var replacement=s.materials.stream().filter(m->(edit.sourceId.equals(m.replacesId)||edit.sourceId.equals(m.reviewSourceId))&&"READY".equals(m.status)).findFirst();
+                var replacement=s.materials.stream().filter(m->"READY".equals(m.status)&&!m.excludedFromDelivery
+                        &&source.productId.equals(m.productId)&&source.type.equals(m.type)
+                        &&(s.regeneration==null
+                            ? edit.sourceId.equals(m.replacesId)||edit.sourceId.equals(m.reviewSourceId)&&m.pendingVersion()
+                            : edit.sourceId.equals(s.regeneration.sourceId)&&m.id.equals(s.regeneration.resultMaterialId)
+                                &&edit.sourceId.equals(m.reviewSourceId)&&m.pendingVersion())).findFirst();
                 if(replacement.isEmpty()) {finish(s,false,"重新生成未完成，原投放素材已保留");return store.get(s.tenantId,s.planId);}
                 if(replacement.get().pendingVersion()) {
                     tx.executeWithoutResult(status->update(s,current->{current.materialEdit.status="SUCCEEDED";current.materialEdit.message="新版本已保存，确认处理方式前原投放素材保持不变";transfers.finishProductChange(new TenantId(s.tenantId),s.planId,current.materialEdit.key);}));
@@ -212,8 +217,9 @@ public class PublishedMaterialService {
             if(success&&current.materialEdit.members.stream().anyMatch(m->!"DONE".equals(m.phase)))return;
             if(!success&&current.materialEdit.members.stream().anyMatch(m->!"READY".equals(m.phase)))return;
             if(success){
-                if(!"keep".equals(current.materialEdit.action)){current.materials.removeIf(m->current.materialEdit.sourceId.equals(m.id));current.removedMaterialIds.add(current.materialEdit.sourceId);}
-                if(current.materialEdit.versionId!=null)current.materials.stream().filter(m->current.materialEdit.versionId.equals(m.id)).forEach(m->m.versionDecision="keep".equals(current.materialEdit.action)?"KEEP_BOTH":"REPLACE");
+                if(current.materialEdit.versionId!=null)
+                    CreationRegeneration.applyDecision(current,current.materialEdit.sourceId,current.materialEdit.versionId,"keep".equals(current.materialEdit.action));
+                else if(!"keep".equals(current.materialEdit.action)){current.materials.removeIf(m->current.materialEdit.sourceId.equals(m.id));current.removedMaterialIds.add(current.materialEdit.sourceId);}
                 if(!confirmed.isEmpty()) {
                     var latest=confirmed.values().iterator().next();
                     current.verifiedPlatformCreatives=QianchuanCreativeBindings.groups(latest);

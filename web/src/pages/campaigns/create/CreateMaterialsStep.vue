@@ -57,7 +57,7 @@
 
                   <button v-if="!systemSyncIssue(m) && m.status === 'FAILED' && !m.processing?.canRetrySync && !['UNCERTAIN','WAITING_AUTH'].includes(m.processing?.syncStatus || '')" class="iconbtn" type="button" :disabled="busy || running" title="重新检查素材" aria-label="重新检查素材" @click="emit('recheck', m.id)"><ReferenceIcon name="check-circle" /></button>
                   </template>
-                  <el-tooltip v-if="canGenerate && !media.held.includes(m)" content="重新生成" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action" type="button" :disabled="busy || running || materialEditPending || !m.engineMaterialId || regenerationWaitSeconds > 0" aria-label="重新生成素材" @click="pendingVersion(m.id) ? reviewSourceId = m.id : emit('action', 'regenerate', m.id)"><ReferenceIcon name="refresh" /></button></span></el-tooltip>
+                  <el-tooltip v-if="canGenerate && !media.held.includes(m)" content="重新生成" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action" type="button" :disabled="busy || running || materialEditPending || !m.engineMaterialId || regenerationWaitSeconds > 0" aria-label="重新生成素材" @click="openRegeneration(m.id)"><ReferenceIcon name="refresh" /></button></span></el-tooltip>
                   <el-tooltip :content="pendingVersion(m.id) ? '请先处理新版本' : '删除'" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action material-action--delete" type="button" :disabled="busy || running || materialEditPending || !!pendingVersion(m.id)" aria-label="删除素材" @click="emit('action', 'delete', m.id)"><ReferenceIcon name="trash" /></button></span></el-tooltip>
                 </span>
                 </div>
@@ -142,7 +142,7 @@
     <MaterialVersionDialog v-if="reviewSource && reviewProgress && (!readOnly || materialActions)" :key="reviewSource.id"
       :source="reviewSource" :progress="reviewProgress" :busy="busy" :material-count="displayed.length"
       :published="readOnly || contentEditing" :can-retry="canGenerate && !running && !materialEditPending && !!reviewSource.engineMaterialId"
-      @close="reviewSourceId = ''" @confirm="(id, decision) => emit('resolveVersion', id, decision)"
+      @close="reviewSourceId = ''" @confirm="(id, decision) => emit('resolveVersion', id, decision, reviewSourceId)"
       @retry="retryRevision" @retry-sync="id => emit('retrySync', id)">
       <p v-if="versionError && reviewProgress.phase !== 'running'" class="version-error" role="alert">{{ versionError }}</p>
     </MaterialVersionDialog>
@@ -170,7 +170,7 @@ import AddMaterialDialog from './AddMaterialDialog.vue';
 import MaterialAdditionProgress from './MaterialAdditionProgress.vue';
 import { additionProgress, prepareAddition } from '@/features/delivery/materialAdditionProgress';
 import type { LocalUploadBatch, UploadBatchReceipt } from '@/features/creative/localUploadBatch';
-import { revisionFor, type RevisionSubmission } from '@/features/delivery/materialRevision';
+import { confirmedReplacement, revisionFor, type RevisionSubmission } from '@/features/delivery/materialRevision';
 import MaterialVersionDialog from './MaterialVersionDialog.vue';
 import '../reference/creative-workspace.css';
 import { creationGenerationPreview, type GenerationPreview } from '@/features/delivery/creationApi';
@@ -188,7 +188,7 @@ const titleRewrite=computed(()=>props.titleRewriteStart || activeTitleRewrite(pr
 const materialEditPending = computed(() => !!props.state.materialEdit && !['SUCCEEDED','FAILED'].includes(props.state.materialEdit.status));
 const published = computed(() => !!props.state.qcPlanId || props.state.publishStatus === 'CREATED');
 const planName = defineModel<string>('planName', { required: true });
-const emit = defineEmits<{ retryVisibility:[]; addTitle:[body:TitleAddition,receipt:TitleAdditionReceipt]; retryFailure:[issue:GenerationIssue]; deleteFailure:[issue:GenerationIssue]; account:[key:string]; navigate:[step:number]; saveDraft: []; retryGeneration: [type: 'VIDEO'|'IMAGE'|'CAROUSEL']; regenerateTitle: [productId:string,kind:'CUSTOM'|'CARD',index:number,original:string]; productTitles: [productId:string,kind:'CUSTOM'|'CARD',titles:string[]]; visibility: [hideInAweme: boolean]; context: [id: string]; generate: [ids: string[], videoStyle?: GenerationVideoStyle, counts?: BatchGenerationCounts, onInsufficient?: (message: string) => void]; generateAddition: [body: CreationAdditionBody]; resolveVersion: [id: string, decision: 'REPLACE' | 'KEEP_BOTH' | 'DISCARD']; action: [action: 'regenerate' | 'delete', id: string]; titles: [id: string, titles: string[]]; recheck: [id: string]; retrySync: [id: string]; verifySync: [id: string]; typography: [id: string]; prev: []; confirm: []; publish: []; cancel: []; add: [body: Parameters<typeof creationAdd>[1]]; addUploads: [body: LocalUploadBatch, receipt: UploadBatchReceipt]; uploadBatchFinished: [] }>();
+const emit = defineEmits<{ retryVisibility:[]; addTitle:[body:TitleAddition,receipt:TitleAdditionReceipt]; retryFailure:[issue:GenerationIssue]; deleteFailure:[issue:GenerationIssue]; account:[key:string]; navigate:[step:number]; saveDraft: []; retryGeneration: [type: 'VIDEO'|'IMAGE'|'CAROUSEL']; regenerateTitle: [productId:string,kind:'CUSTOM'|'CARD',index:number,original:string]; productTitles: [productId:string,kind:'CUSTOM'|'CARD',titles:string[]]; visibility: [hideInAweme: boolean]; context: [id: string]; generate: [ids: string[], videoStyle?: GenerationVideoStyle, counts?: BatchGenerationCounts, onInsufficient?: (message: string) => void]; generateAddition: [body: CreationAdditionBody]; resolveVersion: [id: string, decision: 'REPLACE' | 'KEEP_BOTH' | 'DISCARD', sourceId: string]; action: [action: 'regenerate' | 'delete', id: string]; titles: [id: string, titles: string[]]; recheck: [id: string]; retrySync: [id: string]; verifySync: [id: string]; typography: [id: string]; prev: []; confirm: []; publish: []; cancel: []; add: [body: Parameters<typeof creationAdd>[1]]; addUploads: [body: LocalUploadBatch, receipt: UploadBatchReceipt]; uploadBatchFinished: [] }>();
 const now = ref(Date.now()), timer = setInterval(() => { now.value = Date.now(); }, 1000);
 onUnmounted(() => clearInterval(timer));
 watch(() => props.state.regenerationRetryAt, () => { now.value = Date.now(); }, { flush: 'sync' });
@@ -249,6 +249,20 @@ const revisions = computed(() => new Map(props.state.materials.map(m =>
 const reviewProgress = computed(() => revisions.value.get(reviewSourceId.value));
 watch([reviewProgress, () => props.busy], ([progress, busy]) => {
   if (!busy && !progress) reviewSourceId.value = '';
+});
+function openRegeneration(id: string) {
+  selectedId.value = id;
+  if (pendingVersion(id)) reviewSourceId.value = id;
+  else emit('action', 'regenerate', id);
+}
+watch(reviewSourceId, id => {
+  if (id && visible.value.some(m => m.id === id)) selectedId.value = id;
+});
+watch(() => props.state, (next, before) => {
+  const replacement = confirmedReplacement(before, next, selectedId.value);
+  if (replacement && replacement.productId === productId.value && replacement.type === tab.value) {
+    selectedId.value = replacement.id;
+  }
 });
 function retryRevision() {
   const source = reviewSource.value;

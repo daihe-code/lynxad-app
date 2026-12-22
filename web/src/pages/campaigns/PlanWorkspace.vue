@@ -223,10 +223,10 @@ function openMaterialAction(kind:'regenerate'|'delete',id:string) {
   if(editing.value&&canEdit.value&&!saving.value&&!materialBusy.value&&!materialPending.value)materialAction.value={kind,id};
 }
 async function retryVersionSync(id:string) { const s=creation.value,p=plan.value;if(!s||!p||!editing.value||!canEdit.value||materialBusy.value||saving.value)return;const version=loadNumber;materialBusy.value=true;mediaFailure.value=undefined;try{const updated=await creationRetrySync({...s,planId:p.planId},id);if(version===loadNumber)creation.value=updated;}catch(error){if(version===loadNumber)mediaFailure.value=requestFailure(error,{method:'POST'});}finally{if(version===loadNumber){materialBusy.value=false;scheduleMaterialPoll();}} }
-async function resolveMaterialVersion(id:string,decision:'REPLACE'|'KEEP_BOTH'|'DISCARD') {
+async function resolveMaterialVersion(id:string,decision:'REPLACE'|'KEEP_BOTH'|'DISCARD',sourceId:string) {
   const s=creation.value,p=plan.value;if(!s||!p||!editing.value||!canEdit.value||materialBusy.value||saving.value||materialPending.value)return;
   const version=loadNumber;materialBusy.value=true;mediaFailure.value=undefined;
-  try {const updated=await creationResolveVersion({...s,planId:p.planId},id,decision);if(version===loadNumber){creation.value=updated;if(decision==='DISCARD')notices.deleted(updated,id);}}
+  try {const updated=await creationResolveVersion({...s,planId:p.planId},id,decision,sourceId);if(version===loadNumber){creation.value=updated;if(decision==='DISCARD')notices.deleted(updated,id);}}
   catch(error){if(version===loadNumber)mediaFailure.value=requestFailure(error,{method:'POST'});}
   finally{if(version===loadNumber){materialBusy.value=false;scheduleMaterialPoll();}}
 }

@@ -135,7 +135,9 @@ class CreationRegenerationTest {
     void verifiedNewMaterialWaitsForAnExplicitDecisionAfterImportAndSync(String mode)throws Exception {
         database(mode);first.regenerate(tenant,"plan","source",feedback(1));when(engine.get(contains("/revisions?"))).thenReturn(list(row("revision","succeeded","new")));
         when(engine.get(contains("/generation/jobs/"))).thenReturn(json.readTree("""
-            {"job_id":"job","store_id":"tenant","ai_plan_task_id":"apt","status":"succeeded","groups":[{"group_id":"group-1","expected":{"product_cards":1},"materials":[{"material_id":"new","material_type":"product_card","version":"v1","status":"succeeded","content":{"title":"新的商品展示标题"},"urls":{"image_urls":["https://assets.test/new.png"]},"detail":{"parent_material_id":"parent"}}]}]}
+            {"job_id":"job","store_id":"tenant","ai_plan_task_id":"apt","status":"succeeded","groups":[{"group_id":"group-1","expected":{"product_cards":1},"materials":[
+              {"material_id":"historical","material_type":"product_card","version":"v1","status":"succeeded","urls":{"image_urls":["https://assets.test/old.png"]},"detail":{"parent_material_id":"source"}},
+              {"material_id":"new","material_type":"product_card","version":"v1","status":"succeeded","content":{"title":"新的商品展示标题"},"urls":{"image_urls":["https://assets.test/new.png"]},"detail":{"parent_material_id":"parent"}}]}]}
             """));
         when(importer.reference(any(),any(),any(),any(),any(),any(),any(),any(),anyBoolean())).thenAnswer(c->c.getArgument(2));
         when(assets.detail(any(),any())).thenReturn(CreationPayloadTest.asset("image","IMAGE","NOT_REQUIRED",null,null,null));
@@ -145,6 +147,35 @@ class CreationRegenerationTest {
         second.resolveMaterialVersion(tenant,"plan","new",new CreationWorkflowService.VersionDecision(state().revision,"REPLACE"));
         assertEquals(List.of("new"),state().activeMaterials().stream().map(m->m.id).toList());assertTrue(state().removedMaterialIds.contains("source"));
         second.resolveMaterialVersion(tenant,"plan","new",new CreationWorkflowService.VersionDecision(1,"REPLACE"));assertEquals(1,state().materials.size());verify(engine,times(1)).post(any(),any());
+    }
+    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
+    void sameTitleVideosReplaceInPlaceAcrossReloadsAndChainedDecisions(String mode)throws Exception {
+        database(mode);
+        var s=store.mutate("tenant","plan",null,v->{
+            var original=v.materials.getFirst();original.type="VIDEO";
+            for(var id:List.of("added","other","new")){
+                var m=json.convertValue(original,CreationState.Material.class);m.id=id;m.engineMaterialId=id;
+                if("new".equals(id)){m.reviewSourceId=original.id;m.versionDecision="PENDING";}
+                v.materials.add(m);
+            }
+            v.changed();
+        });
+        assertThrows(BizException.class,()->second.resolveMaterialVersion(tenant,"plan","new",
+                new CreationWorkflowService.VersionDecision(s.revision,"REPLACE","added")));
+        assertEquals(List.of("source","added","other"),state().activeMaterials().stream().map(m->m.id).toList());
+        var confirm=new CreationWorkflowService.VersionDecision(s.revision,"REPLACE","source");
+        second.resolveMaterialVersion(tenant,"plan","new",confirm);
+        first.resolveMaterialVersion(tenant,"plan","new",confirm);
+        assertEquals(List.of("new","added","other"),state().activeMaterials().stream().map(m->m.id).toList());
+        var next=store.mutate("tenant","plan",null,v->{
+            var m=json.convertValue(v.materials.getFirst(),CreationState.Material.class);
+            m.id="again";m.engineMaterialId="again";m.reviewSourceId="new";m.versionDecision="PENDING";
+            v.materials.add(m);v.changed();
+        });
+        second.resolveMaterialVersion(tenant,"plan","again",new CreationWorkflowService.VersionDecision(next.revision,"REPLACE","new"));
+        assertEquals(List.of("again","added","other"),state().activeMaterials().stream().map(m->m.id).toList());
+        assertEquals(List.of("source","new"),state().removedMaterialIds);
+        verifyNoInteractions(engine,importer);
     }
     @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
     void keepBothUsesNoNewGenerationAndSurvivesReload(String mode)throws Exception {

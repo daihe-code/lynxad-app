@@ -36,3 +36,12 @@ export function revisionFor(state: CreationState, sourceId: string, submission?:
 }
 
 export type RevisionProgress = NonNullable<ReturnType<typeof revisionFor>>;
+
+// Only move the preview after the server has committed the exact candidate.
+// A pending platform update or KEEP_BOTH still has the source in the plan.
+export function confirmedReplacement(before: CreationState, after: CreationState, sourceId: string) {
+  if (!sourceId || before.planId !== after.planId || after.materials.some(m => m.id === sourceId)) return;
+  const candidate = before.materialVersions?.find(v => v.sourceId === sourceId)?.material;
+  if (!candidate || before.materials.some(m => m.id === candidate.id)) return;
+  return after.materials.find(m => m.id === candidate.id && m.productId === candidate.productId && m.type === candidate.type);
+}

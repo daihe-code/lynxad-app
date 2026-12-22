@@ -101,8 +101,22 @@ class PublishedMaterialServiceTest {
         var workflow=new CreationWorkflowService(store,plans,null,gateway,mock(com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient.class),json,mock(com.lynx.ad.modules.creative.application.CreationAssetImporter.class),mock(com.lynx.ad.modules.creative.application.AssetUploadService.class),null,payloads,mock(com.lynx.ad.modules.billing.application.BillingTrialService.class),manager);
         workflow.publishedMaterials(service);
         var result=workflow.resolveMaterialVersion(tenant,"plan","new",new CreationWorkflowService.VersionDecision(s.revision,"REPLACE"));
-        assertEquals("REPLACE",result.materials.getLast().versionDecision);assertEquals(List.of("keep","new"),result.activeMaterials().stream().map(m->m.id).toList());
+        assertEquals("REPLACE",result.materials.getFirst().versionDecision);assertEquals(List.of("new","keep"),result.activeMaterials().stream().map(m->m.id).toList());
         workflow.resolveMaterialVersion(tenant,"plan","new",new CreationWorkflowService.VersionDecision(1,"REPLACE"));verify(ads,times(1)).automaticContent(any(),any(),any(),any());verify(ads,times(1)).deleteMaterials(any(),any(),any());
+    }
+    @Test void priorKeepBothIsNotAnAutomaticReplacementOnTheNextGeneration(){
+        begin("regenerate");
+        var ready=store.mutate("tenant","plan",null,s->{
+            var kept=s.materials.get(1);kept.reviewSourceId="old";kept.versionDecision="KEEP_BOTH";
+            var next=material("candidate");next.reviewSourceId="old";next.versionDecision="PENDING";s.materials.add(next);
+            s.regeneration=new CreationState.Regeneration();s.regeneration.sourceId="old";s.regeneration.resultMaterialId="candidate";
+            s.generationStatus="SUCCEEDED";
+        });
+        var result=service.process(ready);
+        assertEquals("SUCCEEDED",result.materialEdit.status);assertNull(lock);
+        assertEquals(List.of("old","keep"),result.activeMaterials().stream().map(m->m.id).toList());
+        assertTrue(result.materials.getLast().pendingVersion());
+        verify(ads,never()).automaticContent(any(),any(),any(),any());verify(ads,never()).deleteMaterials(any(),any(),any());
     }
     @Test void anotherOperationCannotStartWhileCurrentIntentIsPending(){begin("delete");assertThrows(BizException.class,()->begin("delete"));verify(ads,never()).deleteMaterials(any(),any(),any());}
     @Test void workerRestartUsesPersistedIntentAndAlreadyAppliedPlatformResult(){var s=begin("delete");remote.put("qc-plan",detail("qc-plan","keep"));var result=service.process(store.get("tenant","plan"));assertEquals("SUCCEEDED",result.materialEdit.status);verify(ads,never()).deleteMaterials(any(),any(),any());}

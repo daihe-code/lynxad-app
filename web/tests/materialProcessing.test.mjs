@@ -1,5 +1,20 @@
 import { canRequestPublish, productMedia } from '../src/features/delivery/materialProcessing.ts';
-import { revisionFor } from '../src/features/delivery/materialRevision.ts';
+import { confirmedReplacement, revisionFor } from '../src/features/delivery/materialRevision.ts';
+test('只在同一计划确认替换后跟随新版，保留两者、待核对和其他选中项不跳转',()=>{
+  for (const type of ['VIDEO','IMAGE','CAROUSEL']) {
+    const a={id:'old',type,productId:'a',title:'同名'};
+    const b={...a,id:'added'};
+    const candidate={...a,id:'new'};
+    const before={planId:'draft',materials:[b,a],materialVersions:[{sourceId:a.id,material:candidate}]};
+    const after={planId:'draft',materials:[b,candidate],materialVersions:[]};
+    assert.equal(confirmedReplacement(before,after,'old'),candidate);
+    assert.equal(confirmedReplacement(before,after,'added'),undefined);
+    assert.equal(confirmedReplacement(before,before,'old'),undefined);
+    assert.equal(confirmedReplacement(before,{...after,materials:[a,b,candidate]},'old'),undefined);
+    assert.equal(confirmedReplacement(before,{...after,materials:[b,{...candidate,productId:'b'}]},'old'),undefined);
+    assert.equal(confirmedReplacement(before,{...after,planId:'other'},'old'),undefined);
+  }
+});
 test('新版本先对比，回执确认才允许替换，真实生成失败保留失败操作',()=>{
   const version={sourceId:'source',decision:'PENDING',material:{...material('UNCERTAIN'),id:'next',type:'VIDEO'}};
   const state={materialVersions:[version]};

@@ -234,7 +234,9 @@ public class CreationWorkflowService {
         public MaterialSelection(int revision,String productId,String type,String videoAssetId,String coverAssetId,List<String> imageAssetIds,String carouselId,List<String> titles){this(revision,productId,type,videoAssetId,coverAssetId,imageAssetIds,carouselId,titles,null);}
     }
     public record Feedback(int revision,List<String> reasons,String description) {}
-    public record VersionDecision(int revision,String decision) {}
+    public record VersionDecision(int revision,String decision,String sourceId) {
+        public VersionDecision(int revision,String decision){this(revision,decision,null);}
+    }
     public record Publish(int revision,int packageVersion,String requestKey) {}
     public record Titles(int revision,List<String> titles) {}
     public record Reconcile(String qcPlanId) {}
@@ -1135,6 +1137,7 @@ public class CreationWorkflowService {
         var snapshot=store.get(tenant.value(),id);var candidate=find(snapshot,material);
         if(authorizationCapabilities!=null)authorizationCapabilities.requireMaterials(tenant,snapshot.accountId);
         if(candidate.reviewSourceId==null)throw new BizException(1503,"该素材不是待确认的新版本");
+        if(request.sourceId!=null&&!request.sourceId.equals(candidate.reviewSourceId))throw new BizException(1404,"新版本与所选原素材不匹配，请刷新后核对");
         if(request.decision.equals(candidate.versionDecision))return snapshot;
         if("DISCARD".equals(request.decision))return store.mutate(tenant.value(),id,request.revision,s->{
             var failed=find(s,material);
@@ -1150,17 +1153,19 @@ public class CreationWorkflowService {
         payloads.materialReady(snapshot,candidate);
         var result=store.mutate(tenant.value(),id,request.revision,s->{
             var next=find(s,material);var source=find(s,next.reviewSourceId);
-            if(!next.pendingVersion()||!"PENDING".equals(next.versionDecision)||!"READY".equals(next.status)||!source.productId.equals(next.productId)||!source.type.equals(next.type))throw new BizException(1404,"素材版本已变化，请刷新后核对");
+            if(!candidate.reviewSourceId.equals(next.reviewSourceId)||!"PENDING".equals(next.versionDecision))
+                throw new BizException(1404,"素材版本已变化，请刷新后核对");
             if("KEEP_BOTH".equals(request.decision)&&s.activeMaterials().size()>=100)throw new BizException(1503,"每个计划最多使用100个素材，可选择替换原素材");
             if("CREATED".equals(s.publishStatus)&&publishedMaterials!=null){
+                CreationRegeneration.requirePair(s,source,next);
                 publishedMaterials.reserve(tenant,requestedId,s,source,"KEEP_BOTH".equals(request.decision)?"keep":"replace");
                 s.materialEdit.versionId=next.id;var single=payloads.optimizationMaterial(s,next);
                 for(var member:s.materialEdit.members)member.added=PublishedMaterialService.with(member.before,single);
                 next.versionDecision="APPLYING_"+request.decision;s.materialEdit.message="正在将已确认的新版本保存到投放计划";s.changed();
             }else{
                 editable(s);
-                if("REPLACE".equals(request.decision)){s.materials.remove(source);s.removedMaterialIds.add(source.id);}
-                next.versionDecision=request.decision;s.mediaChanged();
+                CreationRegeneration.applyDecision(s,source.id,next.id,"KEEP_BOTH".equals(request.decision));
+                s.mediaChanged();
             }
         });
         return PublishedMaterialService.pending(result)&&publishedMaterials!=null?publishedMaterials.process(result):result;
@@ -1546,6 +1551,8 @@ public class CreationWorkflowService {
                 String productId=current.generationGroupProducts.isEmpty()?(index>=0&&index<current.products.size()?current.products.get(index).qcProductId():null):current.generationGroupProducts.get(groupId);
                 if(productId==null||!ids(current).contains(productId))continue;
                 for(var item:group.path("materials")) {
+                    if(current.regeneration!=null&&"SUCCEEDED".equals(current.regeneration.status)
+                            &&!CreationRegeneration.matchesRevision(current.regeneration,groupId,item))continue;
                     if(!"v1".equals(item.path("version").asText())||!"succeeded".equals(item.path("status").asText())
                             ||item.path("detail").path("preview_only").asBoolean(false))continue;
                     String mid=item.path("material_id").asText();if(mid.isBlank()||current.removedMaterialIds.contains(mid)||current.materials.stream().anyMatch(m->m.id.equals(mid)))continue;
@@ -1598,6 +1605,8 @@ public class CreationWorkflowService {
                         || !Objects.equals(polledDraft.accountId,s.accountId)))return;
                 if(!Objects.equals(s.engineJobId,polledJobId)||!Objects.equals(polledClosedRedos,s.closedSupportRedos)
                         ||activeSupportWait(s)||isClosedSupportWait(s)||!Set.of("RUNNING","IMPORTING","FAILED").contains(s.generationStatus))return;
+                if(!Objects.equals(s.regeneration==null?null:s.regeneration.requestId,
+                        polledDraft.regeneration==null?null:polledDraft.regeneration.requestId))return;
                 for(var batch:titleImports)applyBatchTitles(s,batch);
                 for(var m:ready)if(!s.removedMaterialIds.contains(m.id)&&s.materials.stream().noneMatch(x->x.id.equals(m.id))&&(m.pendingVersion()?s.materials.size()<200:s.activeMaterials().size()<100)){s.materials.add(m);if(m.pendingVersion())s.changed();else s.mediaChanged();}
                 s.progress=engineProgress(s,job);
