@@ -89,6 +89,7 @@ export interface CreationState {
   publishedMaterialsCurrent?: boolean | null;
   materialOutcome?: { ready:number; recovering:number; failed:number; generatedFailure:boolean };
   heldMaterials?: CreationMaterial[];
+  batchPreviewReady?: boolean;
   materialVersions?: { sourceId: string; material: CreationMaterial; decision?: string }[];
   materialRevision?: { requestId: string; sourceId: string; materialId?: string; status: string; chargedPoints?: number | null; error?: string } | null;
   engineJobId?: string;

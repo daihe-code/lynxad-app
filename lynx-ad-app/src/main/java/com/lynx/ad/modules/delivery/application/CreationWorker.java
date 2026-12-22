@@ -72,6 +72,18 @@ public class CreationWorker {
             executor.submit(()->{try{service.process(s);}catch(RuntimeException ignored){/* Persisted task IDs allow the next poll to resume a read, never a blind create. */}finally{running.remove(s.planId);store.release(s);slots.release();}});
         }
     }
+    @Scheduled(fixedDelayString="${lynx.ad.creation.receipt-poll-ms:30000}")
+    public void recoverReceipts() {
+        for(var draft:store.awaitingReceipts()) {
+            try {
+                if(!store.claim(draft))continue;
+                try{service.recoverConfirmedMedia(draft);}
+                finally{store.release(draft);}
+            } catch(RuntimeException ex) {
+                org.slf4j.LoggerFactory.getLogger(getClass()).warn("Draft receipt check deferred: {} ({})",draft.planId,ex.getClass().getSimpleName());
+            }
+        }
+    }
     @Scheduled(fixedDelay=30000) public void heartbeat(){running.values().forEach(store::heartbeat);}
     @PreDestroy public void stop(){executor.shutdownNow();products.shutdownNow();}
 }

@@ -1,6 +1,7 @@
 package com.lynx.ad.modules.delivery.application;
 
 import com.lynx.ad.modules.delivery.domain.service.CreationRecommendationPolicy;
+import com.lynx.ad.modules.delivery.domain.service.CreationSyncRecovery;
 import com.lynx.ad.modules.delivery.domain.service.DeliveryInputPolicy;
 
 import com.fasterxml.jackson.databind.*;
@@ -124,6 +125,8 @@ public class CreationPayloadBuilder {
     }
     private ArrayNode creatives(CreationState s,Set<String> retainedMedia) {
         boolean edit=retainedMedia!=null;
+        if(!edit&&s.materials.stream().anyMatch(m->CreationSyncRecovery.awaitingReceipt(s,m)))
+            throw new BizException(1503,"素材准备中，暂不可发布");
         var list=json.createArrayNode();
         var tenant=new TenantId(s.tenantId);
         for(var product:s.products) {

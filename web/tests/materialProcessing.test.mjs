@@ -1,4 +1,15 @@
 import { productMedia } from '../src/features/delivery/materialProcessing.ts';
+import { revisionFor } from '../src/features/delivery/materialRevision.ts';
+test('新版本先对比，回执确认才允许替换，真实生成失败保留失败操作',()=>{
+  const version={sourceId:'source',decision:'PENDING',material:{...material('UNCERTAIN'),id:'next',type:'VIDEO'}};
+  const state={materialVersions:[version]};
+  assert.equal(revisionFor(state,'source').previewOnly,true);
+  version.material={...version.material,status:'READY',processing:undefined};
+  assert.equal(revisionFor(state,'source').phase,'ready');
+  assert.ok(!revisionFor(state,'source').previewOnly);
+  version.material.status='FAILED';
+  assert.equal(revisionFor(state,'source').phase,'failed');
+});
 test('两商品各五条，晚回执可预览但不算可投放，恢复不重复',()=>{
   const state={materials:[],heldMaterials:[]};
   for(const [productId,ready] of [['yoga',3],['gloves',4]]) {
@@ -10,7 +21,9 @@ test('两商品各五条，晚回执可预览但不算可投放，恢复不重�
     const {rows,held}=productMedia(state,productId);
     assert.equal(rows.length,5);assert.equal(rows.filter(materialIsReady).length,ready);
     assert.ok(held.every(materialHasPreview));
-    assert.equal(materialProcessingLabel(held[0],true),'已生成 · 千川同步待确认');
+    assert.equal(rows.filter(materialDisplayIsReady).length,5);
+    assert.equal(materialProcessingLabel(held[0]),'生成完成');
+    assert.equal(compositionMediaIsReady({...state,products:[{qcProductId:productId}]}),false);
   }
   state.materials.push({...state.heldMaterials.at(-1),status:'READY',processing:undefined});
   assert.equal(productMedia(state,'gloves').rows.length,5);
@@ -22,10 +35,17 @@ import test from 'node:test';
 import { canPreviewWhileSyncing, compositionMediaIsReady, materialProcessingLabel, materialDisplayIsReady, materialIsReady, materialHasPreview, generationResultLabel, processingSummary, componentLabel } from '../src/features/delivery/materialProcessing.ts';
 import { materialFailed, materialFailureReason, productHasFailure } from '../src/features/delivery/materialFailures.ts';
 const material=(syncStatus,stage='SYNC')=>({status:'FAILED',engineMaterialId:'engine-result',processing:{generationStatus:'SUCCEEDED',storageStatus:'SUCCEEDED',reviewStatus:'SUCCEEDED',syncStatus,stage,components:[],canRetrySync:syncStatus==='FAILED'}});
-test('生成成功与同步失败、待确认分开显示，不依赖可过期的预览链接',()=>{
-  assert.equal(materialProcessingLabel(material('FAILED')),'素材处理中');
-  assert.equal(materialProcessingLabel(material('UNCERTAIN')),'素材处理中');
-  assert.equal(materialProcessingLabel(material('WAITING_AUTH')),'素材处理中');
+test('后台同步不展示独立状态或刷新按钮，不能将预览当作可发布回执',()=>{
+  for(const sync of ['FAILED','UNCERTAIN','WAITING_AUTH','RUNNING','PENDING','PAUSED','SUCCEEDED']){
+    const m={...material(sync),status:'PROCESSING'};
+    assert.equal(materialProcessingLabel(m),'生成完成');
+    assert.equal(materialDisplayIsReady(m),true);
+    assert.equal(materialIsReady(m),false);
+    assert.equal(materialFailed(m),false);
+  }
+  const step=readFileSync(new URL('../src/pages/campaigns/create/CreateMaterialsStep.vue',import.meta.url),'utf8');
+  assert.doesNotMatch(step,/刷新预览|刷新状态|刷新素材状态|暂未加入投放|千川同步待确认/);
+  assert.match(step,/素材 <b>{{ materials.length }}/);
   assert.equal(generationResultLabel({generationResultStatus:'SUCCEEDED',generationStatus:'FAILED'}),'生成完成');
 });
 test('质检、登记、投放校验分开归因，不能全部显示成上传失败',()=>{

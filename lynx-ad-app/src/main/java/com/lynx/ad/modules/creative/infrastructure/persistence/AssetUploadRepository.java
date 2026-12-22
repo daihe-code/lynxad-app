@@ -231,8 +231,26 @@ public class AssetUploadRepository {
     public void resumeRecoverableSyncs() {
         jdbc.update("UPDATE creative_asset_platform SET status='QUEUED',updated_at=? WHERE status='FAILED' AND attempts<3 AND next_attempt_at<=? AND "+eligibleSql("creative_asset_platform"),Timestamp.from(Instant.now()),Timestamp.from(Instant.now()));
     }
+    // The old worker stopped after the third attempt. Only its explicit rejection
+    // or proven pre-dispatch failure is safe to continue. Never reset the counter.
+    public boolean resumeLegacyGeneration(String tenant,String asset,String account) {
+        return jdbc.update("""
+                UPDATE creative_asset_platform SET status='QUEUED',updated_at=?
+                WHERE tenant_id=? AND asset_id=? AND account_id=? AND status='FAILED' AND attempts=3
+                AND upload_evidence_version=1 AND object_id IS NULL AND material_id IS NULL
+                AND (error_message IN ('平台上传未完成（错误码 1511）','平台上传未完成（错误码 429）')
+                     OR (upload_dispatched_at IS NULL AND error_message IN
+                         ('平台上传未完成（错误码 1521）','平台上传未完成（错误码 1526）','文件读取未完成，等待后台处理')))
+                AND EXISTS (SELECT 1 FROM creative_engine_asset e WHERE e.asset_id=creative_asset_platform.asset_id
+                    AND e.tenant_id=creative_asset_platform.tenant_id)
+                """,Timestamp.from(Instant.now()),tenant,asset,account)==1;
+    }
     public List<Sync> uncertainSyncs() {
-        return jdbc.query("SELECT * FROM creative_asset_platform WHERE status='UNCERTAIN' AND (verification_checked_at IS NULL OR verification_checked_at<?) ORDER BY updated_at LIMIT 2",SYNC,Timestamp.from(Instant.now().minusSeconds(60)));
+        return jdbc.query("SELECT p.* FROM creative_asset_platform p WHERE p.status='UNCERTAIN' AND (verification_checked_at IS NULL OR verification_checked_at<?)"
+                +" AND EXISTS (SELECT 1 FROM creative_asset a WHERE a.tenant_id=p.tenant_id AND a.id=p.asset_id AND a.storage_status='STORED')"
+                +" AND (verification_lease_until IS NULL OR verification_lease_until<?)"
+                +" ORDER BY CASE WHEN verification_checked_at IS NULL THEN 0 ELSE 1 END,verification_checked_at,updated_at,id LIMIT 2",
+                SYNC,Timestamp.from(Instant.now().minusSeconds(60)),Timestamp.from(Instant.now()));
     }
     /** A server-only format conversion inherits its approved source's content decision. */
     public void approveTechnicalRepair(String tenant,String source,String target) {

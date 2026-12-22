@@ -8,6 +8,8 @@ export function materialIsReady(material: CreationMaterial): boolean {
   return material.status === 'READY' && (!material.processing || material.processing.stage === 'READY');
 }
 export function compositionMediaIsReady(state:CreationState):boolean {
+  // Don't silently submit a smaller selection than the one being previewed.
+  if (pendingMedia(state).length) return false;
   const retained=state.contentEdit?.retainedMaterialIds;
   const ready=(m:CreationMaterial)=>{
     if(!retained)return materialIsReady(m);
@@ -24,7 +26,12 @@ export function compositionMediaIsReady(state:CreationState):boolean {
 }
 /** Row presentation only; platform delivery decisions do not describe preview availability. */
 export function materialDisplayIsReady(material:CreationMaterial):boolean {
-  return materialIsReady(material);
+  return materialIsReady(material) || generatedPreview(material);
+}
+function generatedPreview(m:CreationMaterial):boolean {
+  const p=m.processing;
+  return !!m.engineMaterialId && p?.stage==='SYNC' && p.generationStatus==='SUCCEEDED'
+    && p.storageStatus==='SUCCEEDED' && p.reviewStatus==='SUCCEEDED';
 }
 export function materialHasPreview(material: CreationMaterial): boolean {
   return !!(material.posterUrl || material.imageUrls?.length || (material.type === 'VIDEO' && material.previewUrl));
@@ -33,20 +40,21 @@ export function canPreviewWhileSyncing(material: CreationMaterial): boolean {
   return material.enginePreviewAvailable === true && !!material.id && material.id === material.engineMaterialId
     && (material.type === 'VIDEO' || material.type === 'CAROUSEL');
 }
-// Held files are display-only. Publish, quotas and edit actions still use state.materials.
+function pendingMedia(state: Pick<CreationState,'materials'|'heldMaterials'>) {
+  const ids = new Set(state.materials.map(m => m.id));
+  return (state.heldMaterials || []).filter(m => !ids.has(m.id) && ids.add(m.id));
+}
+export function displayMedia(state: Pick<CreationState,'materials'|'heldMaterials'>) {
+  return [...state.materials,...pendingMedia(state)];
+}
 export function productMedia(state: Pick<CreationState,'materials'|'heldMaterials'>, productId: string) {
   const active = state.materials.filter(m => m.productId === productId);
-  const ids = new Set(active.map(m => m.id));
-  const held = (state.heldMaterials || []).filter(m => m.productId === productId && !ids.has(m.id));
+  const held = pendingMedia(state).filter(m => m.productId === productId);
   return { active, held, rows: [...active, ...held] };
 }
-export function materialProcessingLabel(material: CreationMaterial, held = false): string {
+export function materialProcessingLabel(material: CreationMaterial): string {
   const p=material.processing;
-  if (held && p?.stage === 'SYNC' && p.generationStatus === 'SUCCEEDED') {
-    if (p.syncStatus === 'SUCCEEDED') return '已生成 · 暂未加入投放';
-    if (p.syncStatus === 'WAITING_AUTH') return '已生成 · 等待千川授权';
-    return ['FAILED','REJECTED','PAUSED'].includes(p.syncStatus) ? '已生成 · 千川同步未完成' : '已生成 · 千川同步待确认';
-  }
+  if (generatedPreview(material)) return '生成完成';
   if (systemSyncIssue(material)) return '素材处理中';
   if (!p) return material.status === 'READY' ? '已就绪' : '素材处理中';
   const origin=p.generationStatus === 'SUCCEEDED' ? '已生成' : p.storageStatus === 'SUCCEEDED' ? '已上传' : '素材';

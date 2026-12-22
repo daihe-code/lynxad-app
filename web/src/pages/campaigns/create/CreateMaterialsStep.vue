@@ -28,10 +28,10 @@
       <div class="srow"><p class="srow__label"><label for="material-product">素材对应商品</label></p><div class="srow__body"><div class="product-picker"><el-select id="material-product" v-model="productId" class="material-product-select" :disabled="busy" popper-class="material-product-options" aria-label="素材对应商品"><template #label="{ label }"><span class="product-option-label">{{ label }}<span v-if="productHasFailure(state, productId)" class="material-failure-badge" role="img" aria-label="该商品有素材失败" title="该商品有素材失败">!</span></span></template><el-option v-for="p in state.products" :key="p.qcProductId" :value="p.qcProductId" :label="p.name"><span class="product-option-label" :title="p.name">{{ p.name }}<span v-if="productHasFailure(state, p.qcProductId)" class="material-failure-badge" role="img" aria-label="该商品有素材失败" title="该商品有素材失败">!</span></span></el-option></el-select><span v-if="materials.some(isGeneratedMaterial)" class="srctag srctag--ai product-source"><ReferenceIcon name="sparkle" />智能生成</span><ReferenceIcon class="product-caret" name="caret" /></div><p class="srow__hint">下拉可切换查询各商品对应素材情况<button v-if="otherFailedProducts.length" class="other-product-failures" type="button" @click="showOtherFailure"><span class="material-failure-badge" aria-hidden="true">!</span>另有 {{ otherFailedProducts.length }} 款商品有素材失败，点击查看</button></p><p v-if="productIssues.length" class="product-generation-failure" role="alert">生成失败</p></div></div>
       <p v-if="state.materialOutcome?.failed && !state.materialOutcome.recovering" class="material-outcome" role="status">{{ state.materialOutcome.generatedFailure ? `因特殊情况，暂只成功生成 ${state.materialOutcome.ready} 条素材` : `部分素材暂不可用，当前可用 ${state.materialOutcome.ready} 条素材` }}</p>
       <div class="mblock">
-        <div class="mblock__head"><p class="mblock__label">素材和标题</p><p class="mblock__count">{{ published ? '已投放' : '已添加' }}：素材 <b>{{ media.active.length }}</b>/100，标题 <b>{{ titleCount }}</b>/30</p></div>
+        <div class="mblock__head"><p class="mblock__label">素材和标题</p><p class="mblock__count">{{ published ? '已投放' : '已添加' }}：素材 <b>{{ materials.length }}</b>/100，标题 <b>{{ titleCount }}</b>/30</p></div>
         <el-alert v-if="pointsWarning" class="material-points-alert" :title="pointsWarning" type="warning" show-icon :closable="false" />
         <p v-if="!readOnly && canGenerate && regenerationWaitSeconds" class="material-processing-message" role="status">本计划重新生成操作间隔为30秒，{{ regenerationWaitSeconds }} 秒后可再次操作。</p>
-        <p v-if="media.held.length" class="material-processing-message" role="status">当前商品另有 {{ media.held.length }} 条素材已生成，暂未加入投放。可点击预览，回执确认并通过校验后自动加入。<button type="button" class="sync-retry" :disabled="busy" @click="emit('refreshStatus')">刷新状态</button></p>
+
         <p class="mblock__hint">{{ readOnly ? '点击素材或标题可查看投放效果预览' : canGenerate ? '每条素材均可独立编辑，不满意可直接删除或重新生成，页面右侧可预览投放效果' : '每条素材均可独立编辑，页面右侧可预览投放效果' }}</p>
         <div class="tabs" role="tablist" aria-label="素材类型"><button v-for="(label, key) in tabs" :key="key" class="tabs__item" type="button" role="tab" :aria-selected="tab === key" @click="tab = key">{{ label }}<span class="tabs__count">{{ key === 'TITLE' ? titleCount : materials.filter(m => m.type === key).length }}</span><span v-if="productHasFailure(state, productId, key)" class="material-failure-badge" role="img" :aria-label="`${label}有失败项`" :title="`${label}有异常项`">!</span></button></div>
         <div class="work" :class="{'work--titles':tab==='TITLE'}"><div class="work__main">
@@ -47,17 +47,17 @@
               <div v-for="m in visible" :key="m.id" class="matrow" :class="{ 'matrow--active': active?.id === m.id }">
                 <button class="material-select" type="button" :aria-pressed="active?.id === m.id" @click="selectedId = m.id">
                   <span class="matrow__thumb"><img v-if="thumbnail(m) && !brokenThumbnails[m.id]" :src="thumbnail(m)" alt="" @load="imageMetadata(m.id, $event)" @error="brokenThumbnails[m.id] = true" /><ReferenceIcon v-else :name="m.type === 'VIDEO' ? 'video' : m.type === 'IMAGE' ? 'image' : 'article'" /></span>
-                  <span class="matrow__body"><span class="matrow__title" :title="m.displayName || m.title">{{ m.displayName || m.title }}</span><span class="matrow__meta">{{ metadataLabel(m) }}</span><span class="matrow__tag"><span class="srctag" :class="isGeneratedMaterial(m) ? 'srctag--ai' : 'srctag--manual'"><ReferenceIcon v-if="isGeneratedMaterial(m)" name="sparkle" />{{ materialSourceLabel(m) }}</span><span v-if="latestAddition?.phase === 'done' && latestAddition.result.id === m.id" class="addition-done">生成完成</span></span><span v-if="m.generationDescription" class="material-generation-description" :title="m.generationDescription">生成要求：{{ m.generationDescription }}</span><span v-if="!materialDisplayIsReady(m)" class="material-status" :class="{ 'material-status--error': materialFailed(m) }">{{ materialProcessingLabel(m, media.held.includes(m)) }}</span><span v-if="m.processing?.message && !systemSyncIssue(m) && !materialFailed(m) && !activeGenerationIssues(state).some(issue => issue.materialId === m.id)" class="material-processing-message">{{ m.processing.message }}</span></span>
+                  <span class="matrow__body"><span class="matrow__title" :title="m.displayName || m.title">{{ m.displayName || m.title }}</span><span class="matrow__meta">{{ metadataLabel(m) }}</span><span class="matrow__tag"><span class="srctag" :class="isGeneratedMaterial(m) ? 'srctag--ai' : 'srctag--manual'"><ReferenceIcon v-if="isGeneratedMaterial(m)" name="sparkle" />{{ materialSourceLabel(m) }}</span><span v-if="latestAddition?.phase === 'done' && latestAddition.result.id === m.id" class="addition-done">生成完成</span></span><span v-if="m.generationDescription" class="material-generation-description" :title="m.generationDescription">生成要求：{{ m.generationDescription }}</span><span v-if="!materialDisplayIsReady(m)" class="material-status" :class="{ 'material-status--error': materialFailed(m) }">{{ materialProcessingLabel(m) }}</span><span v-if="m.processing?.message && !systemSyncIssue(m) && !materialFailed(m) && !activeGenerationIssues(state).some(issue => issue.materialId === m.id)" class="material-processing-message">{{ m.processing.message }}</span></span>
                 </button>
                 <p v-if="materialFailed(m) || activeGenerationIssues(state).some(issue => issue.materialId === m.id)" class="material-failure-reason" role="alert"><span class="material-failure-badge" aria-hidden="true">!</span><span v-if="materialFailureReason(m, state) === '生成失败'">生成失败</span><span v-else>失败原因：{{ materialFailureReason(m, state) }}</span></p>
                 <div class="material-actions">
                 <button v-if="canPreviewWhileSyncing(m) && (!materialDisplayIsReady(m) || !materialHasPreview(m))" class="sync-retry" type="button" @click="openSyncPreview(m)">预览素材</button>
-                <span v-if="!media.held.includes(m) && (!readOnly || materialActions)" class="matrow__ops">
+                <span v-if="!readOnly || materialActions" class="matrow__ops">
                   <template v-if="!readOnly">
-                  <button v-if="materialIsReady(m) && !materialHasPreview(m)" class="sync-retry" type="button" :disabled="busy" @click="emit('refreshStatus')">刷新预览</button>
+
                   <button v-if="!systemSyncIssue(m) && m.status === 'FAILED' && !m.processing?.canRetrySync && !['UNCERTAIN','WAITING_AUTH'].includes(m.processing?.syncStatus || '')" class="iconbtn" type="button" :disabled="busy || running" title="重新检查素材" aria-label="重新检查素材" @click="emit('recheck', m.id)"><ReferenceIcon name="check-circle" /></button>
                   </template>
-                  <el-tooltip v-if="canGenerate" content="重新生成" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action" type="button" :disabled="busy || running || materialEditPending || !m.engineMaterialId || regenerationWaitSeconds > 0" aria-label="重新生成素材" @click="pendingVersion(m.id) ? reviewSourceId = m.id : emit('action', 'regenerate', m.id)"><ReferenceIcon name="refresh" /></button></span></el-tooltip>
+                  <el-tooltip v-if="canGenerate && !media.held.includes(m)" content="重新生成" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action" type="button" :disabled="busy || running || materialEditPending || !m.engineMaterialId || regenerationWaitSeconds > 0" aria-label="重新生成素材" @click="pendingVersion(m.id) ? reviewSourceId = m.id : emit('action', 'regenerate', m.id)"><ReferenceIcon name="refresh" /></button></span></el-tooltip>
                   <el-tooltip :content="pendingVersion(m.id) ? '请先处理新版本' : '删除'" placement="top" :show-after="150" :trigger="['hover', 'focus']"><span class="material-action-tooltip"><button class="iconbtn material-action material-action--delete" type="button" :disabled="busy || running || materialEditPending || !!pendingVersion(m.id)" aria-label="删除素材" @click="emit('action', 'delete', m.id)"><ReferenceIcon name="trash" /></button></span></el-tooltip>
                 </span>
                 </div>
@@ -140,7 +140,7 @@
       </div>
     </ReferenceModal>
     <MaterialVersionDialog v-if="reviewSource && reviewProgress && (!readOnly || materialActions)" :key="reviewSource.id"
-      :source="reviewSource" :progress="reviewProgress" :busy="busy" :material-count="state.materials.length"
+      :source="reviewSource" :progress="reviewProgress" :busy="busy" :material-count="displayed.length"
       :published="readOnly || contentEditing" :can-retry="canGenerate && !running && !materialEditPending && !!reviewSource.engineMaterialId"
       @close="reviewSourceId = ''" @confirm="(id, decision) => emit('resolveVersion', id, decision)"
       @retry="retryRevision" @retry-sync="id => emit('retrySync', id)">
@@ -177,7 +177,7 @@ import { creationGenerationPreview, type GenerationPreview } from '@/features/de
 import type { BatchGenerationCounts, CreationState, CreationMaterial, CreationAdditionBody, GenerationIssue, GenerationVideoStyle, creationAdd } from '@/features/delivery/creationApi';
 import { isGeneratedMaterial, materialSourceLabel } from '@/features/delivery/materialSelection';
 import { regenerationWait } from '@/features/delivery/regenerationPolicy';
-import { canPreviewWhileSyncing, compositionMediaIsReady, materialDisplayIsReady, materialIsReady, materialHasPreview, materialProcessingLabel, productMedia } from '@/features/delivery/materialProcessing';
+import { canPreviewWhileSyncing, compositionMediaIsReady, materialDisplayIsReady, displayMedia, materialHasPreview, materialProcessingLabel, productMedia } from '@/features/delivery/materialProcessing';
 import { activeGenerationIssues, generationFailureRows, materialFailed, materialFailureReason, productHasFailure, systemSyncIssue } from '@/features/delivery/materialFailures';
 import { hasVideoMetadata, videoMetadataLabel, readVideoMetadata } from '@/features/delivery/videoMetadata';
 import { activeGenerationAddition, batchGenerationRunning, generationPromptProductIds, hasGenerationDecision, materialRevisionProgress, shouldPromptGeneration, selectedGenerationProducts } from '@/features/delivery/generationSelection';
@@ -188,18 +188,19 @@ const titleRewrite=computed(()=>props.titleRewriteStart || activeTitleRewrite(pr
 const materialEditPending = computed(() => !!props.state.materialEdit && !['SUCCEEDED','FAILED'].includes(props.state.materialEdit.status));
 const published = computed(() => !!props.state.qcPlanId || props.state.publishStatus === 'CREATED');
 const planName = defineModel<string>('planName', { required: true });
-const emit = defineEmits<{ retryVisibility:[]; addTitle:[body:TitleAddition,receipt:TitleAdditionReceipt]; retryFailure:[issue:GenerationIssue]; deleteFailure:[issue:GenerationIssue]; account:[key:string]; navigate:[step:number]; saveDraft: []; retryGeneration: [type: 'VIDEO'|'IMAGE'|'CAROUSEL']; regenerateTitle: [productId:string,kind:'CUSTOM'|'CARD',index:number,original:string]; productTitles: [productId:string,kind:'CUSTOM'|'CARD',titles:string[]]; visibility: [hideInAweme: boolean]; context: [id: string]; generate: [ids: string[], videoStyle?: GenerationVideoStyle, counts?: BatchGenerationCounts, onInsufficient?: (message: string) => void]; generateAddition: [body: CreationAdditionBody]; resolveVersion: [id: string, decision: 'REPLACE' | 'KEEP_BOTH' | 'DISCARD']; action: [action: 'regenerate' | 'delete', id: string]; titles: [id: string, titles: string[]]; recheck: [id: string]; retrySync: [id: string]; verifySync: [id: string]; refreshStatus: []; typography: [id: string]; prev: []; confirm: []; publish: []; cancel: []; add: [body: Parameters<typeof creationAdd>[1]]; addUploads: [body: LocalUploadBatch, receipt: UploadBatchReceipt]; uploadBatchFinished: [] }>();
+const emit = defineEmits<{ retryVisibility:[]; addTitle:[body:TitleAddition,receipt:TitleAdditionReceipt]; retryFailure:[issue:GenerationIssue]; deleteFailure:[issue:GenerationIssue]; account:[key:string]; navigate:[step:number]; saveDraft: []; retryGeneration: [type: 'VIDEO'|'IMAGE'|'CAROUSEL']; regenerateTitle: [productId:string,kind:'CUSTOM'|'CARD',index:number,original:string]; productTitles: [productId:string,kind:'CUSTOM'|'CARD',titles:string[]]; visibility: [hideInAweme: boolean]; context: [id: string]; generate: [ids: string[], videoStyle?: GenerationVideoStyle, counts?: BatchGenerationCounts, onInsufficient?: (message: string) => void]; generateAddition: [body: CreationAdditionBody]; resolveVersion: [id: string, decision: 'REPLACE' | 'KEEP_BOTH' | 'DISCARD']; action: [action: 'regenerate' | 'delete', id: string]; titles: [id: string, titles: string[]]; recheck: [id: string]; retrySync: [id: string]; verifySync: [id: string]; typography: [id: string]; prev: []; confirm: []; publish: []; cancel: []; add: [body: Parameters<typeof creationAdd>[1]]; addUploads: [body: LocalUploadBatch, receipt: UploadBatchReceipt]; uploadBatchFinished: [] }>();
 const now = ref(Date.now()), timer = setInterval(() => { now.value = Date.now(); }, 1000);
 onUnmounted(() => clearInterval(timer));
 watch(() => props.state.regenerationRetryAt, () => { now.value = Date.now(); }, { flush: 'sync' });
 const regenerationWaitSeconds = computed(() => regenerationWait(props.state.regenerationRetryAt, now.value));
 const tabs = { VIDEO: '视频', IMAGE: '图片', CAROUSEL: '图文', TITLE: '标题' };
+const displayed = computed(() => displayMedia(props.state));
 const earlyPreviewId = ref('');
-const earlyPreview = computed(() => props.state.materials.find(m => m.id === earlyPreviewId.value && materialHasPreview(m)));
+const earlyPreview = computed(() => displayed.value.find(m => m.id === earlyPreviewId.value && materialHasPreview(m)));
 const runLabels: Record<string,string> = { QUEUED: '排队中', SUBMITTING: '提交中', IMPORTING: '正在入库',
   SUCCEEDED: '已完成', FAILED: '生成失败', CANCELLED: '已取消', UNCERTAIN: '正在查询原任务' };
 const productRows = computed(() => (props.state.productProgress ?? []).map(run => {
-  const ready = props.state.materials.filter(m => m.productId === run.productId && run.readyIds.includes(m.id) && materialHasPreview(m));
+  const ready = displayed.value.filter(m => m.productId === run.productId && run.readyIds.includes(m.id) && materialHasPreview(m));
   return { ...run, ready, name: props.state.products.find(p => p.qcProductId === run.productId)?.name ?? run.productId,
     label: run.status === 'FAILED' && ready.length ? '部分生成失败' : runLabels[run.status] ?? `生成中 ${run.progress}%` };
 }));
@@ -255,6 +256,7 @@ function retryRevision() {
   reviewSourceId.value = '';
   emit('action', 'regenerate', source.id);
 }
+
 const media = computed(() => productMedia(props.state, productId.value));
 const materials = computed(() => media.value.rows);
 const visible = computed(() => materials.value.filter(m => m.type === tab.value));
@@ -272,7 +274,7 @@ async function openSourcePreview(materialId: string, message?: string) {
   closeAudioPreview();
   const request = new AbortController(); audioPreviewRequest = request; sourcePreview.value = { message };
   try { const value = await creationGenerationPreview(props.state.planId, materialId, request.signal); if (!request.signal.aborted) audioPreview.value = value; }
-  catch { if (!request.signal.aborted) audioPreviewError.value = '预览暂不可用，请刷新素材状态后再试。'; }
+  catch { if (!request.signal.aborted) audioPreviewError.value = '预览暂不可用。'; }
 }
 watch(() => props.state.planId, closeAudioPreview);
 onUnmounted(closeAudioPreview);
@@ -286,7 +288,7 @@ function showOtherFailure() {
 }
 const active = computed(() => tab.value === 'TITLE' ? materials.value.find(m => m.id === selectedId.value) || materials.value[0] : visible.value.find(m => m.id === selectedId.value) || visible.value[0]);
 const previewProduct = computed(() => props.state.products.find(p => p.qcProductId === (active.value?.productId || productId.value)));
-const previewableCount = computed(() => props.state.materials.filter(materialHasPreview).length);
+const previewableCount = computed(() => displayed.value.filter(materialHasPreview).length);
 const typographyPendingCount = computed(() => props.state.materials.filter(m => m.typographyStatus === 'pending').length);
 const titleCount = computed(() => { const pool=props.state.titlePools?.[productId.value]; return pool ? new Set([...pool.customTitles,...pool.cardTitles]).size : new Set(materials.value.flatMap(m=>m.titles)).size; });
 const mediaMetadata = ref<Record<string,{ width: number; height: number; duration?: number }>>({});
@@ -452,7 +454,7 @@ const generationCountError = computed(() => {
   const { videos, productCards, carousels } = requestedCounts.value;
   const assetsPerProduct = videos + productCards + carousels;
   if (!assetsPerProduct) return '请至少生成一项素材。';
-  if (assetsPerProduct * generationIds.value.length + props.state.materials.length > 100) {
+  if (assetsPerProduct * generationIds.value.length + displayed.value.length > 100) {
     return '本次生成与已有素材合计不能超过 100 条。';
   }
   return '';
@@ -523,7 +525,7 @@ const additionPreset = ref<{ type: CreationAdditionBody['type']; error?: string 
 function openAddition(type: CreationAdditionBody['type'] = tab.value === 'TITLE' ? 'VIDEO' : tab.value) { additionPreset.value = { type }; addOpen.value = true; }
 watch(() => props.state.products, p => { if (!p.some(x => x.qcProductId === productId.value)) productId.value = p[0]?.qcProductId || ''; });
 // Show an actual result when a different product group finished first.
-watch(() => props.state.materials, (next, previous) => {
+watch(displayed, (next, previous) => {
   for (const material of next) {
     const old = previous?.find(m => m.id === material.id);
     if (old && (thumbnail(old)?.split('?')[0] !== thumbnail(material)?.split('?')[0] || old.previewUrl?.split('?')[0] !== material.previewUrl?.split('?')[0])) {

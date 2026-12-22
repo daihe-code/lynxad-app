@@ -317,6 +317,11 @@ public class AssetUploadService {
     public boolean ownsUploadedVideo(TenantId tenant,String account,String videoId) {
         return videoId!=null && !videoId.isBlank() && repository.platformObject(tenant.value(),account,"VIDEO",videoId).isPresent();
     }
+    public void resumeGeneratedSync(TenantId tenant,Detail file,String account) {
+        if(file!=null&&"STORED".equals(file.storageStatus())&&file.syncs().stream().anyMatch(row->
+                account.equals(row.accountId())&&"FAILED".equals(row.status())&&row.attempts()==3))
+            repository.resumeLegacyGeneration(tenant.value(),file.id(),account);
+    }
     public Detail retry(TenantId tenant, String id, String account, boolean acknowledged) {
         var asset=repository.require(tenant.value(),id);
         if(acknowledged)throw new BizException(1523,"待确认任务只能核查结果，不可直接重新上传");

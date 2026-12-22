@@ -14,7 +14,7 @@
         <MaterialRevisionCard :material="source" label="原素材" />
         <MaterialRevisionCard :material="progress.version.material" label="新版本" />
       </div>
-      <fieldset :disabled="busy || applying">
+      <fieldset v-if="!previewOnly" :disabled="busy || applying">
         <legend>选择处理方式</legend>
         <label :class="{ selected: decision === 'REPLACE' }">
           <input v-model="decision" type="radio" value="REPLACE" name="material-version-decision" />
@@ -60,6 +60,10 @@
         <small>可从当前素材查看生成进度</small>
         <button class="secondary" @click="emit('close')">收起，继续查看素材</button>
       </template>
+      <template v-else-if="progress.phase === 'ready' && previewOnly">
+        <button v-if="progress.version.material.status === 'FAILED' && progress.version.decision === 'PENDING'" class="secondary" :disabled="busy" @click="emit('confirm', progress.version.material.id, 'DISCARD')">放弃新版本</button>
+        <button class="primary" @click="emit('close')">关闭</button>
+      </template>
       <template v-else-if="progress.phase === 'ready'">
         <small v-if="!published">{{ decision === 'KEEP_BOTH' ? '保留后，计划素材将增加 1 条。' : '替换后需重新确认素材，再发布投放。' }}</small>
         <button class="secondary" :disabled="busy" @click="emit('close')">稍后处理</button>
@@ -72,7 +76,6 @@
         <button class="secondary" @click="emit('close')">关闭</button>
         <template v-if="progress.version">
           <button class="secondary" :disabled="busy" @click="emit('confirm', progress.version.material.id, 'DISCARD')">放弃失败版本</button>
-          <button v-if="retrySync" class="primary" :disabled="busy" @click="emit('retrySync', progress.version.material.id)">重试同步</button>
         </template>
         <button v-else-if="canRetry" class="primary" :disabled="busy" @click="emit('retry')">重新生成</button>
       </template>
@@ -98,7 +101,7 @@ const emit = defineEmits<{
 }>();
 const ready = computed(() => props.progress.phase === 'ready');
 const applying = computed(() => props.progress.phase === 'ready' && props.progress.version.decision?.startsWith('APPLYING_'));
-const retrySync = computed(() => props.progress.phase === 'failed' && props.progress.version?.material.processing?.canRetrySync);
+const previewOnly = computed(() => 'previewOnly' in props.progress && props.progress.previewOnly);
 const decision = ref<'REPLACE' | 'KEEP_BOTH'>(props.progress.phase === 'ready' &&
   props.progress.version.decision === 'APPLYING_KEEP_BOTH' ? 'KEEP_BOTH' : 'REPLACE');
 watch(() => props.materialCount, n => { if (n >= 100 && !applying.value) decision.value = 'REPLACE'; });
@@ -106,13 +109,12 @@ const name = computed(() => additionKinds[props.source.type].name);
 const reason = computed(() => {
   const p = props.progress;
   if (p.phase !== 'failed') return [];
-  if (retrySync.value) return ['新版本暂未同步成功', '请先重试同步，无需重新生成。'];
   if (p.version) return ['新版本未能完成处理', '可放弃本次失败版本，保留原素材后再次生成。'];
   return additionFailure({ type: props.source.type, status: 'FAILED', error: p.error });
 });
 const title = computed(() => ready.value ? '新素材已生成' : props.progress.phase === 'failed'
   ? name.value + '生成失败' : '正在重新生成素材');
-const subtitle = computed(() => ready.value ? '请查看新版本，并选择如何处理原素材。' : props.progress.phase === 'failed'
+const subtitle = computed(() => previewOnly.value ? '原素材已保留。' : ready.value ? '请查看新版本，并选择如何处理原素材。' : props.progress.phase === 'failed'
   ? '本次未新增' + name.value + '，原素材和已有素材不受影响。'
   : (props.progress.feedback ? '我正在根据你的反馈生成' : '正在生成') + ({ VIDEO:'1条新视频。', IMAGE:'1张新图片。', CAROUSEL:'1套新图文。' })[props.source.type]);
 </script>

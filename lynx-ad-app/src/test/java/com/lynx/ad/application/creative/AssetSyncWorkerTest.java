@@ -82,6 +82,18 @@ class AssetSyncWorkerTest {
         when(credentials.getUsableCredential(any(),any())).thenReturn(new Credential("test-token",new AdvertiserId("11")));when(repository.dispatched(any(),anyString(),anyString())).thenReturn(false);
         worker.process(sync("account"));verify(upload,never()).upload(any(),any(),any(),any(),any(),any(),anyBoolean());verify(repository,never()).finish(any(),any(),any(),any(),any());
     }
+    @Test void generatedAssetRetriesThreeTimesThenContinuesInTheDurableQueue() throws Exception {
+        when(repository.isEngineAsset("tenant-a","asset")).thenReturn(true);
+        when(credentials.getUsableCredential(any(),any())).thenReturn(new Credential("token",new AdvertiserId("11")));
+        doThrow(new BizException(429,"limited")).when(upload).checkAvailable();
+        int[] seconds={15,30,60,300,600,1200,1800,1800};
+        for(int prior=0;prior<seconds.length;prior++) {
+            var task=new AssetUploadRepository.Sync("sync","tenant-a","asset","account",null,"QUEUED",null,null,null,"UNKNOWN",prior,Instant.now(),null,null);
+            worker.process(task);
+            verify(repository).fail(eq(task),eq("QUEUED"),contains("429"),eq(seconds[prior]));
+        }
+        verifyNoInteractions(files);
+    }
     @Test void rejectionRepairsExistingBytesAndRetriesOnlyThreeTimes() throws Exception {
         var now=Instant.now();var original=new AssetUploadRepository.Asset("asset","tenant-a","user","request","IMAGE","test.png","image/png",4,"key","STORED","local",null,null,"original",true,800,800,null,null,null,now,now);
         var repaired=new AssetUploadRepository.Asset("repair","tenant-a","user","sync-format-v1:asset","IMAGE","compatible.jpg","image/jpeg",6,"repair-key","STORED","local",null,null,"converted",true,800,800,null,null,null,now,now);

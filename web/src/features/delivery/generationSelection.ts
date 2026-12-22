@@ -9,6 +9,7 @@ interface GenerationDraft {
 }
 
 interface SelectionState {
+  batchPreviewReady?: boolean;
   productSelectionLocked?: boolean;
   supportRedoActive?: boolean;
   generationStatus: string;
@@ -36,7 +37,7 @@ export function materialRevisionProgress(state: Pick<SelectionState, 'generation
 }
 export function batchGenerationRunning(state: SelectionState, localAddition = false): boolean {
   // A single add may still be posting or showing its result while the aggregate reflects a previous batch.
-  if (localAddition || state.supportRedoActive || activeGenerationAddition(state)) return false;
+  if (state.batchPreviewReady || localAddition || state.supportRedoActive || activeGenerationAddition(state)) return false;
   return !materialRevisionProgress(state) && activeGeneration.has(state.generationStatus) && state.generationStatus !== 'REVISING'
     && !(state.generationCounts?.length === 1 && state.materials.length > 0);
 }

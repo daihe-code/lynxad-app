@@ -112,6 +112,20 @@ public class CreationStore {
         if(state.accountId!=null&&!state.accountId.isBlank())executionBindings.executionScope(state.tenantId,state.accountId,principal.userId().value());
     }
     public void assertExecutionAllowed(CreationState snapshot) { requireUserExecution(snapshot); }
+    // No web principal on the worker: check the original actor, not the current owner by default.
+    public void assertRecoveryAllowed(CreationState snapshot) {
+        requireUserExecution(snapshot);
+        if(snapshot.userId==null||snapshot.userId.isBlank())throw new BizException(403,"缺少草稿操作人");
+        if(executionBindings!=null)executionBindings.validatePaid(
+                executionBindings.executionScope(snapshot.tenantId,snapshot.accountId,snapshot.userId));
+    }
+    private static final int WAITING_FOR_RECEIPTS=2;
+    public List<CreationState> awaitingReceipts() {
+        return jdbc.query("SELECT state_json FROM delivery_creation c WHERE work_pending=? AND (lease_until IS NULL OR lease_until<?)"
+                        +(expiry==null?"":" AND EXISTS (SELECT 1 FROM ad_plan p WHERE p.tenant_id=c.tenant_id AND p.id=c.plan_id AND p.status='DRAFT')")
+                        +" ORDER BY lease_until,plan_id LIMIT 12",
+                (r,n)->decode(r.getString(1)),WAITING_FOR_RECEIPTS,now());
+    }
     public List<CreationState> due() {
         return jdbc.query("SELECT state_json FROM delivery_creation c WHERE work_pending=1 AND (lease_until IS NULL OR lease_until<?)"
                         +(expiry==null?"":" AND NOT EXISTS (SELECT 1 FROM ad_plan p WHERE p.tenant_id=c.tenant_id AND p.id=c.plan_id AND p.status='DELETED')")+" ORDER BY updated_at LIMIT 100",
@@ -162,7 +176,8 @@ public class CreationStore {
         boolean missingRevisionReceipt=s.regeneration!=null&&"UNCERTAIN".equals(s.regeneration.status)
                 &&(s.regeneration.revisionId==null||s.regeneration.executionJobId==null);
         return s.publishedEditPending()||s.materialEditPending()||Set.of("QUEUED","RUNNING").contains(s.analysisStatus)||!missingRevisionReceipt&&Set.of("QUEUED","SUBMITTING","RUNNING","IMPORTING","REVISING","UNCERTAIN").contains(s.generationStatus)
-                ||s.batchTitleRecheckPending()||s.needsGenerationReconciliation()||s.needsMaterialRecovery()||s.materials.stream().anyMatch(m->"PROCESSING".equals(m.status)) ? 1 : 0;
+                ||s.batchTitleRecheckPending()||s.needsGenerationReconciliation()||s.needsMaterialRecovery()||s.materials.stream().anyMatch(m->"PROCESSING".equals(m.status)) ? 1
+                : s.materials.stream().anyMatch(m->com.lynx.ad.modules.delivery.domain.service.CreationSyncRecovery.recoveryCandidate(s,m)) ? WAITING_FOR_RECEIPTS : 0;
     }
     public Set<String> usedMedia(String tenant) {
         Set<String> result=new HashSet<>();

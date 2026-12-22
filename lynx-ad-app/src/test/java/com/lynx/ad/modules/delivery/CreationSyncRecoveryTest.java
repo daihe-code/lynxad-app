@@ -13,6 +13,12 @@ import com.lynx.ad.modules.delivery.infrastructure.persistence.CreationStore;
 import java.util.*;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.*;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -20,6 +26,30 @@ import static org.mockito.Mockito.*;
 class CreationSyncRecoveryTest {
     static MaterialProcessing progress(String sync){return new MaterialProcessing("SUCCEEDED","SUCCEEDED","SUCCEEDED",sync,"SYNC","错误码 1511",true,List.of(new MaterialProcessing.Component("VIDEO","SUCCEEDED","SUCCEEDED",sync,"内部详情")));}
     static CreationState.Material material(){var m=new CreationState.Material();m.id="video";m.type="VIDEO";m.productId="123";m.failureStage="SYNC";m.status="FAILED";m.error="千川拒绝上传（错误码 1511）";m.engineMaterialId="generated";return m;}
+    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
+    void oldAndNewDraftsGetTheirOwnReceiptQueueWithoutEnqueuingGeneration(String mode) throws Exception {
+        var ds=new DriverManagerDataSource("jdbc:h2:mem:receipts_"+UUID.randomUUID()+";MODE="+mode+";DB_CLOSE_DELAY=-1","sa","");
+        var db=new JdbcTemplate(ds);
+        var store=new CreationStore(db,new ObjectMapper(),new DataSourceTransactionManager(ds));
+        String root="db/migration"+("MySQL".equals(mode)?"-mysql":"")+"/";
+        try(var c=ds.getConnection()){
+            ScriptUtils.executeSqlScript(c,new ClassPathResource(root+"V18__creation_workflow.sql"));
+            db.execute("CREATE TABLE ad_plan(tenant_id VARCHAR(64), id VARCHAR(64), status VARCHAR(32))");
+            var draft=new CreationState();draft.tenantId="tenant";draft.planId="old";
+            draft.products.add(new CreationState.Product("123","123","商品",null,null,null,null,null,List.of(),List.of()));
+            var m=material();m.excludedFromDelivery=true;draft.materials.add(m);
+            store.insert(draft);
+            assertEquals(1,store.awaitingReceipts().size());
+            db.update("UPDATE delivery_creation SET work_pending=0");
+            db.update("INSERT INTO ad_plan VALUES('tenant','old','DRAFT')");
+            ScriptUtils.executeSqlScript(c,new ClassPathResource(root+"V102__draft_receipt_recovery.sql"));
+            var pending=store.awaitingReceipts().getFirst();
+            assertTrue(store.due().isEmpty());assertTrue(store.claim(pending));assertFalse(store.claim(pending));
+            assertTrue(store.awaitingReceipts().isEmpty());
+            store.mutate("tenant","old",pending.revision,current->current.materials.clear());
+            assertEquals(0,db.queryForObject("SELECT work_pending FROM delivery_creation",Integer.class));
+        }
+    }
     @Test void recoveryHasBackoffAndNeverMakesUnconfirmedMaterialsReady() {
         var m=material();CreationSyncRecovery.settle(m,progress("UNCERTAIN"),false,1000);
         assertEquals("PROCESSING",m.status);assertFalse(m.excludedFromDelivery);assertFalse(CreationSyncRecovery.due(m,30_999));assertTrue(CreationSyncRecovery.due(m,31_000));
@@ -78,20 +108,41 @@ class CreationSyncRecoveryTest {
         var json=new ObjectMapper();
         var service=new CreationWorkflowService(store,null,null,null,engine,json,null,files,null,new CreationPayloadBuilder(json,files,null,null),null,mock(PlatformTransactionManager.class));
         var tenant=new TenantId("tenant");
+        when(store.awaitingReceipts()).thenReturn(List.of(s));when(store.claim(s)).thenReturn(true);
+        var worker=new CreationWorker(store,service);
+        worker.recoverReceipts();
         var view=CreationView.of(service.get(tenant,"plan"));
         assertTrue(view.materials().isEmpty());assertEquals(1,view.heldMaterials().size());assertEquals(0,view.materialOutcome().failed());
+        assertEquals("生成完成",view.generationMessage());
+        s.productRunsActive=true;s.generationStatus="RUNNING";run.status="IMPORTING";
+        assertTrue(CreationView.of(s).batchPreviewReady());
+        assertEquals(List.of(m.id),CreationView.of(s).productProgress().getFirst().readyIds());
+        run.terminal=null;assertFalse(CreationView.of(s).batchPreviewReady());
+        run.terminal="succeeded";s.productRunsActive=false;run.status="FAILED";s.generationStatus="FAILED";
         assertEquals("SUCCEEDED",view.generationResultStatus());assertEquals("FAILED",s.generationStatus);
         run.terminal="partial_failed";assertEquals("PARTIAL_FAILED",CreationView.of(s).generationResultStatus());run.terminal="succeeded";
         account.set("account");s.removedMaterialIds.add(m.id);
+        worker.recoverReceipts();
         assertTrue(CreationView.of(service.get(tenant,"plan")).heldMaterials().isEmpty());assertTrue(s.activeMaterials().isEmpty());
         s.removedMaterialIds.clear();int version=s.packageVersion;
-        doThrow(new BizException(403,"只读")).doNothing().when(store).assertExecutionAllowed(s);
+        doThrow(new BizException(403,"只读")).doNothing().when(store).assertRecoveryAllowed(s);
+        worker.recoverReceipts();
         assertEquals(1,CreationView.of(service.get(tenant,"plan")).heldMaterials().size());
         assertEquals(version,s.packageVersion);
+        worker.recoverReceipts();
+        assertEquals(version+1,s.packageVersion);
         view=CreationView.of(service.get(tenant,"plan"));
         assertTrue(view.heldMaterials().isEmpty());assertEquals("READY",view.materials().getFirst().status());
         assertEquals("素材已就绪",view.generationMessage());
-        service.get(tenant,"plan");assertEquals(version+1,s.packageVersion);verifyNoInteractions(engine);
+        worker.recoverReceipts();verify(store,times(5)).release(s);
+        service.get(tenant,"plan");assertEquals(version+1,s.packageVersion);
+        var alternate=material();alternate.id="alternative";alternate.reviewSourceId=m.id;alternate.versionDecision="PENDING";
+        alternate.videoAssetId=m.videoAssetId;alternate.coverAssetId=m.coverAssetId;alternate.textAssetId=m.textAssetId;alternate.titles=m.titles;
+        s.materials.add(alternate);CreationSyncRecovery.settle(alternate,progress("UNCERTAIN"),true,1000);
+        assertFalse(CreationSyncRecovery.awaitingReceipt(s,alternate));
+        worker.recoverReceipts();worker.stop();
+        assertEquals("READY",alternate.status);assertTrue(alternate.pendingVersion());
+        assertEquals(List.of(m),s.activeMaterials());assertEquals(version+1,s.packageVersion);verifyNoInteractions(engine);
     }
     @Test void failedMaterialCannotBypassPublishingChecksWhenNoUsableMaterialRemains() {
         var s=new CreationState();s.tenantId="tenant";s.products.add(new CreationState.Product("123","123","商品",null,null,null,null,null,List.of(),List.of()));

@@ -28,15 +28,16 @@ public record CreationView(
         ContentEditView contentEdit,String contentEditDraftId,boolean productSelectionLocked,
         List<MaterialVersionView> materialVersions,RevisionView materialRevision,TitleGenerationView titleGeneration,MaterialOutcome materialOutcome,Boolean publishedMaterialsCurrent,
         CreationState.VideoStyle generationVideoStyle,CreationState.BatchGenerationCounts generationRequestedCounts,boolean supportRedoActive,
-        List<ProductProgress> productProgress,List<MaterialView> heldMaterials) {
+        List<ProductProgress> productProgress,List<MaterialView> heldMaterials,boolean batchPreviewReady) {
 
     public record ProductProgress(String productId,String status,int progress,List<String> readyIds){}
     private static List<ProductProgress> progressForProducts(CreationState s){
         if(!s.productRunsActive)return List.of();
         return s.productRuns.entrySet().stream().map(entry->{
             var run=entry.getValue();
-            var ids=s.activeMaterials().stream().filter(m->entry.getKey().equals(m.productId)
-                    &&run.job!=null&&run.job.equals(m.engineJobId)&&"READY".equals(m.status))
+            var ids=s.materials.stream().filter(m->entry.getKey().equals(m.productId)
+                    &&run.job!=null&&run.job.equals(m.engineJobId)&&!m.pendingVersion()
+                    &&(("READY".equals(m.status)&&!m.excludedFromDelivery)||syncPreview(s,m)))
                     .map(m->m.id).toList();
             return new ProductProgress(entry.getKey(),run.status,run.progress,ids);
         }).toList();
@@ -46,9 +47,9 @@ public record CreationView(
 
     public static CreationView of(CreationState s) {
         var names=com.lynx.ad.modules.delivery.domain.service.MaterialDisplayNames.of(s);
-        boolean generated=completedBatch(s);
-        String message=generated?(s.materials.stream().anyMatch(m->CreationSyncRecovery.held(s,m))
-                ?"素材已生成，部分素材暂未加入投放":"素材已就绪"):customerMessage(s);
+        boolean previewReady=completedBatch(s);
+        boolean generated=previewReady&&"FAILED".equals(s.generationStatus);
+        String message=previewReady?(s.materials.stream().anyMatch(m->syncPreview(s,m))?"生成完成":"素材已就绪"):customerMessage(s);
         return new CreationView(s.planId, s.accountId, s.awemeId, s.name, s.revision, s.step,
                 s.packageVersion, s.confirmedVersion, s.smartBidType, s.budget, s.roi2Goal,
                 s.scheduleType, s.startDate, s.endDate, s.hideInAweme, List.copyOf(s.products), true,
@@ -73,13 +74,17 @@ public record CreationView(
                         &&java.util.Set.of("SUPPORT_QUEUED","SENDING","ACCEPTED").contains(s.generationRetry.status),progressForProducts(s),
                 s.materials.stream().filter(m->CreationSyncRecovery.held(s,m))
                         .filter(m->!s.awaitingBatchDelivery()||!s.engineJobId.equals(m.engineJobId))
-                        .map(m->MaterialView.of(m,names.get(m.id),s)).toList());
+                        .map(m->MaterialView.of(m,names.get(m.id),s)).toList(),previewReady);
     }
     private static boolean systemIssue(CreationState s,String id){return id!=null&&s.materials.stream().anyMatch(m->id.equals(m.id)&&CreationSyncRecovery.systemIssue(m));}
     // A terminal generation receipt is not a delivery receipt. Do not change
     // the worker/settlement state or hide a real failed slot, edit or retry.
+    private static boolean syncPreview(CreationState s,CreationState.Material m){
+        return CreationSyncRecovery.held(s,m) || !m.excludedFromDelivery&&m.engineMaterialId!=null
+                &&CreationSyncRecovery.storedAndReviewed(m)&&"SYNC".equals(m.processing.stage());
+    }
     private static boolean completedBatch(CreationState s){
-        if(!"FAILED".equals(s.generationStatus)||s.productRunsActive||s.pendingAdditionId!=null
+        if((!java.util.Set.of("FAILED","IMPORTING").contains(s.generationStatus)&&!s.productRunsActive)||s.pendingAdditionId!=null
                 ||s.regeneration!=null||s.generationRetry!=null||s.pendingRegenerationId!=null
                 ||s.generationBudgetDeniedReason!=null||!s.generationIssues.isEmpty()||s.generationCounts.isEmpty()
                 ||s.publishedEdit!=null||s.qcPlanId!=null)return false;
@@ -96,7 +101,7 @@ public record CreationView(
             long available=s.materials.stream().filter(m->count.type().equals(m.type)&&!m.pendingVersion())
                     .filter(m->{var run=s.productRuns.get(m.productId);
                         return m.engineJobId!=null&&m.engineJobId.equals(run==null?s.engineJobId:run.job);})
-                    .filter(m->CreationSyncRecovery.held(s,m)||!m.excludedFromDelivery&&"READY".equals(m.status)
+                    .filter(m->syncPreview(s,m)||!m.excludedFromDelivery&&"READY".equals(m.status)
                             &&m.processing!=null&&"READY".equals(m.processing.stage())).count();
             if(available!=count.completed())return false;
         }

@@ -24,6 +24,12 @@ public class AssetSyncWorker {
     private final Semaphore slots=new Semaphore(2);
     private final ConcurrentMap<String,AssetUploadRepository.Sync> active=new ConcurrentHashMap<>();
     private AssetSyncReconciliationService reconciliation;
+    // The snapshot precedes claim(): attempts=0 is the initial upload, not retry #1.
+    private static final int[] QUICK_RETRIES_SECONDS={15,30,60};
+    private static int retryDelay(int attempts) {
+        if(attempts<QUICK_RETRIES_SECONDS.length)return QUICK_RETRIES_SECONDS[attempts];
+        return Math.min(1800,300 << Math.min(3,attempts-QUICK_RETRIES_SECONDS.length));
+    }
     @org.springframework.beans.factory.annotation.Autowired public void reconciliation(AssetSyncReconciliationService value){reconciliation=value;}
     public AssetSyncWorker(AssetUploadRepository repository, AssetUploadService files, QianchuanCredentialFacade credentials, AssetUploadPort upload) {
         this.repository=repository; this.files=files; this.credentials=credentials; this.upload=upload;
@@ -46,12 +52,14 @@ public class AssetSyncWorker {
         active.put(sync.id(),sync);
         Path temp=null;
         boolean dispatched=false;
+        boolean generated=false;
         try {
             if(!repository.approved(sync.tenantId(),sync.assetId())) {
                 repository.fail(sync,"WAITING_REVIEW","AI 审核尚未通过，等待审核结果",0);
                 return;
             }
             var tenant=new TenantId(sync.tenantId());
+            generated=repository.isEngineAsset(sync.tenantId(),sync.assetId());
             // Never rely on a web request's ThreadLocal or capture a token from the upload request.
             var credential=credentials.getUsableCredential(tenant,new AccountId(sync.accountId()));
             repository.attemptedCredential(sync,fingerprint(credential));
@@ -78,12 +86,15 @@ public class AssetSyncWorker {
             if (ex.code()==1211 || ex.code()==1201 || ex.code()==1205 || Qianchuan401ReplayCodes.isAuthExpired(ex)) status="WAITING_AUTH";
             else if (ex.code()==1523 || dispatched && ex.code()!=1511 && ex.code()!=429) status="UNCERTAIN";
             else if (ex.code()==1524) status="PAUSED";
-            else if ((ex.code()==429 || ex.code()==1511 || !dispatched&&Set.of(1521,1526).contains(ex.code())) && sync.attempts()<2) status="QUEUED";
+            else if ((ex.code()==429 || ex.code()==1511 || !dispatched&&Set.of(1521,1526).contains(ex.code())) && (generated||sync.attempts()<2)) status="QUEUED";
             else status="FAILED";
             // Do not persist upstream raw messages which could echo sensitive request fields.
             String error=switch(status) { case "WAITING_AUTH" -> "授权信息不可用，等待授权模块更新"; case "UNCERTAIN" -> "上传结果待后台核查"; case "PAUSED" -> "本地模拟模式未调用千川"; case "QUEUED" -> "后台自动处理（错误码 "+ex.code()+"）"; default -> "平台上传未完成（错误码 " + ex.code() + "）"; };
-            repository.fail(sync,status,error,Math.min(300,15 << Math.min(sync.attempts(),4)));
-        } catch (Exception ex) { repository.fail(sync,dispatched?"UNCERTAIN":sync.attempts()<2?"QUEUED":"FAILED",dispatched?"上传已发送，等待后台核查":"文件读取未完成，等待后台处理",30); }
+            repository.fail(sync,status,error,generated&&"QUEUED".equals(status)?retryDelay(sync.attempts()):Math.min(300,15 << Math.min(sync.attempts(),4)));
+        } catch (Exception ex) {
+            if(dispatched)repository.fail(sync,"UNCERTAIN","上传已发送，等待后台核查",30);
+            else repository.fail(sync,generated||sync.attempts()<2?"QUEUED":"FAILED","文件读取未完成，等待后台处理",generated?retryDelay(sync.attempts()):30);
+        }
         finally { AssetUploadService.remove(temp); active.remove(sync.id(),sync); }
     }
     @Scheduled(fixedDelayString="${lynx.ad.asset-sync.heartbeat-ms:30000}")

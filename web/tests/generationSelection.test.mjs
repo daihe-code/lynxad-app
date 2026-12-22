@@ -5,6 +5,13 @@ import { activeGenerationAddition, batchGenerationRunning, hasGenerationDecision
 
 const draft = () => ({ products: [{ qcProductId: '123' }, { qcProductId: '456' }], generationStatus: 'NONE', generationProductIds: [], materials: [] });
 
+test('批次可预览时退出进度页，后台工作期间仍锁定商品', () => {
+  const state={...draft(),generationStatus:'RUNNING',batchPreviewReady:true};
+  assert.equal(batchGenerationRunning(state),false);
+  assert.equal(productSelectionLocked(state),true);
+  assert.equal(batchGenerationRunning({...state,batchPreviewReady:false}),true);
+});
+
 test('生成数量弹窗只选择三类媒体，旧任务标题数不带入新请求', () => {
   const step = readFileSync(new URL('../src/pages/campaigns/create/CreateMaterialsStep.vue', import.meta.url), 'utf8');
   const options = step.match(/const countOptions = \[([\s\S]*?)\] as const/)[1];

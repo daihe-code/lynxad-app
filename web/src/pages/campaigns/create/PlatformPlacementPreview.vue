@@ -11,8 +11,8 @@
     <article class="placement-ad">
       <h3 v-if="platform === 'toutiao'">{{ copy }}</h3>
       <div class="placement-media" :class="{ 'placement-media--video':material?.type === 'VIDEO', 'placement-media--portrait': (platform === 'toutiao' || platform === 'xigua') && portrait }" :style="platform === 'pangolin' ? { aspectRatio: mediaAspectRatio } : undefined">
-        <video controlslist="nodownload" @contextmenu.prevent v-if="material?.type === 'VIDEO' && material.previewUrl" ref="videoElement" :key="platform + ':' + material.id + ':' + material.previewUrl" :src="material.previewUrl" :poster="material.posterUrl" :muted="muted" :controls="platform !== 'xigua' && ((platform !== 'toutiao' && platform !== 'pangolin') || playing)" playsinline preload="metadata" @click="platform === 'xigua' && toggleMedia()" @loadedmetadata="videoMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="error = '视频暂时无法播放，请刷新预览后重试'" />
-        <img @contextmenu.prevent v-else-if="images[index]" :key="platform + ':' + images[index]" :src="images[index]" :alt="material?.type === 'IMAGE' ? '商品卡图片' : '图文图片'" @load="imageMetadata" @error="error = '图片暂时无法加载，请刷新预览后重试'" />
+        <video controlslist="nodownload" @contextmenu.prevent v-if="material?.type === 'VIDEO' && material.previewUrl" ref="videoElement" :key="platform + ':' + material.id + ':' + material.previewUrl" :src="material.previewUrl" :poster="material.posterUrl" :muted="muted" :controls="platform !== 'xigua' && ((platform !== 'toutiao' && platform !== 'pangolin') || playing)" playsinline preload="metadata" @click="platform === 'xigua' && toggleMedia()" @loadedmetadata="videoMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="recoverPreview($event, '视频暂时无法播放')" />
+        <img @contextmenu.prevent v-else-if="images[index]" :key="platform + ':' + images[index]" :src="images[index]" :alt="material?.type === 'IMAGE' ? '商品卡图片' : '图文图片'" @load="imageMetadata" @error="recoverPreview($event, '图片暂时无法加载')" />
         <p v-else class="placement-empty">选择素材查看预览</p>
         <button v-if="platform === 'toutiao' && material?.type === 'VIDEO' && material.previewUrl && !playing" class="toutiao-play" type="button" aria-label="播放视频" @click="playVideo"><svg viewBox="0 0 40 48" aria-hidden="true"><path d="M5 2a3 3 0 0 0-5 2v40a3 3 0 0 0 5 2l33-20a2.5 2.5 0 0 0 0-4Z" fill="currentColor" /></svg></button>
         <button v-if="platform === 'pangolin' && material?.type === 'VIDEO' && material.previewUrl && !playing" class="pangolin-play" type="button" aria-label="播放视频" @click="playVideo"><svg viewBox="0 0 40 48" aria-hidden="true"><path d="M5 2a3 3 0 0 0-5 2v40a3 3 0 0 0 5 2l33-20a2.5 2.5 0 0 0 0-4Z" fill="currentColor" /></svg></button>
@@ -21,7 +21,7 @@
         <span v-if="material && platform === 'huoshan'" class="placement-format">{{ material.type === 'VIDEO' ? '视频' : material.type === 'IMAGE' ? '商品卡' : '图文' }}</span>
         <div v-if="images.length > 1 && material?.type !== 'VIDEO'" class="placement-gallery"><button :disabled="index === 0" aria-label="上一张图片" @click="index--">‹</button><span>{{ index+1 }}/{{ images.length }}</span><button :disabled="index >= images.length-1" aria-label="下一张图片" @click="index++">›</button></div>
       </div>
-      <audio controlslist="nodownload" @contextmenu.prevent v-if="platform !== 'pangolin' && material?.type === 'CAROUSEL' && material.previewUrl" ref="audioElement" :key="platform + ':' + material.id + ':' + material.previewUrl" :src="material.previewUrl" :muted="muted" controls preload="metadata" aria-label="图文配音" @loadedmetadata="audioMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="error = '音频暂时无法播放，请刷新预览后重试'" />
+      <audio controlslist="nodownload" @contextmenu.prevent v-if="platform !== 'pangolin' && material?.type === 'CAROUSEL' && material.previewUrl" ref="audioElement" :key="platform + ':' + material.id + ':' + material.previewUrl" :src="material.previewUrl" :muted="muted" controls preload="metadata" aria-label="图文配音" @loadedmetadata="audioMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="recoverPreview($event, '音频暂时无法播放')" />
       <div v-if="platform === 'huoshan'" class="placement-social" aria-hidden="true">♡<br>评论<br>分享</div>
       <template v-if="platform === 'xigua' && material">
         <aside class="xigua-social" aria-hidden="true"><FeedPreviewIcon name="thumb-up" solid /><FeedPreviewIcon name="message-square" solid /><FeedPreviewIcon name="save" solid /><FeedPreviewIcon name="more" /></aside>
@@ -33,7 +33,7 @@
       <footer v-else-if="platform === 'huoshan'" class="placement-ad-footer"><span>广告内容展示示意</span></footer>
     </article>
     <template v-if="platform === 'pangolin'"><div v-for="card in 3" :key="card" class="pangolin-placeholder" aria-hidden="true"><div class="pangolin-placeholder__media" /><div class="pangolin-placeholder__title" /></div></template>
-    <audio controlslist="nodownload" @contextmenu.prevent v-if="platform === 'pangolin' && material?.type === 'CAROUSEL' && material.previewUrl" :key="material.id + ':' + material.previewUrl" :src="material.previewUrl" class="pangolin-audio" controls preload="metadata" aria-label="图文配音" @error="error = '音频暂时无法播放，请刷新预览后重试'" />
+    <audio controlslist="nodownload" @contextmenu.prevent v-if="platform === 'pangolin' && material?.type === 'CAROUSEL' && material.previewUrl" :key="material.id + ':' + material.previewUrl" :src="material.previewUrl" class="pangolin-audio" controls preload="metadata" aria-label="图文配音" @error="recoverPreview($event, '音频暂时无法播放')" />
     <div v-if="platform === 'toutiao'" class="toutiao-context toutiao-context--after" aria-hidden="true"><span /><span /><span /></div>
     <nav v-if="platform === 'xigua'" class="xigua-bottom" aria-hidden="true"><span class="is-active"><FeedPreviewIcon name="home" solid />首页</span><span><FeedPreviewIcon name="screen" />影视剧</span><span><FeedPreviewIcon name="plus-circle" />发布</span><span><FeedPreviewIcon name="message-square" />消息</span><span><FeedPreviewIcon name="profile" />我的</span></nav>
     <nav v-else-if="platform === 'huoshan'" class="placement-bottom" aria-hidden="true">首页　同城　消息　我</nav>
@@ -69,15 +69,31 @@ const mediaAspectRatio=computed(()=>{
 });
 watch(()=>[props.platform,props.material?.id,props.material?.previewUrl],()=>{videoElement.value?.pause();audioElement.value?.pause();playing.value=false;playPending.value=false;currentTime.value=0;duration.value=0;index.value=0;error.value='';mediaSize.value=undefined;});
 watch(()=>props.account?.avatar,()=>{avatarBroken.value=false;});
-onBeforeUnmount(()=>{videoElement.value?.pause();audioElement.value?.pause();});
+const retries = new WeakMap<HTMLMediaElement | HTMLImageElement,number>();
+const timers = new Set<ReturnType<typeof setTimeout>>();
+function recoverPreview(event:Event,message:string) {
+  const element=event.currentTarget as HTMLMediaElement | HTMLImageElement;
+  const attempt=retries.get(element) ?? 0;
+  if (!props.material?.engineMaterialId || attempt>=3) { error.value=message; return; }
+  retries.set(element,attempt+1);
+  const source=element.src;
+  const timer=setTimeout(()=>{
+    timers.delete(timer);
+    if(!element.isConnected || element.src!==source || retries.get(element)!==attempt+1)return;
+    if(element instanceof HTMLImageElement)element.src=source;
+    else element.load();
+  },1000 * 2**attempt);
+  timers.add(timer);
+}
+onBeforeUnmount(()=>{timers.forEach(t=>clearTimeout(t));videoElement.value?.pause();audioElement.value?.pause();});
 function videoMetadata(event:Event){const v=event.target as HTMLVideoElement;mediaSize.value={width:v.videoWidth,height:v.videoHeight};duration.value=Number.isFinite(v.duration)?v.duration:0;if(props.material)emit('metadata',props.material.id,{width:v.videoWidth,height:v.videoHeight,duration:v.duration});}
 function audioMetadata(event:Event){const media=event.target as HTMLAudioElement;duration.value=Number.isFinite(media.duration)?media.duration:0;}
 function updateTime(event:Event){currentTime.value=(event.target as HTMLMediaElement).currentTime;}
 function formatTime(value:number){const seconds=Math.floor(value||0);return `${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;}
 function seek(event:Event){if(activeMedia.value&&duration.value)activeMedia.value.currentTime=Number((event.target as HTMLInputElement).value);}
-async function toggleMedia(){const media=activeMedia.value;if(!media||playPending.value)return;if(!media.paused){media.pause();return;}error.value='';playPending.value=true;try{await media.play();}catch(cause){if(activeMedia.value===media&&!(cause instanceof DOMException&&cause.name==='AbortError'))error.value='素材暂时无法播放，请刷新预览后重试';}finally{if(activeMedia.value===media)playPending.value=false;}}
+async function toggleMedia(){const media=activeMedia.value;if(!media||playPending.value)return;if(!media.paused){media.pause();return;}error.value='';playPending.value=true;try{await media.play();}catch(cause){if(activeMedia.value===media&&!(cause instanceof DOMException&&cause.name==='AbortError'))error.value='素材暂时无法播放';}finally{if(activeMedia.value===media)playPending.value=false;}}
 function imageMetadata(event:Event){const image=event.target as HTMLImageElement;mediaSize.value={width:image.naturalWidth,height:image.naturalHeight};}
-async function playVideo(){const video=videoElement.value;if(!video)return;try{await video.play();}catch{if(videoElement.value===video)error.value='视频暂时无法播放，请刷新预览后重试';}}
+async function playVideo(){const video=videoElement.value;if(!video)return;try{await video.play();}catch{if(videoElement.value===video)error.value='视频暂时无法播放';}}
 </script>
 <style scoped>
 .placement audio{display:block;width:100%;margin-top:10px}

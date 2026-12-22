@@ -267,8 +267,6 @@ public class CreationWorkflowService {
             });
             assetDetails=materialProcessing.hydrate(tenant,s);
         }
-        var restored=restoreConfirmedMedia(tenant,s,assetDetails);
-        if(restored!=s){s=restored;assetDetails=materialProcessing.hydrate(tenant,s);}
         var repaired=reconcileDuplicateSelections(tenant,s,assetDetails);
         if(repaired!=s){s=repaired;assetDetails=materialProcessing.hydrate(tenant,s);}
         for(var m:s.materials) {
@@ -321,36 +319,46 @@ public class CreationWorkflowService {
                 });
         return true;
     }
-    // A platform lookup can succeed after the draft worker stops polling. Never
-    // restart an engine job, upload, assemble a carousel or settle a charge here.
-    private CreationState restoreConfirmedMedia(TenantId tenant,CreationState s,Map<String,AssetUploadService.Detail> hydrated) {
+    // Only the asset queue may resume proven failures. Never restart generation,
+    // assemble a carousel, publish or settle a charge during receipt recovery.
+    public void recoverConfirmedMedia(CreationState s) {
         if(s.accountId==null||!CreationMaterialSelections.repairable(s)||s.productRunsActive
-                ||isSupportRedo(s)||!Set.of("FAILED","SUCCEEDED","NONE").contains(s.generationStatus))return s;
+                ||isSupportRedo(s)||!Set.of("FAILED","SUCCEEDED","NONE").contains(s.generationStatus)
+                ||s.materials.stream().noneMatch(m->CreationSyncRecovery.recoveryCandidate(s,m))||teamStopping(s.tenantId))return;
+        try{store.assertRecoveryAllowed(s);}catch(BizException denied){return;}
+        var tenant=new TenantId(s.tenantId);
+        var hydrated=materialProcessing.hydrate(tenant,s);
         var confirmed=new HashSet<String>();
         var selections=new CreationMaterialSelections(assets,tenant,hydrated);
         for(var m:s.materials){
-            if(!CreationSyncRecovery.held(s,m)||!"SUCCEEDED".equals(m.processing.syncStatus())
-                    ||s.activeMaterials().size()+confirmed.size()>=100||selections.contains(s,m))continue;
+            if(!CreationSyncRecovery.recoveryCandidate(s,m)||!CreationSyncRecovery.storedAndReviewed(m))continue;
+            if(!m.pendingVersion()&&(s.activeMaterials().size()>=100||selections.contains(s,m)))continue;
+            if(!"SUCCEEDED".equals(m.processing.syncStatus())) {
+                if("VIDEO".equals(m.type)) {
+                    assets.resumeGeneratedSync(tenant,hydrated.get(m.videoAssetId),s.accountId);
+                    assets.resumeGeneratedSync(tenant,hydrated.get(m.coverAssetId),s.accountId);
+                }
+                continue;
+            }
             try{payloads.validateReceipt(s,m,false);confirmed.add(m.id);}
             catch(BizException notReady){/* Keep the preview separate from the publishable set. */}
         }
-        if(confirmed.isEmpty()||teamStopping(s.tenantId))return s;
-        try{store.assertExecutionAllowed(s);}
-        catch(BizException denied){return s;} // A read-only viewer cannot change the draft.
-        try{return store.mutate(tenant.value(),s.planId,s.revision,current->{
+        if(confirmed.isEmpty())return;
+        try{store.mutate(tenant.value(),s.planId,s.revision,current->{
+            store.assertRecoveryAllowed(current);
             if(!CreationMaterialSelections.repairable(current)||current.productRunsActive||isSupportRedo(current)
                     ||current.publishedEdit!=null||!Objects.equals(current.accountId,s.accountId))return;
-            boolean changed=false;
+            boolean added=false,versionReady=false;
             for(var m:current.materials){
-                if(!confirmed.contains(m.id)||!m.excludedFromDelivery||!"SYNC".equals(m.failureStage)
-                        ||current.removedMaterialIds.contains(m.id)||m.pendingVersion()
-                        ||current.activeMaterials().size()>=100||selections.contains(current,m))continue;
+                if(!confirmed.contains(m.id)||!CreationSyncRecovery.recoveryCandidate(current,m))continue;
+                if(!m.pendingVersion()&&(current.activeMaterials().size()>=100||selections.contains(current,m)))continue;
                 m.excludedFromDelivery=false;m.status="READY";m.error=null;
                 CreationSyncRecovery.settle(m,MaterialProcessing.legacy(m),false,System.currentTimeMillis());
-                changed=true;
+                if(m.pendingVersion())versionReady=true;else added=true;
             }
-            if(changed)current.mediaChanged();
-        });}catch(BizException conflict){if(conflict.code()!=1404)throw conflict;return store.get(tenant.value(),s.planId);}
+            if(added)current.mediaChanged();
+            else if(versionReady)current.changed(); // Pending alternatives still require the user's decision.
+        });}catch(BizException conflict){if(conflict.code()!=1404)throw conflict;}
     }
     private CreationState reconcileDuplicateSelections(TenantId tenant,CreationState snapshot,Map<String,AssetUploadService.Detail> hydrated) {
         if(!CreationMaterialSelections.repairable(snapshot))return snapshot;
@@ -2192,7 +2200,9 @@ public class CreationWorkflowService {
             var refs=new ArrayList<>(m.imageAssetIds);refs.addAll(Arrays.asList(m.videoAssetId,m.coverAssetId,m.audioAssetId));
             for(String ref:refs)if(ref!=null) {
                 var a=assets.detail(tenant,ref);
-                if(a!=null&&a.syncs().stream().anyMatch(x->Objects.equals(s.accountId,x.accountId())&&"FAILED".equals(x.status())&&x.attempts()>=3))exhausted=true;
+                if(a!=null&&a.syncs().stream().anyMatch(x->Objects.equals(s.accountId,x.accountId())
+                        &&("FAILED".equals(x.status())&&x.attempts()>=3
+                        ||"QUEUED".equals(x.status())&&x.attempts()>=4&&m.engineMaterialId!=null)))exhausted=true;
             }
         }
         CreationSyncRecovery.settle(m,inspection,exhausted,System.currentTimeMillis());

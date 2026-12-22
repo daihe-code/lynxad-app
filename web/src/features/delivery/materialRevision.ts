@@ -1,7 +1,7 @@
 import type { CreationState } from './creationApi';
 import type { MaterialFeedback } from '../creative/creativeApi';
 import { materialRevisionProgress } from './generationSelection.ts';
-import { materialIsReady } from './materialProcessing.ts';
+import { materialDisplayIsReady, materialIsReady } from './materialProcessing.ts';
 
 export interface RevisionSubmission {
   sourceId: string;
@@ -18,6 +18,9 @@ export function revisionFor(state: CreationState, sourceId: string, submission?:
   const version = state.materialVersions?.find(v => v.sourceId === sourceId && v.material.id !== sourceId
     && (!receipt?.materialId || receipt.materialId === v.material.id));
   const feedback = receipt && local?.requestId === receipt.requestId ? local.feedback : undefined;
+  if (version && materialDisplayIsReady(version.material) && !materialIsReady(version.material)) {
+    return { phase: 'ready', label: '查看新版本', version, previewOnly: true } as const;
+  }
   if (receipt?.status === 'FAILED' || version?.material.status === 'FAILED') {
     return { phase: 'failed', label: '生成失败', version, feedback, chargedPoints: receipt?.chargedPoints, error: receipt?.error } as const;
   }

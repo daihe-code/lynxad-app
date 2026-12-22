@@ -31,6 +31,7 @@ export function assetStatus(item: LibraryItemVo) {
   if (item.reviewBadge === "REVIEWING") return { cls: "ac-use--wait", label: "审核中" };
   if (item.reviewBadge === "REJECTED") return { cls: "ac-use--bad", label: "审核未通过" };
   if (item.used) return { cls: "ac-use--on", label: "已使用" };
+  if (item.source === 'LYNX' && item.assetId && item.type !== 'TEXT') return { cls: 'ac-use--off', label: '已入库' };
   if (item.usageKnown === false) return { cls: "ac-use--wait", label: "使用情况待同步" };
   if (item.assetId) {
     if (item.type === 'TEXT') return { cls: 'ac-use--off', label: '已入库，可用于文案' };

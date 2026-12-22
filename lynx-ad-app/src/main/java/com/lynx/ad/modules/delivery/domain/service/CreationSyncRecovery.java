@@ -8,14 +8,24 @@ import java.util.Set;
 public final class CreationSyncRecovery {
     private CreationSyncRecovery() {}
     private static final long WINDOW=10*60_000L;
-    /** The delivery timeout ends retries, not ownership of a generated file. */
-    public static boolean held(CreationState s,CreationState.Material m) {
+    /** Persisted selection; the transient processing details are loaded only when checking receipts. */
+    public static boolean recoveryCandidate(CreationState s,CreationState.Material m) {
         return m.excludedFromDelivery && "SYNC".equals(m.failureStage) && m.engineMaterialId!=null
-                && m.reviewSourceId==null && m.replacesId==null && !s.removedMaterialIds.contains(m.id)
+                && m.productId!=null && m.replacesId==null && !s.removedMaterialIds.contains(m.id)
+                && (m.reviewSourceId==null || "PENDING".equals(m.versionDecision)
+                    && s.activeMaterials().stream().anyMatch(src->m.reviewSourceId.equals(src.id)&&m.productId.equals(src.productId)))
                 && s.qcPlanId==null && s.publishedEdit==null && Set.of("NONE","FAILED").contains(s.publishStatus)
-                && s.products.stream().anyMatch(p->p.qcProductId().equals(m.productId))
-                && m.processing!=null && "SUCCEEDED".equals(m.processing.storageStatus())
+                && s.products.stream().anyMatch(p->p.qcProductId().equals(m.productId));
+    }
+    public static boolean awaitingReceipt(CreationState s,CreationState.Material m) {
+        return m.reviewSourceId==null&&recoveryCandidate(s,m);
+    }
+    public static boolean storedAndReviewed(CreationState.Material m) {
+        return m.processing!=null && "SUCCEEDED".equals(m.processing.storageStatus())
                 && "SUCCEEDED".equals(m.processing.reviewStatus());
+    }
+    public static boolean held(CreationState s,CreationState.Material m) {
+        return awaitingReceipt(s,m)&&storedAndReviewed(m);
     }
     public static boolean systemIssue(CreationState.Material m) {
         var p=m.processing;

@@ -52,6 +52,30 @@ class AssetSyncReconciliationTest {
     }
     AssetUploadRepository.Sync sync(){return repository.syncs("tenant","asset").getFirst();}
     @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
+    void onlyProvenLegacyRejectionsContinueFromTheOriginalAttempt(String mode)throws Exception {
+        database(mode);
+        jdbc.update("INSERT INTO creative_engine_asset(asset_id,tenant_id,job_id,material_id,component) VALUES('asset','tenant','job','video','VIDEO')");
+        jdbc.update("UPDATE creative_asset_platform SET attempts=3,error_message='平台上传未完成（错误码 1511）' WHERE asset_id='asset'");
+        assertFalse(repository.resumeLegacyGeneration("tenant","asset","account")); // uncertain
+        jdbc.update("UPDATE creative_asset_platform SET status='FAILED',upload_evidence_version=0 WHERE asset_id='asset'");
+        assertFalse(repository.resumeLegacyGeneration("tenant","asset","account"));
+        jdbc.update("UPDATE creative_asset_platform SET upload_evidence_version=1,error_message='文件读取未完成，等待后台处理' WHERE asset_id='asset'");
+        assertFalse(repository.resumeLegacyGeneration("tenant","asset","account")); // sent without a receipt
+        jdbc.update("UPDATE creative_asset_platform SET error_message='平台上传未完成（错误码 1511）' WHERE asset_id='asset'");
+        assertFalse(repository.resumeLegacyGeneration("tenant","asset","wrong"));
+        assertTrue(repository.resumeLegacyGeneration("tenant","asset","account"));
+        assertFalse(repository.resumeLegacyGeneration("tenant","asset","account"));
+        assertEquals(3,sync().attempts());assertEquals("QUEUED",sync().status());
+    }
+    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
+    void verificationPrioritizesUnseenAndOldestWithoutTakingLeasedFiles(String mode)throws Exception {
+        database(mode);
+        insert("tenant","older","account");insert("tenant","leased","account");
+        jdbc.update("UPDATE creative_asset_platform SET verification_checked_at=? WHERE asset_id='older'",java.sql.Timestamp.from(Instant.now().minusSeconds(180)));
+        jdbc.update("UPDATE creative_asset_platform SET verification_lease_until=? WHERE asset_id='leased'",java.sql.Timestamp.from(Instant.now().plusSeconds(120)));
+        assertEquals(List.of("asset","older"),repository.uncertainSyncs().stream().map(AssetUploadRepository.Sync::assetId).toList());
+    }
+    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
     void migrationQuarantinesHistoricalCatchAllFailuresInsteadOfMakingThemRetryable(String mode)throws Exception {
         database(mode);var row=repository.syncs("legacy","old").getFirst();assertEquals("UNCERTAIN",row.status());assertTrue(row.errorMessage().contains("历史"));assertEquals(0,repository.retry("legacy","old","a",false));assertEquals(0,jdbc.queryForObject("SELECT upload_evidence_version FROM creative_asset_platform WHERE id='historical'",Integer.class));
         assertEquals("UNCERTAIN",repository.syncs("legacy","old-parse").getFirst().status());assertEquals("UNCERTAIN",repository.syncs("legacy","old-no-code").getFirst().status());
