@@ -39,7 +39,7 @@ public class DraftExpiryStore {
     private boolean publishPending(Key key, JsonNode state) {
         if (state != null && (!Set.of("NONE", "FAILED").contains(state.path("publishStatus").asText("NONE"))
                 || state.path("qcPlanId").isTextual() && !state.path("qcPlanId").asText().isBlank())) return true;
-        return jdbc.queryForObject("SELECT COUNT(*) FROM delivery_publish_attempt WHERE tenant_id=? AND plan_id=? AND status IN ('QUEUED','SENDING','UNCERTAIN','CREATED')",
+        return jdbc.queryForObject("SELECT COUNT(*) FROM delivery_publish_attempt WHERE tenant_id=? AND plan_id=? AND status IN ('WAITING_MEDIA','QUEUED','SENDING','UNCERTAIN','CREATED')",
                 Integer.class, key.tenant, key.id) > 0;
     }
     private static boolean hasGenerationAdmission(JsonNode state) {

@@ -47,6 +47,20 @@ function pendingMedia(state: Pick<CreationState,'materials'|'heldMaterials'>) {
 export function displayMedia(state: Pick<CreationState,'materials'|'heldMaterials'>) {
   return [...state.materials,...pendingMedia(state)];
 }
+/** Enqueue a new plan only. This is not permission to send it, or to edit a live plan. */
+export function canRequestPublish(state: CreationState): boolean {
+  if (state.contentEdit) return compositionMediaIsReady(state);
+  const items=displayMedia(state);
+  return items.length>0 && items.length<=100 && state.products.length>0
+    && state.products.every(p=>items.some(m=>m.productId===p.qcProductId))
+    && items.every(m=>{
+      if (materialIsReady(m)) return true;
+      const p=m.processing;
+      return p?.stage==='SYNC' && p.storageStatus==='SUCCEEDED' && p.reviewStatus==='SUCCEEDED'
+        && ['SUCCEEDED','NOT_REQUIRED'].includes(p.generationStatus)
+        && p.syncStatus!=='REJECTED' && !p.components?.some(c=>c.syncStatus==='REJECTED');
+    });
+}
 export function productMedia(state: Pick<CreationState,'materials'|'heldMaterials'>, productId: string) {
   const active = state.materials.filter(m => m.productId === productId);
   const held = pendingMedia(state).filter(m => m.productId === productId);

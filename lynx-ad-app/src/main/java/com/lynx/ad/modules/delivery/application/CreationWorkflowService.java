@@ -1172,22 +1172,51 @@ public class CreationWorkflowService {
         for(var m:s.activeMaterials())payloads.materialReady(s,m);
         return store.mutate(tenant.value(),id,v.revision,state->{editable(state);state.confirmedVersion=state.packageVersion;});
     }
+    private static boolean importOnly(CreationState s) {
+        if(!s.productRunsActive)return "IMPORTING".equals(s.generationStatus);
+        return "RUNNING".equals(s.generationStatus)&&s.productRuns.values().stream()
+                .allMatch(run->!run.pending()||"IMPORTING".equals(run.status));
+    }
+    private static void checkPublishMedia(CreationState s) {
+        for(var m:CreationPublishSelection.selected(s)){
+            if(!CreationSyncRecovery.storedAndReviewed(m)||"REJECTED".equals(m.processing.syncStatus())
+                    ||m.processing.components().stream().anyMatch(c->"REJECTED".equals(c.syncStatus())))
+                throw new BizException(1503,"请检查所选素材是否可用于投放");
+        }
+    }
     public CreationState publish(TenantId tenant,String requestedId,Publish request) {
         String id=sharedId(tenant,requestedId,true);
         writable(tenant,WriteAction.PUBLISH);
         if(request.requestKey==null||!request.requestKey.matches("[A-Za-z0-9_-]{16,64}"))throw new BizException(1402,"发布请求标识不合法");
         var replay=store.attempt(tenant.value(),request.requestKey);
         if(replay.isPresent()) {if(!id.equals(replay.get().planId())||request.revision!=replay.get().revision())throw new BizException(1404,"发布标识已用于其他计划版本");return get(tenant,id);}
-        var s=store.get(tenant.value(),id);if(s.publishedEdit!=null)throw new BizException(1403,"请使用保存修改更新原投放计划");if(s.publishKey!=null&&Set.of("QUEUED","SENDING","UNCERTAIN","CREATED").contains(s.publishStatus))return get(tenant,id);editable(s);qc.selected(tenant,s.accountId,s.awemeId,ids(s));
+        var s=store.get(tenant.value(),id);
+        if(s.publishedEdit!=null)throw new BizException(1403,"请使用保存修改更新原投放计划");
+        if(s.publishKey!=null&&Set.of("QUEUED","SENDING","UNCERTAIN","CREATED").contains(s.publishStatus))return get(tenant,id);
+        appendable(s);
         if(s.revision!=request.revision||s.packageVersion!=request.packageVersion)throw new BizException(1404,"素材版本已变化，请核对后发布");
         if(authorizationCapabilities!=null)authorizationCapabilities.requireMaterials(tenant,s.accountId);
         s.confirmedVersion=s.packageVersion;
-        var body=payloads.build(s);String hash=hash(body.toString());
+        qc.selected(tenant,s.accountId,s.awemeId,ids(s));
+        materialProcessing.hydrate(tenant,s);
+        boolean importing=importOnly(s)&&CreationSyncRecovery.completedBatch(s);
+        if(!importing)noActiveMaterialGeneration(s);
+        boolean waiting=importing||CreationPublishSelection.selected(s).stream().anyMatch(m->
+                m.excludedFromDelivery||"SYNC".equals(m.failureStage)||m.processing!=null&&"SYNC".equals(m.processing.stage()));
+        String snapshot=CreationPublishSelection.snapshot(json,s);
+        if(waiting){
+            CreationPublishSelection.requireComplete(s);
+            payloads.validateDraft(s);
+            checkPublishMedia(s);
+        }
+        String body=waiting?snapshot:payloads.build(s).toString();
         return store.mutate(tenant.value(),id,request.revision,state->{
             if(state.publishKey!=null&&Set.of("QUEUED","SENDING","UNCERTAIN","CREATED").contains(state.publishStatus))return;
-            editable(state);if(request.packageVersion!=state.packageVersion)throw new BizException(1404,"素材版本已变化");
+            appendable(state);
+            if(!importing||!importOnly(state))noActiveMaterialGeneration(state);
+            if(request.packageVersion!=state.packageVersion||!snapshot.equals(CreationPublishSelection.snapshot(json,state)))throw new BizException(1404,"素材版本已变化");
             state.confirmedVersion=state.packageVersion;
-            store.attempt(new CreationStore.Attempt(UUID.randomUUID().toString(),state.tenantId,id,state.revision,request.requestKey,hash,body.toString(),"QUEUED",null,null));
+            store.attempt(new CreationStore.Attempt(UUID.randomUUID().toString(),state.tenantId,id,state.revision,request.requestKey,hash(body),body,waiting?"WAITING_MEDIA":"QUEUED",null,null));
             state.publishKey=request.requestKey;state.publishStatus="QUEUED";state.publishError=null;state.publishRecovery=null;state.step=4;
             var p=plan(state);p.apply(PlanStatus.SUBMITTING);plans.save(p);
         });
@@ -1589,33 +1618,46 @@ public class CreationWorkflowService {
         for(var material:current.materials)if((current.runProduct==null||Objects.equals(current.engineJobId,material.engineJobId))
                 &&!(current.awaitingBatchDelivery()&&current.engineJobId.equals(material.engineJobId))
                 &&!"READY".equals(material.status)&&CreationSyncRecovery.due(material,System.currentTimeMillis()))processMaterial(current,material);
-        changeRun(snapshot,s->{
-            if(!isSupportRedo(s))s.retireReferenceAlternatives();
-            if(activeSupportWait(s)||isClosedSupportWait(s))return;
-            if(!Set.of("IMPORTING","FAILED").contains(s.generationStatus)||s.engineTerminalStatus==null)return;
-            var media=s.runProduct==null?s.materials:s.materials.stream().filter(m->Objects.equals(m.engineJobId,s.engineJobId)).toList();
-            long finished=media.stream().filter(m->Set.of("READY","FAILED").contains(m.status)).count();
-            if(finished<media.size()){s.progress=Math.max(s.progress,80+(int)(19*finished/media.size()));return;}
-            finishGeneration(s,false);
-            boolean titlesOnly=s.generationRequestedCounts!=null&&s.generationRequestedCounts.media()==0
-                    &&s.regeneration==null&&s.generationRetry==null;
-            boolean all=titlesOnly||s.generationProductIds.stream().allMatch(p->media.stream().anyMatch(m->m.productId.equals(p)&&"READY".equals(m.status)));
-            boolean replacement=s.pendingRegenerationId==null||media.stream().anyMatch(m->(s.pendingRegenerationId.equals(m.replacesId)||s.pendingRegenerationId.equals(m.reviewSourceId))&&"READY".equals(m.status));
-            boolean completeCounts=s.generationCounts.stream().allMatch(c->c.total()==null||c.completed()>=c.total());
-            boolean succeeded=all&&replacement&&completeCounts&&(titlesOnly||!media.isEmpty()&&media.stream().allMatch(m->"READY".equals(m.status)))&&"succeeded".equals(s.engineTerminalStatus);
-            s.generationStatus=succeeded?"SUCCEEDED":"FAILED";s.progress=succeeded?100:Math.max(s.progress,80);
-            if(s.regeneration!=null&&generationNotices!=null)generationNotices.generated(s);
-            boolean audioPending=!s.generationIssues.isEmpty()&&s.generationIssues.stream().allMatch(CreationState.GenerationIssue::previewOnly)
-                    &&media.stream().noneMatch(m->"FAILED".equals(m.status));
-            s.generationMessage=succeeded?(titlesOnly?"标题已生成":"素材已就绪"):audioPending?
-                "素材已生成，部分音轨待复核，可先预览":!titlesOnly&&media.stream().anyMatch(m->"FAILED".equals(m.status))?
-                "部分素材暂不可用，可继续使用已就绪素材":"部分 AI 创意未完成，已有可用素材已保留，可从下方选用";
-            if(plannedBatch(s)&&s.generationBudgetDeniedReason!=null) {
-                s.generationMessage=s.generationBudgetDeniedReason;
-                s.generationIssues=new ArrayList<>(GenerationIssueMapper.requested(s,s.generationMessage));
-            }
-            s.generationStage="finished";
+        changeRun(snapshot,this::finishImport);
+    }
+    private void finishPendingImports(CreationState s){
+        if(!importOnly(s))return;
+        if(!s.productRunsActive){finishImport(s);return;}
+        s.productRuns.forEach((product,run)->{
+            if(!run.pending())return;
+            var child=run.view(s,product);
+            child.publishStatus=s.publishStatus;
+            finishImport(child);
+            run.save(s,child);
         });
+        ProductGeneration.summarize(s);
+    }
+    private void finishImport(CreationState s){
+        if(!isSupportRedo(s))s.retireReferenceAlternatives();
+        if(activeSupportWait(s)||isClosedSupportWait(s))return;
+        if(!Set.of("IMPORTING","FAILED").contains(s.generationStatus)||s.engineTerminalStatus==null)return;
+        var media=s.runProduct==null?s.materials:s.materials.stream().filter(m->Objects.equals(m.engineJobId,s.engineJobId)).toList();
+        long finished=media.stream().filter(m->Set.of("READY","FAILED").contains(m.status)).count();
+        if(finished<media.size()){s.progress=Math.max(s.progress,80+(int)(19*finished/media.size()));return;}
+        finishGeneration(s,false);
+        boolean titlesOnly=s.generationRequestedCounts!=null&&s.generationRequestedCounts.media()==0
+                &&s.regeneration==null&&s.generationRetry==null;
+        boolean all=titlesOnly||s.generationProductIds.stream().allMatch(p->media.stream().anyMatch(m->m.productId.equals(p)&&"READY".equals(m.status)));
+        boolean replacement=s.pendingRegenerationId==null||media.stream().anyMatch(m->(s.pendingRegenerationId.equals(m.replacesId)||s.pendingRegenerationId.equals(m.reviewSourceId))&&"READY".equals(m.status));
+        boolean completeCounts=s.generationCounts.stream().allMatch(c->c.total()==null||c.completed()>=c.total());
+        boolean succeeded=all&&replacement&&completeCounts&&(titlesOnly||!media.isEmpty()&&media.stream().allMatch(m->"READY".equals(m.status)))&&"succeeded".equals(s.engineTerminalStatus);
+        s.generationStatus=succeeded?"SUCCEEDED":"FAILED";s.progress=succeeded?100:Math.max(s.progress,80);
+        if(s.regeneration!=null&&generationNotices!=null)generationNotices.generated(s);
+        boolean audioPending=!s.generationIssues.isEmpty()&&s.generationIssues.stream().allMatch(CreationState.GenerationIssue::previewOnly)
+                &&media.stream().noneMatch(m->"FAILED".equals(m.status));
+        s.generationMessage=succeeded?(titlesOnly?"标题已生成":"素材已就绪"):audioPending?
+            "素材已生成，部分音轨待复核，可先预览":!titlesOnly&&media.stream().anyMatch(m->"FAILED".equals(m.status))?
+            "部分素材暂不可用，可继续使用已就绪素材":"部分 AI 创意未完成，已有可用素材已保留，可从下方选用";
+        if(plannedBatch(s)&&s.generationBudgetDeniedReason!=null) {
+            s.generationMessage=s.generationBudgetDeniedReason;
+            s.generationIssues=new ArrayList<>(GenerationIssueMapper.requested(s,s.generationMessage));
+        }
+        s.generationStage="finished";
     }
 
     private static boolean isSupportRedo(CreationState s){return s.generationRetry!=null&&s.generationRetry.supportCaseId!=null;}
@@ -2236,6 +2278,77 @@ public class CreationWorkflowService {
             String key=UUID.nameUUIDFromBytes(identity).toString();
             return new CarouselService.Create(key,name,m.textAssetId,images,m.audioAssetId,List.of(s.accountId));
         }catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Cannot identify carousel content",e);}
+    }
+    private void requireSelection(CreationState s,CreationStore.Attempt a){
+        if(!"QUEUED".equals(s.publishStatus)||!a.key().equals(s.publishKey)||s.qcPlanId!=null||s.publishedEdit!=null
+                ||s.revision!=a.revision()||!Objects.equals(s.confirmedVersion,s.packageVersion)
+                ||!a.hash().equals(hash(CreationPublishSelection.snapshot(json,s))))
+            throw new BizException(1404,"投放内容已变化");
+    }
+    private static void markReceiptsReady(CreationState s){
+        for(var m:CreationPublishSelection.selected(s)){
+            m.excludedFromDelivery=false;m.status="READY";m.error=null;
+            CreationSyncRecovery.settle(m,MaterialProcessing.legacy(m),false,System.currentTimeMillis());
+        }
+    }
+    // No ad request has been sent in WAITING_MEDIA. A lease expiry can only
+    // repeat preparation; only the existing QUEUED -> SENDING claim sends it.
+    public void preparePublish(CreationState draft) {
+        var a=store.attempt(draft.tenantId,draft.publishKey).orElse(null);
+        if(a==null||!"WAITING_MEDIA".equals(a.status())||!a.planId().equals(draft.planId))return;
+        try {
+            requireSelection(draft,a);
+            var tenant=new TenantId(a.tenant());
+            store.validatePublishScope(a);
+            writable(tenant,WriteAction.PUBLISH);
+            if(authorizationCapabilities!=null)authorizationCapabilities.requireMaterials(tenant,draft.accountId);
+            var files=materialProcessing.hydrate(tenant,draft);
+            checkPublishMedia(draft);
+            boolean waiting=false;
+            for(var m:CreationPublishSelection.selected(draft)){
+                if("SUCCEEDED".equals(m.processing.syncStatus()))continue;
+                if("CAROUSEL".equals(m.type)&&m.processing.components().stream().allMatch(c->
+                        "CAROUSEL".equals(c.component())||Set.of("SUCCEEDED","NOT_REQUIRED").contains(c.syncStatus()))) {
+                    if("UNCERTAIN".equals(m.processing.syncStatus()))waiting=true;
+                    continue; // build() assembles only after all underlying files have receipts.
+                }
+                waiting=true;
+                var refs=new ArrayList<>(m.imageAssetIds);
+                refs.addAll(Arrays.asList(m.videoAssetId,m.coverAssetId,m.audioAssetId));
+                for(var ref:refs)if(ref!=null){
+                    var file=files.get(ref);
+                    if(file==null)continue;
+                    if(file.syncs().stream().noneMatch(row->draft.accountId.equals(row.accountId())))
+                        assets.ensureTarget(tenant,ref,draft.accountId);
+                    else assets.resumeGeneratedSync(tenant,file,draft.accountId);
+                }
+            }
+            if(waiting)return;
+            qc.selected(tenant,draft.accountId,draft.awemeId,ids(draft));
+            markReceiptsReady(draft);
+            var body=payloads.build(draft).toString();
+            store.mutate(a.tenant(),a.planId(),a.revision(),current->{
+                requireSelection(current,a);
+                store.validatePublishScope(a);
+                if(!store.promoteWaiting(a,body,hash(body)))return;
+                markReceiptsReady(current);
+                finishPendingImports(current);
+            });
+        }catch(BizException e){
+            if(Set.of(429,1521,1523,1526).contains(e.code()))return;
+            String message=switch(e.code()){
+                case 403,1201,1205,1211,1904 -> "发布未完成，请检查账户授权和服务状态。";
+                case 1404 -> "本次投放内容已变化，请重新核对后发布。";
+                default -> "发布未完成，请核对计划设置和所选素材。";
+            };
+            store.mutate(a.tenant(),a.planId(),null,current->{
+                if(!a.key().equals(current.publishKey)||!"QUEUED".equals(current.publishStatus)
+                        ||!store.failWaiting(a,message))return;
+                current.publishStatus="FAILED";current.publishError=message;current.step=3;current.changed();
+                current.publishRecovery=PublishFailureRecovery.classify(e.code(),message);
+                var p=plan(current);p.apply(PlanStatus.DRAFT);plans.save(p);
+            });
+        }
     }
     public void send(CreationStore.Attempt a) {
         if(!store.claimPublish(a.tenant(),a.key()))return;

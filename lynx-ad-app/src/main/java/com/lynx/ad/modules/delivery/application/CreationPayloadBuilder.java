@@ -81,12 +81,15 @@ public class CreationPayloadBuilder {
             throw new BizException(1520,"商品卡图片缺少可核验的尺寸，请在素材中心补齐文件信息");
         if(!image.width().equals(image.height()))throw new BizException(1520,"商品卡图片须为 1:1 方图，请裁切为方图或选择其他图片");
     }
-    public ObjectNode build(CreationState s) {
+    public void validateDraft(CreationState s) {
         settings(s);
-        var mode=DeliveryInputPolicy.mode(s.smartBidType);
         var basic=com.lynx.ad.modules.delivery.domain.service.ProductBasicAnalysisService.analyze(s.products);
         if(!basic.canContinue())throw new BizException(1503,"商品基础检查未通过，请处理不可投商品后再发布");
         if(s.confirmedVersion==null||s.confirmedVersion!=s.packageVersion)throw new BizException(1503,"素材包已变更，请重新确认当前版本");
+    }
+    public ObjectNode build(CreationState s) {
+        validateDraft(s);
+        var mode=DeliveryInputPolicy.mode(s.smartBidType);
         var tenant=new TenantId(s.tenantId);var c=gateway.credential(tenant,s.accountId,s.awemeId);
         var root=json.createObjectNode();root.put("advertiser_id",CreationQianchuanGateway.numericId(c.advertiserId().value()));
         root.put("aweme_id",CreationQianchuanGateway.numericId(s.awemeId));root.put("name",DeliveryInputPolicy.name(s.name));root.put("marketing_goal","VIDEO_PROM_GOODS");

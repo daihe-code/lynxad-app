@@ -15,6 +15,7 @@ public class CreationWorker {
     private final CreationWorkflowService service;
     private final ExecutorService executor=Executors.newFixedThreadPool(2);
     private final Semaphore slots=new Semaphore(2);
+    private final Semaphore publishPreparation=new Semaphore(1);
     private final ConcurrentMap<String,CreationState> running=new ConcurrentHashMap<>();
     private final ExecutorService products=Executors.newFixedThreadPool(ProductGeneration.MAX_PARALLEL);
     private final ConcurrentMap<String,ProductPoll> batches=new ConcurrentHashMap<>();
@@ -57,6 +58,7 @@ public class CreationWorker {
         for(var a:store.receipts())service.accepted(a,a.qcId());
         for(var a:store.queued())if(slots.tryAcquire())executor.submit(()->{try{service.send(a);}finally{slots.release();}});
         for(var a:store.staleSending())service.failed(a,"UNCERTAIN","创建请求中断，平台结果待确认，请勿重复发布");
+        preparePublish();
         for(var s:store.due()) {
             if(!Set.of("NONE","FAILED").contains(s.publishStatus)&&!("CREATED".equals(s.publishStatus)&&PublishedMaterialService.pending(s)))continue;
             boolean work=PublishedMaterialService.pending(s)||Set.of("QUEUED","RUNNING").contains(s.analysisStatus)||Set.of("QUEUED","SUBMITTING","REVISING","UNCERTAIN","RUNNING","IMPORTING").contains(s.generationStatus)||s.batchTitleRecheckPending()||s.needsGenerationReconciliation()||s.needsMaterialRecovery()||s.materials.stream().anyMatch(m->"PROCESSING".equals(m.status));
@@ -71,6 +73,27 @@ public class CreationWorker {
             }
             executor.submit(()->{try{service.process(s);}catch(RuntimeException ignored){/* Persisted task IDs allow the next poll to resume a read, never a blind create. */}finally{running.remove(s.planId);store.release(s);slots.release();}});
         }
+    }
+    private void preparePublish() {
+        if(!publishPreparation.tryAcquire())return;
+        boolean scheduled=false;
+        try {
+            for(var draft:store.waitingForMedia()){
+                if(!store.claim(draft))continue;
+                running.put(draft.planId,draft);
+                executor.submit(()->{
+                    try{service.preparePublish(draft);}
+                    catch(RuntimeException error){
+                        org.slf4j.LoggerFactory.getLogger(getClass()).warn("Publish preparation deferred: {} ({})",draft.planId,error.getClass().getSimpleName());
+                    }finally{
+                        running.remove(draft.planId);
+                        try{store.release(draft);}finally{publishPreparation.release();}
+                    }
+                });
+                scheduled=true;
+                break;
+            }
+        }finally{if(!scheduled)publishPreparation.release();}
     }
     @Scheduled(fixedDelayString="${lynx.ad.creation.receipt-poll-ms:30000}")
     public void recoverReceipts() {

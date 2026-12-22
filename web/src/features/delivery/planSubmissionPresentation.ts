@@ -25,8 +25,8 @@ export function planSubmissionPhase(source: SubmissionSource): PlanSubmissionPha
 export function planSubmissionMessage(phase: PlanSubmissionPhase) {
   return {
     SUBMITTING: {
-      title: '正在提交投放计划', description: '我正在将你确认的投放计划提交投放',
-      hint: '结果返回后将自动更新，你也可前往投放列表查看进度。', note: '返回列表不影响本次提交。',
+      title: '发布中', description: '正在发布你确认的投放计划',
+      hint: '发布结果会自动更新，你也可以前往投放列表查看进度。', note: '返回列表不影响本次发布。',
     },
     DELIVERING: {
       title: '投放中', description: '投放计划已开始投放，我会持续关注投放表现',

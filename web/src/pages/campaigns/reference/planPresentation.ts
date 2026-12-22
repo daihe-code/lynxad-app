@@ -17,7 +17,7 @@ import type { ReportRowVo } from "@/features/insight/insightApi";
 export const statusInfo = (status?: string) =>
   ({
     DRAFT: ["草稿", "pending", "doc"],
-    SUBMITTING: ["提交中", "pending", "doc"],
+    SUBMITTING: ["发布中", "pending", "doc"],
     PENDING_AUDIT: ["审核中", "reviewing", "hourglass"],
     REJECTED: ["审核未通过", "bad", "warn-tri"],
     DELIVERING: ["投放中", "running", "play"],

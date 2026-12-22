@@ -220,7 +220,7 @@ public class WorkspaceTerminationService {
                 AND phase IN ('CREATING','PLANNING','REVIEW','CONFIRMING','SENDING','GENERATING','NEEDS_ATTENTION')
                 """,tenant),materialReceipts+count("""
                 SELECT COUNT(*) FROM delivery_publish_attempt WHERE tenant_id=?
-                AND (status IN ('QUEUED','SENDING','UNCERTAIN') OR (status='CREATED' AND applied=0))
+                AND (status IN ('WAITING_MEDIA','QUEUED','SENDING','UNCERTAIN') OR (status='CREATED' AND applied=0))
                 """,tenant),count("""
                 SELECT COUNT(*) FROM optimization_creative_job WHERE tenant_id=?
                 AND status IN ('QUEUED','GENERATING','UNKNOWN','SETTLING','SYNCING','PUBLISHING','PLATFORM_REVIEW','TRIAL','REMOVING')

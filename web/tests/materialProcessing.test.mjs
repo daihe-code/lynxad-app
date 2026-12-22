@@ -1,4 +1,4 @@
-import { productMedia } from '../src/features/delivery/materialProcessing.ts';
+import { canRequestPublish, productMedia } from '../src/features/delivery/materialProcessing.ts';
 import { revisionFor } from '../src/features/delivery/materialRevision.ts';
 test('新版本先对比，回执确认才允许替换，真实生成失败保留失败操作',()=>{
   const version={sourceId:'source',decision:'PENDING',material:{...material('UNCERTAIN'),id:'next',type:'VIDEO'}};
@@ -24,6 +24,7 @@ test('两商品各五条，晚回执可预览但不算可投放，恢复不重�
     assert.equal(rows.filter(materialDisplayIsReady).length,5);
     assert.equal(materialProcessingLabel(held[0]),'生成完成');
     assert.equal(compositionMediaIsReady({...state,products:[{qcProductId:productId}]}),false);
+    assert.equal(canRequestPublish({...state,products:[{qcProductId:productId}]}),true);
   }
   state.materials.push({...state.heldMaterials.at(-1),status:'READY',processing:undefined});
   assert.equal(productMedia(state,'gloves').rows.length,5);
@@ -35,6 +36,16 @@ import test from 'node:test';
 import { canPreviewWhileSyncing, compositionMediaIsReady, materialProcessingLabel, materialDisplayIsReady, materialIsReady, materialHasPreview, generationResultLabel, processingSummary, componentLabel } from '../src/features/delivery/materialProcessing.ts';
 import { materialFailed, materialFailureReason, productHasFailure } from '../src/features/delivery/materialFailures.ts';
 const material=(syncStatus,stage='SYNC')=>({status:'FAILED',engineMaterialId:'engine-result',processing:{generationStatus:'SUCCEEDED',storageStatus:'SUCCEEDED',reviewStatus:'SUCCEEDED',syncStatus,stage,components:[],canRetrySync:syncStatus==='FAILED'}});
+test('只允许已入库且质检通过的素材排队发布，不能替代已投放计划的保存校验',()=>{
+  const m={...material('PENDING'),id:'late',productId:'p',type:'VIDEO'};
+  const s={products:[{qcProductId:'p'}],materials:[m]};
+  assert.equal(canRequestPublish(s),true);
+  assert.equal(canRequestPublish({...s,contentEdit:{}}),false);
+  assert.equal(canRequestPublish({...s,products:[...s.products,{qcProductId:'missing'}]}),false);
+  for(const fields of [{stage:'GENERATION'},{reviewStatus:'REJECTED'},{storageStatus:'PENDING'},{syncStatus:'REJECTED'}]){
+    assert.equal(canRequestPublish({...s,materials:[{...m,processing:{...m.processing,...fields}}]}),false);
+  }
+});
 test('后台同步不展示独立状态或刷新按钮，不能将预览当作可发布回执',()=>{
   for(const sync of ['FAILED','UNCERTAIN','WAITING_AUTH','RUNNING','PENDING','PAUSED','SUCCEEDED']){
     const m={...material(sync),status:'PROCESSING'};

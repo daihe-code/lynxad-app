@@ -7,6 +7,38 @@ import java.util.Set;
 /** Sync failures belong to background workers, not the customer's generation controls. */
 public final class CreationSyncRecovery {
     private CreationSyncRecovery() {}
+    // A terminal generation receipt is not a delivery receipt. Do not change
+    // the worker/settlement state or hide a real failed slot, edit or retry.
+    public static boolean syncPreview(CreationState s,CreationState.Material m){
+        return held(s,m) || !m.excludedFromDelivery&&m.engineMaterialId!=null
+                &&storedAndReviewed(m)&&("SYNC".equals(m.processing.stage())
+                    ||"SYNC".equals(m.failureStage)&&"SUCCEEDED".equals(m.processing.syncStatus())
+                        &&"VALIDATION".equals(m.processing.stage()));
+    }
+    public static boolean completedBatch(CreationState s){
+        if((!java.util.Set.of("FAILED","IMPORTING").contains(s.generationStatus)&&!s.productRunsActive)||s.pendingAdditionId!=null
+                ||s.regeneration!=null||s.generationRetry!=null||s.pendingRegenerationId!=null
+                ||s.generationBudgetDeniedReason!=null||!s.generationIssues.isEmpty()||s.generationCounts.isEmpty()
+                ||s.publishedEdit!=null||s.qcPlanId!=null)return false;
+        if(s.productRuns.isEmpty()){
+            if(s.engineJobId==null||!"succeeded".equals(s.engineTerminalStatus)
+                    ||!s.engineJobId.equals(s.engineTerminalJobId))return false;
+        }else if(s.productRuns.values().stream().anyMatch(r->r.job==null||!"succeeded".equals(r.terminal)
+                ||!r.job.equals(r.terminalJob)||r.denied!=null||r.retry!=null))return false;
+        boolean media=false;
+        for(var count:s.generationCounts){
+            if(count.failed()!=0||count.total()==null||count.completed()!=count.total())return false;
+            if("TITLE".equals(count.type())||count.completed()==0)continue;
+            media=true;
+            long available=s.materials.stream().filter(m->count.type().equals(m.type)&&!m.pendingVersion())
+                    .filter(m->{var run=s.productRuns.get(m.productId);
+                        return m.engineJobId!=null&&m.engineJobId.equals(run==null?s.engineJobId:run.job);})
+                    .filter(m->syncPreview(s,m)||!m.excludedFromDelivery&&"READY".equals(m.status)
+                            &&m.processing!=null&&"READY".equals(m.processing.stage())).count();
+            if(available!=count.completed())return false;
+        }
+        return media;
+    }
     private static final long WINDOW=10*60_000L;
     /** Persisted selection; the transient processing details are loaded only when checking receipts. */
     public static boolean recoveryCandidate(CreationState s,CreationState.Material m) {
@@ -14,7 +46,7 @@ public final class CreationSyncRecovery {
                 && m.productId!=null && m.replacesId==null && !s.removedMaterialIds.contains(m.id)
                 && (m.reviewSourceId==null || "PENDING".equals(m.versionDecision)
                     && s.activeMaterials().stream().anyMatch(src->m.reviewSourceId.equals(src.id)&&m.productId.equals(src.productId)))
-                && s.qcPlanId==null && s.publishedEdit==null && Set.of("NONE","FAILED").contains(s.publishStatus)
+                && s.qcPlanId==null && s.publishedEdit==null && Set.of("NONE","FAILED","QUEUED").contains(s.publishStatus)
                 && s.products.stream().anyMatch(p->p.qcProductId().equals(m.productId));
     }
     public static boolean awaitingReceipt(CreationState s,CreationState.Material m) {

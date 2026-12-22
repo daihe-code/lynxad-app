@@ -19,9 +19,10 @@ test('提交中、投放中与结果待确认分别展示真实阶段，成功�
     assert.equal(planSubmissionPhase({ status }), undefined);
   }
   assert.equal(planSubmissionPhase({ publishStatus: 'CREATED' }), undefined);
-  assert.equal(planSubmissionMessage('SUBMITTING').title, '正在提交投放计划');
+  assert.equal(planSubmissionMessage('SUBMITTING').title, '发布中');
   assert.equal(planSubmissionMessage('DELIVERING').title, '投放中');
-  assert.match(planSubmissionMessage('SUBMITTING').note, /不影响本次提交/);
+  assert.match(planSubmissionMessage('SUBMITTING').note, /不影响本次发布/);
+  assert.doesNotMatch(JSON.stringify(planSubmissionMessage('SUBMITTING')),/同步|刷新|待确认/);
 });
 
 test('摘要使用当前计划与抖音号，不把远期占位日期作为长期投放的结束日', () => {

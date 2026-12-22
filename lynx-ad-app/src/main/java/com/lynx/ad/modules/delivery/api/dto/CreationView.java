@@ -37,7 +37,7 @@ public record CreationView(
             var run=entry.getValue();
             var ids=s.materials.stream().filter(m->entry.getKey().equals(m.productId)
                     &&run.job!=null&&run.job.equals(m.engineJobId)&&!m.pendingVersion()
-                    &&(("READY".equals(m.status)&&!m.excludedFromDelivery)||syncPreview(s,m)))
+                    &&(("READY".equals(m.status)&&!m.excludedFromDelivery)||CreationSyncRecovery.syncPreview(s,m)))
                     .map(m->m.id).toList();
             return new ProductProgress(entry.getKey(),run.status,run.progress,ids);
         }).toList();
@@ -47,9 +47,9 @@ public record CreationView(
 
     public static CreationView of(CreationState s) {
         var names=com.lynx.ad.modules.delivery.domain.service.MaterialDisplayNames.of(s);
-        boolean previewReady=completedBatch(s);
+        boolean previewReady=CreationSyncRecovery.completedBatch(s);
         boolean generated=previewReady&&"FAILED".equals(s.generationStatus);
-        String message=previewReady?(s.materials.stream().anyMatch(m->syncPreview(s,m))?"生成完成":"素材已就绪"):customerMessage(s);
+        String message=previewReady?(s.materials.stream().anyMatch(m->CreationSyncRecovery.syncPreview(s,m))?"生成完成":"素材已就绪"):customerMessage(s);
         return new CreationView(s.planId, s.accountId, s.awemeId, s.name, s.revision, s.step,
                 s.packageVersion, s.confirmedVersion, s.smartBidType, s.budget, s.roi2Goal,
                 s.scheduleType, s.startDate, s.endDate, s.hideInAweme, List.copyOf(s.products), true,
@@ -77,36 +77,6 @@ public record CreationView(
                         .map(m->MaterialView.of(m,names.get(m.id),s)).toList(),previewReady);
     }
     private static boolean systemIssue(CreationState s,String id){return id!=null&&s.materials.stream().anyMatch(m->id.equals(m.id)&&CreationSyncRecovery.systemIssue(m));}
-    // A terminal generation receipt is not a delivery receipt. Do not change
-    // the worker/settlement state or hide a real failed slot, edit or retry.
-    private static boolean syncPreview(CreationState s,CreationState.Material m){
-        return CreationSyncRecovery.held(s,m) || !m.excludedFromDelivery&&m.engineMaterialId!=null
-                &&CreationSyncRecovery.storedAndReviewed(m)&&"SYNC".equals(m.processing.stage());
-    }
-    private static boolean completedBatch(CreationState s){
-        if((!java.util.Set.of("FAILED","IMPORTING").contains(s.generationStatus)&&!s.productRunsActive)||s.pendingAdditionId!=null
-                ||s.regeneration!=null||s.generationRetry!=null||s.pendingRegenerationId!=null
-                ||s.generationBudgetDeniedReason!=null||!s.generationIssues.isEmpty()||s.generationCounts.isEmpty()
-                ||s.publishedEdit!=null||s.qcPlanId!=null)return false;
-        if(s.productRuns.isEmpty()){
-            if(s.engineJobId==null||!"succeeded".equals(s.engineTerminalStatus)
-                    ||!s.engineJobId.equals(s.engineTerminalJobId))return false;
-        }else if(s.productRuns.values().stream().anyMatch(r->r.job==null||!"succeeded".equals(r.terminal)
-                ||!r.job.equals(r.terminalJob)||r.denied!=null||r.retry!=null))return false;
-        boolean media=false;
-        for(var count:s.generationCounts){
-            if(count.failed()!=0||count.total()==null||count.completed()!=count.total())return false;
-            if("TITLE".equals(count.type())||count.completed()==0)continue;
-            media=true;
-            long available=s.materials.stream().filter(m->count.type().equals(m.type)&&!m.pendingVersion())
-                    .filter(m->{var run=s.productRuns.get(m.productId);
-                        return m.engineJobId!=null&&m.engineJobId.equals(run==null?s.engineJobId:run.job);})
-                    .filter(m->syncPreview(s,m)||!m.excludedFromDelivery&&"READY".equals(m.status)
-                            &&m.processing!=null&&"READY".equals(m.processing.stage())).count();
-            if(available!=count.completed())return false;
-        }
-        return media;
-    }
     private static boolean internalVideoStage(String stage) {
         return "waiting_muse_account".equals(stage)||"waiting_muse_receipt".equals(stage)||"video_slot_resume".equals(stage);
     }

@@ -87,7 +87,7 @@
       </div>
       </template>
     </div></section><section v-if="!embedded && !batchRunning" class="panel plan"><div class="plan__pad"><div class="plan__row"><p class="plan__label"><label for="material-plan-name">投放计划名称</label></p><div class="plan__body"><input id="material-plan-name" v-model="planName" class="plan__input" maxlength="30" :disabled="readOnly || contentEditing || busy || running" /><p class="plan__hint">{{ contentEditing ? '本次调整商品与素材，沿用原计划名称和投放目标；保存修改后更新原计划。' : '自动生成，用于后续跟踪查看，可修改。发布前会核对当前商品、标题与素材版本。' }}</p></div></div></div></section></div></main>
-    <CreationFooter :show-draft-save="contentEditing" :plan-status="planStatus" :save-label="contentEditing ? '暂存修改' : '保存草稿'" v-if="!embedded && !readOnly" :plan-name="planName" :busy="busy" :save-disabled="draftSaveDisabled" @back="emit('cancel')" @save="emit('saveDraft')"><template #previous><button v-if="!batchRunning" class="btn-prev" :disabled="busy" @click="emit('prev')">上一步</button></template><button v-if="!batchRunning" class="btn-next-primary" :disabled="busy || running || !ready" @click="saveComposition">{{ contentEditing ? '保存修改' : '发布投放' }}</button></CreationFooter>
+    <CreationFooter :show-draft-save="contentEditing" :plan-status="planStatus" :save-label="contentEditing ? '暂存修改' : '保存草稿'" v-if="!embedded && !readOnly" :plan-name="planName" :busy="busy" :save-disabled="draftSaveDisabled" @back="emit('cancel')" @save="emit('saveDraft')"><template #previous><button v-if="!batchRunning" class="btn-prev" :disabled="busy" @click="emit('prev')">上一步</button></template><button v-if="!batchRunning" class="btn-next-primary" :disabled="busy || (running && !state.batchPreviewReady) || !ready" @click="saveComposition">{{ contentEditing ? '保存修改' : '发布投放' }}</button></CreationFooter>
     <ReferenceModal v-if="!readOnly && canGenerate && generationOpen" class="generation-dialog" title="选择需要生成素材的商品" :width="1104" :busy="busy || generationSubmitting" @close="deferGeneration">
       <p class="generation-intro">我会为勾选的商品生成投放素材。不需智能生成的商品，可取消勾选后从素材库选择或本地上传。</p>
       <div class="generation-products" role="group" aria-label="选择需要智能生成素材的商品">
@@ -177,7 +177,7 @@ import { creationGenerationPreview, type GenerationPreview } from '@/features/de
 import type { BatchGenerationCounts, CreationState, CreationMaterial, CreationAdditionBody, GenerationIssue, GenerationVideoStyle, creationAdd } from '@/features/delivery/creationApi';
 import { isGeneratedMaterial, materialSourceLabel } from '@/features/delivery/materialSelection';
 import { regenerationWait } from '@/features/delivery/regenerationPolicy';
-import { canPreviewWhileSyncing, compositionMediaIsReady, materialDisplayIsReady, displayMedia, materialHasPreview, materialProcessingLabel, productMedia } from '@/features/delivery/materialProcessing';
+import { canPreviewWhileSyncing, canRequestPublish, materialDisplayIsReady, displayMedia, materialHasPreview, materialProcessingLabel, productMedia } from '@/features/delivery/materialProcessing';
 import { activeGenerationIssues, generationFailureRows, materialFailed, materialFailureReason, productHasFailure, systemSyncIssue } from '@/features/delivery/materialFailures';
 import { hasVideoMetadata, videoMetadataLabel, readVideoMetadata } from '@/features/delivery/videoMetadata';
 import { activeGenerationAddition, batchGenerationRunning, generationPromptProductIds, hasGenerationDecision, materialRevisionProgress, shouldPromptGeneration, selectedGenerationProducts } from '@/features/delivery/generationSelection';
@@ -323,7 +323,7 @@ function metadataLabel(m: CreationMaterial) {
   if (m.type === 'IMAGE') return data ? `${data.width} × ${data.height} · 商品卡图片` : '商品卡图片';
   return videoMetadataLabel(m,data,metadataUnavailable.value[m.id]===m.previewUrl || !m.previewUrl);
 }
-const ready = computed(() => !titlePending.value && compositionMediaIsReady(props.state));
+const ready = computed(() => !titlePending.value && canRequestPublish(props.state));
 const titleEditor=ref<InstanceType<typeof MaterialTitleList>>();
 async function saveComposition() {
   if(titleEditor.value?.blocksPlanSave())return;

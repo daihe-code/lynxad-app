@@ -165,6 +165,28 @@ public class CreationStore {
         try {executionBindings.validatePaid(json.readValue(scopes.getFirst(),com.lynx.ad.modules.identity.application.AccountBindingRegistry.ExecutionScope.class));}
         catch(com.fasterxml.jackson.core.JsonProcessingException ex){throw new IllegalStateException(ex);}
     }
+    // Waiting rows contain a selection fingerprint, never a sendable platform request.
+    // Share the creation lease with generation and receipt recovery across all nodes.
+    public List<CreationState> waitingForMedia() {
+        return jdbc.query("""
+                SELECT c.state_json FROM delivery_publish_attempt a
+                JOIN delivery_creation c ON c.plan_id=a.plan_id AND c.tenant_id=a.tenant_id
+                WHERE a.status='WAITING_MEDIA' AND (c.lease_until IS NULL OR c.lease_until<?)
+                ORDER BY CASE WHEN c.lease_until IS NULL THEN 0 ELSE 1 END,c.lease_until,a.created_at,a.id LIMIT 2
+                """,(r,n)->decode(r.getString(1)),now());
+    }
+    public boolean promoteWaiting(Attempt a,String payload,String hash) {
+        return jdbc.update("""
+                UPDATE delivery_publish_attempt SET status='QUEUED',payload_json=?,payload_hash=?,updated_at=?
+                WHERE tenant_id=? AND plan_id=? AND request_key=? AND status='WAITING_MEDIA' AND payload_hash=?
+                """,payload,hash,now(),a.tenant,a.planId,a.key,a.hash)==1;
+    }
+    public boolean failWaiting(Attempt a,String message) {
+        return jdbc.update("""
+                UPDATE delivery_publish_attempt SET status='FAILED',error_message=?,updated_at=?
+                WHERE tenant_id=? AND plan_id=? AND request_key=? AND status='WAITING_MEDIA'
+                """,message,now(),a.tenant,a.planId,a.key)==1;
+    }
     public boolean claimPublish(String tenant,String key) { return jdbc.update("UPDATE delivery_publish_attempt SET status='SENDING',updated_at=? WHERE tenant_id=? AND request_key=? AND status='QUEUED'",now(),tenant,key)==1; }
     public void finishPublish(String tenant,String key,String state,String qcId,String error) { jdbc.update("UPDATE delivery_publish_attempt SET status=?,qc_plan_id=?,error_message=?,updated_at=? WHERE tenant_id=? AND request_key=? AND status<>'CREATED'",state,qcId,error,now(),tenant,key); }
     public List<Attempt> queued() { return jdbc.query("SELECT tenant_id,request_key FROM delivery_publish_attempt WHERE status='QUEUED' ORDER BY created_at LIMIT 10",(r,n)->attempt(r.getString(1),r.getString(2)).orElseThrow()); }
@@ -172,6 +194,7 @@ public class CreationStore {
     public List<Attempt> receipts() { return jdbc.query("SELECT tenant_id,request_key FROM delivery_publish_attempt WHERE status='CREATED' AND applied=0 LIMIT 20",(r,n)->attempt(r.getString(1),r.getString(2)).orElseThrow()); }
     public void applied(Attempt a) { jdbc.update("UPDATE delivery_publish_attempt SET applied=1 WHERE tenant_id=? AND request_key=? AND status='CREATED'",a.tenant,a.key); }
     private static int work(CreationState s) {
+        if("QUEUED".equals(s.publishStatus))return 0; // The publish worker now owns this selection.
         if(s.publishedEdit!=null&&"SUCCEEDED".equals(s.publishedEdit.status))return 0;
         boolean missingRevisionReceipt=s.regeneration!=null&&"UNCERTAIN".equals(s.regeneration.status)
                 &&(s.regeneration.revisionId==null||s.regeneration.executionJobId==null);
