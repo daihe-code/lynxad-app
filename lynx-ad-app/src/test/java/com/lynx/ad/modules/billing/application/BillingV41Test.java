@@ -29,6 +29,46 @@ class BillingV41Test {
         assertThrows(BizException.class,()->invoices.remove("x",1));
         assertThrows(BizException.class,()->invoices.apply(null));
     }
+    @Test void invoiceBalancesAreIsolatedAndRefundAware(){
+        var db=new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:invoice_summary;MODE=PostgreSQL;DB_CLOSE_DELAY=-1"));
+        db.execute("CREATE TABLE billing_order(tenant_id VARCHAR,id VARCHAR,status VARCHAR)");
+        db.execute("CREATE TABLE billing_invoice_request(tenant_id VARCHAR,order_id VARCHAR,status VARCHAR,amount_fen BIGINT,reversed_fen BIGINT)");
+        db.update("INSERT INTO billing_order VALUES ('a','a1','PAID'),('a','a2','PAID'),('b','b1','PAID'),('a','a3','CLOSED')");
+        db.update("INSERT INTO billing_invoice_request VALUES ('a','a1','ISSUED',3000,500),('b','a1','ISSUED',4000,0),('a','a1','PROCESSING',500,0)");
+        var rows=java.util.stream.Stream.of("a1","a2","a3","b1").map(id->
+                new PaymentBillQuery.Row(id,"p",null,null,null,null,true,10000,10000L,1000,2000)).toList();
+        var result=BillingInvoices.balances(db,"a",rows);
+        assertEquals(java.util.Set.of("a1","a2"),result.keySet());
+        assertEquals(new BillingInvoices.Balance(2500,500,4000,"开票中"),result.get("a1"));
+        assertEquals(new BillingInvoices.Balance(0,0,7000,"未申请"),result.get("a2"));
+    }
+    @Test void invoiceApplicationHistoryUsesOriginalHeaderAndBeijingDates(){
+        var source=new DriverManagerDataSource("jdbc:h2:mem:application_list;MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V96__billing_invoice_profiles.sql"),
+                new ClassPathResource("db/migration/V98__invoice_operations.sql")).execute(source);
+        var db=new JdbcTemplate(source);
+        for(String tenant:java.util.List.of("a","b")){
+            db.update("""
+                INSERT INTO billing_invoice_request (id,tenant_id,order_id,actor_id,request_key,profile_id,profile_revision,
+                  kind,title,tax_no,email,amount_fen,status,requested_at)
+                VALUES (?,?,'order','u','key','p',1,'COMPANY','原始_抬头','tax','example',500,'ISSUED',?)
+                """,tenant,tenant,java.sql.Timestamp.from(java.time.Instant.parse("2026-12-01T16:00:00Z")));
+        }
+        db.update("INSERT INTO billing_invoice_operation VALUES ('doc','a','a','ISSUE',500,'SUCCESS',NULL,NULL,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");
+        var access=mock(WorkspaceAccess.class);
+        when(access.require(MemberRole.OWNER)).thenReturn(new WorkspaceAccess.Membership("n","a","y",MemberRole.OWNER,1));
+        var service=new BillingInvoices(access,db,null,null);
+        var day=java.time.LocalDate.of(2026,12,2);
+        var page=service.applications("ISSUED",day,day,"_抬头",1);
+        assertEquals(1,page.count());
+        assertEquals("doc",page.items().getFirst().documentId());
+        assertEquals(0,service.applications(null,null,day.minusDays(1),"order",1).count());
+        assertEquals(0,service.applications("FAILED",null,null,null,1).count());
+        assertEquals(0,service.applications(null,null,null,"%",1).count());
+        assertThrows(BizException.class,()->service.applications("INVALID",null,null,null,1));
+        when(access.require(MemberRole.OWNER)).thenThrow(new BizException(403,"无权限"));
+        assertThrows(BizException.class,()->service.applications(null,null,null,null,1));
+    }
     @Test void profileRevisionAndTenantIsolation(){
         var source=new DriverManagerDataSource("jdbc:h2:mem:invoice;MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
         new ResourceDatabasePopulator(new ClassPathResource("db/migration/V96__billing_invoice_profiles.sql")).execute(source);

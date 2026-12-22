@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -37,7 +38,7 @@ public class PaymentBillQuery {
     public record Row(String id,String title,Project project,Status status,String method,Instant at,boolean paymentTime,
                       long dueFen,Long paidFen,long refundedFen,long refundPendingFen) {}
     public record Totals(long count,long paidFen,long refundedFen,long refundPendingFen,long netFen) {}
-    public record Page(List<Row> items,Totals totals,int page,int pageSize) {}
+    public record Page(List<Row> items,Totals totals,int page,int pageSize,Map<String,BillingInvoices.Balance> invoices) {}
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Page list(TenantId tenant,Filter filter,int page,int size) {
@@ -47,7 +48,8 @@ public class PaymentBillQuery {
                 SELECT COUNT(*),COALESCE(SUM(paid_fen),0),COALESCE(SUM(refunded_fen),0),COALESCE(SUM(refund_pending_fen),0)
                 FROM filtered
                 """,(rs,index)->new Totals(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getLong(4),rs.getLong(2)-rs.getLong(3)),query.arguments);
-        return new Page(read(query,size,(long)(page-1)*size),totals,page,size);
+        var rows=read(query,size,(long)(page-1)*size);
+        return new Page(rows,totals,page,size,BillingInvoices.balances(jdbc,tenant.value(),rows));
     }
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)

@@ -1,37 +1,42 @@
 <template>
-  <InvoicePanel v-model="view" />
+  <InvoicePanel ref="invoices" v-model="view" @changed="read(page)" />
   <section v-show="view==='payment'" class="acct-card subscription-bills" aria-labelledby="subscription-bills-heading">
     <div class="subscription-bills__head">
-      <h2 id="subscription-bills-heading" class="acct-card__t">支付账单</h2>
+      <div><h2 id="subscription-bills-heading" class="acct-card__t">支付账单</h2>
+        <p class="acct-hint">查看已支付、待支付和退款订单，按订单申请发票。</p></div>
       <div class="bill-actions"><button class="link-act" type="button" :aria-expanded="filtersOpen" aria-controls="payment-bill-filters" @click="filtersOpen=!filtersOpen">{{ filtersOpen?'收起筛选':'筛选' }}</button>
       <button class="obtn subscription-bills__export" type="button" :disabled="exporting || loading || !!failure || dirty || !result?.totals.count" @click="download">
-        <AccountIcon name="download" />{{ exporting ? '导出中…' : '导出账单' }}
+        <AccountIcon name="download" />{{ exporting ? '导出中…' : '导出当前结果' }}
       </button></div>
     </div>
     <form v-show="filtersOpen" id="payment-bill-filters" class="bill-filters" aria-label="筛选支付账单" @submit.prevent="search">
       <label>项目<select v-model="form.project"><option value="">全部项目</option><option v-for="(name,key) in billProjects" :key="key" :value="key">{{ name }}</option></select></label>
-      <label>状态<select v-model="form.status"><option value="">全部状态</option><option v-for="(name,key) in billStatuses" :key="key" :value="key">{{ name }}</option></select></label>
+      <label>支付 / 退款状态<select v-model="form.status"><option value="">全部状态</option><option v-for="(name,key) in billStatuses" :key="key" :value="key">{{ name }}</option></select></label>
       <label>开始日期<input v-model="form.from" type="date" /></label>
       <label>结束日期<input v-model="form.to" type="date" /></label>
-      <label>搜索<input v-model="form.search" type="search" maxlength="100" placeholder="订单号 / 项目" /></label>
-      <button class="obtn" type="submit" :disabled="loading">查询</button>
-      <button class="obtn" type="button" @click="reset">重置</button>
+      <label>订单号 / 项目<input v-model="form.search" type="search" maxlength="100" placeholder="搜索订单" /></label>
+      <div class="bill-actions"><button class="obtn" type="submit" :disabled="loading">查询</button>
+        <button class="link-act" type="button" @click="reset">重置</button></div>
     </form>
     <p v-if="filterError" class="account-error" role="alert">{{ filterError }}</p>
     <p v-if="loading" class="acct-hint" role="status">正在加载账单…</p>
     <p v-else-if="failure" class="account-error" role="alert">{{ failure }} <button class="link-act" @click="read(page)">重试</button></p>
     <template v-else-if="result">
-      <p v-if="filtersOpen || result.totals.refundedFen || result.totals.refundPendingFen" class="acct-hint bill-totals">{{ result.totals.count }} 笔 · 实付 {{ money(result.totals.paidFen) }} · 已退款 {{ money(result.totals.refundedFen) }} · 净支付 {{ money(result.totals.netFen) }}<span v-if="result.totals.refundPendingFen"> · 退款中 {{ money(result.totals.refundPendingFen) }}</span></p>
+      <p v-if="filtersOpen || result.totals.refundedFen || result.totals.refundPendingFen" class="acct-hint bill-totals">当前结果　{{ result.totals.count }} 笔　 已支付 {{ money(result.totals.paidFen) }} · 已退款 {{ money(result.totals.refundedFen) }} · 净支付 {{ money(result.totals.netFen) }}<span v-if="result.totals.refundPendingFen"> · 退款中 {{ money(result.totals.refundPendingFen) }}</span></p>
       <div v-if="result.items.length" class="subscription-bills__table" tabindex="0" role="region" aria-label="账单记录表">
         <table class="btable">
-          <thead><tr><th scope="col">日期</th><th scope="col">套餐 / 项目</th><th scope="col">实付金额</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+          <thead><tr><th scope="col">支付 / 创建时间</th><th scope="col">订单与项目</th><th scope="col">金额</th><th scope="col">退款金额</th><th scope="col">支付状态</th><th scope="col">开票状态</th><th scope="col">操作</th></tr></thead>
           <tbody><tr v-for="row in result.items" :key="row.id">
-            <td class="account-nowrap">{{ billTime(row.at) }}<span v-if="filtersOpen" class="btable__note">{{ row.paymentTime ? '支付' : '创建' }}</span></td>
-            <td>{{ row.title }}<span v-if="filtersOpen" class="btable__note">{{ row.id }}</span></td>
-            <td>{{ money(row.paidFen) }}<span v-if="row.status==='PENDING_PAY' || row.status==='CANCEL_PENDING'" class="btable__note">应付 {{ money(row.dueFen) }}</span><span v-if="row.refundedFen" class="btable__note">已退款 {{ money(row.refundedFen) }}</span></td>
+            <td>{{ billTime(row.at).slice(0,10) }}<span class="btable__note">{{ row.paymentTime ? '支付' : '创建' }} {{ billTime(row.at).slice(11) }}</span></td>
+            <td><b>{{ row.title }}</b><span class="btable__note">{{ row.id }}</span></td>
+            <td>{{ money(row.paidFen ?? row.dueFen) }}<span class="btable__note">{{ row.paidFen!=null?'实付金额':'应付金额' }}</span></td>
+            <td>{{ money(row.refundedFen) }}<span v-if="row.refundPendingFen" class="btable__note">退款中 {{ money(row.refundPendingFen) }}</span></td>
             <td><span class="bstat" :class="row.status === 'PAID' ? 'bstat--paid' : 'bstat--pending'">{{ billStatuses[row.status] }}</span></td>
+            <td>{{ result.invoices?.[row.id]?.status ?? (row.paidFen!=null && !result.invoices ? '待核对' : '—') }}
+              <span v-if="result.invoices?.[row.id]?.availableFen" class="btable__note">可开票 {{ money(result.invoices[row.id]?.availableFen) }}</span></td>
             <td><div class="bill-actions">
-              <button class="link-act" type="button" @click="emit('detail',row.id)">查看详情</button>
+              <button class="link-act" type="button" @click="emit('detail',row.id)">订单详情</button>
+              <button v-if="result.invoices?.[row.id]" class="link-act" type="button" @click="invoices?.openOrder(row.id)">{{ result.invoices[row.id]?.availableFen && !result.invoices[row.id]?.pendingFen ? '申请开票' : '查看发票' }}</button>
               <button v-if="row.status==='CANCEL_PENDING'" type="button" class="obtn" @click="openCheckout(row,true)">查看取消进度</button>
               <template v-else-if="row.status==='PENDING_PAY'">
                 <button type="button" class="obtn" @click="openCheckout(row,false)">继续付款</button>
@@ -69,6 +74,7 @@ import UnifiedCheckout from './UnifiedCheckout.vue';
 const props=defineProps<{refreshKey?:number}>();
 const emit=defineEmits<{ordered:[order:OrderView];terminal:[order:OrderView];detail:[orderId:string]}>();
 import InvoicePanel from './InvoicePanel.vue';
+const invoices=ref<InstanceType<typeof InvoicePanel>>();
 const view=ref('payment');
 const filtersOpen=ref(true);
 const selected=ref<PaymentBill>(),cancelOnly=ref(false);
@@ -127,18 +133,24 @@ onBeforeUnmount(()=>{request?.abort();lifetime.abort();});
 
 <style scoped>
 .subscription-bills__head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px; margin-bottom: 18px; }
-.subscription-bills__head h2 { font-size: 16px; }
+.subscription-bills__head h2 { font-size: 19px; }
+.subscription-bills__head .acct-hint { font-size: 13px; color: var(--av4-muted); margin-top: 4px; }
 .subscription-bills__export { display: inline-flex; align-items: center; gap: 4px; }
 .subscription-bills__export svg { width: 13px; height: 13px; }
 .subscription-bills__table { overflow-x: auto; }
-.subscription-bills__table .btable { min-width: 560px; color: var(--av4-muted); }
-.subscription-bills__table .btable :is(th,td) { padding: 11px 10px; border-bottom: 1px solid var(--av4-line); font-size: 11px; }
+.subscription-bills__table .btable { min-width: 865px; width: 100%; color: var(--av4-muted); }
+.subscription-bills__table .btable :is(th,td) { padding: 16px 14px; border-bottom: 1px solid var(--av4-line); text-align: left; font-size: 12px; }
 .subscription-bills__table .btable th { background: var(--av4-soft); color: var(--av4-muted); }
-.subscription-bills__table .btable .bstat--paid { color: var(--av4-ok); background: transparent; padding: 0; }
-.bill-filters,.bill-pages {display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:12px 0}
-.bill-filters label {display:grid;gap:4px}
-.bill-filters input,.bill-filters select {min-height:34px;padding:4px 8px;border:1px solid var(--el-border-color);border-radius:6px;background:var(--el-bg-color);color:var(--el-text-color-primary)}
-.bill-pages {justify-content:end;align-items:center}
-.bill-totals {margin:12px 0}
-.bill-actions {display:flex;flex-wrap:wrap;gap:6px}
+.subscription-bills__table td { color: var(--av4-ink); }
+.subscription-bills__table .bstat--paid { color: var(--av4-ok); background: color-mix(in srgb,var(--av4-ok) 9%,transparent); padding: 4px 7px; }
+.subscription-bills__table .btable__note { display: block; margin-top: 5px; font-size: 11px; color: var(--av4-muted); max-width: 205px; overflow-wrap: anywhere; }
+.subscription-bills__table .bill-actions { flex-direction: column; align-items: start; }
+.bill-filters { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; align-items:end; margin:22px 0 20px; }
+.bill-filters label { display:grid; gap:6px; font-size:12px; color:var(--av4-muted); min-width:0; }
+.bill-filters input,.bill-filters select { width:100%; min-width:0; height:40px; padding:6px 12px; border:1px solid var(--av4-line); border-radius:8px; background:var(--av4-card); color:var(--av4-ink); }
+.bill-pages { display:flex; gap:10px; justify-content:end; align-items:center; margin-top:16px; }
+.bill-totals { margin:16px 0; padding:13px 16px; background:var(--av4-soft); font-size:12px; border-radius:9px; overflow-wrap:anywhere; }
+.bill-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+@container (max-width:720px) { .bill-filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@container (max-width:400px) { .bill-filters { grid-template-columns:minmax(0,1fr); } }
 </style>

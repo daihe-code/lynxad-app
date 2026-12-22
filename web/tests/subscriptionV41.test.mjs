@@ -22,9 +22,11 @@ test('体验卡独立于包月及包年，首月价不参与年付折扣',()=>{
 });
 test('单一用途参考量与购买资格，不把视频量当权益或显示客户空间',()=>{
   const rows=benefitRows('PERSONAL',catalog);
-  assert.deepEqual(rows[3].values,['3 条','8 条','40 条','170 条','50 条','120 条','250 条']);
-  assert.deepEqual(rows[4].values,['150 张','400 张','1,920 张','8,160 张','2,400 张','5,760 张','12,000 张']);
-  assert.deepEqual(rows[5].values,['30 套','80 套','384 套','1,632 套','480 套','1,152 套','2,400 套']);
-  assert.equal(rows.at(-1).values[0],'不可增购');
+  assert.deepEqual(rows[3].values,['约3条','约8条','约40条','约170条','约50条','约120条','约250条']);
+  assert.deepEqual(rows[4].values,['约150张','约400张','约1920张','约8160张','约2400张','约5760张','约12000张']);
+  assert.deepEqual(rows[5].values,['约30套','约80套','约384套','约1632套','约480套','约1152套','约2400套']);
+  assert.equal(rows[0].values[0],'7,500 / 7天');
+  assert.equal(rows.at(-1).values[0],'暂不开放');
+  assert.equal(rows.at(-1).values[1],'有效订阅内支持');
   assert.doesNotMatch(JSON.stringify(benefitRows('TEAM',catalog.slice(4))),/客户空间|50秒/);
 });

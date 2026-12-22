@@ -4,7 +4,14 @@ import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.common.security.MemberRole;
 import com.lynx.ad.modules.tenant.application.WorkspaceAccess;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -28,6 +35,50 @@ public class BillingInvoices {
     public record Balance(long issuedFen,long pendingFen,long availableFen,String status){}
     public record Item(PaymentBillQuery.Row order,Balance invoice){}
     public record Page(List<Profile> profiles,List<Item> items,boolean more,boolean enabled){}
+    public record ApplicationRow(String id,String orderId,String title,String kind,long amountFen,long reversedFen,
+                                 String status,Instant requestedAt,String documentId){}
+    public record Applications(List<ApplicationRow> items,long count,int page){}
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Applications applications(String status,LocalDate from,LocalDate to,String search,int page){
+        String tenant=access.require(MemberRole.OWNER).tenantId();
+        if(page<1 || page>100000)throw new BizException(1001,"分页参数不正确");
+        var filter=new PaymentBillQuery.Filter(null,null,from,to,search);
+        var zone=ZoneId.of("Asia/Shanghai");
+        var args=new ArrayList<Object>();
+        args.add(tenant);
+        var where=new StringBuilder(" FROM billing_invoice_request i WHERE i.tenant_id=?");
+        if(status!=null&&!status.isBlank()){
+            if(!List.of("PENDING","PROCESSING","ISSUED","FAILED","REVERSING","REVERSED","REVIEW").contains(status))
+                throw new BizException(1001,"开票状态不正确");
+            where.append(" AND i.status=?");
+            args.add(status);
+        }
+        if(from!=null){
+            where.append(" AND i.requested_at>=?");
+            args.add(java.sql.Timestamp.from(from.atStartOfDay(zone).toInstant()));
+        }
+        if(to!=null){
+            where.append(" AND i.requested_at<?");
+            args.add(java.sql.Timestamp.from(to.plusDays(1).atStartOfDay(zone).toInstant()));
+        }
+        if(filter.search()!=null&&!filter.search().isBlank()){
+            where.append(" AND (LOWER(i.order_id) LIKE ? ESCAPE '!' OR LOWER(i.title) LIKE ? ESCAPE '!')");
+            var like="%"+filter.search().toLowerCase(java.util.Locale.ROOT)
+                    .replace("!","!!").replace("%","!%").replace("_","!_")+"%";
+            args.add(like);
+            args.add(like);
+        }
+        long count=db.queryForObject("SELECT COUNT(*)"+where,Long.class,args.toArray());
+        args.add((page-1)*10);
+        var rows=db.query("""
+            SELECT i.id,i.order_id,i.title,i.kind,i.amount_fen,i.reversed_fen,i.status,i.requested_at,
+              (SELECT MAX(op.id) FROM billing_invoice_operation op WHERE op.tenant_id=i.tenant_id
+               AND op.invoice_id=i.id AND op.operation='ISSUE' AND op.status='SUCCESS') AS document_id
+            """+where+" ORDER BY i.requested_at DESC,i.id DESC LIMIT 10 OFFSET ?",
+            (r,n)->new ApplicationRow(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getLong(5),
+                r.getLong(6),r.getString(7),r.getTimestamp(8).toInstant(),r.getString(9)),args.toArray());
+        return new Applications(rows,count,page);
+    }
     private boolean enabled(String tenant) {
         var channel=channels.getIfAvailable();
         return channel!=null && channel.acceptsOrdinaryInvoice(tenant);
@@ -97,19 +148,42 @@ public class BillingInvoices {
                 issued>0?"已开票":failed?"开票失败":"未申请";
         return new Balance(issued,pending,available,status);
     }
+    // Share the same paid-order boundary and calculation across both financial tabs.
+    static Map<String,Balance> balances(JdbcTemplate db,String tenant,List<PaymentBillQuery.Row> rows){
+        var paid=new HashMap<String,PaymentBillQuery.Row>();
+        for(var row:rows)if(row.paidFen()!=null)paid.put(row.id(),row);
+        if(paid.isEmpty())return Map.of();
+        var result=new HashMap<String,Balance>();
+        var ids=String.join(",",Collections.nCopies(paid.size(),"?"));
+        var args=new ArrayList<Object>();
+        args.add(tenant);
+        args.addAll(paid.keySet());
+        db.query("""
+            SELECT o.id,
+                   COALESCE(SUM(CASE WHEN i.status IN ('ISSUED','REVERSING','REVERSED','REVIEW') THEN i.amount_fen-i.reversed_fen ELSE 0 END),0),
+                   COALESCE(SUM(CASE WHEN i.status IN ('PENDING','PROCESSING') THEN i.amount_fen ELSE 0 END),0),
+                   COALESCE(SUM(i.reversed_fen),0),COUNT(CASE WHEN i.status='FAILED' THEN 1 END)
+            FROM billing_order o LEFT JOIN billing_invoice_request i ON i.tenant_id=o.tenant_id AND i.order_id=o.id
+            WHERE o.tenant_id=? AND o.status='PAID' AND o.id IN (%s)
+            GROUP BY o.id
+            """.formatted(ids),rs->{
+                String id=rs.getString(1);
+                result.put(id,calculate(paid.get(id),rs.getLong(2),rs.getLong(3),rs.getLong(4),rs.getLong(5)>0));
+            },args.toArray());
+        return result;
+    }
     private Balance balance(String tenant,PaymentBillQuery.Row row){
-        return db.queryForObject("""
-            SELECT COALESCE(SUM(CASE WHEN status IN ('ISSUED','REVERSING','REVERSED','REVIEW') THEN amount_fen-reversed_fen ELSE 0 END),0),
-                   COALESCE(SUM(CASE WHEN status IN ('PENDING','PROCESSING') THEN amount_fen ELSE 0 END),0),
-                   COALESCE(SUM(reversed_fen),0),COUNT(CASE WHEN status='FAILED' THEN 1 END)
-            FROM billing_invoice_request WHERE tenant_id=? AND order_id=?
-            """,(rs,i)->calculate(row,rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getLong(4)>0),tenant,row.id());
+        var value=balances(db,tenant,List.of(row)).get(row.id());
+        if(value==null)throw changed();
+        return value;
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Page list(String search,int page){
         var tenant=access.require(MemberRole.OWNER).tenantId();
         var rows=bills.invoiceOrders(new TenantId(tenant),null,search,page);
-        return new Page(profiles(tenant),rows.stream().limit(10).map(r->new Item(r,balance(tenant,r))).toList(),rows.size()>10,enabled(tenant));
+        var pageRows=rows.stream().limit(10).toList();
+        var values=balances(db,tenant,pageRows);
+        return new Page(profiles(tenant),pageRows.stream().map(r->new Item(r,values.get(r.id()))).toList(),rows.size()>10,enabled(tenant));
     }
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public String apply(Application input){

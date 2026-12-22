@@ -4,15 +4,29 @@
       :existing-id="checkoutId" existing-title="增购积分" :cancel-only="checkoutMode==='cancel'"
       @close="emit('close')" @ordered="rememberOrder" @terminal="orderTerminal">
       <template #default="{ locked }">
-        <p>当前套餐：{{ planName }} · 可用积分 {{ balance == null ? '—' : number(balance) }}</p>
-        <el-radio-group v-model="selected" class="options" aria-label="增购档位" :disabled="locked || !!order" @change="openNew">
-            <el-radio v-for="option in options" :key="option.code" :value="option.code" border>
-              <span class="option-amount">¥{{ number(option.priceFen / 100) }}</span>
-              <span class="option-points">{{ number(option.points) }} 积分</span>
-            <small>约 {{ Math.floor(option.points/2400) }} 条视频</small>
-            </el-radio>
-          </el-radio-group>
-        <p>按基础20秒720p视频估算，仅供参考，不保证产量。</p>
+        <div class="pack-context"><span>当前套餐：{{ planName }}</span><span>可用 {{ balance == null ? '—' : number(balance) }} 积分</span></div>
+        <h4>选择积分包</h4>
+        <el-radio-group v-model="selected" class="options pack-options" aria-label="增购档位" :disabled="locked || !!order" @change="openNew">
+          <el-radio v-for="option in options" :key="option.code" :value="option.code" border>
+            <span class="option-points">{{ number(option.points) }}<small> 积分</small></span>
+            <span class="option-amount">¥{{ (option.priceFen/100).toLocaleString('zh-CN',{minimumFractionDigits:2}) }}</span>
+            <small>约{{ Math.floor(option.points/2400) }}条基础20秒视频</small>
+          </el-radio>
+        </el-radio-group>
+        <template v-if="selectedOption">
+          <dl class="pack-details">
+            <dt>本次增加</dt><dd>{{ number(selectedOption.points) }} 积分</dd>
+            <template v-if="balance!=null && balance<0">
+              <dt>优先抵扣欠分</dt><dd>{{ number(Math.min(-balance,selectedOption.points)) }} 积分</dd>
+              <dt>预计抵扣后余额</dt><dd>{{ number(balance+selectedOption.points) }} 积分</dd>
+            </template>
+            <dt>积分有效期</dt><dd>购买成功到账起 {{ selectedOption.validityMonths }} 个自然月</dd>
+            <dt>基础视频参考量</dt><dd>约 {{ Math.floor(selectedOption.points/2400) }} 条 20 秒 720p 视频</dd>
+          </dl>
+          <h4>购买须知</h4>
+          <p class="pack-notice">需有效正式订阅。停订期间不能使用，有效期继续计算。仅增加积分，不增加广告账户或成员名额，不延长订阅周期。</p>
+          <p class="pack-notice">以上为整包积分的单一用途估算，不保证产量。充值先抵欠分，实际以到账后可用积分为准。</p>
+        </template>
       </template>
     </UnifiedCheckout>
     <AccountModal v-else title="增购积分" @close="emit('close')">
@@ -216,5 +230,27 @@ onBeforeUnmount(()=>{active=false;});
   .options { grid-template-columns: 1fr; }
   .recharge-summary { grid-template-columns: minmax(0, 1fr); }
   .summary-action { justify-items: stretch; }
+}
+.pack-context { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin:14px 0; color:var(--av4-muted); font-size:12px; }
+.pack-context ~ h4 { margin:12px 0; font-size:15px; }
+.options.pack-options { width:100%; grid-template-columns:repeat(3,minmax(0,1fr)); margin:14px 0; }
+.options.pack-options :deep(.el-radio) { min-height:138px; padding:18px 5px 12px; justify-content:center; align-items:center; background:var(--av4-card); border:1px solid var(--av4-line); text-align:center; overflow:hidden; border-radius:11px; }
+.options.pack-options :deep(.el-radio.is-checked) { border-color:var(--av4-brand); box-shadow:inset 0 0 0 1px var(--av4-brand); background:var(--av4-soft); }
+.options.pack-options :deep(.el-radio__input) { position:absolute; top:0; right:0; opacity:0; }
+.options.pack-options :deep(.el-radio.is-checked)::after { content:'✓'; position:absolute; top:0; right:0; width:20px; line-height:22px; color:white; background:var(--av4-brand); border-bottom-left-radius:9px; }
+.options.pack-options :deep(.el-radio .el-radio__label) { color:var(--av4-ink); font-size:12px; padding:0; }
+.pack-options .option-points { font-size:clamp(17px,2vw,26px); line-height:1.4; }
+.pack-options small { font-size:10px; font-weight:400; color:var(--av4-muted); }
+.options.pack-options :deep(.el-radio .option-amount) { margin:14px 0; padding:0; color:var(--av4-brand); font-size:14px; }
+.pack-details { display:grid; grid-template-columns:auto 1fr; gap:12px; margin-top:20px; padding-bottom:18px; border-bottom:1px solid var(--av4-line); font-size:12px; }
+.pack-details dt,.pack-notice { color:var(--av4-muted); }
+.pack-details dd { text-align:right; margin:0; font-weight:600; }
+.pack-notice { font-size:12px; margin:6px 0; }
+@media(max-width:540px){
+  .options.pack-options { gap:6px; }
+  .options.pack-options :deep(.el-radio) { padding-inline:3px; }
+  .options.pack-options :deep(.el-radio .option-amount) { font-size:12px; }
+  .pack-options .option-points small { display:block; }
+  .pack-details { gap:10px; }
 }
 </style>

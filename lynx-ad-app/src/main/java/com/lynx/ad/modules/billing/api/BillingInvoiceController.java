@@ -11,6 +11,12 @@ public class BillingInvoiceController {
     private final BillingInvoices service;
     private final InvoiceDispatch dispatch;
     public BillingInvoiceController(BillingInvoices service,InvoiceDispatch dispatch){this.service=service;this.dispatch=dispatch;}
+    @GetMapping("/applications")
+    public ApiResponse<BillingInvoices.Applications> applications(@RequestParam(required=false) String status,
+            @RequestParam(required=false) java.time.LocalDate from,@RequestParam(required=false) java.time.LocalDate to,
+            @RequestParam(required=false) String search,@RequestParam(defaultValue="1") int page){
+        return ApiResponse.ok(service.applications(status,from,to,search,page));
+    }
     @GetMapping("/history")
     public ApiResponse<?> history(@RequestParam String orderId){return ApiResponse.ok(dispatch.history(orderId));}
     public record Resend(String email) {}

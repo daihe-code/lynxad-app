@@ -1,5 +1,5 @@
 <template>
-  <AccountModal :title="task ? '任务扣分明细' : '积分批次详情'" expanded @close="emit('close')">
+  <AccountModal :title="task ? '积分使用详情' : '积分批次详情'" expanded @close="emit('close')">
     <p v-if="loading" role="status">正在加载积分批次…</p>
     <p v-else-if="error" class="account-error" role="alert">{{ error }} <button type="button" class="link-act" @click="load">重试</button></p>
     <div v-else-if="wallet" ref="walletList">
@@ -26,6 +26,8 @@
         <dl class="point-facts">
           <div><dt>广告账户</dt><dd>{{ pointTaskAccount(task) }}</dd></div>
           <div><dt>使用人</dt><dd>{{ task.actor }}</dd></div>
+          <div><dt>任务状态</dt><dd>{{ pointStatuses[task.status] }}</dd></div>
+          <div><dt>实际已使用</dt><dd>{{ task.used }} 积分</dd></div>
           <div v-if="detail.quoted"><dt>原报价上限</dt><dd>{{ detail.quoted }} 积分</dd></div>
           <div v-if="detail.reserved === '0'"><dt>结算方式</dt><dd>交付后扣分</dd></div>
           <div v-else-if="detail.reserved"><dt>开始时暂占</dt><dd>{{ detail.reserved }} 积分</dd></div>
@@ -40,6 +42,7 @@
       <p v-else-if="detail.state==='RELEASED'">{{ detail.reserved==='0'?'任务已结束，未扣分。':'已释放暂占，未扣分。' }}</p>
       <p v-else>{{ detail.state==='REFUNDED'?'原入账（已退回）':'实际入账' }} {{ detail.charged ?? '未记录' }}<span v-if="detail.debt!=='0'"> · 尚欠 {{ detail.debt }}</span></p>
       <div v-if="task" class="task-times">
+        <h3>积分流水</h3>
         <p v-if="task.submittedAt">提交 · {{ pointTaskTime(task.submittedAt) }}</p>
         <p v-if="task.postedAt">入账 · {{ pointTaskTime(task.postedAt) }}</p>
         <p v-if="detail.reserved!=='0'">释放暂占不等于退款。过期批次的释放金额不会再计入可用积分。</p>
@@ -73,7 +76,7 @@ import { pointBatchExpiry,pointBatchGroups,pointBatchSources,pointSplitOrder } f
 import AccountModal from './AccountModal.vue';
 
 import type { PointTaskRow } from '@/features/billing/pointTaskReportApi';
-import { pointTaskAccount,pointTaskTime,pointTaskTypes } from '@/features/billing/pointTaskReportFormat';
+import { pointStatuses,pointTaskAccount,pointTaskTime,pointTaskTypes } from '@/features/billing/pointTaskReportFormat';
 
 const units:Record<string,string>={video_second:'秒视频',image_unit:'张图片',remake_720p_second:'秒 720p 复刻',remake_1080p_second:'秒 1080p 复刻',recommendation:'次组合推荐',title:'条标题'};
 const props=defineProps<{ task?: PointTaskRow; focusBatch?: string }>();

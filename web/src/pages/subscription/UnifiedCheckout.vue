@@ -1,25 +1,45 @@
 <template>
-  <AccountModal :title="dialogTitle" expanded :busy="busy" @close="emit('close')">
+  <AccountModal class="checkout-modal" :title="dialogTitle" :description="purchase && !previewOnly && phase==='waiting' && !canceling?'核对购买信息，在此完成付款':undefined" expanded :busy="busy" @close="emit('close')">
     <div class="cashier">
       <section class="cashier-order">
-        <span v-if="workspace" class="cashier-scope">{{ workspace }}</span>
-        <h3>{{ title }}</h3>
+        <div v-if="workspace" class="cashier-scope">
+          <span aria-hidden="true">✧</span>
+          <div><small>{{ quote?.newTeamName?'本次开通团队':'本次购买归属' }}</small><strong>{{ quote?.newTeamName || workspace }}</strong></div>
+          <small>{{ (quote ? quote.sku.series==='TEAM' : user.me?.teamWorkspace) ? '团队协作' : '个人工作' }}</small>
+        </div>
+        <h3 v-if="!purchase?.rechargePoints || existingId">{{ title }}</h3>
         <slot v-if="!existingId && (!order || purchase?.rechargePoints)" :locked="busy || agreed || !!order" />
         <div v-if="quote" class="cashier-benefits">
           <div><small>广告账户</small><strong>{{ quote.sku.accounts }} 个</strong></div>
-          <div><small>成员名额</small><strong>{{ quote.sku.members }} 人</strong></div>
+          <div><small>使用人数（含所有者）</small><strong>{{ quote.sku.members }} 人</strong></div>
           <div><small>{{ quote.term==='TRIAL'?'体验积分':'每服务月积分' }}</small><strong>{{ quote.sku.monthlyPoints.toLocaleString('zh-CN') }}</strong></div>
         </div>
-        <p v-for="line in details" :key="line">{{ line }}</p>
+        <div v-if="quote && quote.action!=='UPGRADE'" class="cashier-reference">
+          <span>基础20秒视频参考量</span>
+          <b>约 {{ Math.floor(quote.sku.monthlyPoints/2400) }} 条，全部积分用于视频时</b>
+        </div>
+        <template v-if="!purchase?.rechargePoints || existingId">
+          <p v-for="line in details" :key="line">{{ line }}</p>
+        </template>
         <small v-if="order">原订单号：{{ order.orderId }}</small>
-        <p v-if="purchase && phase==='waiting'" class="cashier-notice">生成素材不支持下载，广告费另付。{{ title==='增购积分'?'增购需有效正式订阅，停订后有效期继续计算。充值先抵欠分，剩余积分可用。':'当期套餐积分到期不结转；包年逐月发放。' }}</p>
+        <div v-if="purchase && quote && phase==='waiting'" class="cashier-notice">
+          <b>购买须知</b>
+          <dl>
+            <dt>服务周期</dt><dd>{{ quote.term==='TRIAL'?'7 天体验，体验积分到期不结转。':'套餐积分按服务月发放，当月有效，到期不结转。' }}</dd>
+            <dt>素材使用范围</dt><dd>生成素材可在产品支持的范围内使用和投放，不支持下载。自行上传的原始素材可下载。</dd>
+            <dt>广告费用</dt><dd>套餐不包含广告投放费用，由广告平台另行收取。</dd>
+            <dt>退款规则</dt><dd>{{ quote.term==='TRIAL'?'体验版不支持普通退订退款。':'已使用当月不作普通退订退款；未开始的服务月按实付分摊退款。' }}法定及平台未履约例外保留。</dd>
+          </dl>
+        </div>
         <p v-if="rules && !acceptVersion && phase==='waiting'" class="cashier-error">新版付费协议尚未发布，暂不可付款。</p>
         <el-dialog :model-value="!!article" :title="article?.title" append-to-body width="min(640px,94vw)" @close="article=undefined">
           <div style="white-space:pre-wrap;max-height:58vh;overflow:auto">{{ article?.body }}</div>
         </el-dialog>
       </section>
-      <section class="cashier-payment" aria-label="付款方式">
-        <div><small>{{ previewOnly ? '套餐报价' : existingId ? '原订单金额' : '本次应付' }}</small><p class="cashier-amount">{{ amount }}</p></div>
+      <section ref="paymentArea" class="cashier-payment" aria-label="付款方式" tabindex="-1">
+        <h3 v-if="!previewOnly && !canceling && phase==='waiting'">{{ qr ? '扫码支付' : '支付宝电脑网站支付' }}</h3>
+        <div><small>{{ previewOnly ? '套餐报价' : existingId ? '原订单金额' : '本次应付' }}</small><p class="cashier-amount">{{ amount }}</p>
+          <small v-if="purchase?.rechargePoints && phase==='waiting'">购买 {{ purchase.rechargePoints.toLocaleString('zh-CN') }} 积分</small></div>
         <div v-if="previewOnly" class="cashier-info">
           <p>本次仅查看报价。购买前请先处理待支付的原订单。</p>
           <button type="button" class="link-act" @click="emit('viewPending')">{{ pendingCancellation ? '查看取消进度' : '继续支付原订单' }}</button>
@@ -72,6 +92,7 @@
     <p v-if="error" class="cashier-error" role="alert">{{ error }}</p>
     <template #footer>
       <button type="button" class="btn-modal-ghost" :disabled="busy" @click="emit('close')">关闭</button>
+      <button v-if="canAgree && !agreed && !canceling && !order" type="button" class="btn-modal-primary jump-payment" @click="focusPayment">核对付款信息 ↓</button>
       <router-link v-if="phase==='paid' && order" class="btn-modal-primary cashier-link" :to="resultLink">查看原单</router-link>
       <button v-else-if="processing" type="button" class="btn-modal-primary" :disabled="busy" @click="checkPayment()">核对支付结果</button>
       <template v-else-if="phase!=='closed'">
@@ -114,6 +135,11 @@ async function verifyCredit(paid:OrderView){
       credited.value=receipt.fulfillment==='FULFILLED';
   } catch { /* 收款回执不能代替积分入账凭证。 */ }
   finally {checkingCredit.value=false;}
+}
+const paymentArea=ref<HTMLElement>();
+function focusPayment(){
+  paymentArea.value?.scrollIntoView({block:'start'});
+  paymentArea.value?.querySelector('input')?.focus({preventScroll:true});
 }
 const workspace=ref(''), agreed=ref(false), busy=ref(false), checked=ref(false), canceling=ref(!!props.cancelOnly);
 const error=ref(''), qr=ref(''), expired=ref(false), phase=ref<'waiting'|'confirming'|'paid'|'closed'>('waiting');
@@ -325,27 +351,48 @@ onBeforeUnmount(()=>{
 .cashier-outcome {text-align:center;line-height:1.6}
 .cashier-outcome strong {font-size:18px;color:#18825a}
 .cashier-outcome p {margin-top:8px}
-.cashier{display:grid;grid-template-columns:minmax(0,1fr) minmax(218px,.64fr);gap:24px}
-.cashier-order{background:var(--el-color-primary-light-9);border-radius:14px;padding:18px;min-width:0;line-height:1.65}
-.cashier-notice{font-size:13px;color:var(--el-text-color-regular)}
-.cashier-order h3{font-size:18px;font-weight:650;margin:2px 0 12px}
-.cashier-order p{margin:6px 0}.cashier-order small{overflow-wrap:anywhere}
-.cashier-scope,.cashier-order small,.cashier-payment small{color:var(--el-text-color-secondary)}
-.cashier-benefits{background:var(--el-bg-color);border-radius:10px;display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:6px;padding:12px 4px;text-align:center;margin-bottom:14px}
-.cashier-benefits strong{display:block;font-size:16px}
-.cashier-benefits small{font-size:12px}
-.cashier-benefits>div+div{border-left:1px solid var(--el-border-color-lighter)}
+.checkout-modal :deep(.modal__box--detail) { width:min(1020px,95vw); max-width:95vw; padding:24px 30px; }
+.checkout-modal :deep(.modal__title) { font-size:22px; }
+.checkout-modal :deep(.modal__desc) { margin-top:8px; font-size:13px; }
+.cashier { display:grid; grid-template-columns:minmax(0,1.9fr) minmax(260px,1fr); border-block:1px solid var(--av4-line); font-size:13px; }
+.cashier-order { background:linear-gradient(135deg,var(--av4-soft),var(--av4-card)); padding:24px; min-width:0; line-height:1.65; }
+.cashier-notice { font-size:12px; border-top:1px solid var(--av4-line); padding-top:14px; margin-top:16px; }
+.cashier-notice dl { display:grid; grid-template-columns:auto 1fr; gap:8px 20px; margin-top:10px; }
+.cashier-notice dd { margin:0; color:var(--av4-muted); }
+.cashier-order h3 { font-size:21px; font-weight:650; margin:16px 0; }
+.cashier-order p { margin:6px 0; }
+.cashier-order small { overflow-wrap:anywhere; }
+.cashier-scope { display:flex; align-items:center; gap:12px; padding-bottom:16px; border-bottom:1px solid var(--av4-line); }
+.cashier-scope span { padding:0 10px; font-size:26px; background:var(--av4-selected); border-radius:10px; color:var(--av4-brand); }
+.cashier-scope div { flex:1; overflow-wrap:anywhere; }
+.cashier-scope strong { display:block; font-size:15px; }
+.cashier-order small,.cashier-payment small { color:var(--av4-muted); }
+.cashier-benefits { display:grid; grid-template-columns:1fr 1fr 1.2fr; gap:8px; border-bottom:1px solid var(--av4-line); padding:8px 0 18px; margin-bottom:14px; }
+.cashier-benefits strong { display:block; font-size:21px; }
+.cashier-benefits small { font-size:12px; }
+.cashier-benefits>div+div { border-left:1px solid var(--av4-line); padding-left:12px; }
+.cashier-reference { display:flex; justify-content:space-between; gap:10px; margin-bottom:10px; font-size:12px; }
+.cashier-payment h3 { text-align:left; font-size:15px; margin-bottom:22px; }
 .cashier-agreement{text-align:left;line-height:1.6;font-size:13px;display:flex;align-items:flex-start;gap:8px;margin-top:16px}
 .cashier-agreement input{margin-top:4px;accent-color:var(--el-color-primary)}
 .cashier a:not(.btn-modal-primary){color:var(--el-color-primary)}
 .cashier-alipay{align-content:center;gap:10px}
 .cashier-alipay a{color:#fff;text-decoration:none;min-width:152px;padding:10px 18px;background:var(--el-color-primary);border-radius:8px}
 .cashier-alipay a:hover{background:var(--el-color-primary-dark-2)}
-.cashier-payment{padding:16px;text-align:center;border:1px solid var(--el-border-color);border-radius:12px}
-.cashier-amount{font-size:30px;color:var(--el-color-primary);font-weight:700;margin:2px 0 10px}
+.cashier-payment{padding:24px 16px;text-align:center;border-left:1px solid var(--av4-line);min-width:0}
+.cashier-amount{font-size:clamp(24px,3vw,36px);overflow-wrap:anywhere;color:var(--el-color-primary);font-weight:700;margin:2px 0 10px}
 .cashier-info{display:grid;place-items:center;min-height:96px;color:var(--el-text-color-secondary)}
 .cashier-code img{display:block;margin:0 auto 6px;background:white}
 .cashier-code p{margin:0 0 4px}.cashier-error{margin-top:12px;color:var(--el-color-danger)}
 .cashier-link{display:inline-flex;align-items:center;justify-content:center}
-@media(max-width:620px){.cashier{grid-template-columns:1fr;gap:16px}}
+.jump-payment { display:none; }
+@media(max-width:800px){
+  .checkout-modal .jump-payment { display:inline-flex; align-items:center; }
+  .checkout-modal :deep(.modal__box--detail){ padding:16px; }
+  .cashier { grid-template-columns:1fr; }
+  .cashier-order,.cashier-payment { padding:14px 10px; border-left:none; }
+  .cashier-benefits strong { font-size:16px; }
+  .cashier-benefits small { font-size:11px; }
+  .cashier-payment h3 { margin-bottom:10px; }
+}
 </style>

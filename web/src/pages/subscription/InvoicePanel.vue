@@ -7,8 +7,9 @@
     </el-radio-group>
     <button type="button" class="obtn" @click="openProfiles">管理开票资料</button>
   </div>
+  <InvoiceApplications v-if="view==='invoice'" :revision="revision" @inspect="read(1,$event)" @download="download($event,true)" />
   <section v-if="view==='invoice'" class="acct-card">
-    <h2 class="acct-card__t">发票管理</h2>
+    <h2 class="acct-card__t">按订单申请开票</h2>
     <p v-if="data && !data.enabled" class="acct-hint">开票渠道暂未开放，可先维护开票资料并核对可开金额。</p>
     <form class="finance-tools" @submit.prevent="read(1)">
       <input v-model.trim="search" type="search" placeholder="搜索订单号或项目" maxlength="100" aria-label="搜索订单号或项目" />
@@ -22,7 +23,7 @@
           <td>{{ billTime(row.order.at) }}</td>
           <td>{{ row.order.title }}<span class="btable__note">{{ row.order.id }}</span></td>
           <td>{{ money(row.order.paidFen!) }}</td><td>{{ money(row.invoice.availableFen) }}</td>
-          <td>{{ row.invoice.status }}</td>
+          <td><span class="invoice-status">{{ row.invoice.status }}</span><span v-if="row.invoice.issuedFen" class="btable__note">已开 {{ money(row.invoice.issuedFen) }}</span></td>
           <td><button class="link-act" @click="inspect(row)">{{ data.enabled && row.invoice.availableFen>0?'申请开票':'查看详情' }}</button></td>
         </tr></tbody>
       </table>
@@ -32,7 +33,8 @@
   </section>
   <p v-if="loading && !drawer" role="status">正在读取开票信息…</p>
   <p v-if="error && !drawer && !item" class="account-error">{{ error }} <button @click="read(page)">重试</button></p>
-  <el-drawer v-model="drawer" title="开票资料" size="min(540px,100%)" append-to-body :close-on-click-modal="false" @closed="draft=undefined">
+  <el-drawer v-model="drawer" title="开票资料" size="min(650px,100%)" append-to-body :close-on-click-modal="false" @closed="draft=undefined">
+    <p class="profile-context">{{ user.me?.tenantName }} · 仅在当前服务内使用</p>
     <p v-if="loading">正在加载…</p>
     <form v-else-if="draft" class="profile-form" @submit.prevent="save(draft)">
       <el-radio-group v-model="draft.kind"><el-radio value="COMPANY">单位</el-radio><el-radio value="PERSONAL">个人</el-radio></el-radio-group>
@@ -52,13 +54,16 @@
         <el-button link type="primary" @click="draft={...p}">编辑</el-button>
         <el-popconfirm title="确定删除这条开票资料？" @confirm="remove(p)"><template #reference><el-button link type="danger" :disabled="saving">删除</el-button></template></el-popconfirm>
       </div>
-      <p>修改或删除资料不会改变已提交的开票申请。</p>
+      <p class="profile-tip">修改或删除资料不会改变已提交的开票申请。请确保抬头与实际购买方一致。</p>
     </template>
     <p v-if="error" role="alert">{{ error }} <button v-if="!data" @click="read(page)">重试</button></p>
+    <template #footer><el-button v-if="!draft" type="primary" :disabled="saving" @click="drawer=false">完成</el-button></template>
   </el-drawer>
   <el-dialog :model-value="!!item" title="开票详情" width="min(520px,94vw)" @close="item=undefined">
     <template v-if="item">
       <p>{{ item.order.title }} · {{ item.invoice.status }}</p>
+      <p class="acct-hint">关联订单：{{ item.order.id }}</p>
+      <p v-if="!data?.enabled" class="acct-hint">开票渠道暂未开放，可先维护开票资料。</p>
       <p>实付 {{ money(item.order.paidFen!) }} · 已退 {{ money(item.order.refundedFen) }} · 退款中 {{ money(item.order.refundPendingFen) }}</p>
       <p>已开净额 {{ money(item.invoice.issuedFen) }} · 申请占额 {{ money(item.invoice.pendingFen) }}</p>
       <div v-for="entry in history" :key="entry.id" class="ticket">
@@ -90,32 +95,42 @@
 </template>
 
 <script setup lang="ts">
+import InvoiceApplications from './InvoiceApplications.vue';
 import { computed,onBeforeUnmount,ref,watch } from 'vue';
 import { apiGet,apiPost,apiDelete } from '@/api/http';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
 import { billTime } from '@/features/billing/paymentBillFormat';
 import { formatPlanPrice as money } from '@/features/billing/subscriptionPresentation';
-import type { PaymentBill } from '@/features/billing/paymentBillsApi';
+import type { PaymentBill, InvoiceBalance } from '@/features/billing/paymentBillsApi';
 interface Profile {id?:string;kind:'COMPANY'|'PERSONAL';title:string;taxNo:string;email:string;preferred:boolean;revision:number}
-interface Item {order:PaymentBill;invoice:{status:string;availableFen:number;issuedFen:number;pendingFen:number}}
+interface Item {order:PaymentBill;invoice:InvoiceBalance}
 interface Page {items:Item[];profiles:Profile[];enabled:boolean;more:boolean}
+const revision=ref(0);
+const emit=defineEmits<{changed:[]}>();
 const view=defineModel<string>({default:'payment'});
 const user=useUserStore(),base='/api/v1/billing/invoices';
 const drawer=ref(false),loading=ref(false),saving=ref(false),error=ref(''),page=ref(1),search=ref('');
 const data=ref<Page>(),draft=ref<Profile>(),item=ref<Item>(),profileId=ref(''),key=ref('');
 const chosen=computed(()=>data.value?.profiles.find(p=>p.id===profileId.value));
 let request:AbortController|undefined,alive=true;
-async function read(n:number){
+async function read(n:number,orderId?:string){
   request?.abort();
   const controller=request=new AbortController();
   loading.value=true;error.value='';data.value=undefined;
   try{
-    const result=await apiGet<Page>(base,{params:{page:n,search:search.value},signal:controller.signal});
-    if(!controller.signal.aborted){page.value=n;data.value=result;}
+    const result=await apiGet<Page>(base,{params:{page:n,search:orderId??search.value},signal:controller.signal});
+    if(controller.signal.aborted)return;
+    page.value=n;data.value=result;
+    if(orderId){
+      const match=result.items.find(entry=>entry.order.id===orderId);
+      if(match)void inspect(match);
+      else error.value='该订单开票状态已变更，请刷新账单或前往发票管理核对。';
+    }
   }catch(e){if(!controller.signal.aborted)error.value=requestFailure(e).message;}
   finally{if(!controller.signal.aborted)loading.value=false;}
 }
+defineExpose({openOrder:(id:string)=>read(1,id)});
 function openProfiles(){drawer.value=true;void read(page.value);}
 interface Ticket {id:string; operation:string; status:string; amountFen:number; documentNo?:string; originalNo?:string; createdAt:string}
 const history=ref<Ticket[]>([]);
@@ -133,11 +148,11 @@ async function resend(id:string){
   }catch(e){if(alive && current===key.value)mailNotice.value=requestFailure(e).message;}
   finally{sending.value=false;}
 }
-async function download(id:string){
+async function download(id:string,fromList=false){
   const current=key.value;
   try{
     const url=await apiPost<string>(base+'/documents/'+encodeURIComponent(id),{});
-    if(alive && item.value && current===key.value && new URL(url).protocol==='https:'){
+    if(alive && (fromList ? view.value==='invoice' : item.value) && current===key.value && new URL(url).protocol==='https:'){
       const link=document.createElement('a');
       link.href=url;link.rel='noopener noreferrer';link.target='_blank';link.click();
     }
@@ -157,7 +172,7 @@ async function mutate(action:()=>Promise<unknown>){
   saving.value=true;error.value='';
   try{
     await action();
-    if(alive){draft.value=undefined;item.value=undefined;await read(page.value);}
+    if(alive){draft.value=undefined;item.value=undefined;revision.value++;emit("changed");await read(page.value);}
   }catch(e){error.value=requestFailure(e).message;}
   finally{saving.value=false;}
 }
@@ -175,9 +190,17 @@ onBeforeUnmount(()=>{alive=false;request?.abort();});
 .ticket{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 0;border-block-start:1px solid var(--el-border-color-lighter);overflow-wrap:anywhere}
 .ticket small{display:block;color:var(--el-text-color-secondary);margin-top:4px}
 .ticket button{flex-shrink:0}
+.invoice-wrap .btable :is(th,td){font-size:12px;padding:16px 14px;text-align:left;border-bottom:1px solid var(--av4-line)}
+.invoice-wrap .btable th,.invoice-status{background:var(--av4-soft);color:var(--av4-muted)}
+.invoice-wrap .btable__note{display:block;font-size:11px;overflow-wrap:anywhere;color:var(--av4-muted);margin-top:5px}
+.invoice-status{border-radius:6px;padding:4px 7px}
+.finance-tools :deep(.el-radio-button__inner){padding:10px 18px;border:0;color:var(--av4-muted);background:var(--av4-soft);box-shadow:none}
+.finance-tools :deep(.el-radio-button.is-active .el-radio-button__inner){background:var(--av4-card);color:var(--av4-ink);font-weight:600;box-shadow:0 2px 8px #51456816}
 .finance-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}
 .finance-tools strong{margin-right:auto}.finance-tools small{font-weight:400;color:var(--el-text-color-secondary);margin-left:10px}
 .profile-form,.profile-form label{display:grid;gap:12px}
+.profile-context { margin-bottom:22px; color:var(--el-text-color-secondary); font-size:13px; }
+.profile-tip { margin-top:18px; padding:14px 18px; border-radius:10px; font-size:12px; background:var(--el-color-primary-light-9); }
 .profile-row{padding:18px 0;border-bottom:1px solid var(--el-border-color);line-height:2;overflow-wrap:anywhere}
 input{padding:10px 12px;border-radius:8px;border:1px solid var(--el-border-color)}
 .invoice-wrap{overflow:auto}.invoice-wrap table{min-width:680px;width:100%}

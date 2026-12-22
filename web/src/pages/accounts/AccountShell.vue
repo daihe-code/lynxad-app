@@ -11,11 +11,12 @@
         <slot name="sidebar-context" :can-switch="canSwitch" :open-switch="openSwitch">
           <div v-if="user.me" class="account-v4__service">
             <strong>{{ accountServiceName(isTeam, user.me.tenantName, user.me.nickname) }}</strong>
-            <small>{{ isTeam ? teamRoleLabel(user.me.memberRole)+' · '+(unopened?'服务未开通':'团队共享积分') : '仅本人使用' }}</small>
+            <small>{{ isTeam ? teamRoleLabel(user.me.memberRole)+' · '+(unopened?'服务未开通':'团队共享积分') : active==='billing'?'个人工作 · 仅本人使用':'仅本人使用' }}</small>
             <span v-if="user.me.displayPlanName || active!=='billing'" class="av4-badge">{{ active==='billing' || user.paidAccess ? user.me.displayPlanName : unopened?'未开通套餐':'套餐已到期' }}</span>
             <button v-if="canSwitch" class="av4-link" type="button" @click="openSwitch">切换个人或团队</button>
           </div>
         </slot>
+        <div v-if="active==='billing'" class="subscription-aside-help"><span aria-hidden="true">✧</span>小灵和你一起<br>把投放这件事做好</div>
       </aside>
       <section class="acct-main"><div class="acct-wrap">
         <header class="acct-head" :class="{ 'acct-head--actions': $slots['head-actions'] }">

@@ -1,5 +1,5 @@
 <template>
-  <div class="app-shell" :class="{ 'campaign-shell': route.path === '/campaigns' || isReference, 'create-shell': isCreate, 'asset-shell': isAsset, 'account-shell': isAccount, 'account-reference-header': route.path === '/accounts', 'reference-content': isReference, 'reference-header': usesReferenceHeader }">
+  <div class="app-shell" :class="{ 'campaign-shell': route.path === '/campaigns' || isReference, 'create-shell': isCreate, 'asset-shell': isAsset, 'account-shell': isAccount, 'account-reference-header': route.path === '/accounts', 'subscription-header': route.path === '/subscription', 'reference-content': isReference, 'reference-header': usesReferenceHeader }">
     <header class="topbar" :class="{ 'campaign-list-topbar': showAdvertisingAccount }">
       <div class="topbar-inner">
       <div class="left">
@@ -18,7 +18,7 @@
         <button v-if="usesReferenceHeader" class="nav-toggle" type="button" :aria-label="navOpen ? '收起导航' : '展开导航'" aria-controls="app-navigation" :aria-expanded="navOpen" @click="navOpen = !navOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg></button>
         <WorkspacePicker v-if="!isAccount" />
         <AdvertisingAccountPicker v-if="showAdvertisingAccount" />
-        <AccountHeaderBalance v-if="isAccount && route.path !== '/subscription'" />
+        <AccountHeaderBalance v-if="isAccount" />
         <NotificationCenter v-if="businessWriteRole" ref="additionInbox" />
         <UserMenu />
       </div>
@@ -185,11 +185,17 @@ const active = computed(() => {
 }
 @media (max-width: 639px) { .reference-header .right { gap: 4px; } }
 @media (max-width: 639px) {
+  .subscription-header .topbar-inner { padding: 0 12px; }
+  .subscription-header :deep(.user-menu-name), .subscription-header :deep(.um-caret) { display: none; }
+  .subscription-header :deep(.account-header-balance) { display: inline-flex; font-size: 10px; padding: 5px 8px; max-width: 28vw; white-space: normal; line-height: 1.2; overflow-wrap: anywhere; }
   .reference-header .campaign-list-topbar .topbar-inner { padding: 0 12px; }
   .reference-header .campaign-list-topbar :deep(.user-menu-name) { display: none; }
   .reference-header .campaign-list-topbar :deep(.user-menu-trigger) { padding-right: 4px; }
 }
 @media (min-width: 1024px) {
+  .subscription-header .topbar { height: 76px; }
+  .subscription-header :deep(.el-menu-item) { font-size: 14px; font-weight: 600; }
+  .subscription-header :deep(.el-menu-item.is-active::after) { bottom: -23px; }
   .account-reference-header .topbar { height: 72px; }
   .account-reference-header :deep(.el-menu) { gap: 10px; }
   .account-reference-header :deep(.el-menu-item) { font-weight: 600; }

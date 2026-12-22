@@ -9,7 +9,8 @@ export interface PaymentBill {
   paymentTime: boolean; dueFen: number; paidFen?: number | null; refundedFen: number; refundPendingFen: number;
 }
 export interface BillTotals { count: number; paidFen: number; refundedFen: number; refundPendingFen: number; netFen: number }
-export interface BillPage { items: PaymentBill[]; totals: BillTotals; page: number; pageSize: number }
+export interface InvoiceBalance { status: string; availableFen: number; issuedFen: number; pendingFen: number }
+export interface BillPage { invoices?: Record<string, InvoiceBalance>; items: PaymentBill[]; totals: BillTotals; page: number; pageSize: number }
 const path = '/api/v1/billing/bills';
 const quiet = { 'X-Quiet-Request': 'true' };
 export const listPaymentBills = (filters: BillFilters,page: number,signal?: AbortSignal) =>

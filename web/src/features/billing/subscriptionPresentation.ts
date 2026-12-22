@@ -29,15 +29,17 @@ export function catalogCardPrice(sku: ContractSku, term: ContractTerm) {
   const annual = term === 'YEAR';
   const monthlyEquivalent = annual ? sku.yearFen / 12 : sku.monthFen;
   if (sku.version === 'subscription-v4.1') {
-    const price = (fen: number) => '¥' + headlinePrices.format(fen / 100);
+    const price = (fen: number) => '¥' + (annual && sku.code !== 'P0'
+      ? (fen / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : headlinePrices.format(fen / 100));
     if (sku.code === 'P0') return { headline: price(sku.monthFen), comparison: '', contract: '一次购买，体验7天', renewal: '', payment: '体验积分到期不结转' };
     const standard = sku.standardMonthFen ?? sku.monthFen;
     const promo = !annual && standard > sku.monthFen;
     return {
-      headline: price(monthlyEquivalent), comparison: standard > monthlyEquivalent ? price(standard) : '',
+      headline: price(monthlyEquivalent), comparison: standard > monthlyEquivalent ? '¥' + headlinePrices.format(standard / 100) : '',
       contract: annual ? '首年 ' + price(sku.yearFen) : (promo ? '首月 ' : '每月 ') + price(sku.monthFen),
-      renewal: annual ? '次年预计 ' + price(sku.yearFen) : '续月 ' + price(standard),
-      payment: annual ? '年付一次支付 · 以上为折合月价' : promo ? '首购优惠，次月恢复标准月价' : '按月支付 · 续订以报价为准',
+      renewal: annual ? '次年按当前价 ' + price(sku.yearFen) : '续月 ' + price(standard),
+      payment: annual ? '按年支付 · 上方为折合月价' : promo ? '首购优惠，次月恢复标准月价' : '按月支付 · 续订以报价为准',
     };
   }
   const comparison = annual ? sku.monthFen : sku.standardMonthFen;
@@ -84,14 +86,16 @@ export function benefitRows(series: ContractSeries, plans: readonly ContractSku[
     { label: '成员名额（含所有者）', values: plans.map(sku => `${formatCount(sku.members)} 人`) },
   ];
   if (plans.some(sku => sku.version === 'subscription-v4.1')) {
-    rows[0]!.label = '周期积分（体验7天 / 正式每月）';
-    const units = (cost: number, suffix: string) => plans.map(sku => formatCount(Math.floor(sku.monthlyPoints / cost)) + suffix);
-    return [...rows,
-      { label: '基础20秒720p视频', values: units(2400, ' 条') },
-      { label: '独立图片', values: units(50, ' 张') },
-      { label: '五图图文（仅图片部分）', values: units(250, ' 套') },
+    const units = (cost: number, suffix: string) => plans.map(sku => '约' + Math.floor(sku.monthlyPoints / cost) + suffix);
+    return [
+      { label: '每服务月积分', values: plans.map(sku => formatCount(sku.monthlyPoints) + (sku.code === 'P0' ? ' / 7天' : '')) },
+      { label: '可接入广告账户', values: plans.map(sku => formatCount(sku.accounts) + '个') },
+      { label: '使用人数（含所有者）', values: plans.map(sku => formatCount(sku.members) + '人') },
+      { label: '基础20秒720p视频', values: units(2400, '条') },
+      { label: '独立图片', values: units(50, '张') },
+      { label: '五图图文图片部分', values: units(250, '套') },
       { label: '推荐、盯盘等模型任务', values: plans.map(() => '按任务报价使用积分') },
-      { label: '增购积分', values: plans.map(sku => sku.code === 'P0' ? '不可增购' : '正式订阅期内可增购') },
+      { label: '积分增购', values: plans.map(sku => sku.code === 'P0' ? '暂不开放' : '有效订阅内支持') },
     ];
   }
   if (series === 'TEAM') rows.push({ label: '客户空间', values: plans.map(sku => `${formatCount(sku.spaces)} 个`) });
