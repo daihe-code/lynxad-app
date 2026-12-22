@@ -1,3 +1,21 @@
+import { productMedia } from '../src/features/delivery/materialProcessing.ts';
+test('两商品各五条，晚回执可预览但不算可投放，恢复不重复',()=>{
+  const state={materials:[],heldMaterials:[]};
+  for(const [productId,ready] of [['yoga',3],['gloves',4]]) {
+    for(let i=0;i<5;i++) {
+      const m={...material('UNCERTAIN'),productId,type:'VIDEO',id:productId+i,previewUrl:'/preview'};
+      if(i<ready)state.materials.push({...m,status:'READY',processing:undefined});
+      else state.heldMaterials.push(m);
+    }
+    const {rows,held}=productMedia(state,productId);
+    assert.equal(rows.length,5);assert.equal(rows.filter(materialIsReady).length,ready);
+    assert.ok(held.every(materialHasPreview));
+    assert.equal(materialProcessingLabel(held[0],true),'已生成 · 千川同步待确认');
+  }
+  state.materials.push({...state.heldMaterials.at(-1),status:'READY',processing:undefined});
+  assert.equal(productMedia(state,'gloves').rows.length,5);
+  assert.equal(productMedia(state,'gloves').held.length,0);
+});
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';

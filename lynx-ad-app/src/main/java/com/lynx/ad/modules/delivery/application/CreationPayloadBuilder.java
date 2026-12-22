@@ -49,6 +49,9 @@ public class CreationPayloadBuilder {
         return title==null?m.textAssetId:title;
     }
     public void materialReady(CreationState s,CreationState.Material m) {
+        validateReceipt(s,m,true);
+    }
+    void validateReceipt(CreationState s,CreationState.Material m,boolean allowAssembly) {
         var pool=s.titlePools.get(m.productId);
         var copy=pool==null?m.titles:"IMAGE".equals(m.type)?pool.cardTitles:pool.customTitles;
         if(copy.isEmpty())copy=m.titles;
@@ -58,7 +61,16 @@ public class CreationPayloadBuilder {
         switch(m.type) {
             case "VIDEO" -> {uploaded(s,m.videoAssetId,"VIDEO");uploaded(s,m.coverAssetId,"IMAGE");}
             case "IMAGE" -> {if(m.imageAssetIds.isEmpty())throw new BizException(1503,"图片素材未补齐");for(String id:m.imageAssetIds){cardImage(approved(s,id,"IMAGE"));uploaded(s,id,"IMAGE");}}
-            case "CAROUSEL" -> {if(m.carouselId==null)throw new BizException(1503,"图文尚未组装");carousels.ensure(new TenantId(s.tenantId),m.carouselId,s.accountId);}
+            case "CAROUSEL" -> {
+                if(m.carouselId==null)throw new BizException(1503,"图文尚未组装");
+                var tenant=new TenantId(s.tenantId);
+                if(allowAssembly)carousels.ensure(tenant,m.carouselId,s.accountId);
+                else {
+                    var receipt=carousels.receipt(tenant,m.carouselId,s.accountId);
+                    if(!"SUCCEEDED".equals(receipt.status())||receipt.objectId()==null||receipt.objectId().isBlank())
+                        throw new BizException(1503,"图文同步尚未确认");
+                }
+            }
             default -> throw new BizException(1503,"不支持的投放素材类型");
         }
     }

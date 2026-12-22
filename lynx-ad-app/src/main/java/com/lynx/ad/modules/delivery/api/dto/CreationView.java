@@ -28,7 +28,7 @@ public record CreationView(
         ContentEditView contentEdit,String contentEditDraftId,boolean productSelectionLocked,
         List<MaterialVersionView> materialVersions,RevisionView materialRevision,TitleGenerationView titleGeneration,MaterialOutcome materialOutcome,Boolean publishedMaterialsCurrent,
         CreationState.VideoStyle generationVideoStyle,CreationState.BatchGenerationCounts generationRequestedCounts,boolean supportRedoActive,
-        List<ProductProgress> productProgress) {
+        List<ProductProgress> productProgress,List<MaterialView> heldMaterials) {
 
     public record ProductProgress(String productId,String status,int progress,List<String> readyIds){}
     private static List<ProductProgress> progressForProducts(CreationState s){
@@ -46,18 +46,21 @@ public record CreationView(
 
     public static CreationView of(CreationState s) {
         var names=com.lynx.ad.modules.delivery.domain.service.MaterialDisplayNames.of(s);
+        boolean generated=completedBatch(s);
+        String message=generated?(s.materials.stream().anyMatch(m->CreationSyncRecovery.held(s,m))
+                ?"素材已生成，部分素材暂未加入投放":"素材已就绪"):customerMessage(s);
         return new CreationView(s.planId, s.accountId, s.awemeId, s.name, s.revision, s.step,
                 s.packageVersion, s.confirmedVersion, s.smartBidType, s.budget, s.roi2Goal,
                 s.scheduleType, s.startDate, s.endDate, s.hideInAweme, List.copyOf(s.products), true,
                 "NONE", null, null, s.recommendations,
-                s.generationStatus, customerMessage(s), s.progress,
+                generated?"SUCCEEDED":s.generationStatus, message, generated?100:s.progress,
                 List.copyOf(s.generationProductIds), internalVideoStage(s.generationStage)?"media_generation":s.generationStage, List.copyOf(s.generationCounts),
                 s.generationIssues.stream().filter(i->!systemIssue(s,i.materialId())).map(CreationView::customerIssue).toList(), s.activeMaterials().stream()
                         .filter(material->!s.awaitingBatchDelivery()||!s.engineJobId.equals(material.engineJobId))
                         .map(material->MaterialView.of(material,names.get(material.id),s)).toList(),
                 s.publishStatus, s.publishKey, s.qcPlanId, s.publishError,
                 s.generationAdditions.stream().map(r->AdditionView.of(r,systemIssue(s,r.materialId))).toList(),
-                ProductBasicAnalysisService.analyze(s.products), 0, MaterialProcessing.generationResult(s),s.regenerationRetryAt,titlePools(s),s.publishRecovery,null,s.materialEdit==null?null:new MaterialEditView(s.materialEdit.status,s.materialEdit.message),
+                ProductBasicAnalysisService.analyze(s.products), 0, generated?"SUCCEEDED":MaterialProcessing.generationResult(s),s.regenerationRetryAt,titlePools(s),s.publishRecovery,null,s.materialEdit==null?null:new MaterialEditView(s.materialEdit.status,s.materialEdit.message),
                 s.generationSelection==null?null:List.copyOf(s.generationSelection),s.reachedStep(),List.copyOf(s.generationPendingProductIds),s.selectionChange,
                 contentEdit(s),s.publishedEditDraftId,
                 com.lynx.ad.modules.delivery.domain.service.CreationProductSelection.locked(s),
@@ -67,9 +70,38 @@ public record CreationView(
                         "FAILED".equals(s.titleGeneration.status)?GENERATION_FAILED:s.titleGeneration.message,
                         s.titleGeneration.requestId,s.titleGeneration.productId,s.titleGeneration.kind,s.titleGeneration.addition,s.titleGeneration.addition?null:s.titleGeneration.original),outcome(s),s.publishedMaterialsCurrent,s.generationVideoStyle,s.generationRequestedCounts,
                 s.generationRetry!=null&&s.generationRetry.supportCaseId!=null
-                        &&java.util.Set.of("SUPPORT_QUEUED","SENDING","ACCEPTED").contains(s.generationRetry.status),progressForProducts(s));
+                        &&java.util.Set.of("SUPPORT_QUEUED","SENDING","ACCEPTED").contains(s.generationRetry.status),progressForProducts(s),
+                s.materials.stream().filter(m->CreationSyncRecovery.held(s,m))
+                        .filter(m->!s.awaitingBatchDelivery()||!s.engineJobId.equals(m.engineJobId))
+                        .map(m->MaterialView.of(m,names.get(m.id),s)).toList());
     }
     private static boolean systemIssue(CreationState s,String id){return id!=null&&s.materials.stream().anyMatch(m->id.equals(m.id)&&CreationSyncRecovery.systemIssue(m));}
+    // A terminal generation receipt is not a delivery receipt. Do not change
+    // the worker/settlement state or hide a real failed slot, edit or retry.
+    private static boolean completedBatch(CreationState s){
+        if(!"FAILED".equals(s.generationStatus)||s.productRunsActive||s.pendingAdditionId!=null
+                ||s.regeneration!=null||s.generationRetry!=null||s.pendingRegenerationId!=null
+                ||s.generationBudgetDeniedReason!=null||!s.generationIssues.isEmpty()||s.generationCounts.isEmpty()
+                ||s.publishedEdit!=null||s.qcPlanId!=null)return false;
+        if(s.productRuns.isEmpty()){
+            if(s.engineJobId==null||!"succeeded".equals(s.engineTerminalStatus)
+                    ||!s.engineJobId.equals(s.engineTerminalJobId))return false;
+        }else if(s.productRuns.values().stream().anyMatch(r->r.job==null||!"succeeded".equals(r.terminal)
+                ||!r.job.equals(r.terminalJob)||r.denied!=null||r.retry!=null))return false;
+        boolean media=false;
+        for(var count:s.generationCounts){
+            if(count.failed()!=0||count.total()==null||count.completed()!=count.total())return false;
+            if("TITLE".equals(count.type())||count.completed()==0)continue;
+            media=true;
+            long available=s.materials.stream().filter(m->count.type().equals(m.type)&&!m.pendingVersion())
+                    .filter(m->{var run=s.productRuns.get(m.productId);
+                        return m.engineJobId!=null&&m.engineJobId.equals(run==null?s.engineJobId:run.job);})
+                    .filter(m->CreationSyncRecovery.held(s,m)||!m.excludedFromDelivery&&"READY".equals(m.status)
+                            &&m.processing!=null&&"READY".equals(m.processing.stage())).count();
+            if(available!=count.completed())return false;
+        }
+        return media;
+    }
     private static boolean internalVideoStage(String stage) {
         return "waiting_muse_account".equals(stage)||"waiting_muse_receipt".equals(stage)||"video_slot_resume".equals(stage);
     }
@@ -88,8 +120,8 @@ public record CreationView(
     private static MaterialOutcome outcome(CreationState s){
         return new MaterialOutcome(s.activeMaterials().stream().filter(m->"READY".equals(m.status)&&(m.processing==null||"READY".equals(m.processing.stage()))).count(),
                 s.activeMaterials().stream().filter(m->!"READY".equals(m.status)&&CreationSyncRecovery.systemIssue(m)).count(),
-                s.materials.stream().filter(m->!m.pendingVersion()&&m.excludedFromDelivery).count(),
-                s.materials.stream().anyMatch(m->!m.pendingVersion()&&m.excludedFromDelivery&&(m.engineMaterialId!=null||"LYNX".equals(m.source))));
+                s.materials.stream().filter(m->!m.pendingVersion()&&m.excludedFromDelivery&&!CreationSyncRecovery.held(s,m)).count(),
+                s.materials.stream().anyMatch(m->!m.pendingVersion()&&m.excludedFromDelivery&&!CreationSyncRecovery.held(s,m)&&(m.engineMaterialId!=null||"LYNX".equals(m.source))));
     }
     public record MaterialVersionView(String sourceId,MaterialView material,String decision) {}
     public record RevisionView(String requestId,String sourceId,String materialId,String status,java.math.BigDecimal chargedPoints,String error) {
@@ -147,6 +179,10 @@ public record CreationView(
             boolean currentGeneration=job!=null&&job.equals(m.engineJobId)&&plan!=null&&plan.equals(m.enginePlanId);
             boolean preview=currentGeneration&&m.enginePreviewAvailable&&!m.excludedFromDelivery&&!m.pendingVersion()&&!state.removedMaterialIds.contains(m.id);
             var processing=CreationSyncRecovery.customerProgress(m);
+            if(CreationSyncRecovery.held(state,m)){
+                String sync=m.processing.syncStatus();
+                processing=new MaterialProcessing("SUCCEEDED","SUCCEEDED","SUCCEEDED",sync,"SYNC",null,false,List.of());
+            }
             boolean failed=!systemIssue&&"FAILED".equals(m.status)&&("GENERATION".equals(m.failureStage)
                     ||"GENERATION".equals(processing.stage())
                     ||m.failureStage==null&&(m.engineJobId!=null||m.engineMaterialId!=null));

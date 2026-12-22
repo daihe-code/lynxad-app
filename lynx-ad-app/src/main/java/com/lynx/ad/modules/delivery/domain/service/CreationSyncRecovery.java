@@ -8,6 +8,15 @@ import java.util.Set;
 public final class CreationSyncRecovery {
     private CreationSyncRecovery() {}
     private static final long WINDOW=10*60_000L;
+    /** The delivery timeout ends retries, not ownership of a generated file. */
+    public static boolean held(CreationState s,CreationState.Material m) {
+        return m.excludedFromDelivery && "SYNC".equals(m.failureStage) && m.engineMaterialId!=null
+                && m.reviewSourceId==null && m.replacesId==null && !s.removedMaterialIds.contains(m.id)
+                && s.qcPlanId==null && s.publishedEdit==null && Set.of("NONE","FAILED").contains(s.publishStatus)
+                && s.products.stream().anyMatch(p->p.qcProductId().equals(m.productId))
+                && m.processing!=null && "SUCCEEDED".equals(m.processing.storageStatus())
+                && "SUCCEEDED".equals(m.processing.reviewStatus());
+    }
     public static boolean systemIssue(CreationState.Material m) {
         var p=m.processing;
         if(p!=null&&Set.of("REJECTED","FAILED").contains(p.reviewStatus()))return false;

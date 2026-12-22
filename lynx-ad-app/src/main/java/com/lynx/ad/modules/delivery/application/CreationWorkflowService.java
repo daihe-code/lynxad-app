@@ -267,6 +267,8 @@ public class CreationWorkflowService {
             });
             assetDetails=materialProcessing.hydrate(tenant,s);
         }
+        var restored=restoreConfirmedMedia(tenant,s,assetDetails);
+        if(restored!=s){s=restored;assetDetails=materialProcessing.hydrate(tenant,s);}
         var repaired=reconcileDuplicateSelections(tenant,s,assetDetails);
         if(repaired!=s){s=repaired;assetDetails=materialProcessing.hydrate(tenant,s);}
         for(var m:s.materials) {
@@ -318,6 +320,37 @@ public class CreationWorkflowService {
                     var previous=p.setting();p.updateSetting(new DeliverySetting(previous.bidType(),previous.dailyBudget(),previous.roi2Goal(),schedule,previous.audience()));plans.save(p);
                 });
         return true;
+    }
+    // A platform lookup can succeed after the draft worker stops polling. Never
+    // restart an engine job, upload, assemble a carousel or settle a charge here.
+    private CreationState restoreConfirmedMedia(TenantId tenant,CreationState s,Map<String,AssetUploadService.Detail> hydrated) {
+        if(s.accountId==null||!CreationMaterialSelections.repairable(s)||s.productRunsActive
+                ||isSupportRedo(s)||!Set.of("FAILED","SUCCEEDED","NONE").contains(s.generationStatus))return s;
+        var confirmed=new HashSet<String>();
+        var selections=new CreationMaterialSelections(assets,tenant,hydrated);
+        for(var m:s.materials){
+            if(!CreationSyncRecovery.held(s,m)||!"SUCCEEDED".equals(m.processing.syncStatus())
+                    ||s.activeMaterials().size()+confirmed.size()>=100||selections.contains(s,m))continue;
+            try{payloads.validateReceipt(s,m,false);confirmed.add(m.id);}
+            catch(BizException notReady){/* Keep the preview separate from the publishable set. */}
+        }
+        if(confirmed.isEmpty()||teamStopping(s.tenantId))return s;
+        try{store.assertExecutionAllowed(s);}
+        catch(BizException denied){return s;} // A read-only viewer cannot change the draft.
+        try{return store.mutate(tenant.value(),s.planId,s.revision,current->{
+            if(!CreationMaterialSelections.repairable(current)||current.productRunsActive||isSupportRedo(current)
+                    ||current.publishedEdit!=null||!Objects.equals(current.accountId,s.accountId))return;
+            boolean changed=false;
+            for(var m:current.materials){
+                if(!confirmed.contains(m.id)||!m.excludedFromDelivery||!"SYNC".equals(m.failureStage)
+                        ||current.removedMaterialIds.contains(m.id)||m.pendingVersion()
+                        ||current.activeMaterials().size()>=100||selections.contains(current,m))continue;
+                m.excludedFromDelivery=false;m.status="READY";m.error=null;
+                CreationSyncRecovery.settle(m,MaterialProcessing.legacy(m),false,System.currentTimeMillis());
+                changed=true;
+            }
+            if(changed)current.mediaChanged();
+        });}catch(BizException conflict){if(conflict.code()!=1404)throw conflict;return store.get(tenant.value(),s.planId);}
     }
     private CreationState reconcileDuplicateSelections(TenantId tenant,CreationState snapshot,Map<String,AssetUploadService.Detail> hydrated) {
         if(!CreationMaterialSelections.repairable(snapshot))return snapshot;

@@ -33,8 +33,20 @@ export function canPreviewWhileSyncing(material: CreationMaterial): boolean {
   return material.enginePreviewAvailable === true && !!material.id && material.id === material.engineMaterialId
     && (material.type === 'VIDEO' || material.type === 'CAROUSEL');
 }
-export function materialProcessingLabel(material: CreationMaterial): string {
+// Held files are display-only. Publish, quotas and edit actions still use state.materials.
+export function productMedia(state: Pick<CreationState,'materials'|'heldMaterials'>, productId: string) {
+  const active = state.materials.filter(m => m.productId === productId);
+  const ids = new Set(active.map(m => m.id));
+  const held = (state.heldMaterials || []).filter(m => m.productId === productId && !ids.has(m.id));
+  return { active, held, rows: [...active, ...held] };
+}
+export function materialProcessingLabel(material: CreationMaterial, held = false): string {
   const p=material.processing;
+  if (held && p?.stage === 'SYNC' && p.generationStatus === 'SUCCEEDED') {
+    if (p.syncStatus === 'SUCCEEDED') return '已生成 · 暂未加入投放';
+    if (p.syncStatus === 'WAITING_AUTH') return '已生成 · 等待千川授权';
+    return ['FAILED','REJECTED','PAUSED'].includes(p.syncStatus) ? '已生成 · 千川同步未完成' : '已生成 · 千川同步待确认';
+  }
   if (systemSyncIssue(material)) return '素材处理中';
   if (!p) return material.status === 'READY' ? '已就绪' : '素材处理中';
   const origin=p.generationStatus === 'SUCCEEDED' ? '已生成' : p.storageStatus === 'SUCCEEDED' ? '已上传' : '素材';
