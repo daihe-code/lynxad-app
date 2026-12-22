@@ -512,7 +512,7 @@
             <div class="remake-progress-content">
               <h3 aria-live="polite">{{ taskProgress }}</h3>
               <p v-if="needsAdjustment(task.phase, task.stage) && task.stage" class="remake-muted">
-                {{ adjustmentMessage(task) }}{{ task.stage === 'output_brand_unconfirmed' ? '未交付成片，未扣积分。' : '未发起视频生成，未扣积分。' }}
+                {{ adjustmentMessage(task) }}{{ task.stage.startsWith('output_') ? '未交付成片，未扣积分。' : '未发起视频生成，未扣积分。' }}
               </p>
               <div v-if="task.plan?.script" class="remake-plan">
                 <p v-if="task.plan.hook">{{ task.plan.hook }}</p>
@@ -1002,6 +1002,7 @@ const sourceIssue: Record<string, string> = {
   source_logo: '存在无法排除的第三方标识，请调整选段或更换参考视频。',
   source_brand_position: '无法稳定跟踪第三方标识，或打码可能遮挡主体。请选择标识较少的片段。',
   output_brand_unconfirmed: '成片未通过标识检查。请调整选段或换用背景更干净的参考视频。',
+  output_safety_unconfirmed: '未能确认成片内容符合要求，请核对素材后重试。',
   source_watermark: '请调整选段或更换已获授权的无水印原片。',
   source_overlay_uncertain: '无法安全处理平台标识或复检未通过。请调整选段或使用已获授权的无水印原片。',
   source_overlay_short: '去除独立片尾后不足 4 秒，请延长正文选段。',
@@ -1051,7 +1052,7 @@ const taskProgress = computed(() => {
     masking_source: '正在遮挡参考片中的第三方标识', checking_source_mask: '正在复检参考画面',
     locating_overlay: '正在区分平台角标和署名', processing_overlay: '正在处理参考片角标和片尾',
     verifying_overlay: '正在复检参考片主体和标识', overlay_checked: '参考片复检通过',
-    source_mask_checked: '正在确认复刻方式', checking_brands: '正在检查成片标识',
+    source_mask_checked: '正在确认复刻方式', checking_brands: '正在检查成片标识', checking_output_safety: '正在核对成片内容',
     masking_brands: '正在遮挡成片中的第三方标识', checking_brand_mask: '正在复检成片标识',
     receipt_pending: '原提交结果待确认，未重复提交', submitting_video: '正在提交视频',
     received_video: '正在生成视频', composing: '正在合成',
@@ -1474,7 +1475,7 @@ async function continueSetup() {
       productPeopleMode: peopleMode, preserveSourcePeople: preserve || undefined, rightsConfirmed: rights.value,
       portraitTermsConfirmed, followSource: true,
       remake: isHappyWan.value ? { ...remake.value, ...sourceSound.value, preview: false, start: remake.value.start || 0,
-        processPlatformOverlay: rights.value && capability.value?.platformOverlaySupported === true ? true : undefined,
+        processPlatformOverlay: undefined,
         mode: !preserve && remake.value.mode === 'edit' && adaptEdit.value ? 'auto' : remake.value.mode,
         end: remake.value.end || undefined, seconds: remake.value.seconds || undefined } : undefined });
     if (!result) return;

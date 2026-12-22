@@ -1299,11 +1299,11 @@ class VideoRemakeServiceTest {
         verify(engine, never()).remake(eq("POST"), anyString(), any());
     }
 
-    @Test
-    void brandCheckFailureAfterRenderNeverResubmitsOrChargesTwice() {
+    @ParameterizedTest
+    @CsvSource({"output_brand_unconfirmed", "output_safety_unconfirmed"})
+    void outputCheckFailureAfterRenderNeverResubmitsOrChargesTwice(String stage) {
         String request = "{\"model_profile\":\"happywan_remake_v1\"}";
         var task = row("GENERATING", request);
-        String stage = "output_brand_unconfirmed";
         when(store.due()).thenReturn(List.of(task));
         when(store.claim(eq(task), anyString())).thenReturn(true);
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(

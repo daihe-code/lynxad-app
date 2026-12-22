@@ -101,6 +101,7 @@ test('复核在原任务内完成，未交付显示具体原因且不再挂起',
     source_watermark: '无水印原片', source_interference: '遮挡', source_motion: '只学拍法',
     source_visual_uncertain: '复核后仍无法确认',
     source_brand_position: '稳定跟踪', output_brand_unconfirmed: '成片未通过标识检查',
+    output_safety_unconfirmed: '未能确认成片内容',
   })) {
     assert.equal(state.needsAdjustment('FAILED', code), true);
     assert.ok(state.sourceIssue[code].includes(text));
@@ -263,19 +264,19 @@ test('新版复刻提供五种选角方式，仅不出镜可免肖像授权，�
   }
 });
 
-test('抖音角标与独立片尾不再单独勾选，按当前授权和服务能力自动开启', () => {
+test('复刻新提交不启用抖音角标跟踪，旧表单和服务能力不能自动开启', () => {
   assert.doesNotMatch(descriptor.template.content, /processPlatformOverlay|处理抖音角标和独立片尾|角标遮挡主体时/);
   assert.doesNotMatch(source, /在「设置与确认」中确认处理授权/);
   const options = descriptor.scriptSetup.content.split('remake: isHappyWan.value ? ')[1].split(' : undefined });')[0];
-  for (const [authorized, supported, expected] of [
-    [true, true, true], [false, true, undefined], [true, false, undefined], [true, undefined, undefined],
+  for (const [authorized, supported] of [
+    [true, true], [false, true], [true, false], [true, undefined],
   ]) {
     const payload = runInNewContext('(' + options + ')', {
       preserve: false, adaptEdit: { value: false }, rights: { value: authorized }, sourceSound: ref({}),
       capability: { value: { platformOverlaySupported: supported } },
-      remake: { value: { mode: 'auto', processPlatformOverlay: !expected } },
+      remake: { value: { mode: 'auto', processPlatformOverlay: true } },
     });
-    assert.equal(payload.processPlatformOverlay, expected);
+    assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(payload)), 'processPlatformOverlay'), false);
   }
 });
 
@@ -295,7 +296,7 @@ test('复刻提交直接生成，选段和旧表单数据不会开启预算确�
       rights: { value: true }, capability: { value: { platformOverlaySupported: true } }, sourceSound: ref({}),
       preserve, adaptEdit: { value: adapt }, remake: { value: { mode: 'edit', audio: 'auto' } },
     });
-    assert.equal(payload.processPlatformOverlay, true);
+    assert.equal(payload.processPlatformOverlay, undefined);
     assert.equal(payload.mode, expected);
     assert.equal(payload.preview, false);
   }

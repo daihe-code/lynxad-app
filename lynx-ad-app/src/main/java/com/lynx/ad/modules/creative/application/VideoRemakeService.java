@@ -52,7 +52,7 @@ public class VideoRemakeService {
     private static final String GENERATION_FAILED = "生成失败";
     private static final String ADJUSTMENT_PREFIX = "remake_adjust:";
     private static final String RECEIPT_PENDING = "原提交结果待确认，未重复提交";
-    private static final String OUTPUT_BRAND_ISSUE = "output_brand_unconfirmed";
+    private static final Set<String> OUTPUT_ISSUES = Set.of("output_brand_unconfirmed", "output_safety_unconfirmed");
     private static final Set<String> SOURCE_ISSUES = Set.of("source_incompatible", "source_face", "source_logo",
             "source_safety", "source_safety_uncertain", "source_edit_mismatch", "source_gallery", "source_model_ratio",
             "source_watermark", "source_overlay_uncertain", "source_overlay_short",
@@ -1053,7 +1053,7 @@ public class VideoRemakeService {
                 String stage = current.path("stage").asText("");
                 // Keep source and output checks distinct; the latter already has a generation receipt.
                 boolean adjustment = HAPPYWAN.equals(parse(task.request()).path("model_profile").asText())
-                        && (paid ? OUTPUT_BRAND_ISSUE.equals(stage)
+                        && (paid ? OUTPUT_ISSUES.contains(stage)
                                  : task.confirmation() == null && SOURCE_ISSUES.contains(stage));
                 fail(task, token, adjustment ? ADJUSTMENT_PREFIX + stage : error(current, "复刻任务执行失败"), paid);
             }
@@ -1219,7 +1219,7 @@ public class VideoRemakeService {
         if ("FAILED".equals(task.phase()) && task.error() != null
                 && task.error().startsWith(ADJUSTMENT_PREFIX)) {
             String stage = task.error().substring(ADJUSTMENT_PREFIX.length());
-            if (OUTPUT_BRAND_ISSUE.equals(stage) || (task.confirmation() == null && SOURCE_ISSUES.contains(stage)))
+            if (OUTPUT_ISSUES.contains(stage) || (task.confirmation() == null && SOURCE_ISSUES.contains(stage)))
                 return summary(task, stage);
         }
         return summary(task, null);
@@ -1273,7 +1273,7 @@ public class VideoRemakeService {
         try {
             var data = detail(task);
             String stage = data.path("stage").asText();
-            if (OUTPUT_BRAND_ISSUE.equals(stage) && HAPPYWAN.equals(parse(task.request()).path("model_profile").asText()))
+            if (OUTPUT_ISSUES.contains(stage) && HAPPYWAN.equals(parse(task.request()).path("model_profile").asText()))
                 return summary(task, stage);
             if (SOURCE_ISSUES.contains(stage) && (!stage.startsWith("source_model_")
                     || parse(task.request()).path("source_portrait_confirmed").asBoolean())) {
