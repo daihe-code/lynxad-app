@@ -9,6 +9,35 @@ const source = readFileSync(new URL('../src/pages/creatives/VideoRemakeDialog.vu
 const { descriptor } = parse(source);
 const asJs = code => ts.transpile(code, { target: ts.ScriptTarget.ES2022 });
 
+test('主站切换店铺时重置选品，迟到的旧商品响应不能覆盖当前店铺', async () => {
+  const setup = descriptor.scriptSetup.content;
+  const code = setup.slice(setup.indexOf('async function loadProducts('), setup.indexOf('let previousSettings:'));
+  const pending = [];
+  let changeAccount, resets = 0;
+  const state = Object.fromEntries(('bindingId awemeId products productsLoading productsError productPageError productPageInput '
+    + 'productTotal productPage productTotalPages selectedProduct lastDraft keyword configuring portraitTerms setupStep furthestStep')
+    .split(' ').map(key => [key, { value: undefined }]));
+  runInNewContext(asJs(code), {
+    ...state, alive: true, productRequest: 0, productQuery: '', cancelUpload() {}, resetSetup() { resets++; },
+    watch: (_, callback) => { changeAccount = callback; },
+    creationProducts: (binding, aweme) => new Promise(resolve => pending.push({ binding, aweme, resolve })),
+  });
+  state.bindingId.value = 'A';
+  state.awemeId.value = 'A1';
+  changeAccount(['A', 'A1'], []);
+  state.selectedProduct.value = { qcProductId: 'previous' };
+  state.bindingId.value = 'B';
+  state.awemeId.value = 'B2';
+  changeAccount(['B', 'B2'], ['A', 'A1']);
+  assert.equal(resets, 1);
+  assert.equal(state.selectedProduct.value, undefined);
+  assert.deepEqual(pending.map(r => [r.binding, r.aweme]), [['A', 'A1'], ['B', 'B2']]);
+  pending[1].resolve({ items: [{ qcProductId: 'new' }], total: 1 });
+  pending[0].resolve({ items: [{ qcProductId: 'old' }], total: 1 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.products.value[0].qcProductId, 'new');
+});
+
 test('重复任务：查看或关闭不新建，回执未明不能重发，明确再建绑定原 ID 和本次请求', async () => {
   const body = descriptor.scriptSetup.content.split('async function createWithReminder')[1].split('async function continueSetup')[0];
   for (const [stage, action, view, repeat] of [
@@ -173,6 +202,10 @@ const disabled = (step, fields = {}) => {
 };
 
 test('参考视频必须授权且检查完成，上传、素材库与链接分别检查来源', () => {
+  for (const step of [0, 1, 2]) {
+    assert.equal(disabled(step, { bindingId: '', portraitTerms: true }), true);
+    assert.equal(disabled(step, { awemeId: '', portraitTerms: true }), true);
+  }
   assert.equal(disabled(0, { rights: false }), true);
   assert.equal(disabled(0), false);
   assert.equal(disabled(0, { referenceMetadata: undefined }), true);

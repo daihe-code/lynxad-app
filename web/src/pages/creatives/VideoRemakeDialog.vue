@@ -39,6 +39,22 @@
             <el-button v-else type="primary" @click="loadCapability">重新检查</el-button>
           </section>
 
+          <div v-else-if="accountsLoading" class="remake-empty" role="status">正在加载广告账户…</div>
+          <section v-else-if="!bindingId || !awemeId" class="remake-access">
+            <template v-if="accountsError">
+              <p role="alert">{{ accountsError }}</p>
+              <el-button @click="advertising.load">重新加载</el-button>
+            </template>
+            <template v-else-if="!accountId && accounts.length">
+              <p>请先在页面顶部选择一个广告账户，再新建复刻。</p>
+              <el-button @click="emit('close')">返回素材中心</el-button>
+            </template>
+            <template v-else>
+              <p>{{ bindingId ? '当前千川账户暂无可用抖音号。' : '请先绑定或重新授权千川账户。' }}</p>
+              <router-link class="remake-link" to="/accounts?tab=oauth" @click="emit('close')">管理广告账户与授权</router-link>
+            </template>
+          </section>
+
           <form v-else class="remake-form" @submit.prevent>
             <ol class="remake-steps" aria-label="准备素材的步骤">
               <li v-for="(item, index) in setupSteps" :key="item" :class="{ current: setupStep === index }">
@@ -120,29 +136,7 @@
 
             <div v-else-if="choosingProduct" class="remake-step-body remake-pick-product">
               <h3>选择商品</h3>
-              <div class="remake-row">
-                <label>千川账户
-                  <select v-model="bindingId" :disabled="busy || accountsLoading">
-                    <option value="">请选择</option>
-                    <option v-for="account in activeAccounts" :key="account.accountId" :value="account.accountId">{{ account.accountName }}</option>
-                  </select>
-                </label>
-                <label>抖音账号
-                  <select v-model="awemeId" :disabled="busy || !bindingId">
-                    <option value="">请选择</option>
-                    <option v-for="aweme in awemes" :key="aweme.awemeId" :value="aweme.awemeId">{{ aweme.name }}</option>
-                  </select>
-                </label>
-              </div>
-              <p v-if="fieldError('account')" class="remake-error" role="alert">{{ fieldError('account') }}</p>
-              <div v-if="accountsError" class="remake-inline-error" role="alert">
-                {{ accountsError }}<el-button link type="primary" @click="loadAccounts">重新加载</el-button>
-              </div>
-              <router-link v-else-if="!accountsLoading && !activeAccounts.length" class="remake-link" to="/accounts?tab=oauth"
-                @click="emit('close')">去绑定千川账户</router-link>
-              <div v-else-if="bindingId && !awemes.length" class="remake-muted">该千川账户暂无可用抖音账号。</div>
-
-              <div v-if="awemeId" class="remake-catalog">
+              <div class="remake-catalog">
                 <div class="remake-search"><AssetIcon name="search" />
                   <input v-model="keyword" type="search" aria-label="搜索目标商品" placeholder="搜索商品名称 / ID" :disabled="busy"
                     @keydown.enter.prevent="searchProducts">
@@ -393,7 +387,7 @@
         </el-dialog>
       </div>
 
-      <footer v-if="panel === 'new' && sourceMatchingReady && !capabilityLoading" class="remake-actions">
+      <footer v-if="panel === 'new' && sourceMatchingReady && !capabilityLoading && !accountsLoading && bindingId && awemeId" class="remake-actions">
         <div v-if="uploadProgress" class="remake-upload-progress" role="status">
           <span>{{ uploadProgress.label }}</span>
           <el-progress v-if="uploadProgress.percent >= 0" :percentage="uploadProgress.percent" :aria-label="uploadProgress.label" />
@@ -608,11 +602,11 @@ import { useRemakeGallery } from './useRemakeGallery';
 
 const emit = defineEmits<{ close: []; saved: [] }>();
 const advertising = useAdvertisingAccountsStore();
-const { accounts, accountId, loading: accountsLoading, error: accountsError } = storeToRefs(advertising);
-const activeAccounts = computed(() => accounts.value.filter(account => account.status === 'ACTIVE'));
-const bindingId = ref(''), awemeId = ref('');
-const selectedAccount = computed(() => activeAccounts.value.find(account => account.accountId === bindingId.value));
-const awemes = computed(() => selectedAccount.value?.awemes ?? []);
+const { accounts, accountId, selectedAccount, selectedAwemeId: awemeId,
+  loading: accountsLoading, error: accountsError } = storeToRefs(advertising);
+void advertising.load();
+const bindingId = computed(() => !accountsLoading.value && !accountsError.value && selectedAccount.value?.status === 'ACTIVE'
+  ? selectedAccount.value.accountId : '');
 const products = ref<CreationProduct[]>([]), selectedProduct = ref<CreationProduct>();
 const keyword = ref(''), productPage = ref(1), productTotalPages = ref(0), productsLoading = ref(false), productsError = ref('');
 const productPageInput = ref(''), productPageError = ref('');
@@ -1094,14 +1088,8 @@ async function loadCapability() {
     if (alive && revision === capabilityRequest) capabilityLoading.value = false;
   }
 }
-async function loadAccounts() {
-  await advertising.load();
-  if (!alive || selectedAccount.value) return;
-  bindingId.value = activeAccounts.value.find(account => account.accountId === accountId.value)?.accountId
-    ?? activeAccounts.value[0]?.accountId ?? '';
-}
 async function loadProducts(page: number, query = productQuery) {
-  if (!bindingId.value || !awemeId.value || busy.value) return;
+  if (!bindingId.value || !awemeId.value) return;
   const revision = ++productRequest;
   productsLoading.value = true;
   productsError.value = '';
@@ -1146,19 +1134,11 @@ function jumpToProductPage() {
   void loadProducts(page);
 }
 function searchProducts() { void loadProducts(1, keyword.value.trim()); }
-watch(bindingId, () => {
-  awemeId.value = awemes.value.find(aweme => aweme.isPrimary)?.awemeId ?? awemes.value[0]?.awemeId ?? '';
-  for (const item of [reference.value, portraitImage.value]) {
-    if (!item) continue;
-    item.requestId = crypto.randomUUID();
-    item.uploadId = undefined;
-    item.assetId = undefined;
-    item.nextChunk = 0;
+watch([bindingId, awemeId], (_, [previousBinding]) => {
+  if (previousBinding) {
+    cancelUpload();
+    resetSetup();
   }
-  referenceLinkAssetId.value = '';
-  if (referenceSource.value === 'link') referenceMetadata.value = undefined;
-});
-watch([bindingId, awemeId], () => {
   lastDraft.value = undefined;
   ++productRequest;
   keyword.value = '';
@@ -1174,9 +1154,9 @@ watch([bindingId, awemeId], () => {
   productPageError.value = '';
   productsLoading.value = false;
   productsError.value = '';
-  furthestStep.value = Math.min(furthestStep.value, 1);
+  setupStep.value = furthestStep.value = 0;
   void loadProducts(1);
-});
+}, { immediate: true });
 let previousSettings: Pick<typeof remake.value, 'mode' | 'orientation' | 'seconds'> | undefined;
 watch(preserveSourcePeople, (preserve) => {
   if (preserve) {
@@ -1287,7 +1267,6 @@ function stepIssue(step: number) {
       { when: referenceSource.value === 'upload' && !!reference.value && referenceMetadata.value === undefined, field: 'reference', message: '正在读取视频规格，请稍候。' },
     ],
     [
-      { when: !bindingId.value || !awemeId.value, field: 'account', message: '请选择千川账户和抖音账号。' },
       { when: !selectedProduct.value, field: 'product', message: '请选择目标商品。' },
       { when: !choosingProduct.value && !photos.value.length, field: 'gallery', message: '请补充至少一张商品参考图。' },
       { when: !choosingProduct.value && useCardModel.value && (!cardModelSupported.value || !selectedCard.value),
@@ -1307,7 +1286,7 @@ function validateStep(step: number) {
   return !setupIssue.value;
 }
 const canContinue = computed(() => !busy.value && !linkBusy.value && !productsPending.value
-  && !stepIssue(setupStep.value));
+  && !!bindingId.value && !!awemeId.value && !stepIssue(setupStep.value));
 const productsPending = computed(() => choosingProduct.value && productsLoading.value);
 function back() {
   if (setupStep.value === 1 && configuring.value) configuring.value = false;
@@ -1375,7 +1354,9 @@ async function prepareReference() {
   } else if (referenceSource.value === 'library' && libraryVideo.value && !referenceLinkAssetId.value) {
     uploadProgress.value = { label: '正在检查素材库视频规格', percent: -1 };
     const item = libraryVideo.value;
-    const result = await importRemakeLibrary(bindingId.value, importId, item.id, rights.value);
+    const id = importId;
+    const result = await importRemakeLibrary(bindingId.value, id, item.id, rights.value);
+    if (id !== importId) return;
     const duration = result.durationSeconds || item.durationSec;
     const width = result.width || item.width, height = result.height || item.height;
     referenceMetadata.value = duration && width && height ? { duration, width, height } : null;
@@ -1433,7 +1414,9 @@ async function createWithReminder(input: RemakeInput) {
 }
 
 async function continueSetup() {
-  if (busy.value || linkBusy.value || productsPending.value || !sourceMatchingReady.value) return;
+  if (busy.value || linkBusy.value || productsPending.value || !sourceMatchingReady.value || !bindingId.value || !awemeId.value) return;
+  const binding = bindingId.value, aweme = awemeId.value;
+  const sameAccount = () => alive && binding === bindingId.value && aweme === awemeId.value;
   const current = setupStep.value;
   for (let step = 0; step <= current; step++) {
     if (!validateStep(step)) { setupStep.value = step; return; }
@@ -1448,15 +1431,14 @@ async function continueSetup() {
   busy.value = true;
   setupError.value = '';
   try {
-    // The account can change in the product picker; uploads are scoped to that binding.
-    if (bindingId.value) {
-      try { await prepareReference(); }
-      catch (cause) {
-        setupStep.value = 0;
-        setupIssue.value = { field: 'reference', message: message(cause) };
-        return;
-      }
+    try { await prepareReference(); }
+    catch (cause) {
+      if (!sameAccount()) return;
+      setupStep.value = 0;
+      setupIssue.value = { field: 'reference', message: message(cause) };
+      return;
     }
+    if (!sameAccount()) return;
     if (current === 0) {
       setupStep.value = 1;
       furthestStep.value = Math.max(furthestStep.value, 1);
@@ -1479,11 +1461,13 @@ async function continueSetup() {
         portraitImageId = await upload(portraitImage.value, 'image', '上传人物图');
       }
     } catch (cause) {
+      if (!sameAccount()) return;
       setupStep.value = 1;
       setupIssue.value = { field: photos.value.some(item => item.upload && !item.upload.assetId) ? 'gallery' : 'portrait',
         message: message(cause) };
       return;
     }
+    if (!sameAccount()) return;
     if (current === 1) {
       setupStep.value = furthestStep.value = 2;
       return;
@@ -1493,7 +1477,7 @@ async function continueSetup() {
       allowGeneratedActor: allowGeneratedActor.value || undefined,
       allowAlternateCard: allowAlternateCard.value || undefined } : undefined;
     uploadProgress.value = undefined;
-    const result = await createWithReminder({ requestId, bindingId: bindingId.value, awemeId: awemeId.value,
+    const result = await createWithReminder({ requestId, bindingId: binding, awemeId: aweme,
       productId: product.qcProductId, referenceId, gallery,
       portraitId: peopleMode || preserve || kling ? undefined : portraitId.value,
       portraitName: peopleMode || preserve || kling ? undefined : portraitName.value, portraitImageId,
@@ -1532,22 +1516,27 @@ async function newTask() {
   changePanel('new');
   await loadCapability();
 }
+function resetSetup() {
+  selectReference();
+  libraryVideo.value = undefined;
+  linkChoices.value = [];
+  rights.value = false;
+  portraitTerms.value = false;
+  portraitMode.value = 'auto';
+  portraitImage.value = undefined;
+  portraitId.value = portraitName.value = '';
+  configuring.value = false;
+  setupStep.value = 0;
+  Object.assign(remake.value, { mode: 'auto', audio: 'auto', orientation: 'source', instruction: '',
+    processPlatformOverlay: false,
+    reuseMusic: false, reuseVoice: false, reuseSinging: false, start: '', end: '', seconds: '' });
+  selectedProduct.value = undefined;
+}
 async function adjustSource() {
   const draft = lastDraft.value;
   if (!draft || draft.id !== task.value?.id) {
     // Never present a different, still mounted draft as this history entry.
-    selectReference();
-    libraryVideo.value = undefined;
-    rights.value = false;
-    portraitTerms.value = false;
-    portraitMode.value = 'auto';
-    portraitImage.value = undefined;
-    configuring.value = false;
-    setupStep.value = 0;
-    Object.assign(remake.value, { mode: 'auto', audio: 'auto', orientation: 'source', instruction: '',
-      processPlatformOverlay: false,
-      reuseMusic: false, reuseVoice: false, reuseSinging: false, start: '', end: '', seconds: '' });
-    selectedProduct.value = undefined;
+    resetSetup();
     await newTask();
     return;
   }
@@ -1659,7 +1648,7 @@ async function save() {
   } catch (cause) { taskError.value = message(cause); }
   finally { busy.value = false; }
 }
-onMounted(() => { void loadCapability(); void loadAccounts(); });
+onMounted(() => { void loadCapability(); });
 onUnmounted(() => { ++linkRevision; importId = crypto.randomUUID(); alive = false; clearTimeout(poll); });
 </script>
 

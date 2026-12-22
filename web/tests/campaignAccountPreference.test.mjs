@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { campaignAccountPreferenceKey, resolveCampaignAccount } from '../src/features/delivery/campaignAccountPreference.ts';
+import { campaignAccountPreferenceKey, resolveCampaignAccount, resolveCampaignAweme } from '../src/features/delivery/campaignAccountPreference.ts';
 
 const accounts = [
   { accountId: 'own', status: 'ACTIVE', authorizedByUserId: 'current' },
   { accountId: 'other', status: 'ACTIVE', authorizedByUserId: 'another' },
 ];
+
+test('复刻仅复用当前千川账户仍授权的抖音号，没有匹配时优先主号', () => {
+  const account = { ...accounts[0], awemes: [{ awemeId: 'second' }, { awemeId: 'main', isPrimary: true }] };
+  assert.equal(resolveCampaignAweme(account, 'own:second'), 'second');
+  for (const previous of ['other:second', 'own:removed', undefined])
+    assert.equal(resolveCampaignAweme(account, previous), 'main');
+  assert.equal(resolveCampaignAweme({ ...account, awemes: [account.awemes[0]] }), 'second');
+  assert.equal(resolveCampaignAweme({ ...account, status: 'EXPIRED' }, 'own:second'), '');
+  assert.equal(resolveCampaignAweme({ ...account, awemes: [] }, 'own:second'), '');
+  assert.equal(resolveCampaignAweme(undefined, 'own:second'), '');
+});
 
 test('返回页面优先恢复用户选择的账户，全部账户也是有效选择', () => {
   assert.equal(resolveCampaignAccount(accounts, 'current', 'other'), 'other');

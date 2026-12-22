@@ -3,7 +3,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -25,13 +25,19 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
                      accountLimit=10, accountsUsed=1, wallet=dict(availablePoints=15000))
         return [space] if path.endswith("/workspaces") else space
     if path.endswith("/oauth/accounts"):
-        return [dict(accountId="binding", accountName="示例店铺", platform="QIANCHUAN",
+        return [dict(accountId="other", accountName="另一店铺", platform="QIANCHUAN",
                      status="ACTIVE", credentialSource="OAUTH",
-                     awemes=[dict(awemeId="shop", nickname="示例账号", isPrimary=True)])]
+                     awemes=[dict(awemeId="other-shop", name="另一账号", isPrimary=True)]),
+                dict(accountId="binding", accountName="示例店铺", platform="QIANCHUAN",
+                     status="ACTIVE", credentialSource="OAUTH",
+                     awemes=[dict(awemeId="primary", name="主号", isPrimary=True),
+                             dict(awemeId="shop", name="已选抖音号", isPrimary=False)])]
     if path.endswith("/creative/library"):
         return dict(items=[], tabCounts=dict(video=0, image=0, carousel=0),
                     statusCounts=dict(all=0), pageInfo=dict(page=1, total=0), qianchuanBound=True)
     if path.endswith("/products"):
+        params = parse_qs(urlparse(request.url).query)
+        assert params["accountId"] == ["binding"] and params["awemeId"] == ["shop"], params
         return dict(items=[dict(name="示例运动上衣", qcProductId="123",
                                 imageUrl="https://local.test/product.svg",
                                 imageUrls=["https://local.test/product.svg?card=2"])], total=1)
@@ -42,8 +48,10 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
                     platformOverlaySupported=fallback_supported,
                     pointsPerSecond={"720p": 65}, availablePoints=15000)
     if path.endswith("/uploads/link"):
+        assert parse_qs(urlparse(request.url).query)["bindingId"] == ["binding"]
         return dict(assetId="issued", durationSeconds=17, width=720, height=1280, status="ready")
     if path.endswith("/video-remakes") and request.method == "POST":
+        assert request.post_data_json["bindingId"] == "binding" and request.post_data_json["awemeId"] == "shop"
         submissions.append(request.post_data_json)
         return dict(id="task", phase="PLANNING")
     history = [
@@ -96,10 +104,26 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
         return r.fulfill(path=asset if asset.is_file() else DIST / "index.html")
 
     page.context.route("**/*", route)
-    page.add_init_script("localStorage.setItem('lynx.token','fixture')")
+    page.add_init_script("""{
+        localStorage.setItem('lynx.token','fixture');
+        const scope = JSON.stringify(['sample', 'owner']);
+        localStorage.setItem('lynx.campaign.account:' + scope, 'binding');
+        localStorage.setItem('lynx.creation.inputs.v1:account:' + encodeURIComponent(scope),
+            JSON.stringify({accountId: 'binding', awemeId: 'shop', savedAt: Date.now()}));
+    }""")
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
         page.goto("https://local.test/creatives")
+        if width == 1440:
+            picker = page.locator(".campaign-account-select")
+            picker.click()
+            page.get_by_role("option", name="全部广告账户").click()
+            page.get_by_text("爆款复刻", exact=True).first.click()
+            expect(page.locator(".remake-access")).to_contain_text("请先在页面顶部选择")
+            expect(page.locator(".remake-submit")).to_have_count(0)
+            page.get_by_role("button", name="返回素材中心").click()
+            picker.click()
+            page.get_by_role("option", name=re.compile("示例店铺")).click()
         page.get_by_text("爆款复刻", exact=True).first.click()
         page.get_by_text("粘贴链接", exact=True).click()
         page.locator(".remake-link-import input").fill("https://v.douyin.com/example/")
@@ -107,6 +131,9 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
         advance = page.locator(".remake-submit")
         advance.click()
         page.locator(".remake-product").first.click()
+        expect(page.locator(".remake-pick-product select")).to_have_count(0)
+        if width == 1280:
+            page.screenshot(path=OUT / "product-account.png", animations="disabled")
         advance.click()
         if card:
             grant = page.locator(".remake-rights-row input")

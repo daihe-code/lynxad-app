@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import { listAccounts, type AccountVo } from '@/features/identity/oauthApi';
-import { campaignAccountPreferenceKey, resolveCampaignAccount } from '@/features/delivery/campaignAccountPreference';
+import { campaignAccountPreferenceKey, resolveCampaignAccount, resolveCampaignAweme } from '@/features/delivery/campaignAccountPreference';
+import { recalledDraftAccount } from '@/features/delivery/creationDraftCache';
 import { useUserStore } from './user';
 
 export const useAdvertisingAccountsStore = defineStore('advertisingAccounts', () => {
@@ -9,6 +10,13 @@ export const useAdvertisingAccountsStore = defineStore('advertisingAccounts', ()
   const accounts = ref<AccountVo[]>([]), accountId = ref(''), ready = ref(false), loading = ref(false), error = ref('');
   const preferenceKey = computed(() => campaignAccountPreferenceKey(user.me?.tenantId, user.me?.userId));
   const selectedAccount = computed(() => accounts.value.find(account => account.accountId === accountId.value));
+  const selectedAwemeId = computed(() => {
+    let remembered: string | undefined;
+    try {
+      if (user.me?.tenantId) remembered = recalledDraftAccount(localStorage, user.me.tenantId, user.me.userId);
+    } catch { /* Storage may be disabled; use the selected account's default. */ }
+    return resolveCampaignAweme(selectedAccount.value, remembered);
+  });
   let version = 0, pending: Promise<void> | undefined;
   watch(preferenceKey, () => {
     version++; pending = undefined; accounts.value = []; accountId.value = ''; ready.value = false; loading.value = false; error.value = '';
@@ -39,5 +47,5 @@ export const useAdvertisingAccountsStore = defineStore('advertisingAccounts', ()
     accountId.value = value;
     try { if (preferenceKey.value) localStorage.setItem(preferenceKey.value, value); } catch { /* Keep this session's selection when storage is unavailable. */ }
   }
-  return { accounts, accountId, selectedAccount, ready, loading, error, preferenceKey, load, selectAccount };
+  return { accounts, accountId, selectedAccount, selectedAwemeId, ready, loading, error, preferenceKey, load, selectAccount };
 });
