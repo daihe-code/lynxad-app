@@ -30,7 +30,7 @@ const billing = ref<InstanceType<typeof SubscriptionBilling>>();
   --av4-brand: #6656f6;
   --av4-line: #eceaf5;
   --av4-ink: #24253c;
-  --av4-muted: #89879f;
+  --av4-muted: #9290a8;
   --av4-soft: #f7f5ff;
   --av4-selected: #f1edff;
   background: #f7f7fd;
@@ -50,6 +50,9 @@ const billing = ref<InstanceType<typeof SubscriptionBilling>>();
   .subscription-reference-shell :deep(.account-v4__service) { margin: 60px 10px 0; padding: 20px 0 0; border-top: 1px solid var(--av4-line); }
   .subscription-reference-shell :deep(.acct-main) { padding: 38px 0 48px; }
   .subscription-reference-shell.acct--billing.account-v4 :deep(.acct-wrap) { max-width: 1580px; padding-inline: 44px; }
+}
+@media (min-width: 1800px) {
+  .subscription-reference-shell.acct--billing.account-v4 :deep(.acct-wrap) { padding-inline: 58px; }
 }
 @media (min-width: 1024px) and (max-width: 1450px) {
   .subscription-reference-shell.acct--billing.account-v4 :deep(.acct-side) { width: 210px; }

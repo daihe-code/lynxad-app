@@ -108,6 +108,11 @@ function search(){
   applied.value=draft();void read(1);
 }
 function reset(){Object.assign(form,empty());search();}
+function showRunning(){
+  Object.assign(form,empty(),{status:'RUNNING'});
+  search();
+}
+defineExpose({showRunning});
 async function download(){
   if(dirty.value||!data.value?.totals.count||exporting.value)return;
   const filters=applied.value,scope=principal();exporting.value=true;

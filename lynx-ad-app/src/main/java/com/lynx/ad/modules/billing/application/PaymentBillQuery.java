@@ -23,7 +23,7 @@ public class PaymentBillQuery {
     private final JdbcTemplate jdbc;
     public PaymentBillQuery(JdbcTemplate jdbc){this.jdbc=jdbc;}
 
-    public enum Project { SUBSCRIPTION, UPGRADE, POINT_RECHARGE }
+    public enum Project { SUBSCRIPTION, PURCHASE, RENEWAL, UPGRADE, POINT_RECHARGE }
     public enum Status { PAID, PENDING_PAY, CANCEL_PENDING, CLOSED, REFUND_PENDING, PARTIAL_REFUND, REFUNDED, PAID_UNVERIFIED }
     public record Filter(Project project,Status status,LocalDate from,LocalDate to,String search) {
         public Filter {
@@ -88,7 +88,8 @@ public class PaymentBillQuery {
                     WHERE tenant_id=? AND status='SUCCEEDED' GROUP BY order_id
                 ), cash AS (
                     SELECT o.id,o.status AS order_status,o.cancellation_requested_at,o.payable_fen AS due_fen,
-                           CASE WHEN o.type='POINT_RECHARGE' THEN 'POINT_RECHARGE' WHEN o.type='UPGRADE' THEN 'UPGRADE' ELSE 'SUBSCRIPTION' END AS project,
+                           CASE WHEN o.type='POINT_RECHARGE' THEN 'POINT_RECHARGE' WHEN o.type='UPGRADE' THEN 'UPGRADE'
+                                WHEN q.action='NEXT' THEN 'RENEWAL' ELSE 'PURCHASE' END AS project,
                            CASE WHEN o.type='POINT_RECHARGE' THEN '工作空间积分充值'
                                 WHEN o.type='UPGRADE' THEN CONCAT(COALESCE(p.name,o.plan_code),' · 升级补差')
                                 ELSE COALESCE(p.name,o.plan_code) END AS title,
@@ -106,6 +107,7 @@ public class PaymentBillQuery {
                     LEFT JOIN approved_refunds x ON x.order_id=o.id
                     LEFT JOIN legacy_channels l ON l.order_id=o.id
                     LEFT JOIN billing_plan p ON p.code=o.plan_code
+                    LEFT JOIN billing_contract_quote q ON q.id=o.id AND q.tenant_id=o.tenant_id
                     WHERE o.tenant_id=? AND (o.payable_fen>0 OR r.receipts_fen>0)
                 ), normalized AS (
                     SELECT cash.*,CASE WHEN gross_fen>0 THEN gross_fen ELSE NULL END AS paid_fen,
@@ -119,7 +121,9 @@ public class PaymentBillQuery {
                 ), filtered AS (SELECT * FROM normalized WHERE 1=1
                 """);
         var args=new ArrayList<Object>(List.of(tenant.value(),tenant.value(),tenant.value(),tenant.value()));
-        if(filter.project()!=null){sql.append(" AND project=?");args.add(filter.project().name());}
+        // Older clients use SUBSCRIPTION for the combined purchase and renewal history.
+        if(filter.project()==Project.SUBSCRIPTION)sql.append(" AND project IN ('PURCHASE','RENEWAL')");
+        else if(filter.project()!=null){sql.append(" AND project=?");args.add(filter.project().name());}
         if(filter.status()!=null){sql.append(" AND status=?");args.add(filter.status().name());}
         if(filter.from()!=null){sql.append(" AND bill_at>=?");args.add(start(filter.from()));}
         if(filter.to()!=null){sql.append(" AND bill_at<?");args.add(start(filter.to().plusDays(1)));}

@@ -100,6 +100,24 @@ class PaymentBillHistoryIT extends AbstractContainerIT {
         assertEquals(403,response(owner,"export").path("code").asInt());
     }
 
+    @Test void separatesRenewalQuotesFromPurchasesInHistoryAndExport() throws Exception {
+        String tenant=tenant(),owner=member(tenant,"13901009906",MemberRole.OWNER);
+        String purchase=order(tenant,"FIRST_SUBSCRIBE","PAID",79900,MIDNIGHT,MIDNIGHT);
+        String renewal=order(tenant,"FIRST_SUBSCRIBE","PAID",89900,MIDNIGHT,MIDNIGHT.plusSeconds(1));
+        jdbc.update("""
+                INSERT INTO billing_contract_quote(id,tenant_id,action,sku_json,term,amount_fen,bonus_points,
+                    source_fingerprint,status,created_at,expires_at)
+                VALUES(?,?,'NEXT','{}','MONTH',89900,0,'example','FULFILLED',NOW(),NOW())
+                """,renewal,tenant);
+        var history=data(owner,"history?project=RENEWAL");
+        assertEquals(1,history.path("totals").path("count").asInt());
+        assertEquals(89900,history.path("totals").path("netFen").asInt());
+        assertEquals(renewal,history.path("items").get(0).path("id").asText());
+        assertEquals(renewal,data(owner,"export?project=RENEWAL").get(0).path("id").asText());
+        assertEquals(purchase,data(owner,"history?project=PURCHASE").path("items").get(0).path("id").asText());
+        assertEquals(2,data(owner,"export?project=SUBSCRIPTION").size());
+    }
+
     private JsonNode response(String token,String request) throws Exception {
         // URI templates are built from test-owned values; use a URI to preserve a literal percent escape.
         var result=mvc.perform(get(java.net.URI.create(PATH+request)).header("Authorization","Bearer "+token)).andReturn().getResponse();

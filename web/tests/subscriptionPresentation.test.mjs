@@ -69,20 +69,14 @@ test('四种卡片状态使用目录实付、折合月价和真实比较价，�
   assert.equal(catalogCardPrice(e2,'YEAR').contract,'首年 ¥74,088.60');
 });
 
-test('当前档位独立于预览周期，并区分续订、包年切换、升档、降档和独立团队', () => {
-  for (const [current, higher, lower] of [[p2, p3, p1], [e2, e3, e1]]) {
+test('选择按钮标识目标套餐，续订、升级或下期生效由实际报价决定', () => {
+  assert.deepEqual([p0,p1,p2,p3,e1,e2,e3].map(planAction),
+    ['购买7天体验','选择入门版','选择专业版','选择高阶版','选择标准版','选择高阶版','选择尊享版']);
+  for (const [current, higher] of [[p2, p3], [e2, e3]]) {
     const state = { workspaceSeries: current.series, current: { sku: current, term: 'MONTH' } };
     assert.equal(currentTier(state, current), true);
     assert.equal(currentTier(state, higher), false);
-    assert.equal(planAction(state, current, 'MONTH', true), '预约续订');
-    assert.equal(planAction(state, current, 'YEAR', true), '下期改为包年');
-    assert.equal(planAction(state, higher, 'MONTH', true), '查看升级补差');
-    assert.equal(planAction(state, higher, 'YEAR', true), '查看下期报价');
-    assert.equal(planAction(state, lower, 'MONTH', true), '查看下期报价');
-    assert.equal(planAction({ ...state, current: { sku: current, term: 'YEAR' } }, current, 'MONTH', true), '下期改为包月');
   }
-  assert.equal(planAction({ workspaceSeries: 'PERSONAL' }, e2, 'YEAR', false), '开通独立团队');
-  assert.equal(planAction({ workspaceSeries: 'PERSONAL', ownedTeamId: 'team' }, e2, 'YEAR', false), '进入已有团队');
 });
 
 test('套餐按钮按周期打开所选报价，待付原单独立处理且不放宽权限', () => {

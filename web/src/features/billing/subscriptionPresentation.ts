@@ -66,17 +66,8 @@ export function currentTier(state: ContractState, sku: ContractSku) {
   return state.current?.sku.series === sku.series && state.current.sku.code === sku.code;
 }
 
-export function planAction(state: ContractState, sku: ContractSku, term: ContractTerm, hasPaidSubscription: boolean) {
-  if (sku.series === 'TEAM' && state.workspaceSeries === 'PERSONAL') {
-    return state.ownedTeamId ? '进入已有团队' : '开通独立团队';
-  }
-  const current = state.current;
-  if (current && currentTier(state, sku)) return current.term === term ? '预约续订' : `下期改为${termLabel(term)}`;
-  if (current?.sku.series === sku.series && current.term === term
-    && current.sku.rank < sku.rank && current.sku.monthFen < sku.monthFen
-    && current.sku.monthlyPoints <= sku.monthlyPoints && current.sku.accounts <= sku.accounts
-    && current.sku.members <= sku.members && current.sku.spaces <= sku.spaces) return '查看升级补差';
-  return hasPaidSubscription ? '查看下期报价' : '查看订阅报价';
+export function planAction(sku: ContractSku) {
+  return sku.code === 'P0' ? '购买7天体验' : '选择' + shortPlanName(sku);
 }
 
 export function benefitRows(series: ContractSeries, plans: readonly ContractSku[]) {

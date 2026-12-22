@@ -15,18 +15,21 @@ digest=yaml.safe_load((resources/'application.yml').read_text(encoding='utf-8'))
 rules=dict(version='subscription-terms-v4.1',digest=digest,service=terms['service-terms'],refund=terms['refund-terms'],points=terms['point-terms'])
 assert hashlib.sha256('\n'.join(rules[k] for k in ('version','service','refund','points')).encode()).hexdigest()==digest
 EXPECTED={
-    1:'个人工作',2:'包年一次支付',3:'团队标准版',4:'包年一次支付',5:'¥799.00',6:'¥1,599.00',7:'¥20,389.80',
+    1:'个人工作',2:'包年一次支付',3:'选择标准版',4:'包年一次支付',5:'¥799.00',6:'¥1,599.00',7:'¥20,389.80',
     8:'¥4,999.00',9:'¥99.00',10:'确认协议后可继续付款',11:'购买 28,800 积分',12:'购买 96,000 积分',
     13:'20 秒商品视频',14:'全部使用人',15:'20 秒视频 × 120 积分 = 2400 积分',16:'暂占不等于实际扣费',17:'支付账单',
     18:'修改或删除资料不会改变已提交的开票申请',19:'申请开票',20:'渠道正在确认付款',21:'积分已到账 · +28,800 积分',
-    22:'¥1,600.00',23:'增购需要有效正式订阅',24:'实际用量超过余额怎么办',25:'变更套餐',26:'购买 28,800 积分',
-    27:'选择适合你的服务方案',28:'个人工作',29:'包年一次支付',30:'团队标准版',31:'包年一次支付',
+    22:'¥1,600.00',23:'增购需要有效正式订阅',24:'实际用量超过余额怎么办',25:'取消后续订阅',26:'购买 28,800 积分',
+    27:'选择适合你的服务方案',28:'个人工作',29:'包年一次支付',30:'选择标准版',31:'包年一次支付',
     32:'确认自动扣分预算',33:'原票号 BLUE-1',34:'积分到账状态待核对',35:'确认下期方案',
     36:'原订单支付信息暂不可用',37:'请使用支付宝扫码支付',
     38:'个人高阶版 · 下期报价',39:'个人工作',40:'原订单号：original',41:'套餐权益',42:'高阶版',43:'确认下期方案',
     44:'订单已关闭',45:'订单已关闭',46:'订单已关闭',47:'支付成功',48:'订单已关闭',49:'订单已关闭',
     50:'选择适合你的服务方案',51:'取消处理中',52:'订单已关闭',53:'确认取消',
-    54:'关联订单：order',55:'20 秒商品视频',56:'历史测试抬头',57:'积分详情',58:'查看账单与发票'
+    54:'关联订单：order',55:'20 秒商品视频',56:'历史测试抬头',57:'积分详情',58:'查看账单与发票',
+    59:'确认下期方案',60:'确认升级',61:'团队名称',62:'当前没有自动续费',63:'生成中',64:'查看原因并重试',
+    65:'查看进度',66:'增购需要有效正式订阅',67:'当前可用积分已用完',68:'订阅已到期',69:'确认到期取消',
+    70:'886,101',71:'个人专业版',72:'确认下期方案'
 }
 NOW = "2026-12-20T01:00:00Z"
 END = "2031-01-20T01:00:00Z"
@@ -45,7 +48,7 @@ PAGE_PAY=(6,11,22,35)  # start, top-up, upgrade, next term
 GATEWAY='https://openapi.alipay.com/gateway.do?method=alipay.trade.page.pay&sign=offline'
 def fixture(p, req, scene, mode):
     team = scene in (3,4,8,14,30,31)
-    active = scene not in (5,6,7,8,9)
+    active = scene not in (5,6,7,8,9,66,68)
     code = 'E1' if team else 'P0' if scene==23 else 'P2'
     plan = next(x for x in plans if x['code']==code)
     tenant = '示例协作团队' if team else '示例用户的个人服务'
@@ -88,6 +91,20 @@ def fixture(p, req, scene, mode):
                 mode['cancelling']=True
                 return dict(original,cancellationRequested=True)
             return dict(original,status='PAID' if scene==47 else 'CLOSED')
+    if scene==67:summary['wallet']['available']=0
+    if scene==68 and p.endswith('/subscription'):
+        return dict(hasPaidSubscription=False,periodEnd='2020-01-01T00:00:00Z',status='EXPIRED')
+    if scene==69 and p.endswith('/contracts'):
+        return dict(workspaceSeries='PERSONAL',
+            current=dict(sku=plan,term='MONTH',startsAt=NOW,endsAt=END,status='ACTIVE',id='c'),
+            next=dict(sku=plan,term='MONTH',startsAt=END,status='SCHEDULED',id='next',scheduledChange=True))
+    if scene==70:
+        summary.update(accountLimit=3,accountsUsed=1)
+        summary['wallet']['available']=886101
+        if p.endswith('/subscription'):return dict(hasPaidSubscription=True,planName='专业版',planCode='pro',periodStart=NOW,periodEnd=END)
+        if p.endswith('/contracts'):return dict(trialEligible=False,workspaceSeries='PERSONAL')
+    if p.endswith('/retention-options'):
+        return dict(target=plans[1],accounts=[dict(id='a',name='保留店铺',required=True)],members=[],spaces=[])
     if scene==41:me['memberRole']='MEMBER'
     if scene in (38,40,42,43):
         if scene in (38,40) and p.endswith(('/orders/pending','/check-payment')):
@@ -110,11 +127,11 @@ def fixture(p, req, scene, mode):
         q=req.post_data_json
         target=next(x for x in plans if x['code']==q['planCode'])
         mode['price']=target['yearFen' if q['term']=='YEAR' else 'monthFen']
-        if scene==22:mode['price']=160000
-        if scene in (35,38,40,43):
+        if scene in (22,60):mode['price']=160000
+        if scene in (35,38,40,43,59):
             mode['price']=target['standardMonthFen']
             target=dict(target,monthFen=mode['price'])
-        return dict(id='offer',sku=target,term=q['term'],action='UPGRADE' if scene==22 else 'NEXT' if scene in (35,38,40,42,43) else 'START',amountFen=mode['price'],bonusPoints=124800 if scene==22 else 0,
+        return dict(id='offer',sku=target,term=q['term'],action='UPGRADE' if scene in (22,60) else 'NEXT' if scene in (35,38,40,42,43,59,70,72) else 'START',amountFen=mode['price'],bonusPoints=124800 if scene in (22,60) else 0,
                     startsAt=NOW,endsAt=END,expiresAt=END,status='QUOTE')
     recharge = scene in (11,12,20,21,34)
     if p.endswith('/points/orders'):mode['price']=(1200 if scene==12 else 360)*100
@@ -147,6 +164,10 @@ def fixture(p, req, scene, mode):
     bill=dict(id='order',title='个人专业版',project='SUBSCRIPTION',status='PAID',method='WECHAT',at=NOW,
               paymentTime=True,dueFen=159900,paidFen=159900,refundedFen=0,refundPendingFen=0)
     if p.endswith('/invoices/applications'):return dict(items=[dict(id='req',orderId='order',title='历史测试抬头',kind='COMPANY',amountFen=159900,reversedFen=0,status='ISSUED',requestedAt=NOW,documentId='doc')],page=1,count=1)
+    if scene in (64,65) and p.endswith('/bills/history'):
+        inv=dict(status='开票失败' if scene==64 else '开票中',availableFen=159900 if scene==64 else 0,
+                 issuedFen=0,pendingFen=159900 if scene==65 else 0)
+        return dict(items=[bill],invoices=dict(order=inv),page=1,pageSize=10,totals=dict(count=1,netFen=159900,paidFen=159900,refundedFen=0,refundPendingFen=0))
     if p.endswith('/bills/history'):return dict(items=[bill],invoices=dict(order=dict(status='未申请',availableFen=159900,issuedFen=0,pendingFen=0)),page=1,pageSize=10,totals=dict(count=1,netFen=159900,paidFen=159900,refundedFen=0,refundPendingFen=0))
     if p.endswith('/invoices/history'):return [
         dict(id='red',operation='REVERSE',status='SUCCESS',amountFen=30000,documentNo='RED-1',originalNo='BLUE-1',createdAt=NOW),
@@ -204,7 +225,11 @@ def check_selection(page,n,calls):
     selected('P2')
     card('P0').locator('h3').click()
     selected('P0')
-    if n!=41:assert card('P0').locator('button').is_disabled()
+    if n!=41:
+        assert page.locator('.subscription-plan__action').all_inner_texts()==['购买7天体验','选择入门版','选择专业版','选择高阶版']
+        card('P0').locator('button').click()
+        page.get_by_text('体验版限首次体验',exact=True).wait_for()
+        page.locator('.modal__close').click()
     card('P1').locator('.subscription-plan__points').click()
     selected('P1')
     assert card('P2').locator('.subscription-plan__ribbon').is_visible()
@@ -212,6 +237,7 @@ def check_selection(page,n,calls):
     selected('P1')
     switch('团队协作')
     selected('E2')
+    if n!=41:assert page.locator('.subscription-plan__action').all_inner_texts()==['选择标准版','选择高阶版','选择尊享版']
     card('E3').locator('.subscription-plan__choice').check()
     selected('E3')
     switch('个人工作')
@@ -272,6 +298,7 @@ def run(browser,n):
                 mode['uncertain']=True
                 r.fulfill(json={'code':1610,'message':'渠道尚未确认取消结果，请稍后核对原订单'})
                 return
+            if p.endswith('/contracts/quotes'):mode['quote']=r.request.post_data_json
             result=fixture(p,r.request,n,mode)
             r.fulfill(json={'code':0,'data':result})
         elif (DIST/p.lstrip('/')).is_file():
@@ -285,10 +312,13 @@ def run(browser,n):
     product={5:'P1',6:'P2',7:'P2',8:'E2',9:'P0',22:'P3',35:'P2',36:'P2',37:'P2',49:'P2'}
     def click(t):page.get_by_text(t,exact=True).first.click()
     try:
-        params='?plan='+product[n] if n in product else '?recharge=1' if n==23 else '?source=test'
+        params='?plan='+product[n] if n in (36,37,49) else '?source=test'
         page.goto('https://local.test/subscription'+params+'&term='+('YEAR' if n in (2,4,7,29,31) else 'MONTH'))
         page.locator('.billing-tabs').wait_for()
         page.wait_for_timeout(270)
+        if n in product and n not in (36,37,49):
+            page.locator('[data-plan='+product[n]+'] button').click()
+        if n==23:page.locator('#subscription-recharge .obtn').click()
         if n in (38,39,40,41,42,43):check_selection(page,n,calls)
         if n==54:
             page.locator('.finance-entry button').click()
@@ -316,10 +346,83 @@ def run(browser,n):
             with page.expect_request(lambda req:'/invoices/applications?' in req.url) as reset:
                 app.get_by_text('重置',exact=True).click()
             assert 'status=' not in reset.value.url and 'search=' not in reset.value.url
+        if n==59:
+            click('选择入门版')
+            page.get_by_text('预约下期降级').wait_for()
+            click('预约变更')
+            page.get_by_text('保留店铺').wait_for()
+            click('核对保留名单并报价')
+            page.get_by_text('确认下期方案').wait_for()
+            assert mode['quote']['retention']['accounts']==['a']
+            assert page.locator('.cashier-amount').inner_text()=='¥899.00'
+        if n in (60,72):
+            click('包年')
+            click('选择高阶版')
+            page.get_by_text('年度升级需单独核价').wait_for()
+            assert 'quote' not in mode
+            click('查看本期升级' if n==60 else '下期改为包年')
+            page.locator('.cashier-agreement').wait_for()
+            assert mode['quote']['term']==('MONTH' if n==60 else 'YEAR')
+            assert mode['quote']['planCode']=='P3'
+            if n==60:assert page.locator('.cashier-amount').inner_text()=='¥1,600.00'
+        if n==61:
+            click('团队协作')
+            click('选择标准版')
+            page.get_by_text('跨系列变更').wait_for()
+            click('开通独立团队')
+            page.get_by_placeholder('输入新团队名称').wait_for()
+            assert page.get_by_role('button',name='查看报价',exact=True).is_disabled()
+            assert 'quote' not in mode
+        if n in (62,69):
+            click('管理订阅')
+            click('取消后续订阅')
+            if n==69:assert page.get_by_role('button',name='确认到期取消').is_enabled()
+            else:assert not page.get_by_role('button',name='确认到期取消').count()
+        if n==63:
+            click('积分明细')
+            click('暂占是什么？')
+            with page.expect_request(lambda r:'/points/tasks?' in r.url) as running:
+                click('查看相关记录')
+            assert 'status=RUNNING' in running.value.url
+        if n in (64,65):
+            click('账单与发票')
+            selector=page.locator('#payment-bill-filters select').first
+            for project in ('PURCHASE','RENEWAL'):
+                selector.select_option(project)
+                with page.expect_request(lambda r:'/bills/history?' in r.url) as filtered:
+                    click('查询')
+                assert 'project='+project in filtered.value.url
+            click('查看原因并重试' if n==64 else '查看进度')
+            page.get_by_text('关联订单：order').wait_for()
+        if n==66:page.locator('.subscription-overview__actions .obtn').click()
+        if n==67:
+            click('按需增购')
+            page.locator('.options .el-radio').first.wait_for()
+        if n==68:
+            click('查看续订方案')
+            page.locator('#subscription-plans').wait_for()
+        if n==70:
+            assert page.locator('.subscription-plan__action').all_inner_texts()==['购买7天体验','选择入门版','选择专业版','选择高阶版']
+            page.set_viewport_size(dict(width=1920,height=1080))
+            page.screenshot(path=OUT/'legacy-overview.png',animations='disabled')
+            page.locator('#subscription-plans').screenshot(path=OUT/'legacy-plans.png',animations='disabled')
+        if n==71:
+            click('选择专业版')
+            page.locator('.cashier-agreement').wait_for()
+            assert mode['quote']['planCode']=='P2'
+        if n>=59:
+            assert not any(p.endswith(('/checkout','/prepare','/points/orders','/cancellation')) for p in calls)
         if n==58:
-            for width in (1920,1600,1440,1366,1280,1024,768,390,360):
-                page.set_viewport_size(dict(width=width,height=900))
-                assert page.locator('body').evaluate('el=>el.scrollWidth<=innerWidth+1'),width
+            for series in ('个人工作','团队协作'):
+                page.locator('.subscription-selectors').get_by_text(series,exact=True).click()
+                for cycle in ('包月','包年'):
+                    page.locator('.subscription-selectors').get_by_text(cycle,exact=True).click()
+                    for width in (1920,1600,1440,1366,1280,1152,1024,768,390,360):
+                        page.set_viewport_size(dict(width=width,height=900))
+                        assert page.locator('body').evaluate('el=>el.scrollWidth<=innerWidth+1'),width
+                        if width>=1280:
+                            ys=page.locator('.subscription-plan__action').evaluate_all('(els)=>els.map(e=>e.getBoundingClientRect().top)')
+                            assert max(ys)-min(ys)<2,(width,series,cycle,ys)
             page.set_viewport_size(dict(width=1600,height=1050))
         if n==49:
             page.locator('.cashier-agreement input').check()
@@ -464,7 +567,7 @@ def run(browser,n):
     if EXPECTED[n] not in content:errors.append('missing '+EXPECTED[n])
     if n in (5,10,23) and any(p.endswith(('/checkout','/prepare','/points/orders')) for p in calls):errors.append('premature checkout')
     if n==34 and '积分已到账' in content:errors.append('premature credit')
-    if n==23 and page.get_by_role('button',name='增购积分',exact=True).count():errors.append('trial topup')
+    if n==23 and page.locator('.cashier, .options .el-radio').count():errors.append('trial topup')
     if n in (20,21,34) and sum(p.endswith('/prepare') for p in calls)!=1:errors.append('invalid prepare count')
     if n in (20,21,34) and sum(p.endswith('/points/orders') for p in calls)!=1:errors.append('invalid order count')
     if 'NaN' in content or 'undefined' in content:errors.append('invalid text')

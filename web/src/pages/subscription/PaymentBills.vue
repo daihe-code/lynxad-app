@@ -36,7 +36,7 @@
               <span v-if="result.invoices?.[row.id]?.availableFen" class="btable__note">可开票 {{ money(result.invoices[row.id]?.availableFen) }}</span></td>
             <td><div class="bill-actions">
               <button class="link-act" type="button" @click="emit('detail',row.id)">订单详情</button>
-              <button v-if="result.invoices?.[row.id]" class="link-act" type="button" @click="invoices?.openOrder(row.id)">{{ result.invoices[row.id]?.availableFen && !result.invoices[row.id]?.pendingFen ? '申请开票' : '查看发票' }}</button>
+              <button v-if="result.invoices?.[row.id]" class="link-act" type="button" @click="invoices?.openOrder(row.id)">{{ invoiceAction(result.invoices[row.id]) }}</button>
               <button v-if="row.status==='CANCEL_PENDING'" type="button" class="obtn" @click="openCheckout(row,true)">查看取消进度</button>
               <template v-else-if="row.status==='PENDING_PAY'">
                 <button type="button" class="obtn" @click="openCheckout(row,false)">继续付款</button>
@@ -63,7 +63,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
-import { exportPaymentBills, listPaymentBills, type BillFilters, type BillPage, type BillProject, type BillStatus, type PaymentBill } from '@/features/billing/paymentBillsApi';
+import { exportPaymentBills, listPaymentBills, type BillFilters, type BillPage, type BillProject, type BillStatus, type PaymentBill, type InvoiceBalance } from '@/features/billing/paymentBillsApi';
 import type { OrderView } from '@/features/billing/billingApi';
 import { billProjects, billStatuses, billTime, billYuan, defaultBillDates, paymentBillCsv } from '@/features/billing/paymentBillFormat';
 import { formatPlanPrice } from '@/features/billing/subscriptionPresentation';
@@ -77,6 +77,11 @@ import InvoicePanel from './InvoicePanel.vue';
 const invoices=ref<InstanceType<typeof InvoicePanel>>();
 const view=ref('payment');
 const filtersOpen=ref(true);
+function invoiceAction(invoice:InvoiceBalance){
+  if(invoice.pendingFen || invoice.status==='发票调整中')return '查看进度';
+  if(invoice.status==='开票失败')return invoice.availableFen?'查看原因并重试':'查看原因';
+  return invoice.availableFen?'申请开票':'查看发票';
+}
 const selected=ref<PaymentBill>(),cancelOnly=ref(false);
 const user=useUserStore();
 const defaults=() => ({ project: '' as BillProject | '', status: '' as BillStatus | '', search: '', ...defaultBillDates() });
