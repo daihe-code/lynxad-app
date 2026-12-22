@@ -66,14 +66,15 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
     if path.endswith("/video-remakes"):
         return history
     if path.endswith("/video-remakes/task"):
-        audio = submissions[0]["remake"]["audio"]
+        settings = submissions[0]["remake"]
+        audio = settings["audio"]
         delivered = "新同期声" if audio == "native" else "新音色配音"
         generated = empty_photo and submissions[0].get("gallery", {}).get("allowGeneratedActor") is True
         if empty_photo and not generated:
             return dict(id="task", phase="FAILED", stage="source_card_model",
                         product="示例运动上衣", createdAt="2026-12-20T12:00:00Z")
         return dict(id="task", phase="SUCCEEDED", product="示例运动上衣", createdAt="2026-12-20T12:00:00Z",
-                    requestedSound=dict(audio=audio, reuseMusic=True, reuseSinging=False, reuseVoice=False),
+                    requestedSound={k: settings[k] for k in ("audio", "reuseMusic", "reuseSinging", "reuseVoice")},
                     plan=dict(sound_summary=delivered + " · 曲库配乐",
                               platform_overlay=(dict(method="local", trimmed_seconds=3.08)
                                                 if submissions[0]["remake"].get("processPlatformOverlay") else None),
@@ -209,9 +210,10 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
                                  for label in ("保留原配乐", "保留歌曲演唱", "沿用原片音色")]
         for option in [music, singing, voice]:
             expect(option).to_be_visible()
-            expect(option).not_to_be_checked()
-        expect(singing).to_be_disabled()
-        expect(controls).to_contain_text("按需选用曲库配乐")
+            expect(option).to_be_checked()
+            expect(option).to_be_enabled()
+        expect(controls).to_contain_text("优先保留原配乐及演唱 · 优先原片音色")
+        expect(page.locator(".remake-summary")).to_contain_text("优先保留原配乐及演唱 · 优先原片音色")
         page.screenshot(path=OUT / f"default-{width}.png", animations="disabled")
         mode, audio, orientation = [controls.locator("select").nth(i) for i in range(3)]
         mode_tip = controls.locator("#remake-mode-effect")
@@ -225,8 +227,6 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             expect(mode_tip).to_contain_text("确认图中无人时由 AI 生成新模特" if enabled else "只用所选图")
             expect(page.locator(".remake-summary")).to_contain_text(
                 "无人则用 AI 新模特" if enabled else "仅使用商品卡模特")
-            music.check()
-            voice.check()
             advance.click()
             if empty_photo and not enabled:
                 expect(page.get_by_text("未发起视频生成，未扣积分", exact=False)).to_be_visible()
@@ -251,7 +251,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             assert data["gallery"]["cardModelUrl"] == "https://local.test/product.svg?card=2"
             assert data["gallery"].get("allowGeneratedActor") == (True if enabled else None)
             assert "allowAlternateCard" not in data["gallery"]
-            assert data["remake"]["reuseMusic"] and data["remake"]["reuseVoice"]
+            assert all(data["remake"][k] for k in ("reuseMusic", "reuseSinging", "reuseVoice"))
             assert not set(data).intersection({"preserveSourcePeople", "portraitImageId", "portraitId", "portraitName"})
             assert not errors, errors
             print("Verified card model", width)
@@ -265,8 +265,6 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             expect(controls.get_by_label("成片时长")).to_be_disabled()
             expect(audio).to_have_value("auto")
             expect(audio).to_be_enabled()
-            music.check()
-            voice.check()
             page.screenshot(path=OUT / f"source-confirm-{width}.png", animations="disabled")
             advance.click()
             expect(page.locator(".remake-sound-result")).to_be_visible()
@@ -275,7 +273,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             assert data["preserveSourcePeople"] and data["portraitTermsConfirmed"]
             assert not set(data).intersection({"productPeopleMode", "portraitImageId", "portraitId", "portraitName"})
             assert data["remake"] == dict(mode="edit", audio="auto", processPlatformOverlay=True, reuseMusic=True, reuseVoice=True,
-                                          reuseSinging=False, start=0, orientation="source", preview=False, instruction="")
+                                          reuseSinging=True, start=0, orientation="source", preview=False, instruction="")
             page.get_by_text("返回任务列表", exact=True).click()
             rows = page.locator(".remake-history-list li")
             pending = rows.filter(has_text="回执示例")
@@ -334,20 +332,26 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
         mode.select_option("auto")
         expect(mode_tip).to_contain_text("优先原片换品，其次参考拍法")
         expect(audio_tip).to_contain_text("原片的人声和音乐")
+        voice.uncheck()
+        page.locator(".remake-actions").get_by_role("button", name="上一步").click()
+        advance.click()
+        expect(voice).not_to_be_checked()
         for field, value in ((audio, "silent"), (mode, "idea"), (mode, "montage")):
-            music.check()
-            singing.check()
-            voice.check()
             field.select_option(value)
             for option in (music, singing, voice):
+                expect(option).to_be_visible()
                 expect(option).not_to_be_checked()
                 expect(option).to_be_disabled()
             field.select_option("auto")
-        music.check()
-        singing.check()
+            expect(music).to_be_checked()
+            expect(singing).to_be_checked()
+            expect(voice).not_to_be_checked()
         music.uncheck()
         expect(singing).not_to_be_checked()
+        expect(singing).to_be_disabled()
         music.check()
+        expect(singing).not_to_be_checked()
+        expect(singing).to_be_enabled()
         expect(controls).to_contain_text("优先保留原配乐")
         page.screenshot(path=OUT / f"music-{width}.png", animations="disabled")
         audio.select_option(selected_audio)

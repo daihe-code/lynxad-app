@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { computed, nextTick, ref, watch } from 'vue';
 import { parse } from 'vue/compiler-sfc';
 
 const source = readFileSync(new URL('../src/pages/creatives/VideoRemakeDialog.vue', import.meta.url), 'utf8');
@@ -112,26 +113,40 @@ test('复核在原任务内完成，未交付显示具体原因且不再挂起',
     /createRemake|continueSetup|resumeCheckpoint/);
 });
 
-test('原片声音分项授权，换片、撤回授权或切到静音/创意模式即清空', () => {
-  const code = descriptor.scriptSetup.content.split('const remake = ')[1].split('const rangeError = ')[0];
-  const watches = [];
-  const form = runInNewContext(asJs('const remake = ' + code + '; remake.value'), {
-    ref: value => ({ value }), computed: fn => ({ get value() { return fn(); } }),
-    watch: (_, callback) => watches.push(callback), crypto: { randomUUID: () => 'id' },
-    rights: {}, referenceLinkUrl: {}, referenceSource: {}, reference: {}, libraryVideo: {}, bindingId: {},
-    referenceLinkAssetId: {}, requestId: '', setupIssue: {},
+test('原片声音默认全选，手动取消后切换模式不重选，换片恢复默认，未授权不复用', async () => {
+  const setup = descriptor.scriptSetup.content;
+  const code = setup.slice(setup.indexOf('const defaultSound = '), setup.indexOf('const rangeError = '));
+  const options = setup.split('remake: isHappyWan.value ? ')[1].split(' : undefined });')[0];
+  const rights = ref(false), reference = ref(), referenceLinkUrl = ref(''), libraryVideo = ref();
+  const { form, payload } = runInNewContext(asJs(code + '; ({ form: remake.value, payload: () => (' + options + ') })'), {
+    ref, computed, watch, crypto, rights, reference, referenceLinkUrl, libraryVideo,
+    referenceSource: ref('upload'), bindingId: ref('binding'), referenceLinkAssetId: ref(), requestId: '', setupIssue: ref(),
+    preserve: false, adaptEdit: ref(false), capability: ref({ platformOverlaySupported: true }),
   });
-  assert.equal(form.reuseVoice || form.reuseMusic || form.reuseSinging, false);
-  const [revoke, replace, update] = watches;
-  form.reuseSinging = true;
-  update();
-  assert.equal(form.reuseSinging, false);
-  for (const reset of [() => revoke(false), replace, () => { form.audio = 'silent'; update(); },
-    () => { form.audio = 'auto'; form.mode = 'idea'; update(); }]) {
-    form.reuseVoice = form.reuseMusic = form.reuseSinging = true;
-    reset();
-    assert.equal(form.reuseVoice || form.reuseMusic || form.reuseSinging, false);
+  const check = (music, singing, voice) => {
+    const result = payload();
+    assert.deepEqual([result.reuseMusic, result.reuseSinging, result.reuseVoice], [music, singing, voice]);
+  };
+  check(false, false, false);
+  rights.value = true;
+  for (const source of [reference, referenceLinkUrl, libraryVideo]) {
+    source.value = 'new';
+    check(true, true, true);
+    form.reuseMusic = false;
+    await nextTick();
+    check(false, false, true);
+    form.reuseMusic = true;
+    form.reuseVoice = false;
+    check(true, false, false);
   }
+  for (const [key, value] of [['audio', 'silent'], ['mode', 'idea'], ['mode', 'montage']]) {
+    form[key] = value;
+    check(false, false, false);
+    form[key] = 'auto';
+    check(true, false, false);
+  }
+  rights.value = false;
+  check(false, false, false);
 });
 
 test('复刻续查只展示生成进度，不展示旧任务中的网络诊断', () => {
@@ -256,7 +271,7 @@ test('抖音角标与独立片尾不再单独勾选，按当前授权和服务�
     [true, true, true], [false, true, undefined], [true, false, undefined], [true, undefined, undefined],
   ]) {
     const payload = runInNewContext('(' + options + ')', {
-      preserve: false, adaptEdit: { value: false }, rights: { value: authorized },
+      preserve: false, adaptEdit: { value: false }, rights: { value: authorized }, sourceSound: ref({}),
       capability: { value: { platformOverlaySupported: supported } },
       remake: { value: { mode: 'auto', processPlatformOverlay: !expected } },
     });
@@ -268,7 +283,7 @@ test('复刻提交直接生成，选段和旧表单数据不会开启预算确�
   assert.doesNotMatch(descriptor.template.content, /remake\.preview|确认预算并生成|确认后再生成/);
   const options = descriptor.scriptSetup.content.split('remake: isHappyWan.value ? ')[1].split(' : undefined });')[0];
   const input = runInNewContext('(' + options + ')', {
-    rights: { value: true }, capability: { value: { platformOverlaySupported: true } },
+    rights: { value: true }, capability: { value: { platformOverlaySupported: true } }, sourceSound: ref({}),
     preserve: false, adaptEdit: { value: false },
     remake: { value: { start: 12, end: 37, seconds: 25, mode: 'reference', preview: true } },
   });
@@ -277,7 +292,7 @@ test('复刻提交直接生成，选段和旧表单数据不会开启预算确�
   assert.equal(input.end - input.start, input.seconds);
   for (const [preserve, adapt, expected] of [[true, true, 'edit'], [false, false, 'edit'], [false, true, 'auto']]) {
     const payload = runInNewContext('(' + options + ')', {
-      rights: { value: true }, capability: { value: { platformOverlaySupported: true } },
+      rights: { value: true }, capability: { value: { platformOverlaySupported: true } }, sourceSound: ref({}),
       preserve, adaptEdit: { value: adapt }, remake: { value: { mode: 'edit', audio: 'auto' } },
     });
     assert.equal(payload.processPlatformOverlay, true);

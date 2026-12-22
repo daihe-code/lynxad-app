@@ -309,12 +309,15 @@
                   </div>
                   <div class="remake-wide source-sound" role="group" aria-label="原片声音授权">
                     <div class="remake-sound-title"><AssetIcon name="audio" />原片声音<span role="status">{{ soundPlan }}</span></div>
-                    <label><input v-model="remake.reuseMusic" type="checkbox" :disabled="busy || !canReuseSound">
-                      <span><strong>保留原配乐</strong>已获剪辑及广告商用授权</span></label>
-                    <label><input v-model="remake.reuseSinging" type="checkbox" :disabled="busy || !canReuseSound || !remake.reuseMusic">
-                      <span><strong>保留歌曲演唱</strong>{{ remake.reuseMusic ? '已获原唱录音剪辑及广告商用授权' : '需先勾选「保留原配乐」' }}</span></label>
-                    <label><input v-model="remake.reuseVoice" type="checkbox" :disabled="busy || !canReuseSound">
-                      <span><strong>沿用原片音色</strong>已获本人授权用于声音复刻及广告投放</span></label>
+                    <label><input type="checkbox" :checked="sourceSound.reuseMusic" :disabled="busy || !canReuseSound"
+                      @change="remake.reuseMusic = ($event.target as HTMLInputElement).checked">
+                      <span><strong>保留原配乐</strong>需获得剪辑及广告商用授权</span></label>
+                    <label><input type="checkbox" :checked="sourceSound.reuseSinging" :disabled="busy || !sourceSound.reuseMusic"
+                      @change="remake.reuseSinging = ($event.target as HTMLInputElement).checked">
+                      <span><strong>保留歌曲演唱</strong>{{ sourceSound.reuseMusic ? '需获得原唱录音剪辑及广告商用授权' : '需先勾选「保留原配乐」' }}</span></label>
+                    <label><input type="checkbox" :checked="sourceSound.reuseVoice" :disabled="busy || !canReuseSound"
+                      @change="remake.reuseVoice = ($event.target as HTMLInputElement).checked">
+                      <span><strong>沿用原片音色</strong>需本人授权用于声音复刻及广告投放</span></label>
                     <p class="remake-muted">{{ soundHint }}</p>
                   </div>
                   <label class="remake-wide">补充要求（可选）
@@ -689,18 +692,22 @@ const capability = ref<RemakeCapability>(), capabilityLoading = ref(true), capab
 const useKling = computed(() => capability.value?.kling4Available === true);
 const useMuse = computed(() => capability.value?.museAvailable === true);
 const isHappyWan = computed(() => capability.value?.modelProfile === 'happywan_remake_v1');
-const remake = ref({ mode: 'auto', audio: 'auto', orientation: 'source', instruction: '',
-  reuseMusic: false, reuseVoice: false, reuseSinging: false,
+const defaultSound = { reuseMusic: true, reuseVoice: true, reuseSinging: true };
+const remake = ref({ mode: 'auto', audio: 'auto', orientation: 'source', instruction: '', ...defaultSound,
   start: '' as number | '', end: '' as number | '', seconds: '' as number | '' });
 const followsSource = computed(() => !['idea', 'montage'].includes(remake.value.mode));
-const canReuseSound = computed(() => followsSource.value && remake.value.audio !== 'silent');
-watch(rights, (allowed) => {
-  if (!allowed) remake.value.reuseMusic = remake.value.reuseVoice = remake.value.reuseSinging = false;
-}, { flush: 'sync' });
+const canReuseSound = computed(() => rights.value && followsSource.value && remake.value.audio !== 'silent');
+// Keep user choices when temporarily muted, but only display and submit applicable options.
+const sourceSound = computed(() => ({
+  audio: remake.value.audio,
+  reuseMusic: canReuseSound.value && remake.value.reuseMusic,
+  reuseSinging: canReuseSound.value && remake.value.reuseMusic && remake.value.reuseSinging,
+  reuseVoice: canReuseSound.value && remake.value.reuseVoice,
+}));
 const linkPreview = ref<string>();
 const linkBusy = ref(false);
 let importId = crypto.randomUUID(), linkRevision = 0;
-watch([referenceLinkUrl, referenceSource, reference, bindingId], () => {
+watch([referenceLinkUrl, referenceSource, reference, libraryVideo, bindingId], () => {
   importId = crypto.randomUUID();
   ++linkRevision;
   linkPreview.value = undefined;
@@ -708,10 +715,9 @@ watch([referenceLinkUrl, referenceSource, reference, bindingId], () => {
   referenceLinkAssetId.value = '';
   if (referenceSource.value === 'link') referenceMetadata.value = undefined;
   remake.value.start = remake.value.end = '';
-  remake.value.reuseMusic = remake.value.reuseVoice = remake.value.reuseSinging = false;
+  Object.assign(remake.value, defaultSound);
 }, { flush: 'sync' });
 watch(remake, () => {
-  if (!canReuseSound.value) remake.value.reuseMusic = remake.value.reuseVoice = false;
   if (!remake.value.reuseMusic) remake.value.reuseSinging = false;
   requestId = crypto.randomUUID();
   if (remake.value.mode === 'montage' && remake.value.audio === 'native') remake.value.audio = 'auto';
@@ -887,11 +893,12 @@ function describeSound(choice: RemakeSound) {
   const mode = choice.audio === 'auto' ? '自动' : sounds.value[choice.audio]?.label;
   return [mode, music, choice.reuseVoice && '优先原片音色'].filter(Boolean).join(' · ');
 }
-const soundPlan = computed(() => isHappyWan.value ? describeSound(remake.value) : '按画面节奏重新配音');
+const soundPlan = computed(() => isHappyWan.value ? describeSound(sourceSound.value) : '按画面节奏重新配音');
 const soundHint = computed(() => {
   if (remake.value.audio === 'silent') return '如需使用原片声音，请先切换到非静音模式。';
   if (!followsSource.value) return selectedMode.value.label + '不支持原片声音。可切换到跟随原片、原片换品或只学拍法。';
-  if (remake.value.reuseMusic) return '仅保留已授权的声音。若无法提取原配乐，可能改用曲库配乐。';
+  if (sourceSound.value.reuseMusic) return '点击「确认生成」表示已取得所选声音的授权。若无法提取原配乐，可能改用曲库配乐。';
+  if (sourceSound.value.reuseVoice) return '点击「确认生成」表示已取得原片音色授权。未勾选原配乐时，将按需选用曲库配乐。';
   return '跟随原片节奏不会自动保留背景音乐。需要沿用时，请勾选「保留原配乐」。';
 });
 const actionLabel = computed(() => {
@@ -1212,12 +1219,6 @@ function chooseLibrary(item: LibraryItemVo) {
     ? { duration: item.durationSec, width: item.width, height: item.height } : undefined;
   furthestStep.value = 0;
 }
-watch(libraryVideo, () => {
-  importId = crypto.randomUUID();
-  referenceLinkAssetId.value = '';
-  remake.value.start = remake.value.end = '';
-  remake.value.reuseMusic = remake.value.reuseVoice = remake.value.reuseSinging = false;
-}, { flush: 'sync' });
 watch(referenceLinkUrl, (_, old) => {
   if (old) rights.value = false;
   furthestStep.value = 0;
@@ -1472,7 +1473,7 @@ async function continueSetup() {
       portraitName: peopleMode || preserve || kling ? undefined : portraitName.value, portraitImageId,
       productPeopleMode: peopleMode, preserveSourcePeople: preserve || undefined, rightsConfirmed: rights.value,
       portraitTermsConfirmed, followSource: true,
-      remake: isHappyWan.value ? { ...remake.value, preview: false, start: remake.value.start || 0,
+      remake: isHappyWan.value ? { ...remake.value, ...sourceSound.value, preview: false, start: remake.value.start || 0,
         processPlatformOverlay: rights.value && capability.value?.platformOverlaySupported === true ? true : undefined,
         mode: !preserve && remake.value.mode === 'edit' && adaptEdit.value ? 'auto' : remake.value.mode,
         end: remake.value.end || undefined, seconds: remake.value.seconds || undefined } : undefined });
@@ -1517,7 +1518,7 @@ function resetSetup() {
   configuring.value = false;
   setupStep.value = 0;
   Object.assign(remake.value, { mode: 'auto', audio: 'auto', orientation: 'source', instruction: '',
-    reuseMusic: false, reuseVoice: false, reuseSinging: false, start: '', end: '', seconds: '' });
+    ...defaultSound, start: '', end: '', seconds: '' });
   selectedProduct.value = undefined;
 }
 async function adjustSource() {
