@@ -112,8 +112,75 @@ class CreationAdditionTest {
         assertThrows(BizException.class,()->service.addition(new TenantId("tenant"),"plan",new CreationWorkflowService.Addition(0,"123","VIDEO","","request")));
         assertTrue(s.generationAdditions.isEmpty());
     }
+    private com.fasterxml.jackson.databind.node.ObjectNode plan(boolean populated) {
+        var plan=json.createObjectNode().put("ai_plan_task_id","task").put("store_id","tenant").put("platform","douyin")
+                .put("status","registered").put("context_version",1);
+        var context=plan.putObject("context");
+        context.putObject("account").put("account_id","account").put("aweme_id","aweme");
+        context.putObject("metadata").put("lingtou_plan_id","plan");
+        if(populated)context.putArray("products").addObject().put("id","123");
+        return plan;
+    }
+    private void legacyAddition(String type) {
+        s.materials.clear();s.awemeId="aweme";s.analysisStatus="NONE";s.skipProductAnalysis=true;
+        service.addition(new TenantId("tenant"),"plan",body(type,"通勤"));
+        when(engine.post(eq("/api/v1/capabilities/generation/materials/additions"),any())).thenAnswer(call->{
+            var req=json.valueToTree(call.getArgument(1));
+            assertEquals("request",req.path("request_id").asText());
+            assertEquals("task",req.path("ai_plan_task_id").asText());
+            assertEquals("https://assets.test/product.jpg",req.at("/product/image_urls/0").asText());
+            return json.valueToTree(Map.of("request_id","request","product_id","123","target",req.path("target").asText(),
+                    "ai_plan_task_id","task","job_id","new-job"));
+        });
+    }
+    @ParameterizedTest @ValueSource(strings={"VIDEO","IMAGE","CAROUSEL"})
+    void repairEmptyRegistrationBeforeFirstAddition(String type) {
+        legacyAddition(type);
+        when(engine.findForCheck("/api/v1/plan-tasks/task")).thenReturn(plan(false));
+        when(engine.confirmPlanProducts(eq("tenant"),eq("account"),eq("task"),eq(1),anyList())).thenReturn(plan(true));
+        service.process(s);
+        assertEquals("RUNNING",s.generationStatus);
+        assertEquals("new-job",s.generationAdditions.getFirst().engineJobId);
+        var flow=inOrder(engine);
+        flow.verify(engine).find(contains("/additions/request?store_id=tenant"));
+        flow.verify(engine).confirmPlanProducts(eq("tenant"),eq("account"),eq("task"),eq(1),
+                argThat(products->products.size()==1&&"123".equals(products.getFirst().get("id"))));
+        flow.verify(engine).post(endsWith("/additions"),any());
+    }
+    @Test void lostProductConfirmationRechecksBeforeGenerating() {
+        legacyAddition("VIDEO");
+        when(engine.findForCheck(any())).thenReturn(plan(false),plan(true));
+        when(engine.confirmPlanProducts(any(),any(),any(),anyInt(),any())).thenThrow(new BizException(8003,"response lost"));
+        service.process(s);
+        assertEquals("QUEUED",s.generationStatus);verify(engine,never()).post(any(),any());
+        service.process(s);
+        assertEquals("RUNNING",s.generationStatus);
+        verify(engine).confirmPlanProducts(any(),any(),any(),anyInt(),any());
+        verify(engine).post(endsWith("/additions"),any());
+    }
+    @Test void unavailableProductCheckStopsAfterTwoRetries() {
+        legacyAddition("IMAGE");
+        when(engine.findForCheck(any())).thenThrow(new BizException(8002,"HTTP 503"));
+        for(int n=0;n<4;n++)service.process(s);
+        assertEquals("FAILED",s.generationStatus);
+        assertFalse(s.generationMessage.contains("HTTP"));
+        verify(engine,times(3)).findForCheck(any());verify(engine,never()).post(any(),any());
+    }
+    @ParameterizedTest @ValueSource(strings={"/store_id","/context/account/account_id","/context/account/aweme_id",
+            "/context/metadata/lingtou_plan_id","/context/current_generation_job_id","/context_version","/context/products","/context/product_groups"})
+    void neverOverwriteUnrelatedOrAlreadyUsedPlans(String path) {
+        legacyAddition("VIDEO");
+        var existing=plan(false);
+        var parent=(com.fasterxml.jackson.databind.node.ObjectNode)existing.at(path.substring(0,path.lastIndexOf('/')));
+        parent.putArray(path.substring(path.lastIndexOf('/')+1)).addObject().put("id","other");
+        when(engine.findForCheck(any())).thenReturn(existing);
+        service.process(s);assertEquals("FAILED",s.generationStatus);
+        verify(engine,never()).confirmPlanProducts(any(),any(),any(),anyInt(),any());
+        verify(engine,never()).post(any(),any());
+    }
     @Test void submissionTimeoutQueriesReceiptWithoutPostingAgain() throws Exception {
         service.addition(new TenantId("tenant"),"plan",body("VIDEO","通勤"));
+        when(engine.findForCheck("/api/v1/plan-tasks/task")).thenReturn(plan(true));
         when(engine.post(any(),any())).thenThrow(new BizException(8003,"reply lost"));service.process(s);
         assertEquals("UNCERTAIN",s.generationStatus);
         verifyNoInteractions(notices);

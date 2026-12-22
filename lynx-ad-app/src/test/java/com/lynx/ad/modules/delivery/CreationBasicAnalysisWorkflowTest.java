@@ -1057,15 +1057,27 @@ class CreationBasicAnalysisWorkflowTest {
         assertEquals("CANCELLED",saved.get().analysisStatus);
         verify(engine,never()).post(eq("/api/v1/capabilities/perception/products/analyze"),any());
     }
-    @Test void addingOneFormatAlsoRegistersTheEngineWithoutRequiringAiAnalysis() throws Exception {
+    @ParameterizedTest @org.junit.jupiter.params.provider.CsvSource({"VIDEO,video","IMAGE,product_card","CAROUSEL,image_text"})
+    void addingOneFormatAlsoRegistersTheEngineWithoutRequiringAiAnalysis(String type,String target) throws Exception {
         saved.get().enginePlanId=null;saved.get().analysisStatus="FAILED";
-        service.addition(tenant,id,new CreationWorkflowService.Addition(1,"123","IMAGE","通勤场景","one-card"));
-        when(engine.post(eq("/api/v1/plan-tasks"),any())).thenReturn(json.readTree("{\"ai_plan_task_id\":\"registered\"}"));
-        when(engine.post(eq("/api/v1/capabilities/generation/materials/additions"),any())).thenReturn(json.readTree("{\"request_id\":\"one-card\",\"product_id\":\"123\",\"target\":\"product_card\",\"ai_plan_task_id\":\"registered\",\"job_id\":\"one-job\"}"));
+        saved.get().products.add(ProductBasicAnalysisTest.valid("3841014150906118466"));
+        service.addition(tenant,id,new CreationWorkflowService.Addition(1,"123",type,"通勤场景","one-card"));
+        var registered=json.createObjectNode().put("ai_plan_task_id","registered").put("store_id","tenant").put("platform","douyin");
+        when(engine.post(eq("/api/v1/plan-tasks"),any())).thenAnswer(call->{
+            var context=json.valueToTree(call.getArgument(1)).path("initial_context");
+            assertEquals("123",context.at("/products/0/id").asText());
+            assertEquals("3841014150906118466",context.at("/products/1/id").textValue());
+            registered.set("context",context);
+            return registered;
+        });
+        when(engine.findForCheck("/api/v1/plan-tasks/registered")).thenReturn(registered);
+        when(engine.post(eq("/api/v1/capabilities/generation/materials/additions"),any())).thenReturn(json.valueToTree(
+                Map.of("request_id","one-card","product_id","123","target",target,"ai_plan_task_id","registered","job_id","one-job")));
         service.process(copy(saved.get()));
         assertEquals("registered",saved.get().enginePlanId);assertEquals("RUNNING",saved.get().generationStatus);
         assertEquals("registered",saved.get().generationAdditions.getFirst().engineRequest.path("ai_plan_task_id").asText());
         assertEquals("one-job",saved.get().generationAdditions.getFirst().engineJobId);
+        verify(engine,never()).confirmPlanProducts(any(),any(),any(),anyInt(),any());
         verify(engine,never()).post(eq("/api/v1/capabilities/perception/products/analyze"),any());
     }
 }

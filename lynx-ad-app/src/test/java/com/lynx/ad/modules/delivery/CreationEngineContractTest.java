@@ -15,6 +15,33 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class CreationEngineContractTest {
+    @Test void versionedProductRepairUsesScopedPutWithExactIds() throws Exception {
+        var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        var json=new ObjectMapper();
+        var sent=new AtomicReference<com.fasterxml.jackson.databind.JsonNode>();
+        var headers=new AtomicReference<String>();
+        server.createContext("/api/v1/plan-tasks/task/products",e->{
+            headers.set(e.getRequestMethod()+":"+e.getRequestHeaders().getFirst("X-Workspace-Execution")+":"+e.getRequestHeaders().getFirst("X-API-Key"));
+            sent.set(json.readTree(e.getRequestBody()));
+            byte[] data="{\"context_version\":2}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            e.sendResponseHeaders(200,data.length);e.getResponseBody().write(data);e.close();
+        });
+        server.start();
+        try {
+            var props=new LynxAdProperties();props.getAi().getReview().setBaseUrl("http://127.0.0.1:"+server.getAddress().getPort());
+            var client=new CreationEngineClient(props,json,"test-key");
+            var tickets=mock(com.lynx.ad.modules.identity.application.EngineExecutionTickets.class);
+            when(tickets.header(any())).thenReturn("scoped");client.executionTickets(tickets);
+            var result=client.confirmPlanProducts("tenant","account","task",1,java.util.List.of(java.util.Map.of("id","3841014150906118466")));
+            assertEquals(2,result.path("context_version").intValue());
+            assertEquals("PUT:scoped:test-key",headers.get());
+            verify(tickets).header(sent.get());
+            assertEquals("tenant",sent.get().path("store_id").asText());
+            assertEquals("task",sent.get().path("ai_plan_task_id").asText());
+            assertEquals(1,sent.get().path("expected_version").intValue());
+            assertEquals("3841014150906118466",sent.get().at("/products/0/id").textValue());
+        }finally{server.stop(0);}
+    }
     @Test void generationServerErrorIsAmbiguousAndNeverAutomaticallyReplayed() throws Exception {
         var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);var calls=new AtomicInteger();var receivedKey=new AtomicReference<String>();
         server.createContext("/api/v1/capabilities/generation/jobs",e->{calls.incrementAndGet();receivedKey.set(e.getRequestHeaders().getFirst("X-API-Key"));e.getRequestBody().readAllBytes();e.sendResponseHeaders(500,-1);e.close();});server.start();

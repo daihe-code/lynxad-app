@@ -153,6 +153,7 @@ public class CreationState {
     public List<GenerationAddition> generationAdditions = new ArrayList<>();
     public static class GenerationAddition {
         public String id,productId,type,description,status,createdAt,engineJobId,materialId,error;
+        public int preparationRetries;
         // Read-time projection: settlement can complete after the material is available.
         public transient BigDecimal chargedPoints;
         public transient Integer billedSeconds;

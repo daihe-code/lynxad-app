@@ -35,6 +35,13 @@ public class CreationEngineClient {
     }
     public JsonNode find(String path){return exchange(path,null,true);}
     public JsonNode findForCheck(String path){return exchange(path,null,true,Duration.ofSeconds(7));}
+    /** Bind a previously empty plan without changing its task id or execution scope. */
+    public JsonNode confirmPlanProducts(String tenant,String account,String task,int version,
+                                        java.util.List<java.util.Map<String,Object>> products) {
+        var body=java.util.Map.of("store_id",tenant,"account_id",account,"ai_plan_task_id",task,
+                "expected_version",version,"products",products);
+        return exchange("/api/v1/plan-tasks/"+query(task)+"/products",body,false,Duration.ofSeconds(10),"PUT");
+    }
     public JsonNode remake(String method, String path, Object payload) {
         try {
             var request = HttpRequest.newBuilder(URI.create(base()+"/api/v1/replication/product"+path))
@@ -85,6 +92,9 @@ public class CreationEngineClient {
         return exchange(path,payload,missingAllowed,Duration.ofSeconds(240));
     }
     private JsonNode exchange(String path,Object payload,boolean missingAllowed,Duration timeout){
+        return exchange(path,payload,missingAllowed,timeout,"POST");
+    }
+    private JsonNode exchange(String path,Object payload,boolean missingAllowed,Duration timeout,String method){
         try {
             var req=HttpRequest.newBuilder(URI.create(base()+path)).timeout(timeout).header("Accept","application/json").header("X-LynxAd-Caller","lynxad-app");
             if(apiKey!=null&&!apiKey.isBlank())req.header("X-API-Key",apiKey);
@@ -101,7 +111,7 @@ public class CreationEngineClient {
                 ticket=executionTickets.header(json.valueToTree(payload));
                 if(ticket!=null)req.header("X-Workspace-Execution",ticket);
             }
-            if(payload==null)req.GET();else req.header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload),StandardCharsets.UTF_8));
+            if(payload==null)req.GET();else req.header("Content-Type","application/json").method(method,HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload),StandardCharsets.UTF_8));
             var response=http.send(req.build(),HttpResponse.BodyHandlers.ofByteArray());
             if(missingAllowed&&response.statusCode()==404)return null;
             if(response.statusCode()<200||response.statusCode()>=300) throw new BizException(payload!=null&&(response.statusCode()>=500||response.statusCode()<400||response.statusCode()==408)?8003:8002,"AI 引擎请求异常（HTTP "+response.statusCode()+"），请检查任务状态与引擎配置");

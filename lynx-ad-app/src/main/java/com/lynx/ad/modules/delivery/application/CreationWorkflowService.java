@@ -1855,6 +1855,21 @@ public class CreationWorkflowService {
         state.titlePools.put(batch.productId(),pool);
         state.mediaChanged();
     }
+    // Only preparation is retried here. Once submitting, always reconcile the original receipt.
+    private void retryAdditionPreparation(CreationState snapshot,CreationState.GenerationAddition request,BizException cause) {
+        if(!"QUEUED".equals(request.status))return;
+        if(request.preparationRetries>=2||(cause.code()!=8002&&cause.code()!=8003)){
+            failAddition(snapshot.tenantId,snapshot.planId,request.id,"商品信息暂不可用，请核对后重试");
+            return;
+        }
+        changeRun(snapshot,s->{
+            if(!request.id.equals(s.pendingAdditionId))return;
+            var current=additionRecord(s,request.id);
+            if(!"QUEUED".equals(current.status)||current.preparationRetries!=request.preparationRetries)return;
+            current.preparationRetries++;
+            s.generationMessage="正在核对商品信息";
+        });
+    }
     private void processAddition(CreationState snapshot,CreationState.GenerationAddition request) {
         String tenant=snapshot.tenantId,id=snapshot.planId,rid=request.id;
         if(teamStopping(tenant)&&"QUEUED".equals(request.status)) {
@@ -1862,14 +1877,9 @@ public class CreationWorkflowService {
         }
         if(snapshot.enginePlanId==null) {
             CreationState registered;
-            try {
-                var taskState=registerEnginePlan(snapshot);String task=taskState.enginePlanId;
-                registered=store.mutate(tenant,id,null,s->{
-                    var r=additionRecord(s,rid);
-                    ((com.fasterxml.jackson.databind.node.ObjectNode)r.engineRequest).put("ai_plan_task_id",task);
-                });
-            }catch(BizException unavailable){failAddition(tenant,id,rid,"引擎任务初始化失败，尚未提交新增素材生成，可稍后重试");return;}
-            processAddition(registered,additionRecord(registered,rid));
+            try {registered=registerEnginePlan(snapshot);}
+            catch(BizException unavailable){retryAdditionPreparation(snapshot,request,unavailable);return;}
+            if(rid.equals(registered.pendingAdditionId))processAddition(registered,additionRecord(registered,rid));
             return;
         }
         if(request.engineJobId==null) {
@@ -1879,13 +1889,24 @@ public class CreationWorkflowService {
                 if(receipt==null){
                     if(teamStopping(tenant))return; // A lost original receipt is not proof that nothing was sent.
                     if (charges!=null) try {charges.validate(tenant,snapshot.generationChargeKey);} catch (BizException denied) {failAddition(tenant,id,rid,denied.getMessage());return;}
+                    if("QUEUED".equals(request.status)&&!request.engineRequest.hasNonNull("job_id")
+                            &&!AdditionProductContext.ensure(engine,snapshot,request,engineProducts(snapshot))){
+                        failAddition(tenant,id,rid,"商品信息已变化，请核对商品后重试");return;
+                    }
+                    var dispatch=new AtomicBoolean();
                     var claimed=store.mutate(tenant,id,null,s->{
                         var r=additionRecord(s,rid);
+                        if(!rid.equals(s.pendingAdditionId)||!snapshot.enginePlanId.equals(s.enginePlanId)
+                                ||!request.status.equals(r.status)||r.engineJobId!=null)return;
                         if(workspaceLifecycle!=null&&!workspaceLifecycle.lockForDispatch(tenant))return;
-                        if(Set.of("QUEUED","SUBMITTING","UNCERTAIN").contains(r.status))r.status="SUBMITTING";
+                        if(Set.of("QUEUED","SUBMITTING","UNCERTAIN").contains(r.status)){
+                            if("QUEUED".equals(r.status)&&!r.engineRequest.hasNonNull("ai_plan_task_id"))
+                                ((com.fasterxml.jackson.databind.node.ObjectNode)r.engineRequest).put("ai_plan_task_id",s.enginePlanId);
+                            r.status="SUBMITTING";dispatch.set(true);
+                        }
                     });
-                    if(!"SUBMITTING".equals(additionRecord(claimed,rid).status)||teamStopping(tenant))return;
-                    posted=true;receipt=engine.post("/api/v1/capabilities/generation/materials/additions",request.engineRequest);
+                    if(!dispatch.get()||teamStopping(tenant))return;
+                    posted=true;receipt=engine.post("/api/v1/capabilities/generation/materials/additions",additionRecord(claimed,rid).engineRequest);
                 }
                 if(!rid.equals(receipt.path("request_id").asText())||!request.productId.equals(receipt.path("product_id").asText())||!additionTarget(request.type).equals(receipt.path("target").asText())
                         ||!snapshot.enginePlanId.equals(receipt.path("ai_plan_task_id").asText())||receipt.path("job_id").asText().isBlank()){
@@ -1894,6 +1915,7 @@ public class CreationWorkflowService {
                 String jobId=receipt.path("job_id").asText();
                 store.mutate(tenant,id,null,s->{var r=additionRecord(s,rid);r.engineJobId=jobId;r.status="RUNNING";r.error=null;s.engineJobId=jobId;s.generationStatus="RUNNING";s.generationMessage="正在生成新增素材";s.generationStage="generation";});
             }catch(BizException ex){
+                if(!posted&&"QUEUED".equals(request.status)){retryAdditionPreparation(snapshot,request,ex);return;}
                 if(posted&&ex.code()==8002){failAddition(tenant,id,rid,ex.getMessage());return;}
                 store.mutate(tenant,id,null,s->{var r=additionRecord(s,rid);r.status="UNCERTAIN";r.error="提交状态待确认，正在查询原请求";s.generationStatus="UNCERTAIN";s.generationMessage=r.error;});
             }
@@ -2250,6 +2272,7 @@ public class CreationWorkflowService {
         if(snapshot.enginePlanId!=null)return snapshot;
         String fingerprint=ProductBasicAnalysisService.fingerprint(snapshot.products);
         var response=engine.post("/api/v1/plan-tasks",Map.of("platform","douyin","store_id",snapshot.tenantId,
+                "initial_context",snapshot.pendingAdditionId==null?Map.of():Map.of("products",engineProducts(snapshot)),
                 "account",Map.of("account_id",snapshot.accountId,"aweme_id",snapshot.awemeId),
                 "operator",Map.of("user_id",snapshot.userId),"metadata",Map.of("lingtou_plan_id",snapshot.planId)));
         if(response==null||!response.isObject())throw new BizException(8002,"引擎未返回有效任务信息");
