@@ -377,12 +377,12 @@ async function saveGoal() { await run(async () => { await persistGoal(); await p
 function refreshInputSchedule() {
   const dates = resumeDraftDates(captureDraft(),today(),canRefreshCreationSchedule(state.value));start.value=dates.start;end.value=dates.end;
 }
-async function generate(ids: string[], videoStyle?: api.GenerationVideoStyle, counts?: api.BatchGenerationCounts,
+async function generate(ids: string[], counts?: api.BatchGenerationCounts,
   onInsufficient?: (message: string) => void) {
   await run(async () => {
     refreshInputSchedule();
     let next: api.CreationState;
-    try { next = await api.creationGenerate(state.value!, ids, videoStyle, counts, !!onInsufficient); }
+    try { next = await api.creationGenerate(state.value!, ids, counts, !!onInsufficient); }
     catch (error) {
       const failure = requestFailure(error, { method: 'POST' });
       if (failure.code === 1903 && onInsufficient) { onInsufficient(failure.message); return; }

@@ -98,15 +98,6 @@
         </button>
       </div>
       <template v-if="generationIds.length">
-        <fieldset v-if="requestedCounts.videos > 0" class="generation-settings" :disabled="busy || generationSubmitting">
-          <legend>视频风格</legend>
-          <div class="generation-style-options">
-            <label v-for="style in videoStyles" :key="style.value" class="generation-style-option" :class="{ 'is-selected': generationVideoStyle === style.value }">
-              <input v-model="generationVideoStyle" type="radio" :value="style.value" name="generation-video-style" />
-              {{ style.label }}
-            </label>
-          </div>
-        </fieldset>
         <fieldset class="generation-settings" :disabled="busy || generationSubmitting">
           <legend>每款商品的生成数量</legend>
           <div class="generation-quantities">
@@ -174,7 +165,7 @@ import { confirmedReplacement, revisionFor, type RevisionSubmission } from '@/fe
 import MaterialVersionDialog from './MaterialVersionDialog.vue';
 import '../reference/creative-workspace.css';
 import { creationGenerationPreview, type GenerationPreview } from '@/features/delivery/creationApi';
-import type { BatchGenerationCounts, CreationState, CreationMaterial, CreationAdditionBody, GenerationIssue, GenerationVideoStyle, creationAdd } from '@/features/delivery/creationApi';
+import type { BatchGenerationCounts, CreationState, CreationMaterial, CreationAdditionBody, GenerationIssue, creationAdd } from '@/features/delivery/creationApi';
 import { isGeneratedMaterial, materialSourceLabel } from '@/features/delivery/materialSelection';
 import { regenerationWait } from '@/features/delivery/regenerationPolicy';
 import { canPreviewWhileSyncing, canRequestPublish, materialDisplayIsReady, displayMedia, materialHasPreview, materialProcessingLabel, productMedia } from '@/features/delivery/materialProcessing';
@@ -188,7 +179,7 @@ const titleRewrite=computed(()=>props.titleRewriteStart || activeTitleRewrite(pr
 const materialEditPending = computed(() => !!props.state.materialEdit && !['SUCCEEDED','FAILED'].includes(props.state.materialEdit.status));
 const published = computed(() => !!props.state.qcPlanId || props.state.publishStatus === 'CREATED');
 const planName = defineModel<string>('planName', { required: true });
-const emit = defineEmits<{ retryVisibility:[]; addTitle:[body:TitleAddition,receipt:TitleAdditionReceipt]; retryFailure:[issue:GenerationIssue]; deleteFailure:[issue:GenerationIssue]; account:[key:string]; navigate:[step:number]; saveDraft: []; retryGeneration: [type: 'VIDEO'|'IMAGE'|'CAROUSEL']; regenerateTitle: [productId:string,kind:'CUSTOM'|'CARD',index:number,original:string]; productTitles: [productId:string,kind:'CUSTOM'|'CARD',titles:string[]]; visibility: [hideInAweme: boolean]; context: [id: string]; generate: [ids: string[], videoStyle?: GenerationVideoStyle, counts?: BatchGenerationCounts, onInsufficient?: (message: string) => void]; generateAddition: [body: CreationAdditionBody]; resolveVersion: [id: string, decision: 'REPLACE' | 'KEEP_BOTH' | 'DISCARD', sourceId: string]; action: [action: 'regenerate' | 'delete', id: string]; titles: [id: string, titles: string[]]; recheck: [id: string]; retrySync: [id: string]; verifySync: [id: string]; typography: [id: string]; prev: []; confirm: []; publish: []; cancel: []; add: [body: Parameters<typeof creationAdd>[1]]; addUploads: [body: LocalUploadBatch, receipt: UploadBatchReceipt]; uploadBatchFinished: [] }>();
+const emit = defineEmits<{ retryVisibility:[]; addTitle:[body:TitleAddition,receipt:TitleAdditionReceipt]; retryFailure:[issue:GenerationIssue]; deleteFailure:[issue:GenerationIssue]; account:[key:string]; navigate:[step:number]; saveDraft: []; retryGeneration: [type: 'VIDEO'|'IMAGE'|'CAROUSEL']; regenerateTitle: [productId:string,kind:'CUSTOM'|'CARD',index:number,original:string]; productTitles: [productId:string,kind:'CUSTOM'|'CARD',titles:string[]]; visibility: [hideInAweme: boolean]; context: [id: string]; generate: [ids: string[], counts?: BatchGenerationCounts, onInsufficient?: (message: string) => void]; generateAddition: [body: CreationAdditionBody]; resolveVersion: [id: string, decision: 'REPLACE' | 'KEEP_BOTH' | 'DISCARD', sourceId: string]; action: [action: 'regenerate' | 'delete', id: string]; titles: [id: string, titles: string[]]; recheck: [id: string]; retrySync: [id: string]; verifySync: [id: string]; typography: [id: string]; prev: []; confirm: []; publish: []; cancel: []; add: [body: Parameters<typeof creationAdd>[1]]; addUploads: [body: LocalUploadBatch, receipt: UploadBatchReceipt]; uploadBatchFinished: [] }>();
 const now = ref(Date.now()), timer = setInterval(() => { now.value = Date.now(); }, 1000);
 onUnmounted(() => clearInterval(timer));
 watch(() => props.state.regenerationRetryAt, () => { now.value = Date.now(); }, { flush: 'sync' });
@@ -440,29 +431,19 @@ onUnmounted(() => {
 const generationCandidates = computed(() => generationPromptProductIds(props.state));
 const generationProducts = computed(() => props.state.products.filter(p => generationCandidates.value.includes(p.qcProductId)));
 const generationOpen = ref(!props.readOnly && shouldPromptGeneration(props.state)), generationIds = ref(selectedGenerationProducts(props.state));
-const videoStyles = [
-  { value: 'AUTO', label: '自动匹配' }, { value: 'CREAM', label: '奶油风' },
-  { value: 'MINIMAL', label: '极简风' }, { value: 'NATURAL', label: '自然生活风' },
-  { value: 'TECH', label: '科技感' }, { value: 'RETRO', label: '复古胶片风' },
-] as const;
 const countOptions = [
-  { key: 'videos', label: '视频', max: 5 }, { key: 'productCards', label: '商品卡片', max: 10 },
-  { key: 'carousels', label: '图文', max: 10 },
+  { key: 'videos', label: '视频', max: 5 }, { key: 'productCards', label: '商品卡片', max: 5 },
+  { key: 'carousels', label: '图文', max: 5 },
 ] as const;
-function savedVideoStyle(): GenerationVideoStyle {
-  const style = props.state.generationVideoStyle;
-  return !style || style === 'PRODUCT_SHOWCASE' ? 'AUTO' : style;
-}
 function savedGenerationCounts() {
   const { videos, productCards, carousels } = props.state.generationRequestedCounts ?? { videos: 1, productCards: 1, carousels: 1 };
   const counts = { videos, productCards, carousels };
   for (const { key, max } of countOptions) counts[key] = Math.min(counts[key], max);
   return counts;
 }
-const generationVideoStyle = ref<GenerationVideoStyle>(savedVideoStyle());
 const requestedCounts = ref(savedGenerationCounts());
 const generationSubmitError = ref('');
-watch([generationIds, generationVideoStyle, requestedCounts], () => { generationSubmitError.value = ''; }, { deep: true });
+watch([generationIds, requestedCounts], () => { generationSubmitError.value = ''; }, { deep: true });
 const generationCountError = computed(() => {
   if (!generationIds.value.length) return '';
   const { videos, productCards, carousels } = requestedCounts.value;
@@ -477,7 +458,6 @@ watch(() => props.state.planId, () => {
   pendingAddition.value = undefined;
   additionProgressId.value = '';
   addOpen.value = false;
-  generationVideoStyle.value = savedVideoStyle();
   requestedCounts.value = savedGenerationCounts();
 });
 const generationPromptHandled = ref(false);
@@ -507,7 +487,7 @@ function submitGeneration() {
   generationSubmitError.value = '';
   generationSubmitting.value = true;
   // Keep the selection visible until the server has admitted and queued the task.
-  if (generationIds.value.length) emit('generate', [...generationIds.value], generationVideoStyle.value, { ...requestedCounts.value },
+  if (generationIds.value.length) emit('generate', [...generationIds.value], { ...requestedCounts.value },
     message => { generationSubmitError.value = message; });
   else { generationOpen.value = false; emit('generate', []); }
 }
@@ -590,10 +570,6 @@ watch(productId, () => { selectedId.value = ''; const first = materials.value[0]
 .generation-help { margin-top: 18px; color: #8588a5; }
 .generation-settings { border: 0; margin: 20px 0 0; padding: 0; min-width: 0; }
 .generation-settings legend { margin-bottom: 9px; font-size: 14px; font-weight: 600; }
-.generation-style-options { display: flex; flex-wrap: wrap; gap: 8px; }
-.generation-style-option { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; min-height: 36px; border: 1px solid #e0e2ef; border-radius: 8px; cursor: pointer; font-size: 13px; }
-.generation-style-option.is-selected { border-color: #575cf6; background: #f5f4ff; color: #433bd1; }
-.generation-style-option input { margin: 0; accent-color: var(--color-primary, #575cf6); }
 .generation-quantities { display: grid; grid-template-columns: repeat(3, minmax(0, 110px)); gap: 8px; }
 .generation-quantities label { display: grid; gap: 5px; font-size: 13px; color: #525570; }
 .generation-quantities select { width: 100%; height: 36px; padding: 0 8px; border: 1px solid #e0e2ef; border-radius: 8px; background: #fff; color: #1a1b2e; font: inherit; }

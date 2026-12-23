@@ -12,15 +12,16 @@ test('批次可预览时退出进度页，后台工作期间仍锁定商品', ()
   assert.equal(batchGenerationRunning({...state,batchPreviewReady:false}),true);
 });
 
-test('生成数量弹窗只选择三类媒体，旧任务标题数不带入新请求', () => {
+test('生成弹窗不选视频风格，三类媒体各限 5，旧任务超额数和标题数不带入新请求', () => {
   const step = readFileSync(new URL('../src/pages/campaigns/create/CreateMaterialsStep.vue', import.meta.url), 'utf8');
+  assert.doesNotMatch(step, /视频风格|generationVideoStyle|generation-video-style/);
   const options = step.match(/const countOptions = \[([\s\S]*?)\] as const/)[1];
-  assert.deepEqual([...options.matchAll(/key: '(\w+)'/g)].map(m => m[1]), ['videos','productCards','carousels']);
+  const limits = [...options.matchAll(/key: '(\w+)', label: '[^']+', max: (\d+)/g)].map(([,key,max]) => ({key,max:Number(max)}));
+  assert.deepEqual(limits, ['videos','productCards','carousels'].map(key => ({ key, max: 5 })));
   const saved = step.match(/function savedGenerationCounts\(\)\s*\{([\s\S]*?)\n\}/)[1];
   const counts = new Function('props','countOptions',saved)(
-    {state:{generationRequestedCounts:{videos:2,productCards:4,carousels:3,titles:8}}},
-    [{key:'videos',max:5},{key:'productCards',max:10},{key:'carousels',max:10}]);
-  assert.deepEqual(counts,{videos:2,productCards:4,carousels:3});
+    {state:{generationRequestedCounts:{videos:2,productCards:10,carousels:6,titles:8}}}, limits);
+  assert.deepEqual(counts,{videos:2,productCards:5,carousels:5});
 });
 
 test('图片先就绪时继续展示本次整批进度，等待视频图文完成后再进入确认页', () => {

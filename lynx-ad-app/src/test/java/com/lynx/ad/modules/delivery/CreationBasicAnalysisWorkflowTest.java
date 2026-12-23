@@ -279,12 +279,12 @@ class CreationBasicAnalysisWorkflowTest {
     @Test void specifiedStyleAndQuantitiesAreReservedAndSubmitted() throws Exception {
         var charges=mock(GenerationCharges.class);
         service.generationCharges(charges);
-        var counts=new CreationState.BatchGenerationCounts(5,10,10,10);
+        var counts=new CreationState.BatchGenerationCounts(5,5,5,10);
         var queued=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
                 CreationState.VideoStyle.CREAM,counts));
         assertEquals(counts,CreationView.of(copy(queued)).generationRequestedCounts());
         verify(charges).beginDelivery(eq("tenant"),anyString(),eq("account"),eq("user"),
-                eq(Map.of("video_ceiling_second",150,"narration",450,WorkspacePricing.IMAGE_UNIT,140,"title",10)));
+                eq(Map.of("video_ceiling_second",150,"narration",300,WorkspacePricing.IMAGE_UNIT,70,"title",10)));
         when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenAnswer(call->{
             var payload=json.valueToTree(call.getArgument(1));
             assertEquals("user",payload.path("generation_actor").path("user_id").asText());
@@ -292,7 +292,7 @@ class CreationBasicAnalysisWorkflowTest {
             var constraints=payload.path("constraints");
             assertEquals("cream",constraints.path("video_visual_style").asText());
             assertEquals("product_showcase",constraints.path("video_strategy").asText());
-            assertEquals(json.valueToTree(Map.of("video_count",5,"product_card_count",10,"image_count",10,"title_count",10)),
+            assertEquals(json.valueToTree(Map.of("video_count",5,"product_card_count",5,"image_count",5,"title_count",10)),
                     constraints.path("generation_counts"));
             return json.createObjectNode().put("job_id","job");
         });
@@ -322,8 +322,8 @@ class CreationBasicAnalysisWorkflowTest {
 
     @Test void quantitiesAbovePerProductLimitsAreRejectedBeforeQueueing() {
         for(var counts:List.of(new CreationState.BatchGenerationCounts(6,1,1,1),
-                new CreationState.BatchGenerationCounts(1,11,1,1),
-                new CreationState.BatchGenerationCounts(1,1,11,1),
+                new CreationState.BatchGenerationCounts(1,6,1,null),
+                new CreationState.BatchGenerationCounts(1,1,6,null),
                 new CreationState.BatchGenerationCounts(1,1,1,11))) {
             var error=assertThrows(BizException.class,()->service.generate(tenant,id,
                     new CreationWorkflowService.Generate(1,List.of("123"),CreationState.VideoStyle.CREAM,counts)));
@@ -342,9 +342,10 @@ class CreationBasicAnalysisWorkflowTest {
         service.generationCharges(charges);
         when(engine.plannedGenerationEnabled()).thenReturn(true);
         var snapshot=service.generate(tenant,id,new CreationWorkflowService.Generate(1,List.of("123"),
-                CreationState.VideoStyle.AUTO,new CreationState.BatchGenerationCounts(2,2,3,null)));
+                null,new CreationState.BatchGenerationCounts(2,2,3,null)));
         when(engine.post(eq(JOB_ROUTE+"/plan-first"),any())).thenAnswer(call->{
             var constraints=json.valueToTree(call.getArgument(1)).path("constraints");
+            assertFalse(constraints.has("video_visual_style"));
             var counts=constraints.path("generation_counts");
             assertEquals(2,counts.path("video_count").intValue());
             assertEquals(2,counts.path("product_card_count").intValue());

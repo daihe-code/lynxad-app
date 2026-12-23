@@ -732,11 +732,11 @@ public class CreationWorkflowService {
     }
 
     private static void validateBatchCounts(CreationState state,Set<String> products,CreationState.BatchGenerationCounts counts) {
-        if(counts.videos()<0||counts.videos()>5
-                ||List.of(counts.productCards(),counts.carousels(),counts.fixedTitles()).stream().anyMatch(n->n<0||n>10)
+        if(List.of(counts.videos(),counts.productCards(),counts.carousels()).stream().anyMatch(n->n<0||n>5)
+                ||counts.fixedTitles()<0||counts.fixedTitles()>10
                 ||counts.media()+counts.fixedTitles()==0)
-            throw new BizException(1503,counts.automaticTitles()?"每款商品最多生成 5 条视频、10 张商品卡片、10 条图文，至少生成一项"
-                    :"每款商品最多生成 5 条视频、10 张商品卡片、10 条图文、10 个标题，至少生成一项");
+            throw new BizException(1503,"每款商品最多生成 5 条视频、5 套商品卡片、5 套图文"
+                    +(counts.automaticTitles()?"":"、10 个标题")+"，至少生成一项");
         if(state.activeMaterials().size()+counts.media()*products.size()>100)
             throw new BizException(1503,"本次生成与已有素材合计不能超过 100 条");
         for(String product:products) {

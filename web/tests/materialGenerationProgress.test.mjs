@@ -62,7 +62,7 @@ test('余额预检错误复用数量校验提示，不清空选择或先进入�
   const wizard = readFileSync(new URL('../src/pages/campaigns/Create.vue', import.meta.url), 'utf8');
   const submit = materials.slice(materials.indexOf('function submitGeneration()'), materials.indexOf('function deferGeneration()'));
   assert.match(materials, /class="generation-count-error" role="alert">\{\{ generationCountError \|\| generationSubmitError \}\}/);
-  assert.match(submit, /emit\('generate', \[\.\.\.generationIds\.value\], generationVideoStyle\.value, \{ \.\.\.requestedCounts\.value \},/);
+  assert.match(submit, /emit\('generate', \[\.\.\.generationIds\.value\], \{ \.\.\.requestedCounts\.value \},/);
   assert.match(submit, /message => \{ generationSubmitError\.value = message; \}/);
   assert.doesNotMatch(submit.slice(0, submit.indexOf('else {')), /generationOpen\.value = false|requestedCounts\.value =|generationIds\.value =/);
   assert.match(wizard, /if \(failure\.code === 1903 && onInsufficient\) \{ onInsufficient\(failure\.message\); return; \}/);
