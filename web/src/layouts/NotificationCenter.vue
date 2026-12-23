@@ -17,7 +17,7 @@
         <div id="notification-list" class="ntc__list" role="tabpanel" :aria-labelledby="`notification-${tab}`" :aria-busy="loading">
           <div v-if="!visible.length" class="ntc__empty"><el-icon><Bell /></el-icon><p>{{ loading ? '正在加载消息…' : failed ? '请稍后重试' : category !== 'all' ? (tab === 'unread' ? '该类别暂无未读消息' : '该类别暂无消息') : tab === 'unread' ? '暂无未读消息' : '暂无站内消息' }}</p></div>
           <article v-for="{ item, view, reminder } in visible" :key="item.id" class="ntc__item" :data-kind="reminder.kind"
-            :class="{ 'is-unread': item.unread, 'is-highlighted': highlighted === item.id }" tabindex="-1">
+            :class="{ 'is-unread': item.unread, 'is-highlighted': highlighted.has(item.id) }" tabindex="-1">
             <NotificationIcon :kind="reminder.kind" :shield="reminder.shield" />
             <div class="ntc__main">
               <div class="ntc__meta">
@@ -42,8 +42,8 @@
       </section>
     </el-popover>
     <aside v-if="cards.length" class="ntc-alerts" aria-label="新消息提醒" aria-live="polite">
-      <article v-for="{ item, reminder, view } in cards" :key="item.id" class="ntc-alert"
-        :class="{ 'is-collapsed': collapsed === item.id }" :data-kind="reminder.kind" @click="openMessage(item.id)">
+      <article v-for="{ item, reminder, view, ids } in cards" :key="item.id" class="ntc-alert"
+        :class="{ 'is-collapsed': collapsed === item.id }" :data-kind="reminder.kind" @click="openMessage(ids, reminder.kind === 'digest')">
         <NotificationIcon :kind="reminder.kind" :shield="reminder.shield" />
         <div class="ntc-alert__content">
           <div class="ntc-alert__view">
@@ -63,7 +63,7 @@
             </button>
           </div>
         </div>
-        <button class="ntc-alert__close" type="button" aria-label="关闭提醒" @click.stop="dismiss(item.id)">×</button>
+        <button class="ntc-alert__close" type="button" aria-label="关闭提醒" @click.stop="dismiss(ids)">×</button>
       </article>
     </aside>
   </div>
@@ -96,28 +96,28 @@ const pointsAccess = computed(() => {
   return me?.memberRole === 'FINANCE' || me?.memberRoles?.includes('FINANCE') ? 'finance' : null;
 });
 const popoverOptions = { modifiers: [{ name: 'offset', options: { offset: [42, 22] } }] };
-const highlighted = ref('');
+const highlighted = ref(new Set<string>());
 const { cards: activeCards, risks, collapsed, hidden, dismiss, nextRisk } = useInboxReminders(
-  inbox, open, props.scope,
+  inbox, open, props.scope, user.takeInboxLogin,
 );
 function describe(item: InboxMessage) {
   return { title: item.title || '系统消息', body: item.body || '', planName: '',
     ...inboxPresentation(item, pointsAccess.value), ...generationNotice(item) };
 }
-const cards = computed(() => activeCards.value.map(({ item, reminder }) => {
+const cards = computed(() => activeCards.value.map(({ item, reminder, ids }) => {
   const view = describe(item);
-  return { item, reminder, view: { ...view, title: reminder.title || view.title, body: reminder.body || view.body } };
+  return { item, reminder, ids, view: { ...view, title: reminder.title || view.title, body: reminder.body || view.body } };
 }));
 const visible = computed(() => filterInbox(inbox.value, tab.value, category.value).map(item => {
   const view = describe(item);
   return { item, view, reminder: inboxReminder(item, view.outcome) };
 }));
 
-function openMessage(id: string) {
-  tab.value = 'all';
+function openMessage(ids: string[], digest: boolean) {
+  tab.value = digest ? 'unread' : 'all';
   category.value = 'all';
-  highlighted.value = id;
-  dismiss(id);
+  highlighted.value = new Set(ids);
+  dismiss(ids);
   open.value = true;
 }
 
@@ -129,7 +129,7 @@ function focusMessage() {
   list.scrollTop += target.getBoundingClientRect().top - list.getBoundingClientRect().top;
   target.focus({ preventScroll: true });
 }
-watch([tab, category], () => { highlighted.value = ''; }, { flush: 'sync' });
+watch([tab, category], () => { highlighted.value.clear(); }, { flush: 'sync' });
 let disposed = false, epoch = 0, pollTimer: number | undefined, refreshQueued = false;
 function flushRefresh() {
   if (!refreshQueued || loading.value || readingAll.value || pending.value.size || disposed) return;
@@ -218,7 +218,7 @@ async function tabKey(event: KeyboardEvent) {
 }
 function onVisibility() { hidden.value = document.hidden; if (!hidden.value) { void refresh(); if (open.value) void refreshPlans(); } }
 watch(open, async value => {
-  if (!value) { highlighted.value = ''; return; }
+  if (!value) { highlighted.value.clear(); return; }
   void refresh();
   void refreshPlans();
   await nextTick();

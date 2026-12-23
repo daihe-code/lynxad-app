@@ -1,7 +1,11 @@
 <template>
   <span class="notice-icon" aria-hidden="true">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-      <g v-if="shield">
+      <g v-if="kind === 'digest'">
+        <rect x="3" y="5" width="18" height="14" rx="1" />
+        <path d="m3 6 9 7 9-7" />
+      </g>
+      <g v-else-if="shield">
         <path d="M12 2 21 6v6c0 5-4 8-9 10-5-2-9-5-9-10V6Z" />
         <path d="m8 12 3 3 5-6" />
       </g>

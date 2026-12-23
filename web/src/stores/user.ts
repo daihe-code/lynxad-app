@@ -16,6 +16,14 @@ export const useUserStore = defineStore("user", () => {
   onScopeDispose(() => window.removeEventListener('storage', onStorage));
   const me = ref<CurrentUser | null>(null);
   const welcomeAcknowledged = ref<boolean | null>(null);
+  const inboxScope = computed(() => JSON.stringify([me.value?.tenantId, me.value?.userId]));
+  // Only an explicit login arms a digest. Navigation, reload and token rotation do not.
+  let inboxLogin = "";
+  function takeInboxLogin(scope: string) {
+    if (!inboxLogin || scope !== inboxLogin || scope !== inboxScope.value) return false;
+    inboxLogin = "";
+    return true;
+  }
 
   const isLoggedIn = computed(() => Boolean(token.value));
   const demoMode = computed(() => Boolean(me.value?.demoMode));
@@ -29,9 +37,12 @@ export const useUserStore = defineStore("user", () => {
 
   async function afterLogin(res: { token: string }) {
     welcomeAcknowledged.value = null;
+    inboxLogin = "";
     persist(res.token);
     me.value = null;
-    return loadMe();
+    const current = await loadMe();
+    if (current) inboxLogin = inboxScope.value;
+    return current;
   }
 
   async function loginBySms(phone: string, code: string, invite?: string) {
@@ -77,6 +88,7 @@ export const useUserStore = defineStore("user", () => {
   }
 
   function clearLocalSession() {
+    inboxLogin = "";
     welcomeAcknowledged.value = null;
     token.value = "";
     me.value = null;
@@ -84,6 +96,8 @@ export const useUserStore = defineStore("user", () => {
   }
 
   return {
+    inboxScope,
+    takeInboxLogin,
     welcomeAcknowledged,
     loadWelcome,
     async finishWelcome() { welcomeAcknowledged.value = (await acknowledgeWelcome()).acknowledged; },

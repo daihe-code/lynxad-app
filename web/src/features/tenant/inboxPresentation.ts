@@ -57,11 +57,13 @@ export function inboxPresentation(item: InboxMessage, pointsAccess: PointsAccess
   return { category: '系统消息', tone: '', action: '', destination: null };
 }
 
-export type ReminderKind = 'risk' | 'success' | 'decision' | 'attention' | 'notice';
+export type ReminderKind = 'risk' | 'success' | 'decision' | 'attention' | 'notice' | 'digest';
 
-export function inboxReminder(item: InboxMessage, outcome = generationNotice(item)?.outcome): {
+export interface InboxReminder {
   kind: ReminderKind; label?: string; duration: number | null; title?: string; body?: string; shield?: boolean;
-} {
+}
+
+export function inboxReminder(item: InboxMessage, outcome = generationNotice(item)?.outcome): InboxReminder {
   const type = item.bizType;
   if (type === 'VIDEO_REMAKE_COMPLETED') return { kind: 'notice', label: '爆款复刻', duration: 5000 };
   if (type === 'VIDEO_REMAKE_FAILED') return { kind: 'attention', label: '爆款复刻', duration: 3000 };
@@ -104,6 +106,35 @@ export function inboxReminder(item: InboxMessage, outcome = generationNotice(ite
   if (type === 'AUDIT_REJECT') return { kind: 'attention', label: '广告审核', duration: 3000,
     title: '有 1 条广告未通过审核', body: '请查看平台反馈，调整相关素材。' };
   return { kind: 'notice', duration: 3000 };
+}
+
+// A view link alone does not make a receipt a pending task.
+export function inboxTodo(item: InboxMessage, reminder = inboxReminder(item)): string | null {
+  if (!item.unread) return null;
+  if (reminder.kind === 'decision') {
+    return /放量|预算限制健康交付，可确认小额调整/.test(item.title) || item.body?.endsWith('：预算限制健康交付，可确认小额调整')
+      ? '放量确认' : '优化建议确认';
+  }
+  if (item.bizType === 'AUDIT_REJECT') return '广告审核反馈';
+  if (item.bizType === 'TOKEN_EXPIRED') return '账户重新授权';
+  if (item.bizType === 'OPTIMIZATION_EXECUTION' && item.title.endsWith('结果待核对')) return '盯盘操作核对';
+  if (generationNotice(item)?.outcome === 'NEW_VERSION') return '素材版本确认';
+  if (reminder.kind === 'attention') {
+    if (reminder.label === '投放风险') return 'ROI 异常核对';
+    return reminder.label === '爆款复刻' ? '复刻失败反馈' : '素材生成反馈';
+  }
+  return null;
+}
+
+export function inboxDigest(count: number, todos: string[], login: boolean): InboxReminder {
+  const categories = [...new Set(todos)];
+  const examples = categories.slice(0, 2).join('和') + (categories.length > 2 ? '等' : '');
+  return {
+    kind: 'digest', duration: 3000,
+    label: login ? '待办汇总' : '消息汇总',
+    title: login ? `你有 ${count} 项待处理事项` : `你有 ${count} 条新消息`,
+    body: login ? `包括${examples}。` : todos.length ? `其中 ${todos.length} 条需要你处理。` : '可在消息通知中查看。',
+  };
 }
 
 export function billingReminderRoute(item: InboxMessage, access: PointsAccess) {

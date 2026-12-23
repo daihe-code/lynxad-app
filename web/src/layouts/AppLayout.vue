@@ -19,7 +19,7 @@
         <WorkspacePicker v-if="!isAccount" />
         <AdvertisingAccountPicker v-if="showAdvertisingAccount" />
         <AccountHeaderBalance v-if="isAccount" />
-        <NotificationCenter v-if="businessWriteRole && user.me" :key="inboxScope" :scope="inboxScope" />
+        <NotificationCenter v-if="businessWriteRole && user.me" :key="user.inboxScope" :scope="user.inboxScope" />
         <UserMenu />
       </div>
       </div>
@@ -51,7 +51,6 @@ import AppFooter from "@/components/AppFooter.vue";
 import "@/pages/campaigns/reference/reference.css";
 
 const user = useUserStore();
-const inboxScope = computed(() => JSON.stringify([user.me?.tenantId, user.me?.userId]));
 const businessWriteRole = computed(() => !['FINANCE','VIEWER'].includes(user.me?.memberRole || ''));
 const route = useRoute();
 const advertisingAccounts = useAdvertisingAccountsStore();

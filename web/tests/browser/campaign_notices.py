@@ -44,14 +44,16 @@ def serve(route):
         if not asset.is_relative_to(DIST):
             return route.abort()
         return route.fulfill(path=asset if asset.is_file() else DIST / "index.html")
-    if path.endswith("/me"):
+    if path.endswith(("/password/login", "/sms/login")):
+        data = dict(token="fixture")
+    elif path.endswith("/me"):
         data = dict(userId="owner", tenantId="tenant", memberRole="OWNER", nickname="示例用户",
                     tenantName="个人服务", subscriptionStatus="ACTIVE", subscriptionPlanCode="P2",
                     periodStart="2020-01-01T00:00:00Z", periodEnd="2099-01-01T00:00:00Z")
     elif path.endswith("/welcome"):
         data = dict(acknowledged=True)
     elif path.endswith("/oauth/accounts"):
-        data = [dict(accountId="shop", accountName="示例店铺", status="ACTIVE", authorizedByUserId="owner", awemes=[])]
+        data = [dict(accountId="shop", platform="QIANCHUAN", accountName="示例店铺", status="ACTIVE", authorizedByUserId="owner", awemes=[])]
     elif path.endswith("/notifications"):
         data = messages
     elif path.endswith("/creative/library"):
@@ -221,6 +223,28 @@ with sync_playwright() as engine:
     # Card text is a short summary; the panel retains the detailed result and original action.
     page.clock.fast_forward(4000)
     expect(page.get_by_text("已全部标为已读", exact=True)).not_to_be_visible()
+    digest = page.locator('.ntc-alert[data-kind="digest"]')
+    growth = message("growth", "OPTIMIZATION_ADVICE", "小灵发现新的放量机会", "等你确认。")
+    rejected = message("audit", "AUDIT_REJECT", "计划审核未通过", "请查看审核原因。")
+    notify(growth, rejected, message("report", "DAILY_REPORT", "日报", ""),
+           message("passed", "AUDIT_PASS", "广告已通过审核", ""), dict(messages[2], id="generated", unread=True))
+    expect(alerts).to_have_count(1)
+    expect(digest).to_contain_text("你有 5 条新消息")
+    expect(digest).to_contain_text("其中 2 条需要你处理。")
+    expect(digest).to_contain_text("消息汇总")
+    expect(digest.locator(".notice-icon rect")).to_have_count(1)
+    snapshot("message-digest")
+    notify()
+    digest.get_by_text("查看消息").click()
+    expect(center.get_by_role("tab", name="未读", exact=False)).to_have_attribute("aria-selected", "true")
+    expect(target).to_have_count(5)
+    expect(target.first).to_be_focused()
+    center.get_by_role("button", name="关闭消息面板").click()
+    expect(center).not_to_be_visible()
+    notify()
+    expect(alerts).to_have_count(0)
+    assert reads == ["advice", "all"], reads
+
     notify(message("protected", "OPTIMIZATION_EXECUTION", "消耗保护：已暂停投放",
                    "计划「测试计划」已暂停投放，平台已核实。当天消耗 ¥125，保护金额 ¥120.00。这次暂停的是广告投放，不是盯盘规则。"))
     expect(success).to_contain_text("小灵已按规则暂停 1 个计划")
@@ -292,5 +316,35 @@ with sync_playwright() as engine:
     page.keyboard.press("Escape")
     expect(page.locator(".remake-dialog")).not_to_be_visible()
     expect(page).to_have_url("https://local.test/creatives")
+    assert not errors, errors
+    page.close()
+
+    # Re-enter through the real login form. Only the HTTP responses are simulated.
+    messages[:] = [growth, rejected, message("done", "AUDIT_PASS", "审核成功", ""),
+                   dict(growth, id="old", unread=False)]
+    page = browser.new_page(viewport=dict(width=1280, height=672), service_workers="block")
+    page.clock.install(time=datetime(2026, 12, 23, 10, tzinfo=timezone.utc))
+    page.set_default_timeout(5000)
+    page.context.route("**/*", serve)
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.goto("https://local.test/login")
+    page.get_by_text("使用密码登录", exact=False).first.click()
+    page.locator("#pwd-phone").fill("13800000000")
+    page.locator("#pwd-password").fill("fixture1234")
+    page.locator('label[for="pwd-agree"]').click()
+    page.locator('button[type="submit"]').click()
+    digest = page.locator('.ntc-alert[data-kind="digest"]')
+    expect(digest).to_contain_text("你有 2 项待处理事项")
+    expect(digest).to_contain_text("包括放量确认和广告审核反馈。")
+    expect(digest).to_contain_text("待办汇总")
+    snapshot("login-digest")
+    page.clock.fast_forward(1500)
+    notify()
+    page.clock.fast_forward(1600)
+    expect(page.locator(".ntc-alert")).to_have_count(0)
+    page.reload()
+    expect(page.get_by_role("button", name="消息通知，3 条未读")).to_be_visible()
+    expect(page.locator(".ntc-alert")).to_have_count(0)
+    assert reads == ["advice", "all", "remake"], reads
     assert not errors, errors
     browser.close()

@@ -14,6 +14,29 @@ registerHooks({
 const presentation = await import('../src/features/tenant/inboxPresentation.ts');
 const message = (id, bizType, unread = true) => ({ id, bizType, unread, title: id, body: '', sentAt: '2026-10-19T10:00:00Z' });
 
+test('登录待办按未读事项分类，成功回执、自动检查和普通消息不需要处理', () => {
+  const todo = presentation.inboxTodo;
+  const proposal = message('新的盯盘建议', 'OPTIMIZATION_ADVICE');
+  assert.equal(todo({ ...proposal, body: '测试计划：预算限制健康交付，可确认小额调整' }), '放量确认');
+  assert.equal(todo(proposal), '优化建议确认');
+  assert.equal(todo({ ...proposal, title: '自动调控建议已进入执行检查' }), null);
+  assert.equal(todo(message('审核未通过', 'AUDIT_REJECT', false)), null);
+  assert.equal(todo(message('审核未通过', 'AUDIT_REJECT')), '广告审核反馈');
+  assert.equal(todo(message('暂停投放结果待核对', 'OPTIMIZATION_EXECUTION')), '盯盘操作核对');
+  assert.equal(todo(message('新版本已生成，待确认', 'CREATION_GENERATED')), '素材版本确认');
+  for (const type of ['AUDIT_PASS', 'VIDEO_REMAKE_COMPLETED', 'CREATION_GENERATED', 'SYSTEM', 'DAILY_REPORT'])
+    assert.equal(todo(message('完成', type)), null);
+});
+
+test('汇总按消息计数，待办示例按类别去重，零待办不显示处理提示', () => {
+  const todos = ['广告审核反馈', '广告审核反馈', '放量确认'];
+  assert.deepEqual(presentation.inboxDigest(3, todos, true), {
+    kind: 'digest', label: '待办汇总', title: '你有 3 项待处理事项', body: '包括广告审核反馈和放量确认。', duration: 3000,
+  });
+  assert.equal(presentation.inboxDigest(5, todos, false).body, '其中 3 条需要你处理。');
+  assert.equal(presentation.inboxDigest(2, [], false).body, '可在消息通知中查看。');
+});
+
 test('only delivery risk stays pinned; automatic checks and observation are not user decisions', () => {
   const policy = (type, title = '新的盯盘建议') => presentation.inboxReminder(message(title, type));
   for (const type of ['BUDGET_EXHAUST', 'QC_ABNORMAL_PAUSE', 'OPTIMIZATION_ERROR', 'OPTIMIZATION_ACCOUNT_HOLD']) {

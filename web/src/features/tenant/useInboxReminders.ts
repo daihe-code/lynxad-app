@@ -1,13 +1,14 @@
 import { computed, ref, watch, type Ref } from 'vue';
 import type { InboxMessage } from './inboxApi';
-import { inboxReminder } from './inboxPresentation';
+import { inboxDigest, inboxReminder, inboxTodo } from './inboxPresentation';
 
-export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boolean>, scope: string) {
+export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boolean>, scope: string, takeLogin: (scope: string) => boolean) {
   const queue = ref<string[]>([]);
   const collapsed = ref('');
   const hidden = ref(document.hidden);
   const key = 'lynx.inbox.reminders:' + scope;
   const seen = new Set<string>();
+  const loginIds = new Set<string>();
   let initial = true;
 
   // Keep only IDs, not message content. Restore pending risks, never dismissed cards.
@@ -20,9 +21,10 @@ export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boo
     if (pinned.has(saved.collapsed)) collapsed.value = saved.collapsed;
   } catch { /* Storage is optional. */ }
 
-  function dismiss(id: string) {
-    queue.value = queue.value.filter(value => value !== id);
-    dismissed.add(id);
+  function dismiss(ids: string[]) {
+    const removed = new Set(ids);
+    queue.value = queue.value.filter(value => !removed.has(value));
+    for (const id of removed) dismissed.add(id);
   }
 
   // Only successful list snapshots reach this watcher. Seed history without replaying a backlog.
@@ -30,9 +32,23 @@ export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boo
     const unread = new Set(messages.map(item => item.id));
     const next = queue.value.filter(id => unread.has(id));
     const recent = Date.now() - 60_000;
+    const login = initial && takeLogin(scope);
     for (const item of messages) {
-      if (seen.has(item.id) || dismissed.has(item.id)) continue;
-      if (!initial || pinned.has(item.id) || Date.parse(item.sentAt) >= recent) next.push(item.id);
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      if (login) {
+        const reminder = inboxReminder(item);
+        if (reminder.kind !== 'risk') {
+          // An earlier dismissal was not a read. Only collect actionable unread items at login.
+          if (inboxTodo(item, reminder)) {
+            loginIds.add(item.id);
+            next.push(item.id);
+          }
+          continue;
+        }
+      }
+      if (!dismissed.has(item.id) && (login || !initial || pinned.has(item.id) || Date.parse(item.sentAt) >= recent))
+        next.push(item.id);
     }
     for (const item of inbox.value) seen.add(item.id);
     initial = false;
@@ -44,7 +60,7 @@ export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boo
     const byId = new Map(inbox.value.map(item => [item.id, item]));
     return queue.value.flatMap(id => {
       const item = byId.get(id);
-      return item?.unread ? [{ item, reminder: inboxReminder(item) }] : [];
+      return item?.unread ? [{ item, reminder: inboxReminder(item), ids: [id] }] : [];
     });
   });
   const risks = computed(() => queued.value.filter(entry => entry.reminder.duration === null));
@@ -56,16 +72,26 @@ export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boo
       }));
     } catch { /* In-memory only. */ }
   });
-  const timed = computed(() => queued.value.find(entry => entry.reminder.duration !== null));
+  const timed = computed(() => {
+    const messages = queued.value.filter(entry => entry.reminder.duration !== null);
+    const first = messages[0];
+    if (!first) return;
+    // Keep messages arriving during the login card in a separate, live batch.
+    const login = loginIds.has(first.item.id);
+    const batch = messages.filter(entry => loginIds.has(entry.item.id) === login);
+    if (!login && batch.length === 1) return first;
+    const todos = batch.map(({ item, reminder }) => inboxTodo(item, reminder)).filter(todo => todo !== null);
+    return { item: first.item, reminder: inboxDigest(batch.length, todos, login), ids: batch.map(entry => entry.item.id) };
+  });
   const cards = computed(() => panelOpen.value || hidden.value ? [] : [
     ...risks.value.slice(0, 1), ...(timed.value ? [timed.value] : []),
   ]);
 
-  // Watch identity, not the refreshed object. Polling must never extend a card's lifetime.
-  watch(() => panelOpen.value || hidden.value ? undefined : timed.value?.item.id, (id, _, cleanup) => {
-    const duration = timed.value?.reminder.duration;
-    if (!id || !duration) return;
-    const timer = window.setTimeout(() => dismiss(id), duration);
+  // Identical refreshes must not extend a card. A changed batch gets its own timer.
+  watch(() => panelOpen.value || hidden.value ? undefined : JSON.stringify(timed.value?.ids), (key, _, cleanup) => {
+    const card = timed.value;
+    if (!key || !card?.reminder.duration) return;
+    const timer = window.setTimeout(() => dismiss(card.ids), card.reminder.duration);
     cleanup(() => window.clearTimeout(timer));
   });
 
