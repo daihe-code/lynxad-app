@@ -50,7 +50,7 @@
         </div>
       </div>
       <p class="billing-tip"><AccountIcon name="sparkle" />{{ currentHint }}</p>
-      <AccountModal v-if="hasCurrentSubscription && showCurrentDetails" :title="cancelDetails?'取消后续订阅':canManage?'管理订阅':'订阅详情'" :description="cancelDetails?'当前服务周期权益保持至到期':undefined" @close="showCurrentDetails=false">
+      <AccountModal class="billing-dialog" v-if="hasCurrentSubscription && showCurrentDetails" :title="cancelDetails?'取消后续订阅':canManage?'管理订阅':'订阅详情'" description="当前周期权益保持至到期" @close="showCurrentDetails=false">
       <div v-if="cancelDetails" class="subscription-current-details">
         <p v-if="canCancelNext">取消的是已预约的下期方案，不改变本期权益。退款由平台核对原订单后处理。</p>
         <p v-else-if="canStopRenew">关闭后将不再自动续费，当前权益保留至 {{ date(currentEndsAt) }}。</p>
@@ -59,24 +59,30 @@
         <p class="billing-tip">增购积分保留原有效期，停订期间不能使用。广告平台原计划仍可能继续花费。</p>
       </div>
       <div v-else id="subscription-current-details" class="subscription-current-details">
-        <h3>{{ seriesLabel(workspaceSeries) }} · {{ currentPlanName }} · {{ termLabel(currentTerm) }}</h3>
-        <dl>
-          <div><dt>订阅周期</dt><dd>{{ date(agreement.current?.startsAt || sub?.periodStart) }} 至 {{ date(currentEndsAt) }}</dd></div>
+        <dl class="dialog-facts">
+          <div><dt>当前套餐</dt><dd>{{ currentPlanName }}</dd></div>
           <div v-if="agreement.current?.sku.standardMonthFen && !trial"><dt>标准月付价格</dt><dd>{{ money(agreement.current.sku.standardMonthFen/100) }}</dd></div>
-          <div><dt>套餐价格</dt><dd>{{ money(currentDisplayPrice) }} / {{ trial ? '7天' : currentTerm === 'YEAR' ? '年' : '月' }}</dd></div>
-          <div v-if="sub?.hasPaidSubscription"><dt>剩余天数</dt><dd>{{ sub.remainingDays }} 天</dd></div>
-          <div><dt>续订方式</dt><dd>
-            <span v-if="agreement.current || sub?.payMethod==='ALIPAY'">手动续订</span>
-            <button v-else-if="canManage" type="button" class="link-act" :disabled="renewing" @click="toggleRenew">{{ renewing ? '更新中…' : sub?.autoRenew ? '自动续费已开启' : '自动续费已关闭' }}</button>
-            <span v-else>{{ sub?.autoRenew ? '自动续费已开启' : '自动续费已关闭' }}</span>
-          </dd></div>
-          <div><dt>支付方式</dt><dd>{{ payMethod(sub?.payMethod) }}</dd></div>
+          <div v-else><dt>套餐价格</dt><dd>{{ money(currentDisplayPrice) }} / {{ trial ? '7天' : currentTerm === 'YEAR' ? '年' : '月' }}</dd></div>
         </dl>
-        <button v-if="canManage && agreement.current && !trial" class="subscription-button" type="button"
-          :disabled="busy || !!agreement.next || !!agreement.outstanding" @click="onPlan(agreement.current.sku,currentTerm)">预约续订</button>
-        <button v-if="canManage" class="link-act" type="button" @click="showCurrentDetails=false;selectTab('bills')">订单与退款 →</button>
-        <p class="billing-tip">{{ trial?'体验版不支持普通退订退款。':'已使用当月不作普通退订退款；未来未开始服务月按实付分摊退款，年付不按标准月价倒扣。' }}法定及平台未履约例外保留。</p>
-        <p class="billing-tip">订阅到期不会自动停止广告投放，请在广告平台核对投放状态。</p>
+        <p class="dialog-note">{{ trial?'体验版不支持普通退订退款。':'已使用当月不作普通退订退款；未来未开始服务月按实付分摊退款。年付不按标准月价倒扣，' }}法定及平台未履约例外保留。</p>
+        <details class="dialog-extra" :open="!canManage">
+          <summary>订阅详情{{ canManage ? '与续订操作' : '' }}</summary>
+          <dl class="dialog-facts">
+            <div><dt>订阅周期</dt><dd>{{ date(agreement.current?.startsAt || sub?.periodStart) }} 至 {{ date(currentEndsAt) }}</dd></div>
+            <div v-if="agreement.current?.sku.standardMonthFen && !trial"><dt>套餐价格</dt><dd>{{ money(currentDisplayPrice) }} / {{ trial ? '7天' : currentTerm === 'YEAR' ? '年' : '月' }}</dd></div>
+            <div v-if="sub?.hasPaidSubscription"><dt>剩余天数</dt><dd>{{ sub.remainingDays }} 天</dd></div>
+            <div><dt>续订方式</dt><dd>
+              <span v-if="agreement.current || sub?.payMethod==='ALIPAY'">手动续订</span>
+              <button v-else-if="canManage" type="button" class="link-act" :disabled="renewing" @click="toggleRenew">{{ renewing ? '更新中…' : sub?.autoRenew ? '自动续费已开启' : '自动续费已关闭' }}</button>
+              <span v-else>{{ sub?.autoRenew ? '自动续费已开启' : '自动续费已关闭' }}</span>
+            </dd></div>
+            <div><dt>支付方式</dt><dd>{{ payMethod(sub?.payMethod) }}</dd></div>
+          </dl>
+          <button v-if="canManage && agreement.current && !trial" class="subscription-button" type="button"
+            :disabled="busy || !!agreement.next || !!agreement.outstanding" @click="showCurrentDetails=false;onPlan(agreement.current.sku,currentTerm)">预约续订</button>
+          <button v-if="canManage" class="link-act" type="button" @click="showCurrentDetails=false;selectTab('bills')">订单与退款 →</button>
+          <p class="billing-tip">订阅到期不会自动停止广告投放，请在广告平台核对投放状态。</p>
+        </details>
       </div>
       <template #footer>
         <template v-if="canManage && cancelDetails">
@@ -250,8 +256,9 @@
     <PaymentBills v-if="canManage" id="subscription-bills" tabindex="-1" :key="user.me?.tenantId || ''" :refresh-key="billRefresh" @detail="viewPaymentResult" @ordered="rememberOrder" @terminal="orderTerminal" />
     </template>
   </div>
-  <AccountModal v-if="canManage && rechargeOpen && !canTopUp" title="增购需要有效正式订阅" @close="rechargeOpen=false">
-    <p>{{ trial?'体验版暂不开放积分增购。':'当前没有有效的正式订阅。' }}正式订阅提供持续服务；增购只补充积分，不延长服务期限。</p>
+  <AccountModal v-if="canManage && rechargeOpen && !canTopUp" class="billing-dialog" title="增购需要有效正式订阅"
+    :description="trial?'体验版暂不开放积分增购':'当前没有有效的正式订阅'" @close="rechargeOpen=false">
+    <p class="dialog-note">正式订阅提供持续服务；增购只补充积分，不延长服务期限。</p>
     <template #footer><button type="button" class="btn-modal-primary" @click="viewPlans">查看套餐</button></template>
   </AccountModal>
   <template v-else-if="canTopUp">
@@ -274,15 +281,26 @@
     <PointLedgerTable :fetch-page="workspacePointHistory" show-date-filter />
     <template #footer><button class="av4-button" type="button" @click="pointsOpen=false">关闭</button></template>
   </AccountModal>
-  <AccountModal v-if="billingRulesOpen && !loading && !loadError" title="计费规则" expanded @close="billingRulesOpen=false">
-    <dl class="billing-rules">
-      <div><dt>基础素材如何计费？</dt><dd>HappyWan 720p：标准版输入和输出均为 120 积分/秒，优速版输入 108、输出 180 积分/秒。只计实际视频用量，独立旁白按实际语音合成费用除以 0.004 向上取整；独立图片每张 50 积分，五图图文的图片部分为 250 积分。额外输入、文案和分析以任务报价为准。</dd></div>
-      <div v-if="topUpRate"><dt>增购怎么换算？</dt><dd>每积分 {{ topUpRate }} 元；标准版 720p 纯输出 20 秒折合 {{ money(topUpRate*2400) }}，以实际任务用量和报价为准。</dd></div>
-      <div><dt>复刻会重复计费吗？</dt><dd>复刻按实际收费环节合计，不按固定倍数计费。提价需重新确认，平台原因重试不重复收费。</dd></div>
-      <div><dt>积分什么时候扣？</dt><dd>可用积分大于 0 即可发起计费任务，不预扣、不冻结。按成功交付的实际用量扣分，不超过已确认的计费上限。未交付不扣分。</dd></div>
-      <div><dt>实际用量超过余额怎么办？</dt><dd>本次正常交付，余额可以为负。充值先抵欠分，未还清的部分继续保留；余额大于 0 后可发起新的计费任务。</dd></div>
-      <div v-for="item in billingQuestions" :key="item.title"><dt>{{ item.title }}</dt><dd>{{ item.answer }}</dd></div></dl>
-    <template #footer><button class="av4-button" type="button" @click="billingRulesOpen=false">关闭</button></template>
+  <AccountModal v-if="billingRulesOpen && !loading && !loadError" class="billing-dialog billing-dialog--wide"
+    title="积分与服务规则" description="先看清报价，再确认执行" expanded @close="billingRulesOpen=false">
+    <dl class="dialog-facts summary">
+      <div><dt>基础20秒720p视频</dt><dd>标准版纯输出 2,400积分</dd></div>
+      <div><dt>独立图片 / 五图图片部分</dt><dd>50 / 250积分</dd></div>
+      <div><dt>增购价格</dt><dd>{{ topUpRate ? topUpRate+'元/积分；基础20秒视频折合'+money(topUpRate*2400) : '以可用积分包报价为准' }}</dd></div>
+      <div><dt>套餐积分</dt><dd>按服务月发放，当月有效</dd></div>
+      <div><dt>增购积分</dt><dd>12个自然月有效，需有效正式订阅</dd></div>
+    </dl>
+    <p class="dialog-note">每项业务按执行前报价核算；参考输入、文案、分析等收费环节可能增加积分。复刻按实际收费环节合计，不按固定倍数计费。</p>
+    <p class="dialog-note">推荐、盯盘中的计费模型任务也消耗积分，普通浏览不扣分。新任务不预扣、不冻结，按成功交付的实际用量扣分，不超过已确认的计费上限；未交付不扣分，平台原因重试不重复收费。</p>
+    <p class="dialog-note">模型切换导致费用增加时，重新确认预算。已售权益及任务报价按确认版本执行。</p>
+    <details class="dialog-extra"><summary>计费明细与常见问题</summary>
+      <dl class="billing-rules">
+        <div><dt>基础素材如何计费？</dt><dd>HappyWan 720p：标准版输入和输出均为 120 积分/秒，优速版输入 108、输出 180 积分/秒。只计实际视频用量，独立旁白按实际语音合成费用除以 0.004 向上取整。</dd></div>
+        <div><dt>实际用量超过余额怎么办？</dt><dd>本次正常交付，余额可以为负。充值先抵欠分，未还清的部分继续保留；余额大于 0 后可发起新的计费任务。</dd></div>
+        <div v-for="item in billingQuestions" :key="item.title"><dt>{{ item.title }}</dt><dd>{{ item.answer }}</dd></div>
+      </dl>
+    </details>
+    <template #footer><button class="btn-modal-primary" type="button" @click="billingRulesOpen=false">知道了</button></template>
   </AccountModal>
   <AccountModal v-if="detailOrder && canManage" title="订单详情" expanded @close="detailOrder=undefined">
     <PaymentResult :embedded-order-id="detailOrder" />
@@ -518,15 +536,8 @@ function initialRetention(value:RetentionOptions):RetentionChoice{
 const purchase=computed<CheckoutPurchase|undefined>(()=>{
   const q=offer.value;
   if(!q||q.sku.code!==selectedPlan.value?.code||q.term!==checkoutTerm.value||(newTeamCheckout.value&&q.newTeamName!==teamName.value.trim()))return;
-  const details=[seriesLabel(q.sku.series)+' · '+termLabel(q.term)];
-  if(q.term==='MONTH' && q.sku.standardMonthFen && q.sku.monthFen<q.sku.standardMonthFen)
-    details.push('首月优惠，续月标准价 '+money(q.sku.standardMonthFen/100)+'。');
-  if(q.term==='YEAR')details.push('全年一次支付，积分逐月发放，不叠加首月优惠。');
-  if(q.term==='TRIAL')details.push('体验为连续168小时，普通取消不退款，法定例外除外。');
+  const details:string[]=[];
   if(q.newTeamName)details.push(`付款后开通独立团队「${q.newTeamName}」，套餐与积分归新团队。`);
-  else if(q.action==='UPGRADE')details.push(`即时升级补差，本月补发 ${q.bonusPoints.toLocaleString('zh-CN')} 积分。原周期不变。`);
-  else if(q.action==='NEXT')details.push(`从 ${date(q.startsAt)} 起生效，当前合同不变。`);
-  else details.push('付款开通后开始计期。');
   if(downgrade.value)details.push('生效前须完成保留名单内的容量调整，未完成则暂不启用下期权益。');
   return {key:q.id,quote:q,title:q.sku.name,payableFen:q.amountFen,details,createOrder:()=>checkoutContract(q)};
 });
@@ -837,16 +848,11 @@ onBeforeUnmount(()=>{teamQuoteRequest?.abort();usageRequest?.abort();});
   background: var(--sub-selected); color: var(--sub-accent); font-size: 10px; line-height: 1.5;
 }
 .subscription-status--active { background: var(--el-color-success-light-9); color: var(--el-color-success-dark-2); }
-.subscription-current-details{--sub-muted:var(--el-text-color-secondary);display:flex;flex-wrap:wrap;align-items:center;gap:12px}
-.subscription-current-details h3{font-size:18px;margin:0}
-.subscription-current-details dl{width:100%}
+.subscription-current-details .dialog-extra button { margin: 10px 16px 0 0; }
 .subscription-rules, .subscription-recharge { border-top: 1px solid var(--sub-line); margin-top: 23px; padding-top: 19px; }
 .subscription-recharge { margin-top: 18px; }
 .subscription-recharge .subscription-muted { margin-top: 3px; font-size: 11px; }
-.subscription-current-details dl { display: flex; flex-wrap: wrap; gap: 10px 24px; }
-.subscription-current-details dt { color: var(--sub-muted); font-size: 12px; }
-.subscription-current-details dd { margin: 3px 0 0; font-size: 13px; }
-.subscription-current-details > button { margin-top: 12px; }
+
 .subscription-section__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .subscription-section__head { margin-bottom: 23px; }
 .subscription-section__head h2 { font-size: 19px; line-height: 1.65; }

@@ -608,6 +608,14 @@ public class AccountSystemPersistenceTest {
             assertEquals("0",detail.reserved());
             assertEquals("0",detail.released());
             assertEquals("3",detail.items().getFirst().points());
+            // Only customer-facing quantities belong in the service summary, not ceilings or cost units.
+            f.jdbc.update("UPDATE workspace_generation_charge SET rates_json=? WHERE task_key=(SELECT task_key FROM point_reservation WHERE id=?)",
+                    """
+                    {"requested":{"video_second":20,"image_unit":5,"happywan_points":3200,"narration":10},"rateVersion":"snapshot"}
+                    """,id);
+            var quoted=batchQuery.task(new PointTaskReport.Scope("a","a"),id);
+            assertEquals(java.util.Map.of("video_second",20,"image_unit",5),quoted.requested());
+            assertEquals("snapshot",quoted.rateVersion());
             assertThrows(BizException.class,()->batchQuery.task(new PointTaskReport.Scope("a","b"),id));
         }
     }

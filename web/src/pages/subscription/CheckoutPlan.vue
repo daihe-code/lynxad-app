@@ -1,0 +1,88 @@
+<template>
+  <div class="cashier-plan">
+    <span class="plan-symbol" aria-hidden="true">✦</span>
+    <div>
+      <small>{{ seriesLabel(sku.series) }} · {{ termLabel(quote.term) }}</small>
+      <h3>{{ shortPlanName(sku) }}</h3>
+    </div>
+    <span class="cashier-tag">{{ upgrade ? '本期升级' : next ? '下期方案' : '新购套餐' }}</span>
+  </div>
+  <div class="cashier-benefits">
+    <div><strong>{{ sku.accounts }} <small>个</small></strong><span>可接入广告账户</span></div>
+    <div><strong>{{ sku.members }} <small>人</small></strong><span>使用成员（含所有者）</span></div>
+    <div><strong>{{ formatCount(sku.monthlyPoints) }}</strong><span>积分 / {{ trial ? '7天' : '服务月' }}</span></div>
+  </div>
+  <dl class="cashier-facts">
+    <dt>基础20秒视频参考量</dt><dd>{{ Math.floor(sku.monthlyPoints/2400) }}条，全部积分用于标准版720p纯输出时</dd>
+    <dt>生效时间</dt><dd>{{ next ? time(quote.startsAt).slice(0,16)+' 起，当前合同不变' : '付款成功并开通后' }}</dd>
+    <template v-if="upgrade">
+      <dt>本期剩余时间</dt><dd>{{ remaining }}，按剩余时间补差</dd>
+      <dt>本次补发积分</dt><dd>{{ formatCount(quote.bonusPoints) }} 积分</dd>
+      <dt>本期服务到期</dt><dd>{{ time(quote.endsAt).slice(0,16) }}（保持不变）</dd>
+    </template>
+    <template v-else-if="annual">
+      <dt>{{ next ? '下期实付' : '首年实付' }}</dt><dd>{{ formatPlanPrice(quote.amountFen) }}</dd>
+      <dt>次年按当前价格测算</dt><dd>{{ formatPlanPrice(sku.yearFen) }}</dd>
+    </template>
+    <template v-else>
+      <dt>本次购买</dt>
+      <dd v-if="trial">7天体验，积分到期不结转</dd>
+      <dd v-else-if="!next && sku.standardMonthFen && quote.amountFen < sku.standardMonthFen">首月 {{ yuan(quote.amountFen) }}；续月 {{ yuan(sku.standardMonthFen) }}</dd>
+      <dd v-else>{{ next ? '下期' : '包月' }} {{ yuan(quote.amountFen) }} / 服务月</dd>
+    </template>
+  </dl>
+  <div class="cashier-notice">
+    <h4>购买须知</h4>
+    <dl>
+      <template v-if="upgrade"><dt>本期升级</dt><dd>{{ annual ? '按当前服务月剩余时间及后续服务月补差；后续积分逐月发放。' : '仅按剩余时间补价差和积分差；' }}原积分及有效期保留。</dd></template>
+      <template v-else>
+        <dt>服务周期</dt>
+        <dd v-if="trial">付款开通后可使用7天；{{ formatCount(sku.monthlyPoints) }}积分共用，到期不结转。</dd>
+        <dd v-else-if="annual">年费一次支付，积分逐服务月发放，当服务月有效。</dd>
+        <dd v-else>按{{ next ? '下期生效日' : '开通日' }}起算一个自然月，套餐积分在该服务月有效。</dd>
+      </template>
+      <dt>素材使用范围</dt><dd>拾个向生成素材不支持下载，可在产品支持范围内使用、投放；自行上传素材可下载。</dd>
+      <dt>广告费用</dt><dd>套餐不含广告投放费用，由广告平台另行收取。</dd>
+      <dt>{{ trial ? '体验退款' : annual ? '提前取消' : '退款规则' }}</dt>
+      <dd v-if="trial">体验购买后普通取消不退款；法定及平台未履约例外保留。</dd>
+      <dd v-else>已使用当月不作普通退订退款；未来未开始服务月按实付分摊退款{{ annual ? '，不按标准月价倒扣' : '' }}，法定及平台责任例外保留。</dd>
+    </dl>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue';
+import type { ContractQuote } from '@/features/billing/contractApi';
+import { formatCount, formatPlanPrice, seriesLabel, shortPlanName, termLabel } from '@/features/billing/subscriptionPresentation';
+import { time } from '@/pages/accounts/accountFormat';
+
+const { quote }=defineProps<{ quote:ContractQuote }>();
+const sku=computed(()=>quote.sku);
+const upgrade=computed(()=>quote.action==='UPGRADE');
+const next=computed(()=>quote.action==='NEXT');
+const annual=computed(()=>quote.term==='YEAR');
+const trial=computed(()=>quote.term==='TRIAL');
+const yuan=(fen:number)=>formatPlanPrice(fen).replace(/\.00$/,'');
+const remaining=computed(()=>{
+  const ms=Date.parse(quote.endsAt ?? '')-Date.now();
+  if(!Number.isFinite(ms))return '以原合同为准';
+  if(ms<=0)return '本期已到期';
+  return ms<86400000?'不足1天':'约'+Math.ceil(ms/86400000)+'天';
+});
+</script>
+
+<style scoped>
+.cashier-plan { display:flex; align-items:center; gap:14px; margin:20px 0; }
+.plan-symbol { flex:none; display:grid; place-items:center; width:57px; height:57px; font-size:31px; border-radius:14px; background:var(--av4-selected); color:var(--av4-brand); }
+.cashier-plan h3 { font-size:23px; font-weight:650; margin:4px 0 0; line-height:1.45; }
+.cashier-plan small { font-size:11px; color:var(--dialog-muted); }
+.cashier-benefits { display:grid; grid-template-columns:1fr 1fr 1.2fr; padding-bottom:19px; margin:20px 0; border-bottom:1px solid var(--av4-line); }
+.cashier-benefits strong { display:block; font-size:23px; font-weight:600; color:var(--dialog-value); }
+.cashier-benefits small { font-size:11px; font-weight:400; }
+.cashier-benefits span { display:block; font-size:10px; color:var(--dialog-muted); margin-top:7px; }
+.cashier-benefits > div+div { border-left:1px solid var(--av4-line); padding-left:17px; }
+@media(max-width:540px){
+  .cashier-benefits strong { font-size:17px; }
+  .cashier-benefits > div+div { padding-left:8px; }
+}
+</style>

@@ -48,11 +48,13 @@ class CheckoutCancellationIT extends AbstractContainerIT {
         var other=fixture("13900009759");
         String id=checkout(owner,quote(owner,"P3","MONTH"));
         var rules=ok(request(get(BASE+"/checkout/rules"),owner.token,null));
+        assertEquals("MOCK",rules.path("channel").asText());
         var consent=Map.of("version",rules.path("version").asText()+":"+rules.path("digest").asText());
         var prepare=BASE+"/checkout/orders/"+id+"/prepare";
         String attempt=ok(request(post(prepare),owner.token,consent)).at("/payment/paymentId").asText();
         // Represent an already-issued signed link without ever contacting a payment provider.
         jdbc.update("UPDATE billing_payment SET channel='ALIPAY' WHERE id=?",attempt);
+        assertEquals("ALIPAY",ok(request(get(BASE+"/checkout/rules").param("orderId",id),owner.token,null)).path("channel").asText());
         jdbc.update("UPDATE billing_checkout SET mode='ALIPAY_PAGE',code_issued_at=CURRENT_TIMESTAMP WHERE order_id=?",id);
         when(alipay.query(attempt)).thenReturn(new AlipayPaymentAdapter.Trade(attempt,Status.NOT_FOUND,null,null));
         String close=BASE+"/orders/"+id+"/close";

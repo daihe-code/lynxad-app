@@ -197,14 +197,29 @@ public class PaymentCommandService {
         return issueAlipayCheckout(order, existing);
     }
 
+    public record CheckoutTerms(String version,String digest,String service,String refund,String points,PayChannel channel) {}
+
+    private PayChannel configuredChannel() {
+        var payment=properties.getPayment();
+        if(payment.isAlipay())return PayChannel.ALIPAY;
+        if(payment.isLive())return PayChannel.WECHAT;
+        return payment.isMock()?PayChannel.MOCK:null;
+    }
+
     @Transactional(readOnly=true)
-    public CheckoutRules.Published checkoutRules(TenantId tenant,String id){
+    public CheckoutTerms checkoutRules(TenantId tenant,String id){
         workspaceAccess.require(MemberRole.OWNER);
+        var terms=checkoutRules.published();
+        var channel=configuredChannel();
         if(id!=null){
             var order=orderRepository.findById(tenant,id).orElseThrow(()->new BizException(1604,"订单不存在"));
-            if(checkoutRules.snapshot(order)==null)return new CheckoutRules.Published(CASHIER_AGREEMENT,null,null,null,null);
+            if(checkoutRules.snapshot(order)==null)terms=new CheckoutRules.Published(CASHIER_AGREEMENT,null,null,null,null);
+            // Resuming a payment must reflect its persisted channel, even after a configuration change.
+            var attempts=paymentRepository.findByOrder(tenant,id);
+            if(!attempts.isEmpty())channel=attempts.stream().map(BillingPayment::channel).distinct().count()==1
+                    ?attempts.getFirst().channel():null;
         }
-        return checkoutRules.published();
+        return new CheckoutTerms(terms.version(),terms.digest(),terms.service(),terms.refund(),terms.points(),channel);
     }
 
     public CheckoutView prepareCheckout(TenantId tenant,String id,String agreement) {
@@ -239,10 +254,8 @@ public class PaymentCommandService {
         Instant now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS),expires=null;
         String mode;
         if(payment==null) {
-            if(!properties.getPayment().isAlipay()&&!properties.getPayment().isLive()&&!properties.getPayment().isMock())
-                throw new BizException(1605,"当前支付通道不可用");
-            PayChannel channel=properties.getPayment().isAlipay()?PayChannel.ALIPAY
-                    :properties.getPayment().isLive()?PayChannel.WECHAT:PayChannel.MOCK;
+            PayChannel channel=configuredChannel();
+            if(channel==null)throw new BizException(1605,"当前支付通道不可用");
             var paymentId=channel==PayChannel.ALIPAY?alipayPaymentId(id):channel==PayChannel.WECHAT?id.replace("-",""):UUID.randomUUID().toString();
             String nonce=channel==PayChannel.MOCK?mockPaymentAdapter.expectedNonce(paymentId,order.payableFen(),tenant.value()):null;
             payment=new BillingPayment(paymentId,tenant,id,channel,PaymentStatus.CREATED,order.payableFen(),null,nonce,now,null);

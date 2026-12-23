@@ -18,7 +18,7 @@ export interface CheckoutView {
   confirming: boolean;
   pagePayReady?: boolean;
 }
-export interface Rules { version:string;digest?:string;service?:string;refund?:string;points?:string }
+export interface Rules { channel?:'WECHAT'|'ALIPAY'|'MOCK'|null; version:string;digest?:string;service?:string;refund?:string;points?:string }
 export const checkoutRules = (orderId:string|undefined,signal:AbortSignal) =>
   apiGet<Rules>('/api/v1/billing/checkout/rules',{params:{orderId},signal});
 export const prepareCheckout = (id: string, signal: AbortSignal, version:string, deferPagePay:boolean) =>

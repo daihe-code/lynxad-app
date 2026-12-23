@@ -24,7 +24,7 @@ public class PointBatchQuery {
     public record Split(String batchId,Source source,Instant expiresAt,String held,String charged,String expiredReturn,boolean repayment) {}
     public record TaskBatches(String taskId,String taskKey,String state,String held,String charged,String debt,
                               String heldWithoutBatch,String chargedWithoutBatch,boolean legacy,List<Split> batches,String quoted,String reserved,String released,
-                              String rateVersion,List<GenerationCharges.SettledItem> items) {}
+                              String rateVersion,List<GenerationCharges.SettledItem> items,java.util.Map<String,Integer> requested) {}
 
     private record Position(BigDecimal grossAvailable,BigDecimal frozen,BigDecimal debt) {}
     private record Reservation(String key,String state,BigDecimal funded,BigDecimal charged,BigDecimal debt,boolean legacy,
@@ -90,9 +90,21 @@ public class PointBatchQuery {
         var activeHold=active?reservation.funded:ZERO;
         var absent=reservation.charged==null?null:reservation.charged.subtract(charged).subtract(reservation.debt).max(ZERO);
         String version=null;
+        var requested=new java.util.LinkedHashMap<String,Integer>();
         List<GenerationCharges.SettledItem> items=List.of();
         try {
-            if(reservation.quote!=null)version=json.readTree(reservation.quote).path("rateVersion").textValue();
+            if(reservation.quote!=null) {
+                var quote=json.readTree(reservation.quote);
+                version=quote.path("rateVersion").textValue();
+                // Return only displayable service units, never the scope, internal budgets or rates.
+                for(String unit:List.of("video","image","native_image_text","title",WorkspacePricing.VIDEO_SECOND,
+                        WorkspacePricing.IMAGE_UNIT,WorkspacePricing.REMAKE_720P_SECOND,WorkspacePricing.REMAKE_1080P_SECOND,
+                        MediaCost.FLEX,MediaCost.IMAGE_1K)) {
+                    var quantity=quote.path("requested").path(unit);
+                    if(quantity.isIntegralNumber()&&quantity.canConvertToInt()&&quantity.intValue()>0)
+                        requested.put(unit,quantity.intValue());
+                }
+            }
             if(reservation.settlement!=null)items=List.of(json.readValue(reservation.settlement,GenerationCharges.SettledItem[].class));
         } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
             // Historical orders without structured breakdown still have a valid wallet entry.
@@ -100,7 +112,7 @@ public class PointBatchQuery {
         var released=active?ZERO:reservation.funded.subtract(reservation.charged==null?ZERO:reservation.charged).max(ZERO);
         return new TaskBatches(id,reservation.key,reservation.state,points(activeHold),points(reservation.charged),points(reservation.debt),
                 points(activeHold.subtract(held).max(ZERO)),points(absent),reservation.legacy,splits,points(reservation.quoted),
-                points(reservation.funded),points(released),version,items);
+                points(reservation.funded),points(released),version,items,requested);
     }
 
     private static BizException notFound(){return new BizException(404,"积分任务不存在或无权查看");}

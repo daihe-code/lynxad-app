@@ -1,0 +1,96 @@
+/* Only billing dialogs opt into the reference header, scrolling body and action bar. */
+.account-pages .modal.billing-dialog {
+  --dialog-width: 650px;
+  --dialog-padding: 29px;
+  --dialog-muted: color-mix(in srgb, var(--av4-muted) 76%, var(--av4-ink));
+  --dialog-value: color-mix(in srgb, var(--av4-ink) 72%, var(--av4-muted));
+  padding: 20px;
+  color: var(--av4-ink);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.account-pages .billing-dialog.billing-dialog--wide { --dialog-width: 820px; }
+.account-pages .billing-dialog.checkout-modal { --dialog-width: 1020px; --dialog-padding: 30px; }
+.account-pages .billing-dialog .modal__mask { background: rgba(32,26,55,.34); backdrop-filter: blur(3px); }
+.account-pages .modal.billing-dialog .modal__box {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  max-width: var(--dialog-width);
+  max-height: min(94dvh,100dvh - 40px);
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--av4-card);
+  box-shadow: 0 24px 90px rgb(33 24 62 / 21%);
+}
+.account-pages .modal.checkout-modal .modal__box { border-radius: 22px; }
+.account-pages .billing-dialog .modal__head { padding: 26px var(--dialog-padding) 0; }
+.account-pages .billing-dialog .modal__title { font-size: 22px; color: inherit; line-height: 1.65; }
+.account-pages .checkout-modal .modal__title { font-size: 23px; line-height: 1.2; }
+.account-pages .checkout-modal .modal__close { margin-top: -2px; }
+.account-pages .billing-dialog .modal__close { color: var(--av4-muted); margin-top: 2px; }
+.account-pages .billing-dialog .modal__close svg { width: 20px; height: 20px; }
+.account-pages .billing-dialog .modal__desc {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--dialog-muted);
+  margin: 6px var(--dialog-padding) 0;
+  overflow-wrap: anywhere;
+}
+.account-pages .billing-dialog .modal__body {
+  min-height: 0;
+  margin-top: 20px;
+  padding: 24px var(--dialog-padding);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--av4-line);
+}
+.account-pages .checkout-modal .modal__body { padding: 0; }
+.account-pages .billing-dialog .modal__foot {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 18px var(--dialog-padding);
+  border-top: 1px solid var(--av4-line);
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: color-mix(in srgb, var(--av4-soft) 35%, var(--av4-card));
+}
+.account-pages .billing-dialog :is(.btn-modal-ghost, .btn-modal-primary) {
+  min-height: 42px;
+  padding: 0 16px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+.account-pages .billing-dialog .btn-modal-ghost { color: var(--av4-ink); background: var(--av4-card); border: 1px solid var(--av4-line); }
+.account-pages .billing-dialog .btn-modal-primary { background: var(--color-primary,#6256f6); color: white; }
+.billing-dialog .dialog-facts { color: var(--dialog-muted); margin: 0; }
+.billing-dialog .dialog-facts > div { display: flex; justify-content: space-between; gap: 18px; padding-block: 10px; }
+.billing-dialog .dialog-facts dt { flex: none; }
+.billing-dialog .dialog-facts dd { margin: 0; text-align: right; font-weight: 600; color: var(--dialog-value); overflow-wrap: anywhere; }
+.billing-dialog .dialog-facts.summary { padding: 14px 18px; border-radius: 10px; background: var(--av4-soft); }
+.billing-dialog .dialog-facts.summary > div { padding-block: 7px; }
+.billing-dialog .dialog-note {
+  background: var(--av4-soft);
+  color: var(--dialog-muted);
+  font-size: 12px;
+  line-height: 1.85;
+  margin: 20px 0 0;
+  padding: 12px 15px;
+  border-radius: 8px;
+}
+.billing-dialog .dialog-note::before { content: '✧'; margin-right: 12px; color: var(--av4-brand); }
+.billing-dialog .dialog-extra { font-size: 12px; color: var(--dialog-muted); margin-top: 14px; }
+.billing-dialog .dialog-extra summary { cursor: pointer; color: var(--av4-brand); }
+@media (max-width: 640px) {
+  .account-pages .modal.billing-dialog { --dialog-padding: 16px; padding: 10px; }
+  .account-pages .billing-dialog .modal__head { padding-top: 14px; }
+  .account-pages .billing-dialog .modal__title { font-size: 19px; }
+  .account-pages .billing-dialog .modal__body { margin-top: 12px; }
+  .account-pages .billing-dialog .modal__foot { padding-block: 12px; gap: 6px; }
+  .account-pages .billing-dialog :is(.btn-modal-ghost,.btn-modal-primary) { min-height: 38px; padding: 0 10px; }
+  .billing-dialog .dialog-facts.summary { padding: 10px; }
+  .billing-dialog .dialog-facts > div { gap: 10px; }
+  .billing-dialog .dialog-facts dt { max-width: 46%; }
+}
