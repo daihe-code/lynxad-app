@@ -14,6 +14,35 @@ registerHooks({
 const presentation = await import('../src/features/tenant/inboxPresentation.ts');
 const message = (id, bizType, unread = true) => ({ id, bizType, unread, title: id, body: '', sentAt: '2026-10-19T10:00:00Z' });
 
+test('only delivery risk stays pinned; automatic checks and observation are not user decisions', () => {
+  const policy = (type, title = '新的盯盘建议') => presentation.inboxReminder(message(title, type));
+  for (const type of ['ROI_DROP', 'BUDGET_EXHAUST', 'QC_ABNORMAL_PAUSE', 'OPTIMIZATION_ERROR', 'OPTIMIZATION_ACCOUNT_HOLD']) {
+    assert.deepEqual(policy(type), { kind: 'risk', duration: null, label: '投放风险' });
+  }
+  assert.equal(policy('OPTIMIZATION_EXECUTION', '消耗保护：已暂停投放').kind, 'risk');
+  assert.deepEqual(policy('OPTIMIZATION_ADVICE'), { kind: 'decision', label: '待确认', duration: 3000 });
+  for (const title of ['自动调控建议已进入执行检查', '盯盘观察提醒'])
+    assert.equal(policy('OPTIMIZATION_ADVICE', title).kind, 'notice');
+  for (const type of ['OPTIMIZATION_EXECUTION', 'OPTIMIZATION_RECOVERED', 'POINTS_BATCH_EXPIRING', 'SYSTEM'])
+    assert.deepEqual(policy(type), { kind: 'notice', duration: 3000 });
+  assert.equal(policy('AUDIT_REJECT').kind, 'attention');
+});
+
+test('five-second success reminders require delivered materials', () => {
+  for (const bizType of ['CREATION_GENERATED', 'CREATION_EDIT_GENERATED']) {
+    for (const [outcome, produced, success] of [
+      ['GENERATED', 3, true], ['NEW_VERSION', 1, true], ['GENERATED', 0, false],
+      ['PARTIAL', 1, false], ['FAILED', 0, false],
+    ]) {
+      const card = presentation.inboxReminder({ ...message('m', bizType), result: { produced, outcome } });
+      assert.equal(card.kind, success ? 'success' : 'attention');
+      assert.equal(card.duration, success ? 5000 : 3000);
+    }
+  }
+  assert.equal(presentation.inboxReminder(message('m', 'CREATIVE_DONE')).duration, 5000);
+  assert.equal(presentation.inboxReminder(message('m', 'CREATIVE_FAIL')).kind, 'attention');
+});
+
 test('PRD four categories classify watcher, approval, optimization and system events', () => {
   assert.equal(typeof presentation.filterCategory, 'function', 'four-category mapping must exist');
   const cases = [

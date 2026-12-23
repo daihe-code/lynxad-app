@@ -50,6 +50,32 @@ export function inboxPresentation(item: InboxMessage, pointsAccess: PointsAccess
   return { category: '系统消息', tone: '', action: '', destination: null };
 }
 
+export type ReminderKind = 'risk' | 'success' | 'decision' | 'attention' | 'notice';
+
+export function inboxReminder(item: InboxMessage, outcome = generationNotice(item)?.outcome): {
+  kind: ReminderKind; label?: string; duration: number | null;
+} {
+  const type = item.bizType;
+  // The automation journal also uses execution receipts for spend protection and generation.
+  const execution = type === 'OPTIMIZATION_EXECUTION';
+  if (filterCategory(item) === 'warning' || type === 'OPTIMIZATION_ACCOUNT_HOLD'
+      || (execution && item.title === '消耗保护：已暂停投放')) {
+    return { kind: 'risk', label: '投放风险', duration: null };
+  }
+  if (type === 'OPTIMIZATION_ADVICE' && !['自动调控建议已进入执行检查', '盯盘观察提醒'].includes(item.title)) {
+    return { kind: 'decision', label: '待确认', duration: 3000 };
+  }
+  if (outcome === 'FAILED' || outcome === 'PARTIAL' || type === 'CREATIVE_FAIL') {
+    return { kind: 'attention', label: '素材生成', duration: 3000 };
+  }
+  if (outcome === 'GENERATED' || outcome === 'NEW_VERSION' || type === 'CREATIVE_DONE'
+      || type === 'CREATIVE_READY' || (execution && item.title === '自动生成素材已完成')) {
+    return { kind: 'success', label: '素材生成', duration: 5000 };
+  }
+  if (type === 'AUDIT_REJECT') return { kind: 'attention', label: '广告审核', duration: 3000 };
+  return { kind: 'notice', duration: 3000 };
+}
+
 export function billingReminderRoute(item: InboxMessage, access: PointsAccess) {
   if (item.bizType === 'BILLING_PLAN_EXPIRING' && access === 'owner') return { path: '/subscription' };
   if (item.bizType === 'POINTS_BATCH_EXPIRING' && access) return { path: '/accounts',
@@ -80,6 +106,8 @@ export function inboxTime(value: string) {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return '时间未知';
   const now = new Date(), yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const minutes = Math.floor((now.getTime() - date.getTime()) / 60000);
+  if (minutes >= 0 && minutes < 60) return minutes === 0 ? '刚刚' : `${minutes} 分钟前`;
   const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   const pad = (n: number) => String(n).padStart(2, '0');
   const day = sameDay(date, now) ? '今天' : sameDay(date, yesterday) ? '昨天' : `${date.getFullYear() === now.getFullYear() ? '' : `${date.getFullYear()}-`}${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;

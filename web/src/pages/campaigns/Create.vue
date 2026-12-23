@@ -31,6 +31,7 @@
 <script setup lang="ts">
 import { useRevisionDialog } from '@/features/delivery/useRevisionDialog';
 import { useCreationActionNotices } from '@/features/delivery/useCreationActionNotices';
+import { requestInboxRefresh } from '@/features/tenant/inboxRefresh';
 import { useCreationVisibility } from '@/features/delivery/useCreationVisibility';
 import { addProductTitle, type TitleAddition, type TitleAdditionReceipt } from '@/features/delivery/titleAddition';
 import { roiInputError, scheduleInputError } from '@/features/delivery/inputValidation';
@@ -122,6 +123,10 @@ const pendingSelectionImpact = computed(() => state.value ? selectionImpact(stat
 const selectionReady = computed(() => sameSelection.value && selected.value.length > 0 && state.value?.basicAnalysis?.canContinue === true);
 const working = computed(() => !!state.value && (!!activeGenerationAddition(state.value)
   || ['QUEUED','RUNNING','REVISING','SUBMITTING','UNCERTAIN','IMPORTING'].includes(state.value.generationStatus)));
+// Ask for the persisted inbox receipt once, never infer success from the end of polling.
+watch([working, () => state.value?.planId], ([active, plan], [wasActive, previous]) => {
+  if (wasActive && !active && plan && plan === previous) requestInboxRefresh();
+});
 const selectionLocked=computed(()=>contentLocked.value || productSelectionLocked(state.value));
 const reconcileId = ref('');
 const maxStep = computed(() => contentEditing.value ? 4 : selectionReady.value || resumeMaterialEntry.value ? Math.max(step.value, state.value?.budget != null ? 3 : 2) : 1);
