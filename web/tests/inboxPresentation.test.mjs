@@ -37,9 +37,29 @@ test('汇总按消息计数，待办示例按类别去重，零待办不显示�
   assert.equal(presentation.inboxDigest(2, [], false).body, '可在消息通知中查看。');
 });
 
+test('账户授权失效提示三秒并计入待办，保留各自的操作入口', () => {
+  for (const type of ['TOKEN_EXPIRED', 'OPTIMIZATION_ACCOUNT_HOLD']) {
+    const item = { ...message('授权已失效', type), bizId: 'source-1' };
+    assert.deepEqual(presentation.inboxReminder(item), {
+      kind: 'attention', label: '账户授权', duration: 3000,
+      title: '店铺广告账户授权已失效', body: '部分盯盘检查受限，请重新授权。',
+    });
+    assert.equal(presentation.inboxTodo(item), '账户重新授权');
+    assert.equal(presentation.inboxTodo({ ...item, unread: false }), null);
+    const view = presentation.inboxPresentation(item);
+    assert.equal(view.action, type === 'TOKEN_EXPIRED' ? '重新授权' : '查看盯盘');
+    assert.equal(view.destination, type === 'TOKEN_EXPIRED' ? 'authorization' : 'optimization');
+  }
+  for (const type of ['OPTIMIZATION_SERVICE_HOLD', 'OPTIMIZATION_ERROR', 'OPTIMIZATION_TAKEOVER', 'AUDIT_REJECT', 'SYSTEM']) {
+    const item = message('授权已失效', type);
+    assert.notEqual(presentation.inboxReminder(item).label, '账户授权');
+    assert.notEqual(presentation.inboxTodo(item), '账户重新授权');
+  }
+});
+
 test('only delivery risk stays pinned; automatic checks and observation are not user decisions', () => {
   const policy = (type, title = '新的盯盘建议') => presentation.inboxReminder(message(title, type));
-  for (const type of ['BUDGET_EXHAUST', 'QC_ABNORMAL_PAUSE', 'OPTIMIZATION_ERROR', 'OPTIMIZATION_ACCOUNT_HOLD']) {
+  for (const type of ['BUDGET_EXHAUST', 'QC_ABNORMAL_PAUSE', 'OPTIMIZATION_ERROR']) {
     assert.deepEqual(policy(type), { kind: 'risk', duration: null, label: '投放风险' });
   }
   assert.deepEqual(policy('OPTIMIZATION_ADVICE'), { kind: 'decision', label: '待确认', duration: 3000 });

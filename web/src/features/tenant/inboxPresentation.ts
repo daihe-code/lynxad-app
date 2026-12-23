@@ -4,6 +4,7 @@ import { generationNotice } from './inboxGeneration';
 
 export type InboxFilterCategory = 'system' | 'warning' | 'approval' | 'optimization' | 'points' | 'material';
 const isRemake = (type?: string) => type === 'VIDEO_REMAKE_COMPLETED' || type === 'VIDEO_REMAKE_FAILED';
+const isAccountAuthorizationIssue = (type?: string) => type === 'TOKEN_EXPIRED' || type === 'OPTIMIZATION_ACCOUNT_HOLD';
 type PointsAccess = 'owner' | 'finance' | null;
 const pointNotices = new Set(['POINTS_INSUFFICIENT', 'POINTS_CONSUMED', 'POINTS_RECHARGED', 'POINTS_BATCH_EXPIRING']);
 export const isPointBatchId = (id: unknown): id is string =>
@@ -65,6 +66,10 @@ export interface InboxReminder {
 
 export function inboxReminder(item: InboxMessage, outcome = generationNotice(item)?.outcome): InboxReminder {
   const type = item.bizType;
+  if (isAccountAuthorizationIssue(type)) return {
+    kind: 'attention', label: '账户授权', duration: 3000,
+    title: '店铺广告账户授权已失效', body: '部分盯盘检查受限，请重新授权。',
+  };
   if (type === 'VIDEO_REMAKE_COMPLETED') return { kind: 'notice', label: '爆款复刻', duration: 5000 };
   if (type === 'VIDEO_REMAKE_FAILED') return { kind: 'attention', label: '爆款复刻', duration: 3000 };
   // The automation journal also uses execution receipts for spend protection and generation.
@@ -84,7 +89,7 @@ export function inboxReminder(item: InboxMessage, outcome = generationNotice(ite
     return { kind: 'attention', label: '投放风险', duration: 3000,
       title: type === 'ROI_DROP' ? 'ROI 环比下降' : item.title, body: '小灵发现 1 个计划需要关注。' };
   }
-  if (filterCategory(item) === 'warning' || type === 'OPTIMIZATION_ACCOUNT_HOLD') {
+  if (filterCategory(item) === 'warning') {
     return { kind: 'risk', label: '投放风险', duration: null };
   }
   if (type === 'OPTIMIZATION_ADVICE' && !['自动调控建议已进入执行检查', '盯盘观察提醒'].includes(item.title)) {
@@ -116,7 +121,7 @@ export function inboxTodo(item: InboxMessage, reminder = inboxReminder(item)): s
       ? '放量确认' : '优化建议确认';
   }
   if (item.bizType === 'AUDIT_REJECT') return '广告审核反馈';
-  if (item.bizType === 'TOKEN_EXPIRED') return '账户重新授权';
+  if (isAccountAuthorizationIssue(item.bizType)) return '账户重新授权';
   if (item.bizType === 'OPTIMIZATION_EXECUTION' && item.title.endsWith('结果待核对')) return '盯盘操作核对';
   if (generationNotice(item)?.outcome === 'NEW_VERSION') return '素材版本确认';
   if (reminder.kind === 'attention') {

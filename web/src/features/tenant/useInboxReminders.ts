@@ -36,6 +36,11 @@ export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boo
     for (const item of messages) {
       if (seen.has(item.id)) continue;
       seen.add(item.id);
+      // A former pinned risk (e.g. account authorization) may now be a timed reminder.
+      if (initial && pinned.has(item.id) && inboxReminder(item).kind !== 'risk') {
+        pinned.delete(item.id);
+        if (collapsed.value === item.id) collapsed.value = '';
+      }
       if (login) {
         const reminder = inboxReminder(item);
         if (reminder.kind !== 'risk') {
