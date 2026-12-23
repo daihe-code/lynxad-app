@@ -43,6 +43,28 @@ test('five-second success reminders require delivered materials', () => {
   assert.equal(presentation.inboxReminder(message('m', 'CREATIVE_FAIL')).kind, 'attention');
 });
 
+test('material cards report only verified failures and keep remake and review actions distinct', () => {
+  const failed = { ...message('a','CREATION_GENERATED'), result: { outcome: 'FAILED', produced: 0, materialType: 'VIDEO', failed: 1 } };
+  assert.deepEqual(presentation.inboxReminder(failed), { kind: 'attention', label: '素材生成', duration: 3000,
+    title: '有 1 条视频生成失败', body: '请查看失败原因，再决定是否重试。' });
+  assert.equal(presentation.inboxReminder({...failed, result: { outcome: 'PARTIAL', produced: 2, failed: 3, materialType: 'IMAGE' }}).title,
+    '有 3 张商品卡图片生成失败');
+  assert.equal(presentation.inboxReminder({...failed, result: { outcome: 'FAILED', produced: 0 }}).title, undefined);
+  const done = { ...message('b','VIDEO_REMAKE_COMPLETED'), bizId: 'task' };
+  assert.deepEqual(presentation.inboxReminder(done), {kind:'notice',label:'爆款复刻',duration:5000});
+  assert.equal(presentation.inboxPresentation(done).destination, 'remake');
+  assert.equal(presentation.inboxPresentation(done).action, '查看复刻效果');
+  const error = { ...done, bizType:'VIDEO_REMAKE_FAILED' };
+  assert.equal(presentation.inboxReminder(error).kind, 'attention');
+  assert.equal(presentation.inboxPresentation(error).action, '查看失败原因');
+  const reject = message('c', 'AUDIT_REJECT');
+  assert.equal(presentation.inboxReminder(reject).label, '广告审核');
+  assert.equal(presentation.inboxPresentation(reject).action, '查看审核原因');
+  assert.equal(presentation.inboxPresentation(reject).destination, 'plan');
+  assert.deepEqual(presentation.filterInbox([done, failed, reject], 'unread', 'material'), [done, failed, reject]);
+  assert.deepEqual(presentation.filterInbox([done, failed, reject], 'unread', 'approval'), [reject]);
+});
+
 test('PRD four categories classify watcher, approval, optimization and system events', () => {
   assert.equal(typeof presentation.filterCategory, 'function', 'four-category mapping must exist');
   const cases = [

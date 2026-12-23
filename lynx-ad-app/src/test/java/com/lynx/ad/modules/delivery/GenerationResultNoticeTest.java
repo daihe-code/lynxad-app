@@ -40,7 +40,8 @@ class GenerationResultNoticeTest {
         var s=new CreationState();s.planId="plan";s.tenantId="tenant";s.name="测试计划";s.engineJobId="job";s.engineTerminalStatus="partial_failed";
         s.generationCounts.add(new CreationState.GenerationCount("VIDEO",1,2,1));
         notice.generated(s);notice.generated(s);
-        verify(outbox,times(2)).enqueue(eq(new TenantId("tenant")),anyString(),eq("部分素材生成完成"),contains("已生成 1 条素材"),argThat(ref->ref.bizType().equals("CREATION_GENERATED")&&ref.bizId().equals("plan")&&ref.result().jobId().equals("job")),any());
+        verify(outbox,times(2)).enqueue(eq(new TenantId("tenant")),anyString(),eq("部分素材生成完成"),contains("已生成 1 条素材"),argThat(ref->ref.bizType().equals("CREATION_GENERATED")&&ref.bizId().equals("plan")&&ref.result().jobId().equals("job")
+                &&ref.result().failed()==1&&"VIDEO".equals(ref.result().materialType())),any());
         s.generationRetry=new CreationState.GenerationRetry();s.generationRetry.requestId="retry-"+"x".repeat(100);notice.generated(s);
         s.generationRetry.requestId+="2";notice.generated(s);
         s.engineTerminalStatus="succeeded";notice.generated(s);

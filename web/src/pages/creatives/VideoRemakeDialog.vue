@@ -601,7 +601,9 @@ import type { LibraryItemVo } from '@/features/creative/creativeApi';
 import { assetUrl } from './assetFormat';
 import RemakeLibraryPicker from './RemakeLibraryPicker.vue';
 import { useRemakeGallery } from './useRemakeGallery';
+import { requestInboxRefresh } from '@/features/tenant/inboxRefresh';
 
+const props = defineProps<{ initialTask?: string }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
 const advertising = useAdvertisingAccountsStore();
 const { accounts, accountId, selectedAccount, selectedAwemeId: awemeId,
@@ -1577,6 +1579,9 @@ async function history() {
 function show(result: RemakeTask) {
   const previous = task.value;
   task.value = result;
+  if (previous?.id === result.id && inProgress.has(previous.phase) && ['SUCCEEDED', 'FAILED'].includes(result.phase)) {
+    requestInboxRefresh();
+  }
   if (previous?.phase !== result.phase && ['CONFIRMING', 'GENERATING', 'SUCCEEDED', 'FAILED'].includes(result.phase)) {
     void loadCapability();
   }
@@ -1660,7 +1665,10 @@ async function save() {
   } catch (cause) { taskError.value = message(cause); }
   finally { busy.value = false; }
 }
-onMounted(() => { void loadCapability(); });
+onMounted(() => {
+  if (props.initialTask) void openTask(props.initialTask);
+  else void loadCapability();
+});
 onUnmounted(() => { ++linkRevision; importId = crypto.randomUUID(); alive = false; clearTimeout(poll); });
 </script>
 

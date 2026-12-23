@@ -2,7 +2,8 @@ import type { InboxMessage } from './inboxApi';
 import { WATCHER_TYPES } from '@/features/agentops/agentopsApi';
 import { generationNotice } from './inboxGeneration';
 
-export type InboxFilterCategory = 'system' | 'warning' | 'approval' | 'optimization' | 'points';
+export type InboxFilterCategory = 'system' | 'warning' | 'approval' | 'optimization' | 'points' | 'material';
+const isRemake = (type?: string) => type === 'VIDEO_REMAKE_COMPLETED' || type === 'VIDEO_REMAKE_FAILED';
 type PointsAccess = 'owner' | 'finance' | null;
 const pointNotices = new Set(['POINTS_INSUFFICIENT', 'POINTS_CONSUMED', 'POINTS_RECHARGED', 'POINTS_BATCH_EXPIRING']);
 export const isPointBatchId = (id: unknown): id is string =>
@@ -11,6 +12,7 @@ export const isPointBatchId = (id: unknown): id is string =>
 export function filterCategory(item: InboxMessage): InboxFilterCategory {
   const type = item.bizType || '';
   if (pointNotices.has(type)) return 'points';
+  if (isRemake(type) || type === 'CREATION_GENERATED' || type === 'CREATION_EDIT_GENERATED') return 'material';
   if (WATCHER_TYPES.includes(type as (typeof WATCHER_TYPES)[number]) || type === 'OPTIMIZATION_ERROR') return 'warning';
   if (type === 'AUDIT_PASS' || type === 'AUDIT_REJECT') return 'approval';
   if (type.startsWith('OPTIMIZATION_') || type.startsWith('CREATIVE_')) return 'optimization';
@@ -18,7 +20,8 @@ export function filterCategory(item: InboxMessage): InboxFilterCategory {
 }
 
 export function filterInbox(items: InboxMessage[], tab: 'all' | 'unread', category: InboxFilterCategory | 'all') {
-  return items.filter(item => (tab === 'all' || item.unread) && (category === 'all' || filterCategory(item) === category));
+  return items.filter(item => (tab === 'all' || item.unread) && (category === 'all' || filterCategory(item) === category
+    || (category === 'material' && (item.bizType === 'AUDIT_REJECT' || item.bizType?.startsWith('CREATIVE_')))));
 }
 
 export function inboxPresentation(item: InboxMessage, pointsAccess: PointsAccess = null) {
@@ -37,6 +40,10 @@ export function inboxPresentation(item: InboxMessage, pointsAccess: PointsAccess
       destination: recharge ? 'pointRecharge' as const : pointsAccess ? 'pointWorkspace' as const : null,
     };
   }
+  if (isRemake(type)) return { category: '爆款复刻', tone: 'material',
+    action: item.bizId ? (type === 'VIDEO_REMAKE_COMPLETED' ? '查看复刻效果' : '查看失败原因') : '',
+    destination: 'remake' as const };
+  if (type === 'AUDIT_REJECT') return { category: '广告审核', tone: 'warning', action: '查看审核原因', destination: 'plan' as const };
   const generation = generationNotice(item);
   if(generation)return {category:'素材',tone:'material',action:generation.action,destination:type === 'CREATION_EDIT_GENERATED' ? 'contentEdit' as const : 'draft' as const};
   if (type === 'OPTIMIZATION_SERVICE_HOLD') return { category: '盯盘优化', tone: 'warning', action: '查看订阅', destination: 'optimization' as const };
@@ -46,16 +53,18 @@ export function inboxPresentation(item: InboxMessage, pointsAccess: PointsAccess
   if (type === 'ACCOUNT_CLOSURE') return { category: '团队管理', tone: '', action: '查看绑定广告账户', destination: 'closureAccounts' as const };
   if (type === 'DAILY_REPORT' || type === 'INSIGHT_REPORT' || type === 'PLAN_DAILY_REPORT') return { category: '日报', tone: '', action: '查看日报', destination: 'report' as const };
   if (WATCHER_TYPES.includes(type as (typeof WATCHER_TYPES)[number])) return { category: '盯盘提醒', tone: 'warning', action: '查看计划', destination: 'plan' as const };
-  if (['AUDIT_PASS', 'AUDIT_REJECT', 'PLAN_PUBLISHED'].includes(type)) return { category: '投放计划', tone: '', action: '查看计划', destination: 'plan' as const };
+  if (['AUDIT_PASS', 'PLAN_PUBLISHED'].includes(type)) return { category: '投放计划', tone: '', action: '查看计划', destination: 'plan' as const };
   return { category: '系统消息', tone: '', action: '', destination: null };
 }
 
 export type ReminderKind = 'risk' | 'success' | 'decision' | 'attention' | 'notice';
 
 export function inboxReminder(item: InboxMessage, outcome = generationNotice(item)?.outcome): {
-  kind: ReminderKind; label?: string; duration: number | null;
+  kind: ReminderKind; label?: string; duration: number | null; title?: string; body?: string;
 } {
   const type = item.bizType;
+  if (type === 'VIDEO_REMAKE_COMPLETED') return { kind: 'notice', label: '爆款复刻', duration: 5000 };
+  if (type === 'VIDEO_REMAKE_FAILED') return { kind: 'attention', label: '爆款复刻', duration: 3000 };
   // The automation journal also uses execution receipts for spend protection and generation.
   const execution = type === 'OPTIMIZATION_EXECUTION';
   if (filterCategory(item) === 'warning' || type === 'OPTIMIZATION_ACCOUNT_HOLD'
@@ -66,13 +75,20 @@ export function inboxReminder(item: InboxMessage, outcome = generationNotice(ite
     return { kind: 'decision', label: '待确认', duration: 3000 };
   }
   if (outcome === 'FAILED' || outcome === 'PARTIAL' || type === 'CREATIVE_FAIL') {
-    return { kind: 'attention', label: '素材生成', duration: 3000 };
+    const count = item.result?.failed;
+    const material = item.result?.materialType;
+    const unit = material === 'VIDEO' ? '条视频' : material === 'IMAGE' ? '张商品卡图片'
+      : material === 'CAROUSEL' ? '套图文' : material === 'TITLE' ? '条标题' : '条素材';
+    const title = count && count > 0 ? `有 ${count} ${unit}生成失败` : undefined;
+    return { kind: 'attention', label: '素材生成', duration: 3000, title,
+      body: '请查看失败原因，再决定是否重试。' };
   }
   if (outcome === 'GENERATED' || outcome === 'NEW_VERSION' || type === 'CREATIVE_DONE'
       || type === 'CREATIVE_READY' || (execution && item.title === '自动生成素材已完成')) {
     return { kind: 'success', label: '素材生成', duration: 5000 };
   }
-  if (type === 'AUDIT_REJECT') return { kind: 'attention', label: '广告审核', duration: 3000 };
+  if (type === 'AUDIT_REJECT') return { kind: 'attention', label: '广告审核', duration: 3000,
+    title: '有 1 条广告未通过审核', body: '请查看平台反馈，调整相关素材。' };
   return { kind: 'notice', duration: 3000 };
 }
 

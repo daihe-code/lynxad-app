@@ -45,13 +45,14 @@
     <AppFooter />
     <AssetModal v-if="modal" :kind="modal" :item="current" :library-type="type" :account-id="accountId || undefined" @close="closeModal" @switch="switchModal" @changed="reload('refresh')" />
     <AssetDeleteDialog v-if="deleteItems.length" :items="deleteItems" :busy="deleting" :error="deleteError" @close="closeDelete" @confirm="confirmDelete" />
-    <VideoRemakeDialog v-if="remakeOpen" @close="closeRemake" @saved="refreshAfterLibraryChange" />
+    <VideoRemakeDialog v-if="remakeOpen" :key="remakeTask" :initial-task="remakeTask" @close="closeRemake" @saved="refreshAfterLibraryChange" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { storeToRefs } from 'pinia';
+import { useRoute, useRouter } from 'vue-router';
 import { useAdvertisingAccountsStore } from '@/stores/advertisingAccounts';
 import { ElMessage } from "element-plus";
 import AppFooter from "@/components/AppFooter.vue";
@@ -77,6 +78,12 @@ const range = ref<[string, string] | null>(null), draftRange = ref<[string, stri
 const { accountId } = storeToRefs(useAdvertisingAccountsStore());
 const calendarOpen = ref(false), dateError = ref("");
 const remakeOpen = ref(false);
+const route = useRoute(), router = useRouter();
+const remakeTask = computed(() => {
+  const id = route.query.remakeTask;
+  return typeof id === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) ? id : undefined;
+});
+watch(remakeTask, id => { remakeOpen.value = !!id; }, { immediate: true });
 let refreshOnRemakeClose = false;
 const type = ref<AssetType>("VIDEO"), status = ref<Status>("ALL"), q = ref("");
 const data = shallowRef<LibraryResponse>({ qianchuanBound: true, tabCounts: { video: 0, image: 0, carousel: 0, audio: 0, text: 0 }, statusCounts: { all: 0, used: 0, unused: 0, reviewing: 0, rejected: 0 }, pageInfo: { page: 1, pageSize: 8, total: 0 }, items: [] });
@@ -112,6 +119,7 @@ function refreshAfterLibraryChange() {
 }
 function closeRemake() {
   remakeOpen.value = false;
+  if (remakeTask.value) void router.replace({ query: { ...route.query, remakeTask: undefined } });
   if (!refreshOnRemakeClose) return;
   refreshOnRemakeClose = false;
   void reload('refresh');

@@ -12,7 +12,7 @@
           <button class="ntc__close" type="button" aria-label="关闭消息面板" @click="close">×</button>
         </div>
         <div class="ntc__bar"><div class="ntc__tabs" role="tablist" aria-label="通知筛选"><button v-for="value in ['all', 'unread'] as const" :key="value" :id="`notification-${value}`" class="ntc__tab" :class="{ 'is-on': tab === value }" type="button" role="tab" :aria-selected="tab === value" aria-controls="notification-list" :tabindex="tab === value ? 0 : -1" @click="tab = value" @keydown="tabKey($event)">{{ value === 'all' ? '全部' : '未读' }}<i class="ntc__tab-n">{{ value === 'all' ? inbox.length : unread }}</i></button></div><button class="ntc__allread" type="button" title="将所有类别的消息全部标为已读" aria-description="覆盖所有类别，不受当前筛选影响" :disabled="!unread || readingAll || pending.size > 0" @click="markAll">{{ readingAll ? '正在标记…' : '全部标为已读' }}</button></div>
-        <div class="ntc__filters"><label for="notification-category">消息类别</label><select id="notification-category" v-model="category" aria-label="消息类别"><option value="all">全部类别</option><option value="system">系统通知</option><option value="warning">投放预警</option><option value="approval">审批提醒</option><option value="optimization">优化建议</option><option value="points">积分</option></select></div>
+        <div class="ntc__filters"><label for="notification-category">消息类别</label><select id="notification-category" v-model="category" aria-label="消息类别"><option value="all">全部类别</option><option value="system">系统通知</option><option value="warning">投放预警</option><option value="material">素材相关</option><option value="approval">审批提醒</option><option value="optimization">优化建议</option><option value="points">积分</option></select></div>
         <div v-if="failed" class="ntc__error" role="status">{{ inbox.length ? '消息更新失败，当前显示已有消息' : '消息暂时加载失败' }}<button type="button" @click="refresh(false)">重试</button></div>
         <div id="notification-list" class="ntc__list" role="tabpanel" :aria-labelledby="`notification-${tab}`" :aria-busy="loading">
           <div v-if="!visible.length" class="ntc__empty"><el-icon><Bell /></el-icon><p>{{ loading ? '正在加载消息…' : failed ? '请稍后重试' : category !== 'all' ? (tab === 'unread' ? '该类别暂无未读消息' : '该类别暂无消息') : tab === 'unread' ? '暂无未读消息' : '暂无站内消息' }}</p></div>
@@ -104,7 +104,10 @@ function describe(item: InboxMessage) {
   return { title: item.title || '系统消息', body: item.body || '', planName: '',
     ...inboxPresentation(item, pointsAccess.value), ...generationNotice(item) };
 }
-const cards = computed(() => activeCards.value.map(entry => ({ ...entry, view: describe(entry.item) })));
+const cards = computed(() => activeCards.value.map(({ item, reminder }) => {
+  const view = describe(item);
+  return { item, reminder, view: { ...view, title: reminder.title || view.title, body: reminder.body || view.body } };
+}));
 const visible = computed(() => filterInbox(inbox.value, tab.value, category.value).map(item => {
   const view = describe(item);
   return { item, view, reminder: inboxReminder(item, view.outcome) };
@@ -181,6 +184,11 @@ async function visit(item: InboxMessage) {
   const billing = billingReminderRoute(item, pointsAccess.value);
   if (billing) { open.value = false; await router.push(billing); return; }
   const target = inboxPresentation(item, pointsAccess.value).destination;
+  if (target === 'remake' && item.bizId) {
+    open.value = false;
+    await router.push({ path: '/creatives', query: { remakeTask: item.bizId } });
+    return;
+  }
   if (target === 'closureAccounts') {
     open.value = false;
     await router.push({path:'/accounts',query:{tab:'oauth',scope:'team',closure:item.bizId || undefined}});

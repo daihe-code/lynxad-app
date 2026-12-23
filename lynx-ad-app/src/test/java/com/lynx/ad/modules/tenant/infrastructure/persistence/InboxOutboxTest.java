@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.lynx.ad.common.domain.Ids.*;
+import com.lynx.ad.common.security.*;
 import com.lynx.ad.modules.audit.application.AuditRecorder;
 import com.lynx.ad.modules.tenant.application.*;
 import com.lynx.ad.modules.tenant.domain.model.BizRef;
@@ -46,6 +47,37 @@ class InboxOutboxTest {
     void enqueue(String event,TenantId owner){tx.executeWithoutResult(s->first.enqueue(owner,event,"计划审核通过","该轮审核结果已确认，请查看当前状态。",new BizRef("AUDIT_PASS","plan"),time.instant().minusSeconds(3600)));}
     String eventId(){return jdbc.queryForObject("SELECT id FROM inbox_outbox WHERE tenant_id=?",String.class,tenant.value());}
     String state(){return jdbc.queryForObject("SELECT state FROM inbox_outbox WHERE tenant_id=?",String.class,tenant.value());}
+    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
+    void remakeReadAndBulkReadRequireCreatorAndCurrentBinding(String mode)throws Exception {
+        database(mode);
+        jdbc.execute("CREATE TABLE creative_video_remake(tenant_id VARCHAR(64),id VARCHAR(36),actor_id VARCHAR(64),binding_id VARCHAR(64))");
+        jdbc.execute("CREATE TABLE ad_account_binding(tenant_id VARCHAR(64),id VARCHAR(64),bound_user_id VARCHAR(64))");
+        jdbc.update("INSERT INTO ad_account_binding VALUES('tenant','shop','author')");
+        jdbc.update("INSERT INTO creative_video_remake VALUES('tenant','task','author','shop')");
+        tx.executeWithoutResult(s->first.enqueue(tenant,"remake:done:task","成片已生成","可查看复刻效果。",
+                new BizRef("VIDEO_REMAKE_COMPLETED","task"),time.instant()));
+        var author = new UserId("author");
+        var other = new UserId("other");
+        var creator = new TenantPrincipal(author,Optional.of(tenant),Optional.of(MemberRole.OPERATOR),SysRole.USER);
+        try {
+            TenantContext.set(creator);
+            var message = inbox.list(tenant).getFirst();
+            assertEquals("task",message.bizId());
+            TenantContext.set(new TenantPrincipal(other,Optional.of(tenant),Optional.of(MemberRole.OWNER),SysRole.USER));
+            assertTrue(inbox.list(tenant).isEmpty());
+            assertEquals(0,inbox.markAllRead(tenant,null));
+            assertThrows(com.lynx.ad.common.exception.BizException.class,
+                    ()->inbox.markRead(tenant,new NotificationId(message.id()),other));
+            TenantContext.set(creator);
+            jdbc.update("UPDATE ad_account_binding SET bound_user_id='other'");
+            assertTrue(inbox.list(tenant).isEmpty());
+            assertEquals(0,inbox.markAllRead(tenant,null));
+            jdbc.update("UPDATE ad_account_binding SET bound_user_id='author'");
+            assertTrue(inbox.list(tenant).getFirst().unread());
+            assertEquals(1,inbox.markAllRead(tenant,null));
+            assertFalse(inbox.list(tenant).getFirst().unread());
+        } finally { TenantContext.clear(); }
+    }
     @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
     void taskResultSurvivesDeliveryReadAndIdempotentRecovery(String mode)throws Exception {
         database(mode);

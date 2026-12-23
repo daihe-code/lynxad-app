@@ -30,6 +30,8 @@ for i, (operation, outcome, title) in enumerate(cases):
 
 
 reads = []
+remake_id = "10000000-0000-0000-0000-000000000001"
+remake_calls = []
 
 
 def serve(route):
@@ -52,6 +54,13 @@ def serve(route):
         data = [dict(accountId="shop", accountName="示例店铺", status="ACTIVE", authorizedByUserId="owner", awemes=[])]
     elif path.endswith("/notifications"):
         data = messages
+    elif path.endswith("/creative/library"):
+        data = dict(items=[], tabCounts=dict(video=0, image=0, carousel=0), statusCounts=dict(all=0),
+                    pageInfo=dict(page=1, total=0), qianchuanBound=True)
+    elif "/video-remakes" in path:
+        remake_calls.append((route.request.method, path.rsplit("/", 1)[-1]))
+        data = (dict(id=remake_id, product="复刻任务示例", phase="SUCCEEDED", createdAt="2026-12-23T01:00:00Z")
+                if path.endswith("/" + remake_id) else {})
     elif path.endswith("/notifications/read-all"):
         reads.append("all")
         data = sum(item["unread"] for item in messages)
@@ -122,7 +131,7 @@ with sync_playwright() as engine:
 
     def snapshot(name):
         if len(sys.argv) > 1:
-            page.screenshot(path=Path(sys.argv[1]).with_name(name + ".png"))
+            page.screenshot(path=Path(sys.argv[1]).with_name(name + ".png"), animations="disabled")
 
     def message(mid, kind, title, body, sent="2026-12-23T00:00:00Z"):
         return dict(id=mid, bizType=kind, title=title, body=body, sentAt=sent, unread=True, bizId="draft-1")
@@ -206,5 +215,46 @@ with sync_playwright() as engine:
     expect(page.get_by_role("button", name="消息通知，0 条未读")).to_be_visible()
     expect(center.locator(".is-unread")).to_have_count(0)
     assert reads == ["advice", "all"], reads
+    center.get_by_role("button", name="关闭消息面板").click()
+    expect(center).not_to_be_visible()
+
+    # Card text is a short summary; the panel retains the detailed result and original action.
+    page.clock.fast_forward(4000)
+    expect(page.get_by_text("已全部标为已读", exact=True)).not_to_be_visible()
+    failure = dict(messages[3], id="failed", unread=True, result=dict(messages[3]["result"], failed=1))
+    notify(failure)
+    expect(alerts).to_have_attribute("data-kind", "attention")
+    expect(alerts).to_contain_text("有 1 条视频生成失败")
+    snapshot("material-failure")
+    page.clock.fast_forward(3100)
+    expect(alerts).to_have_count(0)
+    notify(message("rejected", "AUDIT_REJECT", "计划审核未通过", "请查看计划详情中的审核原因。"))
+    expect(alerts).to_contain_text("有 1 条广告未通过审核")
+    snapshot("audit-rejection")
+    alerts.get_by_text("查看消息").click()
+    expect(target).to_contain_text("查看审核原因")
+    expect(target).to_contain_text("广告审核 · 未读")
+    center.get_by_role("button", name="关闭消息面板").click()
+    expect(center).not_to_be_visible()
+
+    done = message("remake", "VIDEO_REMAKE_COMPLETED", "你的爆款复刻视频已生成", "新视频已生成，可查看复刻效果。")
+    notify(dict(done, bizId=remake_id))
+    expect(alerts).to_have_attribute("data-kind", "notice")
+    expect(alerts).to_contain_text("爆款复刻")
+    snapshot("remake-completed")
+    page.clock.fast_forward(3100)
+    alerts.get_by_text("查看消息").click()
+    expect(target).to_contain_text("爆款复刻 · 未读")
+    expect(target).to_be_in_viewport()
+    assert reads == ["advice", "all"] and not remake_calls
+    snapshot("remake-notice")
+    target.get_by_role("button", name="查看复刻效果", exact=True).click()
+    expect(page.locator(".remake-result")).to_be_visible()
+    expect(page.locator(".remake-dialog")).to_contain_text(remake_id)
+    assert reads == ["advice", "all", "remake"], reads
+    assert [call for call in remake_calls if call != ("GET", "capability")] == [("GET", remake_id)], remake_calls
+    page.keyboard.press("Escape")
+    expect(page.locator(".remake-dialog")).not_to_be_visible()
+    expect(page).to_have_url("https://local.test/creatives")
     assert not errors, errors
     browser.close()

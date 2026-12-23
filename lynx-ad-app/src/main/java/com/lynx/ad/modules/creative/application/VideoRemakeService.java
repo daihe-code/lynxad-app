@@ -21,6 +21,8 @@ import com.lynx.ad.modules.creative.infrastructure.persistence.VideoRemakeStore.
 import com.lynx.ad.modules.delivery.infrastructure.adapter.CreationQianchuanGateway;
 import com.lynx.ad.modules.identity.application.AccountBindingRegistry;
 import com.lynx.ad.modules.tenant.application.WorkspaceAccess;
+import com.lynx.ad.modules.tenant.domain.model.BizRef;
+import com.lynx.ad.modules.tenant.infrastructure.persistence.InboxOutboxStore;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -70,6 +72,7 @@ public class VideoRemakeService {
     private final GenerationCharges charges;
     private final WorkspacePricing pricing;
     private final VideoRemakeStore store;
+    private final InboxOutboxStore inbox;
     private final CreationAssetImporter importer;
     private final AssetUploadService assets;
     private final LibraryQueryService library;
@@ -88,7 +91,9 @@ public class VideoRemakeService {
     public VideoRemakeService(CreationEngineClient engine, CreationQianchuanGateway catalog,
             AccountBindingRegistry bindings, WorkspaceAccess access, GenerationCharges charges,
             WorkspacePricing pricing, VideoRemakeStore store, CreationAssetImporter importer,
-            AssetUploadService assets, LibraryQueryService library, TransactionTemplate tx, ObjectMapper json) {
+            AssetUploadService assets, LibraryQueryService library, TransactionTemplate tx, ObjectMapper json,
+            InboxOutboxStore inbox) {
+        this.inbox = inbox;
         this.library = library;
         this.engine = engine;
         this.catalog = catalog;
@@ -1167,6 +1172,10 @@ public class VideoRemakeService {
             if(!store.update(task,token,"SUCCEEDED",task.engine(),null,0))return;
             var held=charges.quote(task.tenant(),chargeKey(task));
             if(held!=null)charges.finishMeasured(task.tenant(),chargeKey(task),remakeUsage(task,current,held));
+            // Delivery is verified here. Importing the video into the library is a separate user action.
+            inbox.enqueue(new TenantId(task.tenant()), "remake:done:" + task.id(),
+                    "你的爆款复刻视频已生成", "新视频已生成，可查看复刻效果。",
+                    new BizRef("VIDEO_REMAKE_COMPLETED", task.id()), Instant.now());
         });
     }
 
@@ -1229,6 +1238,11 @@ public class VideoRemakeService {
             if (paid) charges.finish(task.tenant(), chargeKey(task), Map.of());
             else if (parse(task.request()).path(DELIVERY_ADMITTED).asBoolean())
                 charges.releasePlanningAdmission(task.tenant(), admissionKey(task.id()));
+            if (paid && !com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.STOPPED.equals(error)) {
+                inbox.enqueue(new TenantId(task.tenant()), "remake:failed:" + task.id(),
+                        "爆款复刻视频生成失败", "请查看失败原因，再决定是否重试。",
+                        new BizRef("VIDEO_REMAKE_FAILED", task.id()), Instant.now());
+            }
         });
     }
 

@@ -23,7 +23,7 @@ public class GenerationResultNotice {
         String title=kind+(success?"已生成":"生成失败");
         String body="计划「"+state.name+"」\n"+(success?"新增"+kind+"已加入素材列表。":"本次未新增"+kind+"，已有素材不受影响。");
         var result=new InboxResult(success?"GENERATED":"FAILED",state.name,state.planId,job.engineJobId,
-                "addition:"+job.id,job.materialId,job.type,success?1:0);
+                "addition:"+job.id,job.materialId,job.type,success?1:0,success?0:1);
         var ref=state.publishedEdit==null?new BizRef("CREATION_GENERATED",state.planId,result)
                 :new BizRef("CREATION_EDIT_GENERATED",state.publishedEdit.targetPlanId,result);
         outbox.enqueue(new TenantId(state.tenantId),eventKey("creation-addition:"+state.planId+":"+job.id+":"+job.status),
@@ -55,7 +55,17 @@ public class GenerationResultNotice {
         String body="计划「"+state.name+"」\n"+description;
         String materialId=revision==null?null:produced==0?revision.sourceId:revision.resultMaterialId;
         String materialType=revision==null?null:state.materials.stream().filter(m->m.id.equals(revision.sourceId)).map(m->m.type).findFirst().orElse(null);
-        var result=new InboxResult(outcome,state.name,state.planId,state.engineJobId,operation,materialId,materialType,produced);
+        // Only count explicit failures. An unfilled target can also mean cancellation or an unknown result.
+        int failed = 0;
+        if (revision != null) {
+            failed = produced == 0 ? 1 : 0;
+        } else if (!complete || produced == 0) {
+            var failures = state.generationCounts.stream().filter(count -> count.failed() > 0).toList();
+            failed = failures.stream().mapToInt(CreationState.GenerationCount::failed).sum();
+            var types = failures.stream().map(CreationState.GenerationCount::type).distinct().toList();
+            if (types.size() == 1) materialType = types.getFirst();
+        }
+        var result=new InboxResult(outcome,state.name,state.planId,state.engineJobId,operation,materialId,materialType,produced,failed);
         String key=eventKey("creation-generated:"+state.planId+":"+state.engineJobId+":"+operation+":"+(revision==null?state.engineTerminalStatus:outcome));
         outbox.enqueue(new TenantId(state.tenantId),key,title,body,new BizRef(state.publishedEdit==null?"CREATION_GENERATED":"CREATION_EDIT_GENERATED",state.publishedEdit==null?state.planId:state.publishedEdit.targetPlanId,result),Instant.now());
     }

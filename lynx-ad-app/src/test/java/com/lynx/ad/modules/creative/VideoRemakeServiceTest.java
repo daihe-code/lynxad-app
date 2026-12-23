@@ -25,6 +25,7 @@ import com.lynx.ad.modules.delivery.infrastructure.adapter.CreationQianchuanGate
 import com.lynx.ad.modules.delivery.domain.model.CreationState.Product;
 import com.lynx.ad.modules.identity.application.AccountBindingRegistry;
 import com.lynx.ad.modules.tenant.application.WorkspaceAccess;
+import com.lynx.ad.modules.tenant.infrastructure.persistence.InboxOutboxStore;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -61,6 +62,7 @@ class VideoRemakeServiceTest {
     private final CreationQianchuanGateway catalog = mock(CreationQianchuanGateway.class);
     private final LibraryQueryService library = mock(LibraryQueryService.class);
     private final AssetUploadService assets = mock(AssetUploadService.class);
+    private final InboxOutboxStore inbox = mock(InboxOutboxStore.class);
     private final VideoRemakeService service = serviceWith(store);
 
     private VideoRemakeService serviceWith(VideoRemakeStore store) {
@@ -70,7 +72,7 @@ class VideoRemakeServiceTest {
                 @Override public <T> T execute(TransactionCallback<T> action) {
                     return action.doInTransaction(new SimpleTransactionStatus());
                 }
-            }, json);
+            }, json, inbox);
     }
 
     @ParameterizedTest
@@ -403,7 +405,7 @@ class VideoRemakeServiceTest {
         when(access.canReadBinding("tenant", "binding")).thenReturn(true);
         var readableService = new VideoRemakeService(engine, catalog, mock(AccountBindingRegistry.class), access,
                 charges, new WorkspacePricing(), store, mock(CreationAssetImporter.class), mock(AssetUploadService.class),
-                library, mock(TransactionTemplate.class), json);
+                library, mock(TransactionTemplate.class), json, inbox);
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(task));
         when(store.history("tenant", "actor")).thenReturn(List.of(task));
 
@@ -426,7 +428,7 @@ class VideoRemakeServiceTest {
         when(access.canReadBinding("tenant", "binding")).thenReturn(true);
         var readable = new VideoRemakeService(engine, catalog, mock(AccountBindingRegistry.class), access,
                 charges, new WorkspacePricing(), store, mock(CreationAssetImporter.class), mock(AssetUploadService.class),
-                library, mock(TransactionTemplate.class), json);
+                library, mock(TransactionTemplate.class), json, inbox);
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(task));
         when(store.history("tenant", "actor")).thenReturn(List.of(task));
         var entry = readable.history("tenant", "actor").getFirst();
@@ -454,7 +456,7 @@ class VideoRemakeServiceTest {
         when(access.canReadBinding("tenant", "binding")).thenReturn(true);
         var readable = new VideoRemakeService(engine, catalog, mock(AccountBindingRegistry.class), access,
                 charges, new WorkspacePricing(), store, mock(CreationAssetImporter.class), mock(AssetUploadService.class),
-                library, mock(TransactionTemplate.class), json);
+                library, mock(TransactionTemplate.class), json, inbox);
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(task));
         when(store.history("tenant", "actor")).thenReturn(List.of(task));
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(json.createObjectNode()
@@ -1231,12 +1233,17 @@ class VideoRemakeServiceTest {
         service.advance();
         verifyNoInteractions(charges);
         verify(store, times(2)).update(eq(task), anyString(), eq("GENERATING"), eq(ENGINE), isNull(), eq(8L));
+        verifyNoInteractions(inbox);
         service.advance();
         service.advance();
         verify(engine, times(4)).remake("GET", TASK_PATH + "?store_id=tenant", null);
         verifyNoMoreInteractions(engine);
         verify(charges).finishMeasured("tenant", "remake:" + ID,
                 new GenerationCharges.MeasuredUsage(metered?Map.of("happywan_points",12673,"narration",6):Map.of(unit,44),List.of()));
+        verify(inbox).enqueue(eq(new TenantId("tenant")), eq("remake:done:" + ID), eq("你的爆款复刻视频已生成"),
+                eq("新视频已生成，可查看复刻效果。"), argThat(ref -> ref.bizType().equals("VIDEO_REMAKE_COMPLETED")
+                        && ref.bizId().equals(ID)), any());
+        verifyNoMoreInteractions(inbox);
         verify(charges, never()).finish(any(), any(), any());
     }
 
@@ -1362,6 +1369,7 @@ class VideoRemakeServiceTest {
                 json.createObjectNode().put("id", ENGINE).put("store_id", "tenant").put("status", "needs_attention"));
         service.advance();
         verify(store).update(eq(task), anyString(), eq("GENERATING"), eq(ENGINE), anyString(), eq(120L));
+        verifyNoInteractions(inbox);
         verify(charges, never()).finish(anyString(), anyString(), any());
         verify(engine, never()).remake(eq("POST"), anyString(), any());
     }
@@ -1382,6 +1390,10 @@ class VideoRemakeServiceTest {
         service.advance();
         verify(charges).finish("tenant", "remake:" + ID, Map.of());
         verifyNoMoreInteractions(charges);
+        verify(inbox).enqueue(eq(new TenantId("tenant")), eq("remake:failed:" + ID),
+                eq("爆款复刻视频生成失败"), eq("请查看失败原因，再决定是否重试。"),
+                argThat(ref -> ref.bizType().equals("VIDEO_REMAKE_FAILED") && ref.bizId().equals(ID)), any());
+        verifyNoMoreInteractions(inbox);
         verify(engine, never()).remake(eq("POST"), anyString(), any());
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(row("FAILED", request)));
         var view = service.get("tenant", "actor", ID);
