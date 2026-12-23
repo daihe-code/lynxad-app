@@ -39,7 +39,7 @@
         </div>
         <div class="subscription-overview__actions">
           <template v-if="canManage">
-            <button v-if="!trial" class="obtn" @click="rechargeOpen=true">增购积分</button>
+            <button v-if="!trial" type="button" class="subscription-button subscription-button--primary" @click="rechargeOpen=true">增购积分</button>
             <a href="#subscription-plans" class="subscription-button subscription-button--primary">{{ hasCurrentSubscription ? '查看套餐' : '选择方案' }}</a>
           </template>
           <span v-else class="subscription-status">权益只读</span>
@@ -199,7 +199,8 @@
         <span class="subscription-mark subscription-mark--small"><AccountIcon name="sparkle" /></span>
         <div><strong>账户容量够用，只需补充素材？</strong><p class="subscription-muted">{{ topUpLine }}</p></div>
         <button class="link-act" @click="billingRulesOpen=true">查看扣分规则</button>
-        <button class="obtn" type="button" :aria-expanded="rechargeOpen" aria-controls="subscription-recharge-panel" @click="rechargeOpen=!rechargeOpen">{{ rechargeOpen?'收起':'增购积分' }}</button>
+        <button class="subscription-button" :class="{ 'subscription-button--primary': !rechargeOpen }" type="button"
+          :aria-expanded="rechargeOpen" aria-controls="subscription-recharge-panel" @click="rechargeOpen=!rechargeOpen">{{ rechargeOpen?'收起':'增购积分' }}</button>
       </div>
     </section>
     <section v-if="visiblePlans.length" id="subscription-benefits" class="acct-card subscription-section" aria-labelledby="subscription-benefits-heading" tabindex="-1">
@@ -958,7 +959,6 @@ onBeforeUnmount(()=>{teamQuoteRequest?.abort();usageRequest?.abort();});
 .subscription-rules__checks span { gap: 3px; }
 .subscription-recharge { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; }
 .subscription-recharge > div { flex: 1 1 150px; min-width: 0; }
-.subscription-page :is(.subscription-overview__actions,.subscription-recharge) .obtn { padding:9px 16px; min-height:40px; }
 .subscription-table-wrap { margin-top: 16px; overflow-x: auto; }
 .subscription-table { width: 100%; min-width: 680px; border-collapse: collapse; table-layout: fixed; font-size: 12px; color: var(--sub-muted); }
 .subscription-table :is(th, td) { padding: 17px 15px; text-align: center; }

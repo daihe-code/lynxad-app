@@ -395,7 +395,7 @@ def run(browser,n,cancel_after_issue=False):
         page.wait_for_timeout(270)
         if n in product and n not in (36,37,49):
             page.locator('[data-plan='+product[n]+'] button').click()
-        if n==23:page.locator('#subscription-recharge .obtn').click()
+        if n==23:page.locator('#subscription-recharge').get_by_role('button',name='增购积分',exact=True).click()
         if n in (38,39,40,41,42,43):check_selection(page,n,calls)
         if n==54:
             page.locator('.finance-entry button').click()
@@ -471,7 +471,14 @@ def run(browser,n,cancel_after_issue=False):
                 assert 'project='+project in filtered.value.url
             click('查看原因并重试' if n==64 else '查看进度')
             page.get_by_text('关联订单：order').wait_for()
-        if n==66:page.locator('.subscription-overview__actions .obtn').click()
+        if n in (1,66):
+            actions=page.locator('.subscription-overview__actions')
+            topup=actions.get_by_role('button',name='增购积分',exact=True)
+            colors='el=>[getComputedStyle(el).backgroundColor,getComputedStyle(el).color]'
+            primary=actions.get_by_role('link').evaluate(colors)
+            assert topup.evaluate(colors)==primary
+            assert page.locator('#subscription-recharge').get_by_role('button',name='增购积分',exact=True).evaluate(colors)==primary
+            if n==66:topup.click()
         if n==67:
             click('按需增购')
             page.locator('.options .el-radio').first.wait_for()
