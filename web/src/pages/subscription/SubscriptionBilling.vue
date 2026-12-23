@@ -146,6 +146,7 @@
         <article v-for="{ sku, price, copy, selected } in cards" :key="sku.code" :data-plan="sku.code"
           class="subscription-plan" :class="{ 'subscription-plan--selected': selected }" @click="selectCard(sku)">
           <span v-if="sku.code===recommendedCode" class="subscription-plan__ribbon">{{ sku.code==='P2'?'推荐·持续经营投放':'推荐·多人多账户协作' }}</span>
+          <span v-if="sku.code===currentPlanCode" class="subscription-plan__ribbon subscription-plan__ribbon--current">当前套餐</span>
           <header>
             <div class="subscription-plan__head">
               <h3>
@@ -464,6 +465,12 @@ async function readUsage(){
 }
 watch([active,billRefresh],()=>{if(active.value==='points'){void readUsage();void readOverview();}});
 const aliases:Record<string,string>={basic:'P1',pro:'P2',flagship:'P3'};
+const currentPlanCode=computed(() => {
+  if(agreement.value.current)return agreement.value.current.sku.code;
+  if(!sub.value?.hasPaidSubscription || series.value!==workspaceSeries.value)return;
+  const code=sub.value.planCode;
+  return code==='PROFESSIONAL' ? aliases.pro : aliases[code?.toLowerCase()] ?? code;
+});
 const visiblePlans=computed(() => seriesPlans(plans.value, series.value));
 const recommendedCode=computed(() => series.value==='TEAM'?'E2':'P2');
 // Comparing plans is independent of opening a quote or changing the active subscription.
@@ -906,6 +913,10 @@ onBeforeUnmount(()=>{teamQuoteRequest?.abort();usageRequest?.abort();});
 .subscription-plan__ribbon {
   position:absolute; top:-14px; left:17px; background:#8a60e6; color:var(--el-color-white);
   border-radius:5px; padding:4px 11px; font-size:11px; font-weight:600; line-height:1.5;
+}
+.subscription-plan__ribbon--current { left:auto; right:17px; }
+@container (max-width: 1020px) {
+  .subscription-plan__ribbon { padding-inline: 6px; }
 }
 .subscription-plan__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px; }
 .subscription-plan__head h3 { position: relative; display: flex; align-items: center; gap: 7px; margin: 0; font-size: 18px; font-weight: 700; }
