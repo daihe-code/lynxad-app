@@ -107,6 +107,40 @@ class OptimizationDecisionPersistenceTest {
         assertNotNull(store.get(plan.tenantId(),plan.id()).orElseThrow().lastSuccess());
     }
 
+    @ParameterizedTest
+    @CsvSource({"ROI_PROTECTION,净成交ROI低于本计划要求,净成交 ROI 低于预期",
+        "E4-02,净成交ROI走弱且低于要求,净成交 ROI 低于预期",
+        "E4-02,净成交ROI走弱，当前仍达到要求,净成交 ROI 走弱"})
+    void inboxSeparatesRoiBelowGoalFromRelativeDecline(String type,String summary,String title){
+        var data=report("roi");
+        data.withArray("recommendations").removeAll().addObject().put("type",type)
+            .put("title",summary).put("evidence","净成交ROI 2.40 → 1.80");
+        journal.recordAdvice(state,data);
+        journal.recordAdvice(state,data);
+        var row=jdbc.queryForMap("SELECT title,body,biz_id FROM notification WHERE biz_type='OPTIMIZATION_ADVICE'");
+        assertEquals(title,row.get("title"));
+        assertEquals("测试计划："+summary+"。净成交ROI 2.40 → 1.80",row.get("body"));
+        assertEquals("plan",row.get("biz_id"));
+    }
+
+    @Test void queuedAutomaticProtectionDoesNotRequestManualConfirmation(){
+        var rules=state.policy().rules();
+        var automatic=new OptimizationRules(rules.roiFloor(),rules.spendReminder(),rules.spendProtection(),
+            OptimizationRules.AUTO_PAUSE,rules.runawayMinutes(),rules.runawaySpend(),rules.maxAddition(),rules.dailyAddition());
+        store.save(plan,automatic.policy(true),state.version());
+        var enabled=store.get(plan.tenantId(),plan.id()).orElseThrow();
+        var data=report("protection");
+        data.withArray("recommendations").removeAll().addObject().put("type","SPEND_PROTECTION")
+            .put("title","当天消耗达到保护金额").put("execution_allowed",true)
+            .putObject("action").put("kind","PAUSE").put("cause","DAILY_LIMIT");
+        journal.recordAdvice(enabled,data);
+        assertEquals("READY",jdbc.queryForObject("SELECT status FROM optimization_event WHERE kind='PAUSE'",String.class));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE biz_type='OPTIMIZATION_ADVICE'",Integer.class));
+        var id=jdbc.queryForObject("SELECT id FROM optimization_event WHERE kind='PAUSE'",String.class);
+        journal.finish(journal.event("tenant",id).orElseThrow(),"SKIPPED","最新消耗尚未达到每日限额",null);
+        assertEquals("未执行：暂停投放",jdbc.queryForObject("SELECT title FROM notification WHERE biz_type='OPTIMIZATION_EXECUTION'",String.class));
+    }
+
     @Test void executionInboxDistinguishesVerifiedSpendPauseFromAnUnconfirmedOrManualReview(){
         var event=create("spend-pause");
         var proposal=json.createObjectNode().put("kind","PAUSE").put("cause","DAILY_LIMIT").put("target","PAUSED");
@@ -750,6 +784,10 @@ class OptimizationDecisionPersistenceTest {
         var pause=journal.ruleHistory("tenant","plan","RISK",1,1,20).records().getFirst();
         assertEquals("PAUSE",pause.kind());
         assertEquals("520",pause.report().path("daily_spend").asText());
+        var receipts=jdbc.queryForList("SELECT title FROM notification WHERE biz_type='OPTIMIZATION_EXECUTION'",String.class);
+        assertEquals(timeout?List.of():List.of(forbidden?"消耗保护暂停未成功":"消耗保护：已暂停投放"),receipts);
+        if(forbidden)assertTrue(jdbc.queryForObject("SELECT body FROM notification WHERE biz_type='OPTIMIZATION_EXECUTION'",
+            String.class).contains("平台拒绝写入"));
         if(forbidden){
             assertEquals(OptimizationStore.WRITE_HOLD,saved.holdReason());
             assertTrue(journal.rulePending("tenant","plan").isEmpty());

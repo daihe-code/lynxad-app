@@ -52,8 +52,24 @@ public class OptimizationAutomationStore {
             boolean automatic=state.enabled() && "AUTO_LIMITED".equals(state.policy().mode()) && state.holdReason()==null && item.path("execution_allowed").asBoolean(false) && proposal!=null;
             String status=automatic?"READY":"RECOMMENDED",title=item.path("title").asText(),evidence=item.path("evidence").asText();
             jdbc.update("INSERT INTO optimization_event(id,tenant_id,plan_id,account_id,plan_name,fingerprint,policy_version,kind,title,evidence,proposal_json,report_json,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",id,state.tenant(),state.plan(),plan.accountId().value(),plan.name().text(),fingerprint,state.version(),kind,title,evidence,proposal==null?null:encode(proposal),encode(report),status,Timestamp.from(Instant.now()));
-            notice(state.tenant(),state.plan(),"OPTIMIZATION_ADVICE",automatic?"自动调控建议已进入执行检查":"新的盯盘建议",plan.name().text()+"："+title+"。"+evidence);
+            adviceNotice(state,plan,item,automatic,true);
         }
+    }
+    private void adviceNotice(OptimizationStore.State state,AdPlan plan,JsonNode item,boolean automatic,boolean includeEvidence){
+        var action=item.path("action");
+        // A queued automatic pause is neither a request for confirmation nor a verified outcome.
+        if(automatic && "PAUSE".equals(action.path("kind").asText()) && "DAILY_LIMIT".equals(action.path("cause").asText()))return;
+        String type=item.path("type").asText(),summary=item.path("title").asText();
+        String title=switch(type){
+            case "ROI_PROTECTION" -> "净成交 ROI 低于预期";
+            case "E4-02" -> "净成交ROI走弱且低于要求".equals(summary) ? "净成交 ROI 低于预期" : "净成交 ROI 走弱";
+            case "DELIVERY_OBSERVING" -> "盯盘观察提醒";
+            default -> automatic?"自动调控建议已进入执行检查":"新的盯盘建议";
+        };
+        String evidence=item.path("evidence").asText();
+        boolean detail=includeEvidence || "ROI_PROTECTION".equals(type) || "E4-02".equals(type);
+        notice(state.tenant(),state.plan(),"OPTIMIZATION_ADVICE",title,
+                plan.name().text()+"："+summary+(detail && !evidence.isBlank()?"。"+evidence:""));
     }
     private void recordMerchantAdvice(OptimizationStore.State state,JsonNode report,com.lynx.ad.modules.delivery.domain.model.AdPlan plan){
         var active=new HashSet<String>();var now=Timestamp.from(Instant.now());
@@ -76,8 +92,7 @@ public class OptimizationAutomationStore {
             boolean watching="RULE_DELIVERY_OBSERVING".equals(kind);
             boolean deliveryNotice=watching || "RULE_NO_DELIVERY".equals(kind) || "RULE_DELIVERY_BLOCKED".equals(kind)
                 || "RULE_BUDGET_CONSTRAINT".equals(kind);
-            String detail=deliveryNotice?"。"+item.path("evidence").asText():"";
-            notice(state.tenant(),state.plan(),"OPTIMIZATION_ADVICE",watching?"盯盘观察提醒":"新的盯盘建议",plan.name().text()+"："+item.path("title").asText()+detail);
+            adviceNotice(state,plan,item,auto,deliveryNotice);
         }
         // Missing/stale business evidence cannot close a previously observed business issue.
         for(var existing:jdbc.query("SELECT * FROM optimization_event WHERE tenant_id=? AND plan_id=? AND policy_version=? AND status='RECOMMENDED' AND scope_key IS NOT NULL",this::row,state.tenant(),state.plan(),state.version())){
@@ -489,11 +504,18 @@ public class OptimizationAutomationStore {
         if(guarded.isEmpty() || policy.isEmpty())return false;
         return jdbc.update("UPDATE optimization_event SET status='EXECUTING',dispatched_at=? WHERE tenant_id=? AND id=? AND status='READY'",Timestamp.from(Instant.now()),event.tenant(),event.id())==1;
     }));}
-    public void finish(Event event,String status,String error,JsonNode actual){tx.executeWithoutResult(s->{
+    public void finish(Event event,String status,String error,JsonNode actual){
+        finish(event,status,error,actual,status);
+    }
+    // The journal records both preflight skips and rejected writes as SKIPPED. Only the latter failed at the platform.
+    public void writeRejected(Event event,String error){
+        finish(event,"SKIPPED",error,null,"FAILED");
+    }
+    private void finish(Event event,String status,String error,JsonNode actual,String noticeStatus){tx.executeWithoutResult(s->{
         int changed=jdbc.update("UPDATE optimization_event SET status=?,error_message=?,actual_json=?,finished_at=? WHERE tenant_id=? AND id=? AND status IN ('READY','EXECUTING','VERIFY_PENDING','UNKNOWN')",status,trim(error),actual==null?null:encode(actual),Set.of("VERIFY_PENDING","EXECUTING").contains(status)?null:Timestamp.from(Instant.now()),event.tenant(),event.id());
         if(changed>0 && !Set.of("VERIFY_PENDING","EXECUTING").contains(status)){
             var cause=event.proposal()==null?null:event.proposal().path("cause").asText(null);
-            var copy=OptimizationInboxNotice.execution(event.planName(),event.kind(),cause,status,event.evidence(),trim(error));
+            var copy=OptimizationInboxNotice.execution(event.planName(),event.kind(),cause,noticeStatus,event.evidence(),trim(error));
             notice(event.tenant(),event.planId(),"OPTIMIZATION_EXECUTION",copy.title(),copy.body());
         }
     });}

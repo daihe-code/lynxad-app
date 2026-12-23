@@ -110,7 +110,7 @@ public class OptimizationExecutionService {
             // Only a definite rejection at the write boundary. A timeout or failed readback stays pending.
             if(denied.code()!=403 || state.policy().rules()==null)throw denied;
             policies.suspend(plan,state,OptimizationStore.WRITE_HOLD);
-            journal.finish(event,"SKIPPED","平台拒绝写入，请检查广告账户写权限并重新核对自动保护",null);
+            journal.writeRejected(event,"平台拒绝写入，请检查广告账户写权限并重新核对自动保护");
             gateway.unlock(plan,event.id());
             return false;
         }

@@ -40,10 +40,9 @@ public record OptimizationInboxNotice(String title, String body) {
             default -> "执行盯盘操作";
         };
         String subject = plan(planName);
+        boolean protection = "PAUSE".equals(kind) && "DAILY_LIMIT".equals(cause);
         if ("SUCCEEDED".equals(status)) {
-            if ("PAUSE".equals(kind) && "DAILY_LIMIT".equals(cause)) {
-                return spendPause(planName, evidence);
-            }
+            if (protection) return spendPause(planName, evidence);
             String result = switch (Objects.toString(kind, "")) {
                 case "PAUSE" -> "已暂停投放";
                 case "ENABLE" -> "已恢复投放";
@@ -61,7 +60,9 @@ public record OptimizationInboxNotice(String title, String body) {
             return new OptimizationInboxNotice("已人工核对：" + action,
                     subject + "的平台状态已人工核对，不代表原操作执行成功。");
         }
-        return new OptimizationInboxNotice("未执行：" + action, subject + "未执行" + action + "。"
+        String title = protection && "FAILED".equals(status)
+                ? "消耗保护暂停未成功" : "未执行：" + action;
+        return new OptimizationInboxNotice(title, subject + "未执行" + action + "。"
                 + (error == null || error.isBlank() ? "请查看盯盘记录。" : sentence(error)));
     }
 

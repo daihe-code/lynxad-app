@@ -60,15 +60,29 @@ export function inboxPresentation(item: InboxMessage, pointsAccess: PointsAccess
 export type ReminderKind = 'risk' | 'success' | 'decision' | 'attention' | 'notice';
 
 export function inboxReminder(item: InboxMessage, outcome = generationNotice(item)?.outcome): {
-  kind: ReminderKind; label?: string; duration: number | null; title?: string; body?: string;
+  kind: ReminderKind; label?: string; duration: number | null; title?: string; body?: string; shield?: boolean;
 } {
   const type = item.bizType;
   if (type === 'VIDEO_REMAKE_COMPLETED') return { kind: 'notice', label: '爆款复刻', duration: 5000 };
   if (type === 'VIDEO_REMAKE_FAILED') return { kind: 'attention', label: '爆款复刻', duration: 3000 };
   // The automation journal also uses execution receipts for spend protection and generation.
   const execution = type === 'OPTIMIZATION_EXECUTION';
-  if (filterCategory(item) === 'warning' || type === 'OPTIMIZATION_ACCOUNT_HOLD'
-      || (execution && item.title === '消耗保护：已暂停投放')) {
+  if (execution && item.title === '消耗保护：已暂停投放') {
+    // Only use the verified threshold, never the plan name or the amount already spent.
+    const threshold = /当天消耗 ¥[\d,.]+，保护金额 ¥(\d+(?:,\d{3})*(?:\.\d+)?)。(?:这次暂停的是广告投放，不是盯盘规则。)?$/
+      .exec(item.body)?.[1].replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
+    return { kind: 'success', shield: true, label: '消耗保护', duration: 5000,
+      title: '小灵已按规则暂停 1 个计划', body: '当天消耗已达到保护金额' + (threshold ? ' ¥' + threshold : '') + '。' };
+  }
+  if (execution && item.title === '消耗保护暂停未成功') {
+    return { kind: 'risk', shield: true, label: '重要风险', duration: null,
+      title: item.title, body: '计划可能仍在消耗，请立即核对。' };
+  }
+  if (type === 'ROI_DROP' || (type === 'OPTIMIZATION_ADVICE' && ['净成交 ROI 低于预期', '净成交 ROI 走弱'].includes(item.title))) {
+    return { kind: 'attention', label: '投放风险', duration: 3000,
+      title: type === 'ROI_DROP' ? 'ROI 环比下降' : item.title, body: '小灵发现 1 个计划需要关注。' };
+  }
+  if (filterCategory(item) === 'warning' || type === 'OPTIMIZATION_ACCOUNT_HOLD') {
     return { kind: 'risk', label: '投放风险', duration: null };
   }
   if (type === 'OPTIMIZATION_ADVICE' && !['自动调控建议已进入执行检查', '盯盘观察提醒'].includes(item.title)) {

@@ -18,7 +18,7 @@
           <div v-if="!visible.length" class="ntc__empty"><el-icon><Bell /></el-icon><p>{{ loading ? '正在加载消息…' : failed ? '请稍后重试' : category !== 'all' ? (tab === 'unread' ? '该类别暂无未读消息' : '该类别暂无消息') : tab === 'unread' ? '暂无未读消息' : '暂无站内消息' }}</p></div>
           <article v-for="{ item, view, reminder } in visible" :key="item.id" class="ntc__item" :data-kind="reminder.kind"
             :class="{ 'is-unread': item.unread, 'is-highlighted': highlighted === item.id }" tabindex="-1">
-            <NotificationIcon :kind="reminder.kind" />
+            <NotificationIcon :kind="reminder.kind" :shield="reminder.shield" />
             <div class="ntc__main">
               <div class="ntc__meta">
                 <span class="ntc-label">{{ reminder.label || view.category }}{{ item.unread ? ' · 未读' : '' }}</span>
@@ -44,7 +44,7 @@
     <aside v-if="cards.length" class="ntc-alerts" aria-label="新消息提醒" aria-live="polite">
       <article v-for="{ item, reminder, view } in cards" :key="item.id" class="ntc-alert"
         :class="{ 'is-collapsed': collapsed === item.id }" :data-kind="reminder.kind" @click="openMessage(item.id)">
-        <NotificationIcon :kind="reminder.kind" />
+        <NotificationIcon :kind="reminder.kind" :shield="reminder.shield" />
         <div class="ntc-alert__content">
           <div class="ntc-alert__view">
             <strong>{{ view.title }}</strong>

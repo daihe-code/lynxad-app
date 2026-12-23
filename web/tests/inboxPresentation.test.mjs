@@ -16,16 +16,40 @@ const message = (id, bizType, unread = true) => ({ id, bizType, unread, title: i
 
 test('only delivery risk stays pinned; automatic checks and observation are not user decisions', () => {
   const policy = (type, title = '新的盯盘建议') => presentation.inboxReminder(message(title, type));
-  for (const type of ['ROI_DROP', 'BUDGET_EXHAUST', 'QC_ABNORMAL_PAUSE', 'OPTIMIZATION_ERROR', 'OPTIMIZATION_ACCOUNT_HOLD']) {
+  for (const type of ['BUDGET_EXHAUST', 'QC_ABNORMAL_PAUSE', 'OPTIMIZATION_ERROR', 'OPTIMIZATION_ACCOUNT_HOLD']) {
     assert.deepEqual(policy(type), { kind: 'risk', duration: null, label: '投放风险' });
   }
-  assert.equal(policy('OPTIMIZATION_EXECUTION', '消耗保护：已暂停投放').kind, 'risk');
   assert.deepEqual(policy('OPTIMIZATION_ADVICE'), { kind: 'decision', label: '待确认', duration: 3000 });
   for (const title of ['自动调控建议已进入执行检查', '盯盘观察提醒'])
     assert.equal(policy('OPTIMIZATION_ADVICE', title).kind, 'notice');
   for (const type of ['OPTIMIZATION_EXECUTION', 'OPTIMIZATION_RECOVERED', 'POINTS_BATCH_EXPIRING', 'SYSTEM'])
     assert.deepEqual(policy(type), { kind: 'notice', duration: 3000 });
   assert.equal(policy('AUDIT_REJECT').kind, 'attention');
+});
+
+test('only a verified daily spend pause uses a success shield and the real threshold', () => {
+  const receipt = message('消耗保护：已暂停投放', 'OPTIMIZATION_EXECUTION');
+  const detail = '计划「测试计划」已暂停投放，平台已核实。当天消耗 ¥1299.50，保护金额 ¥1088.10。这次暂停的是广告投放，不是盯盘规则。';
+  assert.deepEqual(presentation.inboxReminder({ ...receipt, body: detail }), {
+    kind: 'success', shield: true, label: '消耗保护', duration: 5000,
+    title: '小灵已按规则暂停 1 个计划', body: '当天消耗已达到保护金额 ¥1088.1。',
+  });
+  assert.equal(presentation.inboxReminder(receipt).body, '当天消耗已达到保护金额。');
+  assert.deepEqual(presentation.inboxReminder({ ...receipt, title: '消耗保护暂停未成功' }), {
+    kind: 'risk', shield: true, label: '重要风险', duration: null,
+    title: '消耗保护暂停未成功', body: '计划可能仍在消耗，请立即核对。',
+  });
+  for (const title of ['暂停投放结果待核对', '已人工核对：暂停投放', '未执行：暂停投放', '已暂停投放'])
+    assert.equal(presentation.inboxReminder({ ...receipt, title, body: detail }).kind, 'notice');
+});
+
+test('ROI advice shows a short warning without inferring a missed target from a decline', () => {
+  for (const title of ['净成交 ROI 低于预期', '净成交 ROI 走弱', 'ROI 环比下降']) {
+    const item = title === 'ROI 环比下降' ? message('ROI 环比下降超过 30%', 'ROI_DROP') : message(title, 'OPTIMIZATION_ADVICE');
+    assert.deepEqual(presentation.inboxReminder(item), {
+      kind: 'attention', duration: 3000, label: '投放风险', title, body: '小灵发现 1 个计划需要关注。',
+    });
+  }
 });
 
 test('five-second success reminders require delivered materials', () => {
