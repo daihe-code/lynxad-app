@@ -43,7 +43,7 @@ test('新增整套图文按本次请求展示，配图同步期间不提前报�
   const album = { ...material, type:body.type, id:'album', generationRequestId:'set',
     imageUrls:['1','2','3'], text:'从这一站出发。', previewUrl:'sound' };
   assert.equal(additionProgress(state(), 'set', body).phase, 'queued');
-  assert.equal(additionProgress(state(receipt), 'set').detail, '正在制作配图、图文描述与音频，请稍候。');
+  assert.equal(additionProgress(state(receipt), 'set').detail, '正在制作配图和图文描述，请稍候。');
   assert.equal(batchGenerationRunning(state(receipt)), false);
   const done = { ...receipt, status:'SUCCEEDED' };
   for (const patch of [{generationRequestId:'old'}, {processing:{stage:'SYNC'}}, {status:'PROCESSING'}]) {
@@ -89,7 +89,7 @@ test('单条视频、商品卡、图文分别使用本次类型和对应计费�
     const view = additionProgress(state({type}), 'new');
     assert.equal(view.label, name + '生成中');
     assert.match(additionCharge(type), type === 'VIDEO' ? /标准版 120 .*优速版 180/ : /50 积分\/张/);
-    assert.equal(additionCharge(type).includes('独立旁白'), type !== 'IMAGE');
+    assert.equal(additionCharge(type).includes('独立旁白'), type === 'VIDEO');
     const failed = additionProgress(state({type, status:'FAILED', error:'ReadError'}), 'new');
     assert.equal(failed.label,'生成失败');
     assert.doesNotMatch(failed.detail,/ReadError/);

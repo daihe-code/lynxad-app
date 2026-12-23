@@ -904,7 +904,13 @@ public class CreationWorkflowService {
         List<String> targetAssets=new ArrayList<>();
         if("VIDEO".equals(m.type)){requireKind(tenant,m.videoAssetId,"VIDEO");if(m.coverAssetId==null||m.coverAssetId.isBlank())m.coverAssetId=assets.videoCover(tenant,new UserId(initial.userId),m.videoAssetId);requireKind(tenant,m.coverAssetId,"IMAGE");assets.attachPreview(tenant,m.videoAssetId,m.coverAssetId);targetAssets.addAll(List.of(m.videoAssetId,m.coverAssetId));}
         else if("IMAGE".equals(m.type)){if(m.imageAssetIds.isEmpty())throw new BizException(1503,"请选择图片");for(String a:m.imageAssetIds){requireKind(tenant,a,"IMAGE");CreationPayloadBuilder.cardImage(assets.detail(tenant,a));targetAssets.add(a);}}
-        else if("CAROUSEL".equals(m.type)){var b=carousels.detail(tenant,m.carouselId);if(!Set.of("APPROVED","NOT_REQUIRED").contains(b.aiReview().status()))throw new BizException(1503,"图文质检未通过或引擎图文尚未就绪");m.imageAssetIds=b.parts().stream().filter(p->p.role().equals("IMAGE")).map(p->p.asset().id()).toList();m.audioAssetId=b.parts().stream().filter(p->p.role().equals("AUDIO")).findFirst().orElseThrow().asset().id();targetAssets.addAll(b.parts().stream().filter(p->!p.role().equals("TEXT")).map(p->p.asset().id()).toList());}
+        else if("CAROUSEL".equals(m.type)){
+            var b=carousels.detail(tenant,m.carouselId);
+            if(!Set.of("APPROVED","NOT_REQUIRED").contains(b.aiReview().status()))throw new BizException(1503,"图文质检未通过或引擎图文尚未就绪");
+            m.imageAssetIds=b.parts().stream().filter(p->p.role().equals("IMAGE")).map(p->p.asset().id()).toList();
+            m.audioAssetId=b.parts().stream().filter(p->p.role().equals("AUDIO")).map(p->p.asset().id()).findFirst().orElse(null);
+            targetAssets.addAll(b.parts().stream().filter(p->!p.role().equals("TEXT")).map(p->p.asset().id()).toList());
+        }
         else throw new BizException(1503,"不支持的素材类型");
         for(String a:targetAssets)assets.ensureTarget(tenant,a,initial.accountId);
         m.textAssetId=importer.ingest(tenant,new UserId(initial.userId),id+":"+m.id+":text",String.join("\n",m.titles),"TEXT",null,false);

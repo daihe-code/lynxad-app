@@ -36,8 +36,9 @@ export function uploadedItem(asset: UploadedAsset): LibraryItemVo {
 }
 export function carouselItem(value: CarouselDetail): LibraryItemVo {
   const image = value.parts.find(p => p.role === 'IMAGE')?.asset;
+  const label = value.parts.some(p => p.role === 'AUDIO') ? '图文配音' : '图文';
   return { id: `CAROUSEL:${value.id}`, carouselId: value.id, type: 'CAROUSEL', source: 'UPLOAD', filename: value.name,
-    sizeBytes: value.parts.reduce((n, p) => n + p.asset.sizeBytes, 0), category: `${value.parts.filter(p => p.role === 'IMAGE').length} 张图片 · 图文配音`,
+    sizeBytes: value.parts.reduce((n, p) => n + p.asset.sizeBytes, 0), category: `${value.parts.filter(p => p.role === 'IMAGE').length} 张图片 · ${label}`,
     createdAt: value.createdAt, used: false, reviewBadge: 'NONE', objectId: value.id, posterUrl: image?.url || '', playUrl: '',
     storageStatus: 'STORED', aiReview: value.aiReview };
 }

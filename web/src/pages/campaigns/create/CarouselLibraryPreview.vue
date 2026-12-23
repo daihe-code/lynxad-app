@@ -13,7 +13,7 @@
         <button type="button" aria-label="下一张图片" :disabled="imageIndex === images.length - 1" @click="next"><ReferenceIcon name="forward" /></button>
       </nav>
       <audio controlslist="nodownload" @contextmenu.prevent v-if="audio?.url" ref="audioElement" :key="audio.id" :src="assetUrl(audio.url)" controls preload="metadata" aria-label="图文音频" @error="audioError = true" />
-      <p v-if="audioError || !audio?.url" class="preview-error" role="alert">音频暂不可播放。<button type="button" @click="load">重新加载</button></p>
+      <p v-if="audio && (audioError || !audio.url)" class="preview-error" role="alert">音频暂不可播放。<button type="button" @click="load">重新加载</button></p>
       <p v-if="description" class="carousel-description">{{ description }}</p>
     </template>
   </section>

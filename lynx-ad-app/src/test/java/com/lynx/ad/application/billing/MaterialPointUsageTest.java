@@ -44,7 +44,11 @@ class MaterialPointUsageTest {
             {"detail":{"image_tier":"1k","speech_usage":[
                 {"request_id":"tts","characters":41,"model":"qwen-audio-3.0-tts-flash"}]}}
             """));
-        var scope=MaterialPointUsage.reserve("CAROUSEL",1);
+        var silent=MaterialPointUsage.reserve("CAROUSEL",1);
+        assertEquals(Map.of(WorkspacePricing.IMAGE_UNIT,12),silent);
+        assertEquals(Map.of(),MaterialPointUsage.meter(new GenerationCharges.Quote(null,silent,Map.of()),List.of(carousel)).verified());
+        // A previously quoted job can still deliver a billable speech receipt.
+        var scope=Map.of(WorkspacePricing.IMAGE_UNIT,12,MediaCost.NARRATION,30);
         var usage=MaterialPointUsage.meter(new GenerationCharges.Quote(null,scope,Map.of()),List.of(carousel));
         assertEquals(Map.of("narration",2),usage.verified());
         assertEquals(List.of(new GenerationCharges.UsageProbe(MediaCost.IMAGE_1K,"a"),

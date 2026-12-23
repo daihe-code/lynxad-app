@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { uploadedReady, carouselReady, uploadPhase, materialMeta, syncRecoveryPending } from '../src/features/creative/materialSources.ts';
+import { uploadedReady, carouselItem, carouselReady, uploadPhase, materialMeta, syncRecoveryPending } from '../src/features/creative/materialSources.ts';
 const asset = () => ({ id:'a',kind:'VIDEO',storageStatus:'STORED',aiReview:{status:'APPROVED'},syncs:[{accountId:'current',status:'UPLOADED',reviewStatus:'PASS'}] });
+test('图文只在有音频素材时标注配音',()=>{
+  const parts=['IMAGE','TEXT'].map(role=>({role,asset:{sizeBytes:1}}));
+  assert.equal(materialMeta(carouselItem({parts})), '1 张图片 · 图文');
+  parts.push({role:'AUDIO',asset:{sizeBytes:1}});
+  assert.equal(materialMeta(carouselItem({parts})), '1 张图片 · 图文配音');
+});
 test('local selection waits for the current account review and sync, including uncertain outcomes',()=>{
   const value=asset();assert.equal(uploadedReady(value,'current'),true);assert.equal(uploadedReady(value,'other'),false);
   for(const status of ['QUEUED','RUNNING','FAILED','REJECTED','MANUAL_REVIEW']){value.aiReview.status=status;assert.equal(uploadedReady(value,'current'),false);}

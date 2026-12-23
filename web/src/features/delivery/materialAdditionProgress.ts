@@ -10,8 +10,7 @@ export const additionKinds = {
 export function additionCharge(type: GenerationAddition['type']) {
   return type === 'VIDEO'
     ? 'HappyWan 720p 输出：标准版 120 积分/秒，优速版 180 积分/秒。独立旁白按实际语音合成用量计费。'
-    : type === 'CAROUSEL' ? '基础图片 50 积分/张，独立旁白按实际语音合成用量计费，按实际交付结算。'
-      : '基础图片 50 积分/张，按实际交付张数结算。';
+    : '基础图片 50 积分/张，按实际交付张数结算。';
 }
 
 // Always resolve by request ID. Old batch counts and other products' ready materials are unrelated.
@@ -44,7 +43,7 @@ export function additionProgress(state: Pick<CreationState, 'generationAdditions
   if (['QUEUED', 'SUBMITTING', 'SENDING'].includes(job.status)) {
     return { ...info, phase: 'queued', label: job.status === 'QUEUED' ? '等待生成' : '正在提交生成任务', detail: `正在为当前商品准备${name}素材。` } as const;
   }
-  const detail = job.type === 'CAROUSEL' ? '正在制作配图、图文描述与音频，请稍候。' : `正在结合商品信息制作${name}，请稍候。`;
+  const detail = job.type === 'CAROUSEL' ? '正在制作配图和图文描述，请稍候。' : `正在结合商品信息制作${name}，请稍候。`;
   return { ...info, phase: 'running', label: `${name}生成中`, detail } as const;
 }
 

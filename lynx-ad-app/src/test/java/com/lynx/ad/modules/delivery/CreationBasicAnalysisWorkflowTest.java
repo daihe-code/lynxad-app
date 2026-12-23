@@ -284,7 +284,7 @@ class CreationBasicAnalysisWorkflowTest {
                 CreationState.VideoStyle.CREAM,counts));
         assertEquals(counts,CreationView.of(copy(queued)).generationRequestedCounts());
         verify(charges).beginDelivery(eq("tenant"),anyString(),eq("account"),eq("user"),
-                eq(Map.of("video_ceiling_second",150,"narration",300,WorkspacePricing.IMAGE_UNIT,70,"title",10)));
+                eq(Map.of("video_ceiling_second",150,"narration",150,WorkspacePricing.IMAGE_UNIT,70,"title",10)));
         when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenAnswer(call->{
             var payload=json.valueToTree(call.getArgument(1));
             assertEquals("user",payload.path("generation_actor").path("user_id").asText());
@@ -730,7 +730,7 @@ class CreationBasicAnalysisWorkflowTest {
     @ParameterizedTest @ValueSource(ints={0,8,30})
     void automaticTitlesApproveRemainingSlotsWhenSecondCardFailsPlanning(int titles) throws Exception {
         var charges=queuePlannedBatch(new CreationState.BatchGenerationCounts(1,2,2,null));
-        var quote=Map.of(WorkspacePricing.VIDEO_SECOND,20,"narration",80,WorkspacePricing.IMAGE_UNIT,26,"title",30);
+        var quote=Map.of(WorkspacePricing.VIDEO_SECOND,20,"narration",20,WorkspacePricing.IMAGE_UNIT,26,"title",30);
         String key="planned:"+id+":job";
         when(charges.holdAdmittedPlanned("tenant",key,"account","user",quote,saved.get().generationAdmissionKey)).thenReturn(true);
         when(engine.get(JOB_POLL)).thenReturn(json.readTree("""

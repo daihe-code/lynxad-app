@@ -66,6 +66,22 @@ class CreationAdditionTest {
         assertEquals(1,updated.materials.size());assertEquals(1,updated.generationAdditions.size());
         verifyNoInteractions(engine);
     }
+    @ParameterizedTest @ValueSource(booleans={false,true})
+    void reusingApprovedCarouselOnlySyncsAudioIfPresent(boolean hasAudio) {
+        var tenant=new TenantId("tenant");
+        var image=CreationPayloadTest.asset("page","IMAGE","APPROVED",null,null,null);
+        var parts=new ArrayList<CarouselService.Part>();
+        parts.add(new CarouselService.Part("IMAGE",0,image));
+        if(hasAudio)parts.add(new CarouselService.Part("AUDIO",0,CreationPayloadTest.asset("track","AUDIO","APPROVED",null,null,null)));
+        when(carousels.detail(tenant,"bundle")).thenReturn(new CarouselService.Detail("bundle","图文","",parts,image.aiReview(),List.of("account")));
+        var result=service.add(tenant,"plan",new CreationWorkflowService.MaterialSelection(
+                s.revision,"123","CAROUSEL",null,null,null,"bundle",List.of("户外商品实拍展示标题"),"LIBRARY"));
+        var added=result.materials.getLast();
+        assertEquals(List.of("page"),added.imageAssetIds);
+        assertEquals(hasAudio?"track":null,added.audioAssetId);
+        verify(assets).ensureTarget(tenant,"page","account");
+        verify(assets,times(hasAudio?2:1)).ensureTarget(eq(tenant),any(),eq("account"));
+    }
     @ParameterizedTest @ValueSource(strings={"NONE","QUEUED","SUBMITTING","RUNNING","IMPORTING","REVISING","UNCERTAIN"})
     void manualVideoNeedsNoCoverOrTitleInputsAndCanAppendDuringGeneration(String status) {
         s.generationStatus=status;s.engineJobId="existing-job";s.progress=57;

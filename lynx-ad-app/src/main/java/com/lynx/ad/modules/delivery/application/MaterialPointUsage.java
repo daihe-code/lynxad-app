@@ -27,8 +27,7 @@ public final class MaterialPointUsage {
             case "video" -> Map.of(MediaCost.FLEX, Math.multiplyExact(videoCeiling(perVideoCeiling),quantity),
                     MediaCost.NARRATION,Math.multiplyExact(MediaCost.voiceLimit(videoCeiling(perVideoCeiling)),quantity));
             case "image" -> Map.of(WorkspacePricing.IMAGE_UNIT, 2 * quantity);
-            case "native_image_text" -> Map.of(WorkspacePricing.IMAGE_UNIT, 2 * MAX_CAROUSEL_IMAGES * quantity,
-                    MediaCost.NARRATION,Math.multiplyExact(MediaCost.voiceLimit(MAX_VIDEO_SECONDS),quantity));
+            case "native_image_text" -> Map.of(WorkspacePricing.IMAGE_UNIT, 2 * MAX_CAROUSEL_IMAGES * quantity);
             default -> throw new IllegalArgumentException("Unsupported material charge: " + type);
         };
     }
