@@ -93,6 +93,7 @@ export function inboxReminder(item: InboxMessage, outcome = generationNotice(ite
     return { kind: 'risk', label: '投放风险', duration: null };
   }
   if (type === 'OPTIMIZATION_ADVICE' && !['自动调控建议已进入执行检查', '盯盘观察提醒'].includes(item.title)) {
+    if (item.decision?.pending === false) return { kind: 'notice', label: '盯盘建议', duration: 3000 };
     return { kind: 'decision', label: '待确认', duration: 3000 };
   }
   if (outcome === 'FAILED' || outcome === 'PARTIAL' || type === 'CREATIVE_FAIL') {
@@ -113,12 +114,31 @@ export function inboxReminder(item: InboxMessage, outcome = generationNotice(ite
   return { kind: 'notice', duration: 3000 };
 }
 
+const isGrowthAdvice = (item: InboxMessage) => (!item.decision || item.decision.kind === 'BUDGET')
+  && (/放量|预算限制健康交付，可确认小额调整/.test(item.title)
+    || item.body?.endsWith('：预算限制健康交付，可确认小额调整'));
+
+export function inboxDecisionDetail(item: InboxMessage) {
+  const growth = isGrowthAdvice(item);
+  const pending = item.decision?.pending;
+  const plan = item.decision?.planName;
+  const body = plan && item.body?.startsWith(plan + '：') ? item.body.slice(plan.length + 1) : item.body;
+  return {
+    title: growth ? '小灵发现新的放量机会' : item.title,
+    plan,
+    label: pending === false ? '盯盘建议' : '待确认',
+    body: growth && pending ? '建议复核近期成交与消耗后再决定是否追加预算。未确认前不会增加投入。' : body,
+    note: pending === false ? '此建议已不再待确认' : pending === undefined ? '处理状态以盯盘记录为准'
+      : growth ? '仍待确认 · 阅读消息不会追加预算' : '仍待确认 · 阅读消息不会执行操作',
+    pending,
+  };
+}
+
 // A view link alone does not make a receipt a pending task.
 export function inboxTodo(item: InboxMessage, reminder = inboxReminder(item)): string | null {
-  if (!item.unread) return null;
+  if (!item.unread && !item.decision?.pending) return null;
   if (reminder.kind === 'decision') {
-    return /放量|预算限制健康交付，可确认小额调整/.test(item.title) || item.body?.endsWith('：预算限制健康交付，可确认小额调整')
-      ? '放量确认' : '优化建议确认';
+    return isGrowthAdvice(item) ? '放量确认' : '优化建议确认';
   }
   if (item.bizType === 'AUDIT_REJECT') return '广告审核反馈';
   if (isAccountAuthorizationIssue(item.bizType)) return '账户重新授权';

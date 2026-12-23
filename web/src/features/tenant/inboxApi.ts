@@ -8,6 +8,7 @@ export interface InboxMessage {
   bizId?: string;
   unread: boolean;
   sentAt: string;
+  decision?: { planName: string; kind: string; pending: boolean } | null;
   result?: { outcome: 'PARTIAL' | 'FAILED' | 'GENERATED' | 'NEW_VERSION'; planName: string; creationPlanId: string; jobId?: string; operationId?: string; materialId?: string; materialType?: string; produced: number; failed?: number } | null;
 }
 

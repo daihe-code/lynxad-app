@@ -8,6 +8,7 @@ import com.lynx.ad.common.security.MemberRole;
 import com.lynx.ad.common.security.RequestMeta;
 import com.lynx.ad.common.security.TenantContext;
 import com.lynx.ad.modules.agentops.application.OptimizationInboxNotice;
+import com.lynx.ad.modules.agentops.application.OptimizationInboxAdvice;
 import com.lynx.ad.modules.audit.application.AuditRecorder;
 import com.lynx.ad.modules.audit.application.SuccessAuditCommand;
 import com.lynx.ad.modules.audit.domain.model.AuditActionType;
@@ -27,6 +28,8 @@ public class InboxCommandService {
     private final InboxMessageRepository repository;
     private final AuditRecorder auditRecorder;
     private InboxDeliveryJob deliveries;
+    private OptimizationInboxAdvice advice;
+    @org.springframework.beans.factory.annotation.Autowired public void inboxAdvice(OptimizationInboxAdvice value){advice=value;}
     @org.springframework.beans.factory.annotation.Autowired public void deliveryJob(InboxDeliveryJob value){deliveries=value;}
     private AccountClosureInbox closureInbox;
     @org.springframework.beans.factory.annotation.Autowired public void closureInbox(AccountClosureInbox value){closureInbox=value;}
@@ -71,14 +74,17 @@ public class InboxCommandService {
     public List<InboxMessageVo> list(TenantId tenantId) {
         if(deliveries!=null)deliveries.recover(tenantId);
         var hidden=hiddenReminders(tenantId);
-        var messages = repository.listByTenant(tenantId).stream()
+        var inbox = repository.listByTenant(tenantId);
+        var decisions = advice != null && inbox.stream().anyMatch(m -> m.ref()!=null && "OPTIMIZATION_ADVICE".equals(m.ref().bizType()))
+                ? advice.decisions(tenantId.value()) : java.util.Map.<String, OptimizationInboxAdvice.Decision>of();
+        var messages = inbox.stream()
                 .filter(m -> !isCollectionNotice(m)&&!hiddenReminder(m,hidden))
                 .map(m -> {
                     var ref=m.ref();
                     var type=ref==null?null:ref.bizType();
                     var copy=OptimizationInboxNotice.display(type,m.title(),m.body());
                     return new InboxMessageVo(m.id().value(),copy.title(),copy.body(),type,ref==null?null:ref.bizId(),
-                            m.unread(),m.sentAt(),ref==null?null:ref.result());
+                            m.unread(),m.sentAt(),ref==null?null:ref.result(),decisions.get(m.id().value()));
                 })
                 .toList();
         if (closureInbox==null || TenantContext.current().isEmpty()) return messages;

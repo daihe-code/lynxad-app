@@ -123,6 +123,29 @@ class OptimizationDecisionPersistenceTest {
         assertEquals("plan",row.get("biz_id"));
     }
 
+    @Test void adviceRemainsPendingAfterReadingButNotAfterDecisionOrPolicyChange(){
+        var first=create("one");
+        var both=report("one");
+        both.withArray("recommendations").add(report("two").path("recommendations").get(0));
+        journal.recordAdvice(state,both);
+        var second=journal.ruleActions("tenant","plan",state.version()).stream()
+                .filter(event->!event.id().equals(first.id())).findFirst().orElseThrow();
+        var advice=new OptimizationInboxAdvice(jdbc);
+        jdbc.execute("ALTER TABLE notification ADD COLUMN read_at TIMESTAMP NULL");
+        jdbc.update("UPDATE notification SET read_at=CURRENT_TIMESTAMP WHERE id=?",first.id());
+        assertEquals(new OptimizationInboxAdvice.Decision("测试计划","BUDGET",true),
+                advice.decisions("tenant").get(first.id()));
+        assertTrue(advice.decisions("other").isEmpty());
+        jdbc.update("UPDATE optimization_event SET status='READY' WHERE id=?",first.id());
+        var updated=advice.decisions("tenant");
+        assertFalse(updated.get(first.id()).pending());
+        assertTrue(updated.get(second.id()).pending());
+        jdbc.update("UPDATE optimization_policy SET policy_version=policy_version+1 WHERE tenant_id='tenant'");
+        assertFalse(advice.decisions("tenant").get(second.id()).pending());
+        jdbc.update("UPDATE notification SET biz_id='unrelated' WHERE id=?",second.id());
+        assertFalse(advice.decisions("tenant").containsKey(second.id()));
+    }
+
     @Test void queuedAutomaticProtectionDoesNotRequestManualConfirmation(){
         var rules=state.policy().rules();
         var automatic=new OptimizationRules(rules.roiFloor(),rules.spendReminder(),rules.spendProtection(),

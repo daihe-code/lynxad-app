@@ -170,6 +170,7 @@ with sync_playwright() as engine:
 
     # Same plan, older timestamp. Opening the card must reset both filters and scroll by message ID.
     advice = message("advice", "OPTIMIZATION_ADVICE", "小灵发现新的放量机会", "有 1 个计划表现较好，等你确认。", "2026-12-21T00:00:00Z")
+    advice["decision"] = dict(planName="运动装备 · 直播全域", kind="BUDGET", pending=True)
     notify(advice)
     expect(alerts).to_contain_text("待确认")
     snapshot("decision")
@@ -184,7 +185,15 @@ with sync_playwright() as engine:
     assert not reads, reads
     snapshot("panel")
     target.get_by_role("button", name=advice["title"] + "，标为已读").click()
+    detail = center.locator(".ntc-detail")
+    expect(detail).to_contain_text("待确认 · 已读")
+    expect(detail).to_contain_text("运动装备 · 直播全域")
+    expect(detail).to_contain_text("仍待确认 · 阅读消息不会追加预算")
+    snapshot("read-pending")
+    detail.get_by_role("button", name="返回消息列表").click()
     expect(target).not_to_contain_text("未读")
+    expect(target).to_contain_text("待确认")
+    expect(target).to_contain_text("查看优化建议")
     assert reads == ["advice"], reads
     center.get_by_role("button", name="关闭消息面板").click()
     expect(center).not_to_be_visible()
@@ -216,6 +225,12 @@ with sync_playwright() as engine:
     center.get_by_role("button", name="全部标为已读", exact=True).click()
     expect(page.get_by_role("button", name="消息通知，0 条未读")).to_be_visible()
     expect(center.locator(".is-unread")).to_have_count(0)
+    center.get_by_role("tab", name="未读", exact=False).click()
+    expect(center).to_contain_text("暂无未读消息")
+    expect(center.locator(".ntc__ft")).to_contain_text("共 0 条消息")
+    expect(page.locator(".ntc-anchor .el-badge__content")).not_to_be_visible()
+    page.clock.fast_forward(4000)
+    snapshot("no-unread")
     assert reads == ["advice", "all"], reads
     center.get_by_role("button", name="关闭消息面板").click()
     expect(center).not_to_be_visible()
@@ -320,8 +335,8 @@ with sync_playwright() as engine:
     page.close()
 
     # Re-enter through the real login form. Only the HTTP responses are simulated.
-    messages[:] = [growth, rejected, message("done", "AUDIT_PASS", "审核成功", ""),
-                   dict(growth, id="old", unread=False)]
+    messages[:] = [dict(advice, unread=False, sentAt="2026-12-23T01:00:00Z"), rejected, message("done", "AUDIT_PASS", "审核成功", ""),
+                   message("info", "SYSTEM", "系统消息", "")]
     page = browser.new_page(viewport=dict(width=1280, height=672), service_workers="block")
     page.clock.install(time=datetime(2026, 12, 23, 10, tzinfo=timezone.utc))
     page.set_default_timeout(5000)
@@ -340,8 +355,13 @@ with sync_playwright() as engine:
     snapshot("login-digest")
     page.clock.fast_forward(1500)
     notify()
-    page.clock.fast_forward(1600)
-    expect(page.locator(".ntc-alert")).to_have_count(0)
+    digest.get_by_text("查看消息").click()
+    center = page.get_by_role("dialog", name="通知中心")
+    expect(center.get_by_role("tab", name="全部", exact=False)).to_have_attribute("aria-selected", "true")
+    expect(center.locator(".is-highlighted")).to_have_count(2)
+    expect(center.locator(".is-highlighted:not(.is-unread)")).to_contain_text(advice["title"])
+    center.get_by_role("button", name="关闭消息面板").click()
+    expect(center).not_to_be_visible()
     page.reload()
     expect(page.get_by_role("button", name="消息通知，3 条未读")).to_be_visible()
     expect(page.locator(".ntc-alert")).to_have_count(0)
@@ -360,6 +380,8 @@ with sync_playwright() as engine:
     expect(target.get_by_role("button", name="重新授权", exact=True)).to_be_visible()
     center.get_by_role("button", name="关闭消息面板").click()
     expect(center).not_to_be_visible()
+    expect(page.get_by_role("button", name="消息通知，4 条未读")).to_be_visible()
+    snapshot("closed-unread")
     notify(message("hold", "OPTIMIZATION_ACCOUNT_HOLD", "盯盘优化受限：广告账户授权", "广告账户授权不可用，恢复后请重新核对盯盘规则。"))
     expect(auth).to_contain_text("账户授权")
     page.clock.fast_forward(3100)
@@ -370,6 +392,17 @@ with sync_playwright() as engine:
         JSON.stringify({pinned: ['hold'], collapsed: 'hold'}))""")
     page.reload()
     expect(page.get_by_role("button", name="消息通知，5 条未读")).to_be_visible()
+    expect(page.locator(".ntc-alert")).to_have_count(0)
+    notify(message("close", "SYSTEM", "可以关闭的消息", "不标为已读"))
+    page.locator(".ntc-alert").get_by_label("关闭提醒").click()
+    notify()
+    expect(page.locator(".ntc-alert")).to_have_count(0)
+    expect(page.get_by_role("button", name="消息通知，6 条未读")).to_be_visible()
+    notify(message("a", "SYSTEM", "新消息一", ""), message("b", "SYSTEM", "新消息二", ""))
+    expect(digest).to_contain_text("你有 2 条新消息")
+    page.clock.fast_forward(1500)
+    notify()
+    page.clock.fast_forward(1600)
     expect(page.locator(".ntc-alert")).to_have_count(0)
     assert reads == ["advice", "all", "remake"], reads
     assert not errors, errors

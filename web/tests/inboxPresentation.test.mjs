@@ -28,6 +28,23 @@ test('登录待办按未读事项分类，成功回执、自动检查和普通�
     assert.equal(todo(message('完成', type)), null);
 });
 
+test('放量确认由关联建议决定，已读不是已执行，已结束的建议不再提醒', () => {
+  const legacy = { ...message('新的盯盘建议', 'OPTIMIZATION_ADVICE', false),
+    body: '运动装备 · 直播全域：预算限制健康交付，可确认小额调整' };
+  const item = { ...legacy, decision: { planName: '运动装备 · 直播全域', kind: 'BUDGET', pending: true } };
+  assert.equal(presentation.inboxTodo(item), '放量确认');
+  const detail = presentation.inboxDecisionDetail(item);
+  assert.equal(detail.plan, item.decision.planName);
+  assert.equal(detail.title, '小灵发现新的放量机会');
+  assert.equal(detail.note, '仍待确认 · 阅读消息不会追加预算');
+  assert.equal(presentation.inboxTodo(legacy), null);
+  assert.equal(presentation.inboxDecisionDetail(legacy).note, '处理状态以盯盘记录为准');
+  const ended = { ...item, unread: true, decision: { ...item.decision, pending: false } };
+  assert.equal(presentation.inboxTodo(ended), null);
+  assert.notEqual(presentation.inboxReminder(ended).kind, 'decision');
+  assert.equal(presentation.inboxDecisionDetail(ended).note, '此建议已不再待确认');
+});
+
 test('汇总按消息计数，待办示例按类别去重，零待办不显示处理提示', () => {
   const todos = ['广告审核反馈', '广告审核反馈', '放量确认'];
   assert.deepEqual(presentation.inboxDigest(3, todos, true), {

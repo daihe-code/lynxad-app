@@ -28,13 +28,14 @@ export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boo
   }
 
   // Only successful list snapshots reach this watcher. Seed history without replaying a backlog.
-  watch(() => inbox.value.filter(item => item.unread), messages => {
-    const unread = new Set(messages.map(item => item.id));
-    const next = queue.value.filter(id => unread.has(id));
-    const recent = Date.now() - 60_000;
+  watch(() => inbox.value.filter(item => item.unread || item.decision?.pending), messages => {
     const login = initial && takeLogin(scope);
+    const eligible = new Set(messages.filter(item => loginIds.has(item.id)
+      ? inboxTodo(item) !== null : item.unread).map(item => item.id));
+    const next = queue.value.filter(id => eligible.has(id));
+    const recent = Date.now() - 60_000;
     for (const item of messages) {
-      if (seen.has(item.id)) continue;
+      if (seen.has(item.id) || (!login && !item.unread)) continue;
       seen.add(item.id);
       // A former pinned risk (e.g. account authorization) may now be a timed reminder.
       if (initial && pinned.has(item.id) && inboxReminder(item).kind !== 'risk') {
@@ -44,7 +45,7 @@ export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boo
       if (login) {
         const reminder = inboxReminder(item);
         if (reminder.kind !== 'risk') {
-          // An earlier dismissal was not a read. Only collect actionable unread items at login.
+          // Reading a recommendation does not resolve its pending decision.
           if (inboxTodo(item, reminder)) {
             loginIds.add(item.id);
             next.push(item.id);
@@ -65,7 +66,8 @@ export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boo
     const byId = new Map(inbox.value.map(item => [item.id, item]));
     return queue.value.flatMap(id => {
       const item = byId.get(id);
-      return item?.unread ? [{ item, reminder: inboxReminder(item), ids: [id] }] : [];
+      return item && (loginIds.has(id) ? inboxTodo(item) !== null : item.unread)
+        ? [{ item, reminder: inboxReminder(item), ids: [id] }] : [];
     });
   });
   const risks = computed(() => queued.value.filter(entry => entry.reminder.duration === null));

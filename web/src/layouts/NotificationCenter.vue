@@ -6,6 +6,18 @@
         <el-badge :value="unread" :max="99" :hidden="unread === 0"><el-button ref="bell" circle :aria-label="`消息通知，${unread} 条未读`" aria-haspopup="dialog" :aria-expanded="open"><el-icon><Bell /></el-icon></el-button></el-badge>
       </template>
       <section ref="panel" class="ntc" role="dialog" aria-label="通知中心" tabindex="-1" @keydown.esc.stop.prevent="close">
+        <div v-if="detail" class="ntc-detail">
+          <div class="ntc-detail__bar">
+            <button ref="back" class="ntc__op" type="button" @click="backToList"><span aria-hidden="true">‹</span> 返回消息列表</button>
+            <button class="ntc__close" type="button" aria-label="关闭消息面板" @click="close">×</button>
+          </div>
+          <div class="ntc-detail__meta">{{ detail.label }} · {{ detail.unread ? '未读' : '已读' }}</div>
+          <h3>{{ detail.title }}</h3>
+          <div v-if="detail.plan" class="ntc-detail__meta">{{ detail.plan }}</div>
+          <p>{{ detail.body }}</p>
+          <div class="ntc-detail__note" :class="{ 'is-pending': detail.pending }">{{ detail.note }}</div>
+        </div>
+        <template v-else>
         <div class="ntc__hd">
           <strong>消息通知</strong>
           <span :title="watchedPlans === null ? '' : `正在替你盯着 ${watchedPlans} 个投放计划`">小灵 · {{ user.me?.tenantName }}</span>
@@ -15,7 +27,7 @@
         <div class="ntc__filters"><label for="notification-category">消息类别</label><select id="notification-category" v-model="category" aria-label="消息类别"><option value="all">全部类别</option><option value="system">系统通知</option><option value="warning">投放预警</option><option value="material">素材相关</option><option value="approval">审批提醒</option><option value="optimization">优化建议</option><option value="points">积分</option></select></div>
         <div v-if="failed" class="ntc__error" role="status">{{ inbox.length ? '消息更新失败，当前显示已有消息' : '消息暂时加载失败' }}<button type="button" @click="refresh(false)">重试</button></div>
         <div id="notification-list" class="ntc__list" role="tabpanel" :aria-labelledby="`notification-${tab}`" :aria-busy="loading">
-          <div v-if="!visible.length" class="ntc__empty"><el-icon><Bell /></el-icon><p>{{ loading ? '正在加载消息…' : failed ? '请稍后重试' : category !== 'all' ? (tab === 'unread' ? '该类别暂无未读消息' : '该类别暂无消息') : tab === 'unread' ? '暂无未读消息' : '暂无站内消息' }}</p></div>
+          <div v-if="!visible.length" class="ntc__empty"><p>{{ loading ? '正在加载消息…' : failed ? '请稍后重试' : category !== 'all' ? (tab === 'unread' ? '该类别暂无未读消息' : '该类别暂无消息') : tab === 'unread' ? '暂无未读消息' : '暂无站内消息' }}</p></div>
           <article v-for="{ item, view, reminder } in visible" :key="item.id" class="ntc__item" :data-kind="reminder.kind"
             :class="{ 'is-unread': item.unread, 'is-highlighted': highlighted.has(item.id) }" tabindex="-1">
             <NotificationIcon :kind="reminder.kind" :shield="reminder.shield" />
@@ -25,7 +37,7 @@
                 <time :datetime="item.sentAt" :title="new Date(item.sentAt).toLocaleString()">{{ inboxTime(item.sentAt) }}</time>
               </div>
               <button class="ntc__message" type="button" :disabled="pending.has(item.id) || readingAll"
-                :aria-label="`${view.title}，${item.unread ? '标为已读' : '已读'}`" @click="mark(item)">
+                :aria-label="`${view.title}，${item.unread ? '标为已读' : '已读'}`" @click="readMessage(item, reminder.kind === 'decision')">
                 <span class="ntc__title">{{ view.title }}</span>
                 <span v-if="view.planName" class="ntc__plan" :title="view.planName">计划：{{ view.planName }}</span>
                 <span class="ntc__txt"><template v-for="(part, index) in inboxBody(view.body)" :key="index"><b v-if="part.emphasis">{{ part.text }}</b><template v-else>{{ part.text }}</template></template></span>
@@ -38,7 +50,8 @@
             </div>
           </article>
         </div>
-        <div class="ntc__ft"><span>{{ loading ? '正在更新消息…' : `共 ${inbox.length} 条消息` }}</span><span>未读 {{ unread }} 条</span></div>
+        <div class="ntc__ft"><span>{{ loading ? '正在更新消息…' : `共 ${visible.length} 条消息` }}</span><span>未读 {{ unread }} 条</span></div>
+        </template>
       </section>
     </el-popover>
     <aside v-if="cards.length" class="ntc-alerts" aria-label="新消息提醒" aria-live="polite">
@@ -74,7 +87,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { Bell } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { listInbox, readAllInbox, readInbox, type InboxMessage } from '@/features/tenant/inboxApi';
-import { billingReminderRoute, filterInbox, inboxBody, inboxPresentation, inboxReminder, inboxTime, optimizationInboxRoute, type InboxFilterCategory } from '@/features/tenant/inboxPresentation';
+import { billingReminderRoute, filterInbox, inboxBody, inboxDecisionDetail, inboxPresentation, inboxReminder, inboxTime, optimizationInboxRoute, type InboxFilterCategory } from '@/features/tenant/inboxPresentation';
 import { useInboxReminders } from '@/features/tenant/useInboxReminders';
 import NotificationIcon from './NotificationIcon.vue';
 import { INBOX_CHANGED } from '@/features/tenant/inboxRefresh';
@@ -97,6 +110,12 @@ const pointsAccess = computed(() => {
 });
 const popoverOptions = { modifiers: [{ name: 'offset', options: { offset: [42, 22] } }] };
 const highlighted = ref(new Set<string>());
+const detailId = ref(''), back = ref<HTMLButtonElement>();
+const detail = computed(() => {
+  const item = detailId.value && inbox.value.find(row => row.id === detailId.value);
+  return item ? { ...inboxDecisionDetail(item), unread: item.unread } : null;
+});
+let savedScroll = 0;
 const { cards: activeCards, risks, collapsed, hidden, dismiss, nextRisk } = useInboxReminders(
   inbox, open, props.scope, user.takeInboxLogin,
 );
@@ -114,9 +133,11 @@ const visible = computed(() => filterInbox(inbox.value, tab.value, category.valu
 }));
 
 function openMessage(ids: string[], digest: boolean) {
-  tab.value = digest ? 'unread' : 'all';
+  // A login digest can point to pending recommendations that have already been read.
+  const included = new Set(ids);
+  tab.value = digest && !inbox.value.some(item => included.has(item.id) && !item.unread) ? 'unread' : 'all';
   category.value = 'all';
-  highlighted.value = new Set(ids);
+  highlighted.value = included;
   dismiss(ids);
   open.value = true;
 }
@@ -152,6 +173,26 @@ async function refresh(background = true) {
 async function refreshPlans() {
   try { const result = await listPlans(1, 1, { status: 'DELIVERING' }); if (!disposed) watchedPlans.value = result.total; }
   catch { /* Keep the last known count without inventing a plan total. */ }
+}
+async function readMessage(item: InboxMessage, decision: boolean) {
+  if (decision || (item.decision && item.title !== '自动调控建议已进入执行检查')) {
+    savedScroll = panel.value?.querySelector('.ntc__list')?.scrollTop ?? 0;
+    detailId.value = item.id;
+    void nextTick(() => back.value?.focus({ preventScroll: true }));
+  }
+  await mark(item);
+}
+async function backToList() {
+  const id = detailId.value;
+  detailId.value = '';
+  await nextTick();
+  if (!open.value) return;
+  const list = panel.value?.querySelector<HTMLElement>('.ntc__list');
+  if (!list) return;
+  list.scrollTop = savedScroll;
+  const index = visible.value.findIndex(row => row.item.id === id);
+  const button = list.querySelectorAll<HTMLButtonElement>('.ntc__message')[index];
+  (button ?? panel.value)?.focus({ preventScroll: true });
 }
 async function mark(item: InboxMessage) {
   if (!item.unread) return true;
@@ -218,7 +259,7 @@ async function tabKey(event: KeyboardEvent) {
 }
 function onVisibility() { hidden.value = document.hidden; if (!hidden.value) { void refresh(); if (open.value) void refreshPlans(); } }
 watch(open, async value => {
-  if (!value) { highlighted.value.clear(); return; }
+  if (!value) { detailId.value = ''; highlighted.value.clear(); return; }
   void refresh();
   void refreshPlans();
   await nextTick();
@@ -283,6 +324,21 @@ onUnmounted(() => { disposed = true; window.clearInterval(pollTimer); window.rem
 }
 .ntc { border-radius: inherit; overflow: hidden; text-align: left; color: #1a1b2e; background: #fff; outline: none; }
 .ntc *, .ntc *::before, .ntc *::after { box-sizing: border-box; }
+.ntc-detail {
+  padding: 12px 19px 26px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere;
+  max-height: calc(100dvh - 96px); overflow-y: auto; overscroll-behavior: contain;
+}
+.ntc-detail__bar { display: flex; align-items: center; margin-right: -12px; }
+.ntc-detail__bar .ntc__op { font-weight: 600; }
+.ntc-detail__meta { margin-top: 8px; color: #555e7a; }
+.ntc-detail h3 { margin: 11px 0 12px; font-size: 14px; line-height: 1.55; font-weight: 650; }
+.ntc-detail p { margin: 12px 0; background: #f5f6ff; padding: 12px; border-radius: 9px; white-space: pre-wrap; }
+.ntc-detail__note { font-size: 11px; color: #606888; }
+.ntc-detail__note.is-pending { color: #b85c00; font-weight: 500; }
+.ntc-detail__note.is-pending::before {
+  content: ""; display: inline-block; background: currentColor; border-radius: 50%;
+  width: 5px; height: 5px; vertical-align: 2px; margin-right: 6px;
+}
 .ntc__hd { display: flex; align-items: center; gap: 9px; padding: 14px 16px 11px; }
 .ntc__hd strong { font-size: 16px; flex: none; }
 .ntc__hd span { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #737b9b; }
@@ -312,9 +368,8 @@ onUnmounted(() => { disposed = true; window.clearInterval(pollTimer); window.rem
 .ntc__ops { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 1px; }
 .ntc__op { display: inline-flex; align-items: center; gap:5px; min-height: 26px; padding: 0; border: 0; background: transparent; font: inherit; font-size: 12px; font-weight: 500; color: #575cf6; cursor: pointer; }
 .ntc__op:hover { border-color: #575cf6; color: #4348db; background: #f7f8fe; }
-.ntc__empty { padding: 40px 16px; text-align: center; }
-.ntc__empty .el-icon { font-size: 30px; color: #c4c5cd; margin-bottom: 10px; }
-.ntc__empty p { margin: 0; font-size: 13px; color: #7c7f99; line-height: 1.7; }
+.ntc__empty { padding: 30px 16px; text-align: center; }
+.ntc__empty p { margin: 0; font-size: 12px; color: #737b9b; line-height: 1.7; }
 .ntc__ft { display: flex; justify-content: space-between; border-top: 1px solid #e6e8f2; padding: 9px 16px; text-align: center; color: #7c7f99; font-size: 11.5px; }
 .ntc__error { padding: 9px 16px; font-size: 12px; color: #c2701a; background: #fff2e6; }
 .ntc__error button { border: 0; background: transparent; color: #4348db; font: inherit; margin-left: 8px; cursor: pointer; }

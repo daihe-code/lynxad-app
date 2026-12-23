@@ -52,10 +52,10 @@ public class OptimizationAutomationStore {
             boolean automatic=state.enabled() && "AUTO_LIMITED".equals(state.policy().mode()) && state.holdReason()==null && item.path("execution_allowed").asBoolean(false) && proposal!=null;
             String status=automatic?"READY":"RECOMMENDED",title=item.path("title").asText(),evidence=item.path("evidence").asText();
             jdbc.update("INSERT INTO optimization_event(id,tenant_id,plan_id,account_id,plan_name,fingerprint,policy_version,kind,title,evidence,proposal_json,report_json,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",id,state.tenant(),state.plan(),plan.accountId().value(),plan.name().text(),fingerprint,state.version(),kind,title,evidence,proposal==null?null:encode(proposal),encode(report),status,Timestamp.from(Instant.now()));
-            adviceNotice(state,plan,item,automatic,true);
+            adviceNotice(id,state,plan,item,automatic,true);
         }
     }
-    private void adviceNotice(OptimizationStore.State state,AdPlan plan,JsonNode item,boolean automatic,boolean includeEvidence){
+    private void adviceNotice(String eventId,OptimizationStore.State state,AdPlan plan,JsonNode item,boolean automatic,boolean includeEvidence){
         var action=item.path("action");
         // A queued automatic pause is neither a request for confirmation nor a verified outcome.
         if(automatic && "PAUSE".equals(action.path("kind").asText()) && "DAILY_LIMIT".equals(action.path("cause").asText()))return;
@@ -68,7 +68,8 @@ public class OptimizationAutomationStore {
         };
         String evidence=item.path("evidence").asText();
         boolean detail=includeEvidence || "ROI_PROTECTION".equals(type) || "E4-02".equals(type);
-        notice(state.tenant(),state.plan(),"OPTIMIZATION_ADVICE",title,
+        // One advice notice per event. Preserve biz_id as the plan link, use the event UUID for exact status lookup.
+        insertNotice(eventId,state.tenant(),state.plan(),"OPTIMIZATION_ADVICE",title,
                 plan.name().text()+"："+summary+(detail && !evidence.isBlank()?"。"+evidence:""));
     }
     private void recordMerchantAdvice(OptimizationStore.State state,JsonNode report,com.lynx.ad.modules.delivery.domain.model.AdPlan plan){
@@ -92,7 +93,7 @@ public class OptimizationAutomationStore {
             boolean watching="RULE_DELIVERY_OBSERVING".equals(kind);
             boolean deliveryNotice=watching || "RULE_NO_DELIVERY".equals(kind) || "RULE_DELIVERY_BLOCKED".equals(kind)
                 || "RULE_BUDGET_CONSTRAINT".equals(kind);
-            adviceNotice(state,plan,item,auto,deliveryNotice);
+            adviceNotice(id,state,plan,item,auto,deliveryNotice);
         }
         // Missing/stale business evidence cannot close a previously observed business issue.
         for(var existing:jdbc.query("SELECT * FROM optimization_event WHERE tenant_id=? AND plan_id=? AND policy_version=? AND status='RECOMMENDED' AND scope_key IS NOT NULL",this::row,state.tenant(),state.plan(),state.version())){
@@ -459,7 +460,13 @@ public class OptimizationAutomationStore {
         return new Page(jdbc.query("SELECT *"+sql+" ORDER BY "+(finished?"finished_at":"created_at")+" DESC,id DESC LIMIT ? OFFSET ?",this::row,args.toArray()),count,page,size);
     }
     private static String hash(String value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
-    public void notice(String tenant,String plan,String type,String title,String body){jdbc.update("INSERT INTO notification(id,tenant_id,channel,title,body,biz_type,biz_id,sent_at) VALUES(?,?,'INBOX',?,?,?,?,?)",UUID.randomUUID().toString(),tenant,title,body,type,plan,Timestamp.from(Instant.now()));}
+    public void notice(String tenant,String plan,String type,String title,String body){
+        insertNotice(UUID.randomUUID().toString(),tenant,plan,type,title,body);
+    }
+    private void insertNotice(String id,String tenant,String plan,String type,String title,String body){
+        jdbc.update("INSERT INTO notification(id,tenant_id,channel,title,body,biz_type,biz_id,sent_at) VALUES(?,?,'INBOX',?,?,?,?,?)",
+            id,tenant,title,body,type,plan,Timestamp.from(Instant.now()));
+    }
     private void ensureAccount(String tenant,String account){
         if(jdbc.queryForList("SELECT id FROM sys_tenant WHERE id=? FOR UPDATE",tenant).isEmpty())throw new BizException(1802,"租户不存在");
         if(jdbc.queryForObject("SELECT COUNT(*) FROM optimization_account_guard WHERE tenant_id=? AND account_id=?",Integer.class,tenant,account)==0)jdbc.update("INSERT INTO optimization_account_guard(tenant_id,account_id) VALUES(?,?)",tenant,account);

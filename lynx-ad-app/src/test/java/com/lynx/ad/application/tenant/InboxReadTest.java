@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import com.lynx.ad.common.domain.Ids.*;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.audit.application.AuditRecorder;
+import com.lynx.ad.modules.agentops.application.OptimizationInboxAdvice;
 import com.lynx.ad.modules.tenant.application.InboxCommandService;
 import com.lynx.ad.modules.tenant.domain.model.BizRef;
 import com.lynx.ad.modules.tenant.domain.model.InboxMessage;
@@ -30,6 +31,21 @@ class InboxReadTest {
         service.markRead(tenant, message.id(), new UserId("reader"));
         assertEquals(readAt, message.readAt());
         assertThrows(BizException.class, () -> service.markRead(new TenantId("other"), message.id(), new UserId("reader")));
+    }
+
+    @Test void readingAnAdviceDoesNotResolveTheAssociatedDecision() {
+        var advice=mock(OptimizationInboxAdvice.class);
+        service.inboxAdvice(advice);
+        var notice=InboxMessage.post(tenant,"新的盯盘建议","预算建议",new BizRef("OPTIMIZATION_ADVICE","plan-1"));
+        var pending=new OptimizationInboxAdvice.Decision("测试计划","BUDGET",true);
+        when(advice.decisions(tenant.value())).thenReturn(java.util.Map.of(notice.id().value(),pending));
+        when(repository.findById(tenant,notice.id())).thenReturn(Optional.of(notice));
+        when(repository.listByTenant(tenant)).thenReturn(List.of(notice));
+        service.markRead(tenant,notice.id(),new UserId("reader"));
+        var item=service.list(tenant).getFirst();
+        assertFalse(item.unread());
+        assertEquals("plan-1",item.bizId());
+        assertEquals(pending,item.decision());
     }
 
     @Test void readAllPreservesTheObservedBoundaryAndClampsFutureDates() {
