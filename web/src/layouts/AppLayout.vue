@@ -85,6 +85,8 @@ const active = computed(() => {
 @media (max-width: 950px) {
   .campaign-shell .main { padding: 16px 12px 28px; }
 }
+/* Keep the campaign filters clear even while the bell panel temporarily hides the reminder. */
+.campaign-shell .campaign-list-topbar:has(.has-quiet-risk) ~ .main { padding-top: 40px; }
 .topbar {
   position: sticky;
   top: 0;

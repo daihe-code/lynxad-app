@@ -1,5 +1,5 @@
 <template>
-  <div class="ntc-anchor">
+  <div class="ntc-anchor" :class="{ 'has-quiet-risk': risks[0]?.item.id === collapsed }">
     <el-popover v-model:visible="open" placement="bottom-end" :width="392" :popper-options="popoverOptions"
       trigger="click" popper-class="lynx-notification-popover" @after-enter="focusMessage">
       <template #reference>
@@ -57,22 +57,24 @@
     <aside v-if="cards.length" class="ntc-alerts" aria-label="新消息提醒" aria-live="polite">
       <article v-for="{ item, reminder, view, ids } in cards" :key="item.id" class="ntc-alert"
         :class="{ 'is-collapsed': collapsed === item.id }" :data-kind="reminder.kind" @click="openMessage(ids, reminder.kind === 'digest')">
-        <NotificationIcon :kind="reminder.kind" :shield="reminder.shield" />
+        <button v-if="collapsed === item.id" type="button" class="ntc-alert__expand" aria-label="展开提醒"
+          title="展开提醒" aria-expanded="false" @click.stop="collapsed = ''">
+          <NotificationIcon :kind="reminder.kind" :shield="reminder.shield" />
+        </button>
+        <NotificationIcon v-else :kind="reminder.kind" :shield="reminder.shield" />
         <div class="ntc-alert__content">
           <div class="ntc-alert__view">
-            <strong>{{ view.title }}</strong>
+            <strong :title="view.title">{{ view.title }}</strong>
             <span v-if="collapsed !== item.id && view.body">{{ view.body }}</span>
           </div>
           <div class="ntc-alert__actions">
             <span class="ntc-label">{{ reminder.label || view.category }}</span>
-            <template v-if="reminder.kind === 'risk'">
+            <template v-if="reminder.kind === 'risk' && collapsed !== item.id">
               <button v-if="risks.length > 1" type="button" @click.stop="nextRisk(item.id)">下一条 ({{ risks.length }})</button>
-              <button type="button" :aria-expanded="collapsed !== item.id" @click.stop="collapsed = collapsed === item.id ? '' : item.id">
-                {{ collapsed === item.id ? '展开' : '收起' }}
-              </button>
+              <button type="button" aria-expanded="true" @click.stop="collapsed = item.id">收起</button>
             </template>
             <button type="button" class="ntc-alert__link" :aria-label="`查看消息：${view.title}`">
-              {{ collapsed === item.id ? '查看' : '查看消息 ›' }}
+              {{ collapsed === item.id ? '查看 ›' : '查看消息 ›' }}
             </button>
           </div>
         </div>
@@ -285,10 +287,10 @@ onUnmounted(() => { disposed = true; window.clearInterval(pollTimer); window.rem
 [data-kind="attention"], [data-kind="decision"] { --notice-color: #b85c00; --notice-bg: #fff1da; }
 .ntc-alerts {
   position: absolute; top: calc(50% + 40px); right: -42px; z-index: 2; width: min(310px, 100vw - 24px);
-  display: grid; gap: 8px; --icon-size: 32px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; --icon-size: 32px; pointer-events: none;
 }
 .ntc-alert {
-  position: relative; display: flex; gap: 11px; padding: 14px; cursor: pointer;
+  position: relative; display: flex; gap: 11px; padding: 14px; cursor: pointer; pointer-events: auto;
   background: #fff; color: #20233d; text-align: left; font-size: 12px; line-height: 1.5;
   border-radius: 13px; border: 1px solid #dfe3f8; box-shadow: 0 10px 32px #292e571e, 0 2px 6px #292e5708;
 }
@@ -311,11 +313,21 @@ onUnmounted(() => { disposed = true; window.clearInterval(pollTimer); window.rem
 .ntc-alert .ntc-alert__close:hover { color: #252a47; }
 .ntc-label { margin-right: auto; color: var(--notice-color); font-size: 11px; font-weight: 550; }
 .ntc-alert .ntc-label::before, .is-unread .ntc-label::before { content: ""; display: inline-block; width: 5px; height: 5px; vertical-align: 2px; margin-right: 6px; background: currentColor; border-radius: 50%; }
-.ntc-alert.is-collapsed { padding-block: 9px; --icon-size: 24px; align-items: center; }
-.is-collapsed .ntc-alert__close { top: 8px; }
-.is-collapsed .ntc-alert__content { display: flex; align-items: center; gap: 5px; padding-right: 18px; }
+.has-quiet-risk .ntc-alerts {
+  position: absolute; top: calc(50% + 34px); right: calc(50% + 16px); width: min(310px, 100vw - 132px);
+}
+.ntc-alert.is-collapsed {
+  box-sizing: border-box; justify-self: end; width: max-content; max-width: min(100%, 258px);
+  align-items: center; gap: 6px; padding: 5px 8px; --icon-size: 22px; --notice-bg: transparent;
+}
+.ntc-alert.is-collapsed::before { display: none; }
+.ntc-alert__expand :deep(svg) { width: 18px; }
+.ntc-alert.is-collapsed .ntc-alert__close { position: static; flex: none; width: 20px; line-height: 24px; }
+.is-collapsed .ntc-alert__content { display: flex; align-items: center; gap: 8px; }
 .is-collapsed .ntc-alert__view { min-width: 0; flex: 1; }
-.is-collapsed .ntc-alert__view strong { margin: 0; }
+.is-collapsed .ntc-alert__view strong {
+  margin: 0; display: block; color: var(--notice-color); font-size: 12px; white-space: nowrap; text-overflow: ellipsis;
+}
 .is-collapsed .ntc-alert__actions { margin: 0; flex-shrink: 0; }
 .is-collapsed .ntc-label { display: none; }
 @media (max-width: 639px) {
