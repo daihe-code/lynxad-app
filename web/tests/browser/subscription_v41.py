@@ -30,7 +30,8 @@ EXPECTED={
     59:'确认下期方案',60:'确认本期升级',61:'团队名称',62:'当前没有自动续费',63:'生成中',64:'查看原因并重试',
     65:'查看进度',66:'增购需要有效正式订阅',67:'当前可用积分已用完',68:'订阅已到期',69:'确认到期取消',
     70:'886,101',71:'专业版',72:'确认下期方案',73:'付款码已过期',74:'待结算，未扣分',75:'¥1,599.00',76:'¥1,600.00',77:'购买 28,800 积分',78:'剩余 04:',
-    79:'暂时无法显示付款码',80:'暂时无法显示付款码',81:'支付成功',82:'支付宝暂不可用',83:'请使用支付宝扫码支付'
+    79:'暂时无法显示付款码',80:'暂时无法显示付款码',81:'支付成功',82:'支付宝暂不可用',83:'请使用支付宝扫码支付',
+    84:'原订单号：existing',85:'原订单号：existing'
 }
 NOW = "2026-12-20T01:00:00Z"
 END = "2031-01-20T01:00:00Z"
@@ -78,9 +79,14 @@ def fixture(p, req, scene, mode):
             return dict(order,paymentExpiresAt=mode['expiry'].isoformat(),cancellationNotice='支付宝付款链接仍有效')
         assert (datetime.now(timezone.utc)-mode['expiry']).total_seconds()>=0.99
         return dict(order,status='CLOSED')
-    if scene==52:
+    if scene in (52,84,85):
         topup=dict(orderId='existing',status='PENDING_PAY',type='POINT_RECHARGE',payableFen=12000,payableYuan=120)
         if p.endswith('/recharge-catalog'):return dict(availability='AVAILABLE',options=[],pending=topup)
+        if scene in (84,85) and p.endswith('/orders/existing/check-payment'):
+            # Closed attempt, server clock ahead. The old API kept moving the deadline on every read.
+            ahead=(datetime.now(timezone.utc)+timedelta(milliseconds=800)).isoformat()
+            if scene==84:return dict(topup,paymentExpired=True,paymentExpiresAt=mode.setdefault('end',ahead))
+            return dict(topup,paymentExpiresAt=ahead)
         if p.endswith('/orders/existing/check-payment'):return dict(topup,cancellationNotice='支付宝付款链接仍有效')
         if p.endswith('/points/orders/existing/close'):return dict(topup,status='CLOSED')
     if scene in (44,45,46,47,48,50,51,53):
@@ -512,6 +518,30 @@ def run(browser,n,cancel_after_issue=False):
             page.get_by_text('¥4,999.00',exact=True).wait_for()
             assert not page.get_by_text('核对支付结果',exact=True).count()
             assert not any(p.endswith(('/close','/prepare')) for p in calls)
+        if n in (84,85):
+            page.locator('.billing-tabs').get_by_text('积分明细').click()
+            page.locator('.subscription-page-links').get_by_role('button',name='增购积分',exact=True).click()
+            consent=page.locator('.cashier-agreement input')
+            consent.wait_for()
+            page.locator('.modal__box').evaluate('el=>Promise.all(el.getAnimations().map(a=>a.finished))')
+            # Check the layout throughout expiry, not just after it has settled.
+            seen=consent.evaluate("""input=>new Promise(resolve=>{
+                const start=performance.now(), positions=new Set(), visibility=[];
+                function sample(){
+                    positions.add(Math.round(input.getBoundingClientRect().top));
+                    const visible=!!document.querySelector('.cashier-expiry small');
+                    if(visible!==visibility.at(-1))visibility.push(visible);
+                    if(performance.now()-start<1900)requestAnimationFrame(sample);
+                    else resolve({positions:[...positions],visibility});
+                }
+                sample();
+            })""")
+            assert len(seen['positions'])==1,seen
+            assert seen['visibility']==([False] if n==84 else [True,False]),seen
+            assert sum(p.endswith('/check-payment') for p in calls)==(1 if n==84 else 2),calls
+            assert not any(p.endswith(('/prepare','/checkout','/points/orders','/close')) for p in calls)
+            assert consent.is_enabled() and not consent.is_checked()
+            assert page.get_by_role('button',name='取消原订单',exact=True).is_enabled()
         if n in (50,51,52):
             if n==52:
                 page.locator('.billing-tabs').get_by_text('积分明细').click()

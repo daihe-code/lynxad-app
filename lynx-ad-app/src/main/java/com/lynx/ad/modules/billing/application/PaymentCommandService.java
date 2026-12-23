@@ -331,7 +331,9 @@ public class PaymentCommandService {
         if(order.status()!=OrderStatus.PENDING_PAY || order.cancellationRequested())return checkoutView(order,cashier,null,false);
         var payment=cashierPayment(order,cashier);
         var progress=inspectCheckout(order,payment,cashier);
-        if(progress==ChannelProgress.TERMINAL||progress==ChannelProgress.CONFIRMING||progress==ChannelProgress.ATTEMPT_CLOSED)
+        if(progress==ChannelProgress.ATTEMPT_CLOSED)
+            return new CheckoutView(expiredAttempt(order,payment,cashier),null,false,false,null);
+        if(progress==ChannelProgress.TERMINAL||progress==ChannelProgress.CONFIRMING)
             return checkoutView(order,cashier,null,progress==ChannelProgress.CONFIRMING);
         if(payment.status()==PaymentStatus.FAILED&&payment.channel()!=PayChannel.MOCK)
             throw new BizException(1610,"渠道状态与原付款凭证不一致，请先核对原单");
@@ -428,6 +430,13 @@ public class PaymentCommandService {
             case WECHAT -> wechat.closeUnpaid(payment.id());
             case MOCK -> true;
         };
+    }
+
+    private OrderView expiredAttempt(BillingOrder order,BillingPayment payment,Cashier cashier) {
+        // A closed attempt does not close the business order. Keep a stable end time for older clients.
+        Instant end=payment.completedAt();
+        if(cashier.expires!=null && end!=null && cashier.expires.isBefore(end))end=cashier.expires;
+        return OrderView.expiredPayment(order,end);
     }
 
     private void markAttemptClosed(BillingPayment payment) {
@@ -549,8 +558,10 @@ public class PaymentCommandService {
             if(cashier!=null) {
                 var payment=cashierPayment(order,cashier);
                 var progress=inspectCheckout(order,payment,cashier);
-                return OrderView.from(order,progress==ChannelProgress.ATTEMPT_CLOSED?Instant.now():cashier.expires,
-                        cashier.cancellationNotice(payment,progress));
+                if(progress==ChannelProgress.ATTEMPT_CLOSED
+                        || order.status()==OrderStatus.PENDING_PAY && payment.status()==PaymentStatus.FAILED)
+                    return expiredAttempt(order,payment,cashier);
+                return OrderView.from(order,cashier.expires,cashier.cancellationNotice(payment,progress));
             }
             var payment = alipayPayment(order);
             if (payment.isPresent()) {

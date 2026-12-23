@@ -355,6 +355,47 @@ class AlipayPageCheckoutTest {
         verify(alipay,never()).close(anyString());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings={"START","NEXT","UPGRADE","TOPUP"})
+    void closedAttemptHasStableExpiryAndOnlyExplicitRenewalCanIssueAnotherCode(String action) {
+        configure(action);
+        var issued=service.prepareCheckout(tenant,id,agreement);
+        assertFalse(issued.order().paymentExpired());
+        assertFalse(service.check(tenant,id).paymentExpired());
+        when(alipay.query(anyString())).thenAnswer(call -> {
+            String current=call.getArgument(0);
+            return new AlipayPaymentAdapter.Trade(current,attempt.equals(current)?Status.CLOSED:Status.NOT_FOUND,null,null);
+        });
+        var stopped=service.check(tenant,id);
+        assertEquals("PENDING_PAY",stopped.status());
+        assertTrue(stopped.paymentExpired());
+        assertEquals(payments.findById(tenant,attempt).orElseThrow().completedAt(),stopped.paymentExpiresAt());
+        assertTrue(stopped.paymentExpiresAt().isBefore(issued.order().paymentExpiresAt()));
+        assertEquals(stopped,service.check(tenant,id));
+        verify(alipay).checkoutUrl(any(),anyString(),anyBoolean(),any(Instant.class));
+        verify(orders,never()).save(any());
+
+        var renewed=service.prepareCheckout(tenant,id,agreement);
+        assertEquals(id,renewed.order().orderId());
+        assertFalse(renewed.order().paymentExpired());
+        assertNotEquals(attempt,renewed.payment().paymentId());
+        assertEquals(renewed.payment(),service.prepareCheckout(tenant,id,agreement).payment());
+    }
+
+    @Test
+    void expiredTopUpKeepsOriginalDeadlineEvenAfterRepeatedChecks() {
+        configure("TOPUP");
+        service.prepareCheckout(tenant,id,agreement);
+        Instant expired=Instant.now().minusSeconds(5).truncatedTo(ChronoUnit.SECONDS);
+        db.update("UPDATE billing_checkout SET expires_at=?",java.sql.Timestamp.from(expired));
+        var checked=service.check(tenant,id);
+        assertTrue(checked.paymentExpired());
+        assertEquals(expired,checked.paymentExpiresAt());
+        assertEquals(checked,service.check(tenant,id));
+        assertEquals("CLOSED",service.requestCancellation(tenant,id,true).status());
+        verify(alipay).checkoutUrl(any(),anyString(),anyBoolean(),any(Instant.class));
+    }
+
     @Test
     void livePageCannotBeCancelledOnMissingTradeAndExpiredQuoteCannotBeExtended() {
         configure("START");

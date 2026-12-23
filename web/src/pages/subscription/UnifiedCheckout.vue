@@ -90,7 +90,9 @@
           <p>请先核对订单信息<br>并勾选下方协议</p>
         </div>
         <div v-else class="cashier-info" role="status">{{ placeholder }}</div>
-        <small v-if="order?.paymentExpiresAt && !qr && !frameUrl && !expired && phase==='waiting' && !canceling">有效至 {{ expiryLabel }}（北京时间）</small>
+        <div v-if="showPayment && phase==='waiting' && !qr && !frameUrl" class="cashier-expiry">
+          <small v-if="!expired && expiryLabel">有效至 {{ expiryLabel }}（北京时间）</small>
+        </div>
         <label v-if="showPayment && (canAgree || agreed)" class="cashier-agreement">
           <input type="checkbox" :checked="agreed" :disabled="busy || agreed || !canAgree" @change="agree" />
           <span v-if="rules?.digest">我已阅读并同意<button v-for="doc in docs" :key="doc.title" type="button" class="link-act" @click.prevent="article=doc">《{{ doc.title }}》</button>，确认本次{{ recharge ? '金额、积分有效期及使用条件' : '套餐、金额及生效时间' }}。</span>
@@ -209,9 +211,13 @@ const amount=computed(()=>{
   const fen=order.value?.payableFen??props.purchase?.payableFen;
   return fen==null?'—':`¥${(fen/100).toLocaleString('zh-CN',{minimumFractionDigits:2})}`;
 });
-const expiryLabel=computed(()=>order.value?.paymentExpiresAt?new Intl.DateTimeFormat('zh-CN',{
-  timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false,
-}).format(new Date(order.value.paymentExpiresAt)):'');
+const expiryLabel=computed(()=>{
+  const deadline=Date.parse(order.value?.paymentExpiresAt??'');
+  if(!Number.isFinite(deadline))return '';
+  return new Intl.DateTimeFormat('zh-CN',{
+    timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false,
+  }).format(deadline);
+});
 const countdown=ref('');
 watch([()=>frameUrl.value || qr.value,()=>order.value?.paymentExpiresAt],([code,deadline],_,onCleanup)=>{
   countdown.value='';
@@ -249,7 +255,7 @@ function clearCredential() {
   frameUrl.value='';
   qr.value='';
 }
-function finish(next:OrderView) {
+function finish(next:OrderView, issued=false) {
   const wasProcessing=processing.value;
   order.value=next;
   checked.value=true;
@@ -269,10 +275,13 @@ function finish(next:OrderView) {
     if(!wasProcessing){pollCount=0;emit('ordered',next);}
     return;
   }
+  // A status read cannot revive a credential. Older servers returned their current
+  // time on each closed-attempt check, which may still be ahead of the browser.
   const expiry=Date.parse(next.paymentExpiresAt??'');
-  expired.value=Number.isFinite(expiry)&&expiry<=Date.now();
-  if(expired.value)clearCredential();
-  if(Number.isFinite(expiry)&&!expired.value)expiryTimer=window.setTimeout(()=>{
+  expired.value=next.paymentExpired===true || (expired.value && !issued) || expiry<=Date.now();
+  if(expired.value){clearCredential();return;}
+  if(Number.isFinite(expiry))expiryTimer=window.setTimeout(()=>{
+    window.clearTimeout(pollTimer);
     expired.value=true;clearCredential();
     // Hide the link immediately. Its signed deadline is rounded down to seconds;
     // the subscription quote can still be valid for the rest of that second.
@@ -338,7 +347,7 @@ async function prepare() {
       clearCredential();error.value='支付信息与原订单不一致，请核对原订单。';return;
     }
     if(result.payment)issuedChannel.value=result.payment.channel;
-    finish(result.order);
+    finish(result.order,!!result.payment && !result.confirming);
     if(result.order.status!=='PENDING_PAY'||processing.value)return;
     phase.value=result.confirming?'confirming':'waiting';
     clearCredential();pollCount=0;
@@ -439,7 +448,11 @@ onBeforeUnmount(()=>{
 .cashier-agreement .link-act { display:inline; font-size:inherit; line-height:inherit; padding:0; }
 .cashier a:not(.btn-modal-primary) { color:var(--av4-brand); }
 .cashier-trust { margin-top:12px; }
-.cashier-code { scroll-margin-top:clamp(0px,100dvh - 560px,128px); }
+/* Reserve the same space for the prompt + deadline as for the QR + scan links. */
+.cashier-payment { --code-area:306px; --deadline-row:30px; }
+.cashier-info:has(+ .cashier-expiry) { min-height:calc(var(--code-area) - var(--deadline-row)); }
+.cashier-expiry { min-height:var(--deadline-row); display:grid; place-items:center; }
+.cashier-code { min-height:var(--code-area); scroll-margin-top:clamp(0px,100dvh - 560px,128px); }
 .cashier-code img { display:block; margin:0 auto 6px; width:216px; max-width:100%; height:auto; border-radius:13px; border:1px solid var(--av4-line); padding:16px; background:white; }
 .alipay-frame { display:grid; place-items:center; margin:auto; width:min(252px,100%); padding:1px; background:white; border:1px solid var(--av4-line); border-radius:13px; }
 .alipay-frame iframe { display:block; max-width:100%; border:0; }
@@ -450,8 +463,9 @@ onBeforeUnmount(()=>{
 .cashier-link { display:inline-flex; align-items:center; justify-content:center; text-decoration:none; }
 .jump-payment { display:none; }
 @media(min-width:901px) and (max-height:800px) {
-  .cashier-payment { padding:14px 20px; }
-  .cashier-due { margin:8px 0; }
+  .cashier-payment { padding:10px 20px; }
+  .cashier-due { margin:4px 0; }
+  .cashier-amount { font-size:30px; line-height:1.25; }
   .cashier-agreement,.cashier-trust { margin-top:8px; }
 }
 @media(max-width:900px){
