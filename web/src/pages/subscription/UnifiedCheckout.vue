@@ -71,8 +71,9 @@
           <p>请使用{{ channelName }}扫码支付</p>
           <a v-if="mobileAlipay" :href="mobileAlipay" target="_blank" rel="noopener noreferrer">在支付宝中打开</a>
         </div>
-        <div v-else-if="alipayPage && !expired" class="cashier-info cashier-alipay">
-          <a class="cashier-link btn-modal-primary" :href="alipayPage" target="_blank" rel="noopener noreferrer">去支付宝付款</a>
+        <div v-else-if="(pagePayReady || alipayPage) && !expired" class="cashier-info cashier-alipay">
+          <button v-if="pagePayReady" type="button" class="cashier-link btn-modal-primary" :disabled="busy" @click="payByPage">去支付宝付款</button>
+          <a v-else class="cashier-link btn-modal-primary" :href="alipayPage" target="_blank" rel="noopener noreferrer">去支付宝付款</a>
           <small>将在新窗口打开支付宝收银台</small>
         </div>
         <div v-else-if="payment?.mockReady && !expired" class="cashier-info">
@@ -98,10 +99,10 @@
       <template v-else-if="phase!=='closed'">
         <button v-if="pendingOrder && (!canceling || checked)" type="button" class="btn-modal-ghost" :disabled="busy" @click="toggleCancel">{{ canceling ? '返回付款' : '取消原订单' }}</button>
         <button v-if="canceling && order && checked" type="button" class="btn-modal-primary" :disabled="busy" @click="cancelOrder">确认取消</button>
-        <button v-else-if="expired && checked && agreed && !canceling" type="button" class="btn-modal-primary" :disabled="busy" @click="prepare">刷新原单支付信息</button>
-        <button v-else-if="pendingOrder && (!checked || payment || phase==='confirming')"
+        <button v-else-if="expired && checked && agreed && !canceling" type="button" class="btn-modal-primary" :disabled="busy" @click="prepare()">刷新原单支付信息</button>
+        <button v-else-if="pendingOrder && (!checked || payment || pagePayReady || phase==='confirming')"
           type="button" class="btn-modal-primary" :disabled="busy" @click="checkPayment()">核对支付结果</button>
-        <button v-else-if="agreed && !payment && !canceling" type="button" class="btn-modal-primary" :disabled="busy" @click="prepare">重试原单支付</button>
+        <button v-else-if="agreed && !payment && !pagePayReady && !canceling" type="button" class="btn-modal-primary" :disabled="busy" @click="prepare()">重试原单支付</button>
       </template>
     </template>
   </AccountModal>
@@ -125,6 +126,7 @@ const scope=[user.me?.tenantId,user.me?.userId].join('/');
 const lifetime=new AbortController();
 const active=()=>!lifetime.signal.aborted&&scope===[user.me?.tenantId,user.me?.userId].join('/');
 const order=ref<OrderView>(), contract=ref<ContractQuote>(), payment=ref<PaymentView>();
+const pagePayReady=ref(false);
 const credited=ref(false), checkingCredit=ref(false);
 async function verifyCredit(paid:OrderView){
   if(checkingCredit.value || paid.type!=='POINT_RECHARGE' || paid.status!=='PAID')return;
@@ -210,6 +212,7 @@ function finish(next:OrderView) {
   window.clearTimeout(expiryTimer);
   window.clearTimeout(pollTimer);
   if(next.status==='PAID'||next.status==='CLOSED') {
+    pagePayReady.value=false;
     payment.value=undefined;qr.value='';expired.value=false;
     phase.value=next.status==='PAID'?'paid':'closed';
     emit('terminal',next);
@@ -217,6 +220,7 @@ function finish(next:OrderView) {
     return;
   }
   if(processing.value){
+    pagePayReady.value=false;
     canceling.value=true;
     payment.value=undefined;qr.value='';expired.value=false;error.value='';
     if(!wasProcessing){pollCount=0;emit('ordered',next);}
@@ -225,7 +229,7 @@ function finish(next:OrderView) {
   const expiry=Date.parse(next.paymentExpiresAt??'');
   expired.value=Number.isFinite(expiry)&&expiry<=Date.now();
   if(Number.isFinite(expiry)&&!expired.value)expiryTimer=window.setTimeout(()=>{
-    expired.value=true;qr.value='';payment.value=undefined;
+    expired.value=true;qr.value='';payment.value=undefined;pagePayReady.value=false;
     // Hide the link immediately. Its signed deadline is rounded down to seconds;
     // the subscription quote can still be valid for the rest of that second.
     expiryTimer=window.setTimeout(()=>void checkPayment(),next.type==='POINT_RECHARGE'?0:1000);
@@ -234,7 +238,9 @@ function finish(next:OrderView) {
 function schedulePoll() {
   window.clearTimeout(pollTimer);
   if(!active()||phase.value==='paid'||phase.value==='closed'||pollCount>=185)return;
-  if(!processing.value && (canceling.value||expired.value||!(qr.value||alipayPage.value||phase.value==='confirming')))return;
+  // Resumed orders can still be paid from a different tab, even before reopening Alipay here.
+  const resumedPage=props.existingId&&pagePayReady.value;
+  if(!processing.value && (canceling.value||expired.value||!(qr.value||alipayPage.value||resumedPage||phase.value==='confirming')))return;
   const delay=Math.min(10_000,2000+pollCount*2000);
   pollTimer=window.setTimeout(()=>{pollCount++;void checkPayment(false);},delay);
 }
@@ -265,7 +271,22 @@ async function checkPayment(showError=true) {
   } finally { busy.value=false;schedulePoll(); }
 }
 function agree() { if(!agreed.value&&canAgree.value){agreed.value=true;void prepare();} }
-async function prepare() {
+async function payByPage() {
+  if(!pagePayReady.value||!order.value||expired.value||busy.value||canceling.value||!active())return;
+  // Open synchronously within the user gesture. Do not sign if the popup was blocked.
+  const tab=window.open('about:blank','_blank');
+  if(!tab){error.value='请允许浏览器打开支付宝付款窗口后重试。';return;}
+  tab.opener=null;
+  try {
+    await prepare(true);
+    if(!tab.closed&&active()&&!canceling.value&&!expired.value&&alipayPage.value){
+      tab.location.replace(alipayPage.value);
+      return;
+    }
+  } catch { /* The validated link remains available for a manual retry. */ }
+  tab.close();
+}
+async function prepare(issuePage=false) {
   if(previewOnly.value||!agreed.value||busy.value||canceling.value||!active())return;
   busy.value=true;error.value='';
   try {
@@ -277,15 +298,16 @@ async function prepare() {
       order.value=original;
       emit('ordered',original);
     }
-    const latest=await checkOrderPayment(original.orderId,lifetime.signal);
+    const latest=issuePage?original:await checkOrderPayment(original.orderId,lifetime.signal);
     if(!active())return;
     finish(latest);
     if(latest.status!=='PENDING_PAY'||processing.value)return;
-    const result=await prepareCheckout(latest.orderId,lifetime.signal,acceptVersion.value);
+    const result=await prepareCheckout(latest.orderId,lifetime.signal,acceptVersion.value,!issuePage);
     if(!active())return;
     finish(result.order);
     if(result.order.status!=='PENDING_PAY'||processing.value)return;
     phase.value=result.confirming?'confirming':'waiting';
+    pagePayReady.value=!!result.pagePayReady&&!result.confirming&&!result.payment&&!expired.value;
     payment.value=result.payment??undefined;qr.value='';pollCount=0;
     const raw=payment.value?.channel==='WECHAT'&&payment.value.codeUrl?.startsWith('weixin://wxpay/')
       ? payment.value.codeUrl : mobileAlipay.value;
@@ -306,6 +328,9 @@ function toggleCancel() {
   canceling.value=!canceling.value;
   error.value='';
   if(canceling.value) {
+    // Confirm against the original order under the server lock. A page still awaiting
+    // the pay click doesn't need a second round trip just to show this confirmation.
+    if(pagePayReady.value&&checked.value&&order.value)return;
     checked.value=false;
     void checkPayment();
   } else schedulePoll();
@@ -377,8 +402,8 @@ onBeforeUnmount(()=>{
 .cashier-agreement input{margin-top:4px;accent-color:var(--el-color-primary)}
 .cashier a:not(.btn-modal-primary){color:var(--el-color-primary)}
 .cashier-alipay{align-content:center;gap:10px}
-.cashier-alipay a{color:#fff;text-decoration:none;min-width:152px;padding:10px 18px;background:var(--el-color-primary);border-radius:8px}
-.cashier-alipay a:hover{background:var(--el-color-primary-dark-2)}
+.cashier-alipay .cashier-link{color:#fff;text-decoration:none;min-width:152px;padding:10px 18px;background:var(--el-color-primary);border-radius:8px}
+.cashier-alipay .cashier-link:hover{background:var(--el-color-primary-dark-2)}
 .cashier-payment{padding:24px 16px;text-align:center;border-left:1px solid var(--av4-line);min-width:0}
 .cashier-amount{font-size:clamp(24px,3vw,36px);overflow-wrap:anywhere;color:var(--el-color-primary);font-weight:700;margin:2px 0 10px}
 .cashier-info{display:grid;place-items:center;min-height:96px;color:var(--el-text-color-secondary)}

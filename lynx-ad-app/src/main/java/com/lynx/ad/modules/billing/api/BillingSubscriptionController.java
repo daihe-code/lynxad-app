@@ -102,12 +102,12 @@ public class BillingSubscriptionController {
     public ApiResponse<?> checkoutRules(@RequestParam(required=false) String orderId) {
         return ApiResponse.ok(paymentCommandService.checkoutRules(TenantContext.requireTenantId(),orderId));
     }
-    public record CheckoutAgreement(String version) {}
+    public record CheckoutAgreement(String version, boolean deferPagePay) {}
     @PostMapping("/checkout/orders/{orderId}/prepare")
     public ResponseEntity<ApiResponse<PaymentCommandService.CheckoutView>> prepareCheckout(
             @PathVariable String orderId,@RequestBody CheckoutAgreement agreement) {
         return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(
-                ApiResponse.ok(paymentCommandService.prepareCheckout(TenantContext.requireTenantId(),orderId,agreement.version())));
+                ApiResponse.ok(paymentCommandService.prepareCheckout(TenantContext.requireTenantId(),orderId,agreement.version(),agreement.deferPagePay())));
     }
 
     @PostMapping("/payments")

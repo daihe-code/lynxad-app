@@ -138,7 +138,13 @@ def fixture(p, req, scene, mode):
     order=dict(orderId='order',status='PENDING_PAY',type='POINT_RECHARGE' if recharge else 'SUBSCRIPTION',
                planCode='TOPUP_360_V41' if recharge else 'P2',payableFen=mode.get('price',0),payableYuan=mode.get('price',0)/100)
     if p.endswith(('/checkout','/check-payment','/points/orders')):return order
+    if scene in PAGE_PAY and p.endswith('/close'):
+        return dict(order,status='CLOSED')
     if p.endswith('/prepare'):
+        if scene in PAGE_PAY:
+            defer=req.post_data_json['deferPagePay']
+            mode.setdefault('prepare',[]).append(defer)
+            if defer:return dict(order=order,confirming=False,pagePayReady=True,payment=None)
         if scene==49:mode['issued']=True
         if scene in PAGE_PAY or scene in (36,37,49):
             url={36:GATEWAY.replace('alipay.com','alipay.com.invalid'),37:'https://qr.alipay.com/old'}.get(scene,GATEWAY)
@@ -271,7 +277,8 @@ def check_selection(page,n,calls):
         return
     check_plan_quotes(page,card,selected,n,calls)
 
-def run(browser,n):
+def run(browser,n,fast_cancel=False):
+    case=f'{n}-cancel' if fast_cancel else n
     mobile=n in (26,27,39,45,57)
     page=browser.new_page(viewport=dict(width=390,height=844) if mobile else dict(width=1440,height=1000),timezone_id="Asia/Shanghai",locale="zh-CN",service_workers='block')
     page.set_default_timeout(5000)
@@ -551,20 +558,47 @@ def run(browser,n):
         if n==15:page.get_by_text('0 / 200 积分').wait_for()
         if n in (7,8,9,12,37):page.locator('.cashier-code img').wait_for()
         if n in PAGE_PAY:
-            link=page.get_by_role('link',name='去支付宝付款')
-            link.wait_for()
+            pay=page.get_by_role('button',name='去支付宝付款')
+            pay.wait_for()
+            assert mode['prepare']==[True]
+            assert not page.locator('.cashier-alipay a').count()
             if page.locator('.cashier-code').count():errors.append('unexpected QR')
-            with page.expect_popup() as popup:link.click()
-            popup.value.wait_for_url(GATEWAY)
-            popup.value.close()
-            click('核对支付结果')
-            if sum(p.endswith('/prepare') for p in calls)!=1:errors.append('duplicate payment')
+            if fast_cancel:
+                if n==6:
+                    page.evaluate('window.open=()=>null')
+                    pay.click()
+                    page.get_by_text('请允许浏览器打开支付宝付款窗口后重试。').wait_for()
+                click('取消原订单')
+                click('确认取消')
+                page.get_by_text('订单已关闭',exact=True).wait_for()
+                assert mode['prepare']==[True]
+                assert sum(p.endswith('/check-payment') for p in calls)==1
+                assert not page.get_by_text('取消处理中',exact=True).count()
+                assert not page.locator('.account-pending-order, .cashier-alipay').count()
+                expected='/points/orders/order/close' if n==11 else '/billing/orders/order/close'
+                assert [p.endswith(expected) for p in calls if p.endswith('/close')]==[True]
+                page.get_by_role('button',name='关闭',exact=True).last.click()
+                page.locator('.cashier').wait_for(state='hidden')
+                if n==11:
+                    page.locator('.subscription-page-links').get_by_role('button',name='增购积分',exact=True).click()
+                else:
+                    page.locator('[data-plan='+product[n]+'] button').click()
+                page.locator('.cashier-agreement input').wait_for()
+                assert not page.locator('.cashier-agreement input').is_checked()
+                assert mode['prepare']==[True]
+            else:
+                with page.expect_popup() as popup:pay.click()
+                popup.value.wait_for_url(GATEWAY)
+                popup.value.close()
+                click('核对支付结果')
+                assert mode['prepare']==[True,False]
             if sum(p.endswith(('/checkout','/points/orders')) for p in calls)!=1:errors.append('duplicate order')
         if n==36 and page.locator('.cashier-alipay a').count():errors.append('untrusted gateway')
         page.wait_for_timeout(360)
     except Exception as e:errors.append(str(e)[:96])
     content=page.locator('body').inner_text()
-    if EXPECTED[n] not in content:errors.append('missing '+EXPECTED[n])
+    expected_text='我已核对金额及权益' if fast_cancel else EXPECTED[n]
+    if expected_text not in content:errors.append('missing '+expected_text)
     if n in (5,10,23) and any(p.endswith(('/checkout','/prepare','/points/orders')) for p in calls):errors.append('premature checkout')
     if n==34 and '积分已到账' in content:errors.append('premature credit')
     if n==23 and page.locator('.cashier, .options .el-radio').count():errors.append('trial topup')
@@ -573,17 +607,19 @@ def run(browser,n):
     if 'NaN' in content or 'undefined' in content:errors.append('invalid text')
     width=page.locator('body').evaluate('(el)=>el.scrollWidth - window.innerWidth')
     if width>1:errors.append('overflow '+str(width))
-    (OUT/f'{n}.txt').write_text(content+'\n'+str(calls),encoding='utf-8')
+    (OUT/f'{case}.txt').write_text(content+'\n'+str(calls),encoding='utf-8')
     region=page.locator('#subscription-plans') if 28<=n<=31 or n==42 else page
     if region!=page and not region.count():region=page
-    if region==page:page.screenshot(path=OUT/f'{n}.png',full_page=n in (1,2,3,4,13,14,17,19,26,27),animations='disabled')
-    else:region.screenshot(path=OUT/f'{n}.png',animations='disabled')
-    if errors:FAILED.append(n)
-    print(n,errors or 'OK',flush=True)
+    if region==page:page.screenshot(path=OUT/f'{case}.png',full_page=n in (1,2,3,4,13,14,17,19,26,27),animations='disabled')
+    else:region.screenshot(path=OUT/f'{case}.png',animations='disabled')
+    if errors:FAILED.append(case)
+    print(case,errors or 'OK',flush=True)
     page.close()
 
 with sync_playwright() as engine:
     browser=engine.chromium.launch(headless=True,executable_path=os.getenv('BROWSER_EXECUTABLE'))
-    for n in (list(map(int,sys.argv[2:])) or sorted(EXPECTED)):run(browser,n)
+    for n in (list(map(int,sys.argv[2:])) or sorted(EXPECTED)):
+        run(browser,n)
+        if n in PAGE_PAY:run(browser,n,fast_cancel=True)
     browser.close()
     if FAILED:raise SystemExit('Failed: '+str(FAILED))

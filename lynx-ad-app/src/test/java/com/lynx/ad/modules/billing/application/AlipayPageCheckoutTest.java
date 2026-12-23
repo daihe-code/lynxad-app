@@ -19,6 +19,9 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -99,6 +102,105 @@ class AlipayPageCheckoutTest {
             when(contracts.orderStatus(tenant,id)).thenReturn(new PlanContractService.Quote(id,null,null,
                     PlanContractService.Action.valueOf(action),amount,0,null,null,deadline,"PENDING_PAY",null,null));
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"START","NEXT","UPGRADE","TOPUP"})
+    void agreementOnlyCanBeCancelledImmediatelyEvenWithGatewayOffline(String action) {
+        configure(action);
+        boolean recharge=action.equals("TOPUP");
+        var accepted=service.prepareCheckout(tenant,id,agreement,true);
+        assertTrue(accepted.pagePayReady());
+        assertNull(accepted.payment());
+        assertEquals("ALIPAY_READY",db.queryForObject("SELECT mode FROM billing_checkout",String.class));
+        assertNull(db.queryForObject("SELECT code_issued_at FROM billing_checkout",Instant.class));
+        assertEquals(digest,db.queryForObject("SELECT rules_digest FROM billing_checkout",String.class));
+        assertEquals(accepted,service.prepareCheckout(tenant,id,agreement,true));
+        assertEquals("PENDING_PAY",service.check(tenant,id).status());
+        var cancelled=service.requestCancellation(tenant,id,recharge);
+        assertEquals("CLOSED",cancelled.status());
+        assertFalse(cancelled.cancellationRequested());
+        assertEquals(cancelled,service.requestCancellation(tenant,id,recharge));
+        assertNull(service.prepareCheckout(tenant,id,agreement,false).payment());
+        assertEquals(PaymentStatus.FAILED,payments.findById(tenant,attempt).orElseThrow().status());
+        verify(orders).save(any());
+        verifyNoInteractions(alipay);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"START","NEXT","UPGRADE","TOPUP"})
+    void payClickPromotesSameAttemptAndClosesRealUnpaidTradeOnce(String action) {
+        configure(action);
+        boolean recharge=action.equals("TOPUP");
+        var accepted=service.prepareCheckout(tenant,id,agreement,true);
+        var signed=service.prepareCheckout(tenant,id,agreement,false);
+        assertFalse(signed.pagePayReady());
+        assertEquals(attempt,signed.payment().paymentId());
+        assertEquals(accepted.order().paymentExpiresAt(),signed.order().paymentExpiresAt());
+        assertEquals("ALIPAY_PAGE",db.queryForObject("SELECT mode FROM billing_checkout",String.class));
+        assertNotNull(db.queryForObject("SELECT code_issued_at FROM billing_checkout",Instant.class));
+        assertTrue(service.prepareCheckout(tenant,id,agreement,true).pagePayReady());
+        verify(alipay).checkoutUrl(any(),anyString(),eq(recharge),any(Instant.class));
+        verify(payments).save(any());
+        when(alipay.query(attempt)).thenReturn(new AlipayPaymentAdapter.Trade(attempt,Status.WAITING,null,null));
+        when(alipay.close(attempt)).thenReturn(true);
+        assertEquals("CLOSED",service.requestCancellation(tenant,id,recharge).status());
+        assertEquals("CLOSED",service.requestCancellation(tenant,id,recharge).status());
+        verify(alipay).close(attempt);
+    }
+
+    @Test
+    void cancelRacingPageSignatureCannotTreatAnIssuedLinkAsUnissued() throws Exception {
+        configure("TOPUP");
+        service.prepareCheckout(tenant,id,agreement,true);
+        var order=orders.findByIdForUpdate(tenant,id);
+        var signing=new CountDownLatch(1);
+        var cancelling=new CountDownLatch(1);
+        // Emulate the repository's FOR UPDATE with a real row lock in the H2 checkout transaction.
+        doAnswer(call -> {
+            if(signing.getCount()==0)cancelling.countDown();
+            db.queryForObject("SELECT order_id FROM billing_checkout WHERE order_id=? FOR UPDATE",String.class,id);
+            return order;
+        }).when(orders).findByIdForUpdate(tenant,id);
+        when(alipay.checkoutUrl(any(),anyString(),eq(true),any(Instant.class))).thenAnswer(call -> {
+            signing.countDown();
+            assertTrue(cancelling.await(5,TimeUnit.SECONDS));
+            return URL;
+        });
+        try(var pool=Executors.newFixedThreadPool(2)) {
+            var pay=pool.submit(()->service.prepareCheckout(tenant,id,agreement,false));
+            assertTrue(signing.await(5,TimeUnit.SECONDS));
+            var cancel=pool.submit(()->service.requestCancellation(tenant,id,true));
+            assertEquals(attempt,pay.get(8,TimeUnit.SECONDS).payment().paymentId());
+            assertTrue(cancel.get(8,TimeUnit.SECONDS).cancellationRequested());
+        }
+        assertNull(service.prepareCheckout(tenant,id,agreement,false).payment());
+        when(alipay.query(attempt)).thenReturn(new AlipayPaymentAdapter.Trade(attempt,Status.PAID,"race",12000));
+        assertEquals("PAID",service.check(tenant,id).status());
+        assertEquals("PAID",service.requestCancellation(tenant,id,true).status());
+        verify(alipay).checkoutUrl(any(),anyString(),eq(true),any(Instant.class));
+        verify(alipay,never()).close(anyString());
+        verify(points).settle(any());
+    }
+
+    @Test
+    void deferredPaymentRevalidatesConsentOwnerAmountAndReceipts() {
+        configure("UPGRADE");
+        service.prepareCheckout(tenant,id,agreement,true);
+        assertThrows(BizException.class,()->service.prepareCheckout(tenant,id,"cashier-v1",false));
+        assertThrows(BizException.class,()->service.openAlipayCheckout(tenant,id));
+        assertEquals(1604,assertThrows(BizException.class,()->service.requestCancellation(tenant,id,true)).code());
+        db.update("UPDATE billing_checkout SET amount_fen=1");
+        assertEquals(1609,assertThrows(BizException.class,()->service.requestCancellation(tenant,id,false)).code());
+        db.update("UPDATE billing_checkout SET amount_fen=79900");
+        db.update("INSERT INTO billing_payment_receipt VALUES (?,?)",tenant.value(),id);
+        assertEquals(1610,assertThrows(BizException.class,()->service.requestCancellation(tenant,id,false)).code());
+        assertEquals(1610,assertThrows(BizException.class,()->service.prepareCheckout(tenant,id,agreement,false)).code());
+        when(access.require(MemberRole.OWNER)).thenThrow(new BizException(403,"无权限"));
+        assertEquals(403,assertThrows(BizException.class,()->service.requestCancellation(tenant,id,false)).code());
+        assertEquals(403,assertThrows(BizException.class,()->service.prepareCheckout(tenant,id,agreement,false)).code());
+        verify(orders,never()).save(any());
+        verifyNoInteractions(alipay);
     }
 
     @ParameterizedTest
