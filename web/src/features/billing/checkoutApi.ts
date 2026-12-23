@@ -17,6 +17,7 @@ export interface CheckoutView {
   payment: PaymentView | null;
   confirming: boolean;
   pagePayReady?: boolean;
+  alipayQrUrl?: string | null;
 }
 export interface Rules { channel?:'WECHAT'|'ALIPAY'|'MOCK'|null; version:string;digest?:string;service?:string;refund?:string;points?:string }
 export const checkoutRules = (orderId:string|undefined,signal:AbortSignal) =>

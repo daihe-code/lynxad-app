@@ -91,7 +91,8 @@ public class PaymentCommandService {
                     && ("NATIVE".equals(mode) || ("ALIPAY_PAGE".equals(mode) && attempt.channel()==PayChannel.ALIPAY));
         }
     }
-    public record CheckoutView(OrderView order,PaymentView payment,boolean confirming,boolean pagePayReady) {}
+    public record CheckoutView(OrderView order,PaymentView payment,boolean confirming,boolean pagePayReady,
+                               String alipayQrUrl) {}
     private enum ChannelProgress { NOT_ISSUED, NOT_FOUND, WAITING, CONFIRMING, ATTEMPT_CLOSED, TERMINAL }
 
     public PaymentCommandService(
@@ -345,11 +346,13 @@ public class PaymentCommandService {
             if(code!=null)return checkoutView(order,cashier,PaymentView.from(payment,code,null),false);
             if("NATIVE".equals(cashier.mode)&&progress!=ChannelProgress.NOT_FOUND)
                 return checkoutView(order,cashier,null,true);
-            if(deferPagePay)return new CheckoutView(OrderView.from(order,cashier.expires),null,false,true);
+            if(deferPagePay)return new CheckoutView(OrderView.from(order,cashier.expires),null,false,true,null);
             boolean recharge=order.type()==OrderType.POINT_RECHARGE;
             String title=recharge?"拾个向积分充值":"拾个向 "+order.planCode().displayName();
             String url=alipay.checkoutUrl(payment,title,recharge,cashier.expires);
             if(url==null||url.isBlank())throw new BizException(1610,"暂时无法打开支付宝收银台，请稍后重试");
+            // Two locally signed presentations of one Page Pay attempt. No second channel trade or deadline.
+            String qrUrl=alipay.embeddedQrUrl(payment,title,recharge,cashier.expires);
             // Re-sign on resume using the same payment ID and deadline. Do not store signed URLs.
             if(cashier.codeIssued==null && billingJdbc.update("""
                     UPDATE billing_checkout SET mode=?,code_issued_at=?
@@ -357,7 +360,7 @@ public class PaymentCommandService {
                     ""","LEGACY_ALI".equals(cashier.mode)?cashier.mode:"ALIPAY_PAGE",
                     Timestamp.from(Instant.now()),tenant.value(),id,payment.id())!=1)
                 throw new BizException(1610,"原订单已变化，请重新核对");
-            return checkoutView(order,cashier,PaymentView.from(payment,url,null),false);
+            return new CheckoutView(OrderView.from(order,cashier.expires),PaymentView.from(payment,url,null),false,false,qrUrl);
         }
         if(code==null||"LEGACY_WX".equals(cashier.mode)&&
                 (cashier.codeIssued==null||cashier.codeIssued.plusSeconds(6900).isBefore(Instant.now()))) {
@@ -372,7 +375,7 @@ public class PaymentCommandService {
     }
 
     private CheckoutView checkoutView(BillingOrder order,Cashier cashier,PaymentView payment,boolean confirming) {
-        return new CheckoutView(OrderView.from(order,cashier==null?null:cashier.expires),payment,confirming,false);
+        return new CheckoutView(OrderView.from(order,cashier==null?null:cashier.expires),payment,confirming,false,null);
     }
 
     private BillingOrder lockCheckoutOrder(TenantId tenant,String id) {

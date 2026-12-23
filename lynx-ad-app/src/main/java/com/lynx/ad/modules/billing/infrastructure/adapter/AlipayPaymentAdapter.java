@@ -93,6 +93,14 @@ public class AlipayPaymentAdapter {
     }
 
     public String checkoutUrl(BillingPayment payment, String subject, boolean recharge, Instant expiresAt) {
+        return pagePay(payment, subject, recharge, expiresAt, false);
+    }
+
+    public String embeddedQrUrl(BillingPayment payment, String subject, boolean recharge, Instant expiresAt) {
+        return pagePay(payment, subject, recharge, expiresAt, true);
+    }
+
+    private String pagePay(BillingPayment payment, String subject, boolean recharge, Instant expiresAt, boolean embedded) {
         // Page Pay must not outlive the accepted quote or the original payment attempt.
         Instant limit = checkoutExpiresAt(payment);
         if (expiresAt == null) throw new BizException(1610, "请先核对原订单的付款有效期");
@@ -102,12 +110,14 @@ public class AlipayPaymentAdapter {
         model.setTotalAmount(BigDecimal.valueOf(payment.amountFen(), 2).toPlainString());
         model.setSubject(subject);
         model.setProductCode("FAST_INSTANT_TRADE_PAY");
-        model.setQrPayMode("2");
+        model.setQrPayMode(embedded ? "4" : "2");
+        if (embedded) model.setQrcodeWidth(200L);
         model.setTimeExpire(ALIPAY_TIME.format(expiresAt.isBefore(limit) ? expiresAt : limit));
         var request = new AlipayTradePagePayRequest();
         request.setBizModel(model);
         request.setNotifyUrl(config.getNotifyUrl());
-        request.setReturnUrl(config.getReturnOrigin().replaceAll("/+$", "")
+        // Inside the modal only the parent checks payment status. Never load our result page inside the frame.
+        if (!embedded) request.setReturnUrl(config.getReturnOrigin().replaceAll("/+$", "")
                 + "/subscription/payment-result?order=" + payment.orderId()
                 + "&kind=" + (recharge ? "recharge" : "package"));
         try {

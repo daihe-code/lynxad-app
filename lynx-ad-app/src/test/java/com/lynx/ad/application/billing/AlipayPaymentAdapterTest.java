@@ -48,11 +48,7 @@ class AlipayPaymentAdapterTest {
         assertEquals("https", url.getScheme());
         assertEquals("openapi.alipay.com", url.getHost());
         assertEquals("/gateway.do", url.getPath());
-        var params = new HashMap<String, String>();
-        for (String pair : url.getRawQuery().split("&")) {
-            String[] parts = pair.split("=", 2);
-            params.put(parts[0], URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
-        }
+        var params = parameters(url);
         assertEquals("alipay.trade.page.pay", params.get("method"));
         assertEquals(NOTIFY_URL, params.get("notify_url"));
         assertEquals("https://checkout.example.com/subscription/payment-result?order=" + ORDER_ID + "&kind=recharge",
@@ -64,6 +60,41 @@ class AlipayPaymentAdapterTest {
         assertEquals("FAST_INSTANT_TRADE_PAY", order.path("product_code").asText());
         assertEquals("2", order.path("qr_pay_mode").asText());
         assertEquals("2026-11-17 10:30:00", order.path("time_expire").asText());
+    }
+
+    private static Map<String,String> parameters(URI url) {
+        var params = new HashMap<String,String>();
+        for (String pair : url.getRawQuery().split("&")) {
+            String[] parts = pair.split("=", 2);
+            params.put(parts[0], URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
+        }
+        return params;
+    }
+
+    @Test
+    void embeddedQrIsSignedForExactlyTheSameAttemptAsThePage() throws Exception {
+        var created = Instant.parse("2026-12-20T13:10:25Z");
+        var payment = new BillingPayment(PAYMENT_ID, new TenantId("workspace"), ORDER_ID, PayChannel.ALIPAY,
+                PaymentStatus.CREATED, 499900, null, null, created, null);
+        var client = adapter();
+        var expires = created.plusSeconds(595);
+        var page = parameters(URI.create(client.checkoutUrl(payment,"高阶版",false,expires)));
+        var qr = parameters(URI.create(client.embeddedQrUrl(payment,"高阶版",false,expires)));
+        assertEquals("alipay.trade.page.pay",qr.get("method"));
+        assertEquals(NOTIFY_URL,qr.get("notify_url"));
+        assertNotNull(qr.get("sign"));
+        assertNotEquals(page.get("sign"),qr.get("sign"));
+        assertFalse(qr.containsKey("return_url"));
+        var mapper = new ObjectMapper();
+        var detail = mapper.readTree(qr.get("biz_content"));
+        assertEquals("4",detail.path("qr_pay_mode").asText());
+        assertEquals(200,detail.path("qrcode_width").asInt());
+        assertEquals(PAYMENT_ID,detail.path("out_trade_no").asText());
+        assertEquals("4999.00",detail.path("total_amount").asText());
+        assertEquals("2026-12-20 21:20:20",detail.path("time_expire").asText());
+        var full = mapper.readTree(page.get("biz_content"));
+        for (var field : new String[]{"out_trade_no","total_amount","time_expire","product_code","subject"})
+            assertEquals(full.get(field),detail.get(field));
     }
 
     @Test

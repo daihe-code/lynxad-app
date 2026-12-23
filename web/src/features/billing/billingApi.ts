@@ -144,10 +144,34 @@ export function alipayGatewayUrl(payment?: PaymentView) {
     const gateways = ['openapi.alipay.com', 'openapi.alipaydev.com', 'openapi-sandbox.dl.alipaydev.com'];
     if (url.protocol === 'https:' && !url.username && !url.password
         && !url.port && !url.hash && gateways.includes(url.hostname) && url.pathname === '/gateway.do'
+        && url.searchParams.getAll('method').length === 1
         && url.searchParams.get('method') === 'alipay.trade.page.pay') return url.href;
   } catch {
     return undefined;
   }
+}
+
+// Only embed an official, separately signed QR for the same Page Pay attempt.
+// Never derive the frame URL by editing the signature or encoding the desktop link.
+export function alipayFrameUrl(payment: PaymentView | undefined, raw: string | null | undefined, fen: number) {
+  if (!payment?.paymentId || !raw || !Number.isSafeInteger(fen) || fen <= 0) return;
+  const page = alipayGatewayUrl(payment);
+  const frame = alipayGatewayUrl({ ...payment, codeUrl: raw });
+  if (!page || !frame) return;
+  try {
+    const full = new URL(page), qr = new URL(frame);
+    if (full.origin !== qr.origin || qr.searchParams.has('return_url')) return;
+    const details = (url: URL) => {
+      const params = url.searchParams;
+      if (['sign', 'app_id', 'biz_content'].some(k => params.getAll(k).length !== 1 || !params.get(k))) return;
+      const biz = JSON.parse(params.get('biz_content')!);
+      if (biz.out_trade_no === payment.paymentId && biz.total_amount === (fen / 100).toFixed(2)
+          && biz.product_code === 'FAST_INSTANT_TRADE_PAY' && biz.time_expire) return biz;
+    };
+    const a = details(full), b = details(qr);
+    if (a?.qr_pay_mode === '2' && b?.qr_pay_mode === '4' && Number(b.qrcode_width) === 200
+        && a.time_expire === b.time_expire && full.searchParams.get('app_id') === qr.searchParams.get('app_id')) return frame;
+  } catch { /* Keep the independent full-page fallback, never mount an invalid frame. */ }
 }
 
 export function mockComplete(paymentId: string, success: boolean, nonce: string) {

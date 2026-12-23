@@ -111,6 +111,7 @@ class AlipayPageCheckoutTest {
         boolean recharge=action.equals("TOPUP");
         var accepted=service.prepareCheckout(tenant,id,agreement,true);
         assertTrue(accepted.pagePayReady());
+        assertNull(accepted.alipayQrUrl());
         assertNull(accepted.payment());
         assertEquals("ALIPAY_READY",db.queryForObject("SELECT mode FROM billing_checkout",String.class));
         assertNull(db.queryForObject("SELECT code_issued_at FROM billing_checkout",Instant.class));
@@ -133,8 +134,12 @@ class AlipayPageCheckoutTest {
         configure(action);
         boolean recharge=action.equals("TOPUP");
         var accepted=service.prepareCheckout(tenant,id,agreement,true);
+        when(alipay.embeddedQrUrl(argThat(p->p.id().equals(attempt)),anyString(),eq(recharge),
+                eq(accepted.order().paymentExpiresAt()))).thenReturn(URL+"&embedded");
         var signed=service.prepareCheckout(tenant,id,agreement,false);
         assertFalse(signed.pagePayReady());
+        assertEquals(URL+"&embedded",signed.alipayQrUrl());
+        assertEquals(URL,signed.payment().codeUrl());
         assertEquals(attempt,signed.payment().paymentId());
         assertEquals(accepted.order().paymentExpiresAt(),signed.order().paymentExpiresAt());
         assertEquals("ALIPAY_PAGE",db.queryForObject("SELECT mode FROM billing_checkout",String.class));
@@ -146,6 +151,7 @@ class AlipayPageCheckoutTest {
         when(alipay.close(attempt)).thenReturn(true);
         assertEquals("CLOSED",service.requestCancellation(tenant,id,recharge).status());
         assertEquals("CLOSED",service.requestCancellation(tenant,id,recharge).status());
+        assertNull(service.prepareCheckout(tenant,id,agreement,false).alipayQrUrl());
         verify(alipay).close(attempt);
     }
 

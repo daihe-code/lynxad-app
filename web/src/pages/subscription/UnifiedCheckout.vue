@@ -21,17 +21,13 @@
         </el-dialog>
       </section>
       <section ref="paymentArea" class="cashier-payment" aria-label="付款方式" tabindex="-1">
-        <h3 v-if="showPayment">{{ scan ? '扫码支付' : channel==='ALIPAY' ? '支付宝电脑网站支付' : '支付方式' }}
+        <h3 v-if="showPayment">{{ scan ? '支付宝扫码支付' : '支付信息' }}
           <small v-if="purchase || checked">订单信息已核对</small>
         </h3>
         <div class="cashier-due">
           <small>{{ previewOnly ? '套餐报价' : quote?.action==='UPGRADE' ? '本次补差' : existingId ? '原订单金额' : '本次应付' }}</small>
           <p class="cashier-amount">{{ amount }}</p>
           <small v-if="showPayment">{{ amountNote }}</small>
-        </div>
-        <div v-if="showPayment && (channel==='WECHAT' || channel==='ALIPAY')" class="cashier-channels" aria-label="订单支付渠道">
-          <span v-for="item in channels" :key="item.code" :class="{selected:item.code===channel}"
-            :aria-disabled="channel!==item.code || phase!=='waiting'" :title="channel!==item.code?'此订单不支持该支付方式':undefined">{{ item.label }}</span>
         </div>
         <div v-if="previewOnly" class="cashier-info">
           <p>本次仅查看报价。购买前请先处理待支付的原订单。</p>
@@ -64,15 +60,22 @@
           <template v-else>{{ order?.cancellationNotice ? '原付款凭证仍待核对。确认取消后，系统会持续核对并自动关单，已付款订单不会取消。' : '取消前会再次核对渠道。已收款的订单不会被取消。' }}</template>
         </div>
         <div v-else-if="phase==='confirming'" class="cashier-info" role="status">渠道正在确认付款，请勿重复支付。</div>
-        <div v-else-if="qr && !expired" class="cashier-code">
-          <img :src="qr" width="188" height="188" :alt="`${channelName}付款码`" />
-          <p>请使用{{ channelName }}扫码支付<span v-if="countdown"> · 剩余 <b>{{ countdown }}</b></span></p>
+        <div v-else-if="active() && (frameUrl || qr) && !expired" class="cashier-code">
+          <div v-if="frameUrl" class="alipay-frame">
+            <iframe :src="frameUrl" title="支付宝付款码" width="200" height="200" referrerpolicy="no-referrer"
+              sandbox="allow-scripts allow-forms allow-same-origin" />
+          </div>
+          <img v-else :src="qr" width="188" height="188" alt="支付宝付款码" />
+          <p>请使用支付宝扫码支付<span v-if="countdown"> · 剩余 <b>{{ countdown }}</b></span></p>
+          <a v-if="alipayPage" :href="alipayPage" target="_blank" rel="noopener noreferrer">无法扫码？去支付宝付款</a>
           <a v-if="mobileAlipay" :href="mobileAlipay" target="_blank" rel="noopener noreferrer">在支付宝中打开</a>
         </div>
         <div v-else-if="(pagePayReady || alipayPage) && !expired" class="cashier-info cashier-alipay">
-          <button v-if="pagePayReady" type="button" class="cashier-link btn-modal-primary" :disabled="busy" @click="payByPage">去支付宝付款</button>
-          <a v-else class="cashier-link btn-modal-primary" :href="alipayPage" target="_blank" rel="noopener noreferrer">去支付宝付款</a>
-          <small>将在新窗口打开支付宝收银台</small>
+          <button v-if="pagePayReady" type="button" class="cashier-link btn-modal-primary" :disabled="busy" @click="prepare(true)">显示付款码</button>
+          <template v-else>
+            <small>暂时无法显示付款码，请使用原订单继续付款</small>
+            <a class="cashier-link btn-modal-primary" :href="alipayPage" target="_blank" rel="noopener noreferrer">去支付宝付款</a>
+          </template>
         </div>
         <div v-else-if="payment?.mockReady && !expired" class="cashier-info">
           <el-button type="primary" :loading="busy" @click="completeMock">确认演示支付</el-button>
@@ -81,21 +84,21 @@
           <span class="cashier-icon" aria-hidden="true">↻</span>
           <strong>{{ scan ? '付款码已过期' : '付款链接已过期' }}</strong>
           <p>核对原订单后，可重新获取{{ scan ? '付款码' : '付款链接' }}</p>
-          <button type="button" class="btn-modal-primary" :disabled="busy" @click="prepare()">{{ scan ? '重新获取付款码' : '重新获取付款链接' }}</button>
+          <button type="button" class="btn-modal-primary" :disabled="busy" @click="prepare(true)">{{ scan ? '重新获取付款码' : '重新获取付款链接' }}</button>
         </div>
         <div v-else-if="canAgree && !agreed" class="cashier-info">
           <span class="cashier-icon" aria-hidden="true">▣</span>
-          <strong>{{ scan ? '确认协议后显示付款码' : '确认协议后可继续付款' }}</strong>
+          <strong>{{ scan ? '确认协议后可查看付款码' : '确认协议后可继续付款' }}</strong>
           <p>请先核对订单信息<br>并勾选下方协议</p>
         </div>
         <div v-else class="cashier-info" role="status">{{ placeholder }}</div>
-        <small v-if="order?.paymentExpiresAt && !qr && !expired && phase==='waiting' && !canceling">有效至 {{ expiryLabel }}（北京时间）</small>
+        <small v-if="order?.paymentExpiresAt && !qr && !frameUrl && !expired && phase==='waiting' && !canceling">有效至 {{ expiryLabel }}（北京时间）</small>
         <label v-if="showPayment && (canAgree || agreed)" class="cashier-agreement">
           <input type="checkbox" :checked="agreed" :disabled="busy || agreed || !canAgree" @change="agree" />
           <span v-if="rules?.digest">我已阅读并同意<button v-for="doc in docs" :key="doc.title" type="button" class="link-act" @click.prevent="article=doc">《{{ doc.title }}》</button>，确认本次{{ recharge ? '金额、积分有效期及使用条件' : '套餐、金额及生效时间' }}。</span>
           <span v-else>我已核对金额及权益，并同意<a href="/legal/terms" target="_blank" rel="noopener noreferrer">《付费服务协议》</a>。</span>
         </label>
-        <p v-if="showPayment && (scan || alipayPage)" class="cashier-trust">付款结果自动更新{{ scan ? ' · 无需跳转页面' : '' }}</p>
+        <p v-if="showPayment && phase==='waiting' && !expired && (qr || alipayPage)" class="cashier-trust">付款结果自动更新{{ frameUrl || qr ? ' · 无需跳转页面' : '' }}</p>
       </section>
     </div>
     <p v-if="error" class="cashier-error" role="alert">{{ error }}</p>
@@ -121,7 +124,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
 import { listWorkspaces } from '@/features/tenant/workspaceApi';
-import { paymentAfterSales, alipayGatewayUrl, checkOrderPayment, closeOrder, closeRecharge, mockComplete, type OrderView, type PaymentView } from '@/features/billing/billingApi';
+import { paymentAfterSales, alipayFrameUrl, alipayGatewayUrl, checkOrderPayment, closeOrder, closeRecharge, mockComplete, type OrderView, type PaymentView } from '@/features/billing/billingApi';
 import { getBillOrder } from '@/features/billing/paymentBillsApi';
 import { getContractOrder, type ContractQuote } from '@/features/billing/contractApi';
 import { checkoutRules,type Rules,prepareCheckout, type CheckoutPurchase } from '@/features/billing/checkoutApi';
@@ -163,17 +166,19 @@ const docs=computed(()=>[{title:'付费服务协议',body:rules.value?.service},
 const acceptVersion=computed(()=>rules.value?.digest?rules.value.version+':'+rules.value.digest:rules.value?.version==='cashier-v1'?'cashier-v1':'');
 // A newly created order is reported to the parent before its own checkout has finished.
 const previewOnly=computed(()=>props.previewOnly && !order.value);
-const canAgree=computed(()=>!previewOnly.value && !!acceptVersion.value && !!workspace.value && phase.value==='waiting'&&(order.value?checked.value:!props.existingId&&!!props.purchase));
 const title=computed(()=>props.purchase?.title||contract.value?.sku.name||props.existingTitle||'原订单');
 const quote=computed(()=>props.purchase?.quote ?? contract.value);
 const team=computed(()=>quote.value ? quote.value.sku.series==='TEAM' : user.me?.teamWorkspace);
 const recharge=computed(()=>!!props.purchase?.rechargePoints || order.value?.type==='POINT_RECHARGE');
 const showPayment=computed(()=>!previewOnly.value && !canceling.value && phase.value!=='closed' && !!(props.purchase || order.value));
-const channels=[{code:'WECHAT',label:'微信支付'},{code:'ALIPAY',label:'支付宝'}];
 // Server configuration describes new checkouts. A receipt always overrides that hint.
 const issuedChannel=ref<string>();
 const channel=computed(()=>issuedChannel.value ?? rules.value?.channel);
-const scan=computed(()=>channel.value==='WECHAT' || !!qr.value || !!mobileAlipay.value);
+const scan=computed(()=>channel.value==='ALIPAY');
+const canAgree=computed(()=>!previewOnly.value && (scan.value || channel.value==='MOCK')
+  && !!acceptVersion.value && !!workspace.value && phase.value==='waiting'
+  && (order.value ? checked.value : !props.existingId && !!props.purchase));
+const frameUrl=ref('');
 const amountNote=computed(()=>{
   const q=quote.value;
   if(q?.action==='UPGRADE')return '仅支付本期升级差额';
@@ -208,9 +213,8 @@ const amount=computed(()=>{
 const expiryLabel=computed(()=>order.value?.paymentExpiresAt?new Intl.DateTimeFormat('zh-CN',{
   timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false,
 }).format(new Date(order.value.paymentExpiresAt)):'');
-const channelName=computed(()=>channel.value==='ALIPAY'?'支付宝':'微信');
 const countdown=ref('');
-watch([qr,()=>order.value?.paymentExpiresAt],([code,deadline],_,onCleanup)=>{
+watch([()=>frameUrl.value || qr.value,()=>order.value?.paymentExpiresAt],([code,deadline],_,onCleanup)=>{
   countdown.value='';
   const until=Date.parse(deadline ?? '');
   if(!code || !Number.isFinite(until))return;
@@ -227,19 +231,26 @@ const mobileAlipay=computed(()=>{
   if(payment.value?.channel!=='ALIPAY'||!payment.value.codeUrl)return;
   try {
     const url=new URL(payment.value.codeUrl);
-    if(url.protocol==='https:'&&!url.username&&!url.password&&['qr.alipay.com','qr.alipaydev.com'].includes(url.hostname))return url.href;
+    if(url.protocol==='https:'&&!url.username&&!url.password&&!url.port&&['qr.alipay.com','qr.alipaydev.com'].includes(url.hostname))return url.href;
   } catch { /* an unsupported QR payload is not opened as an arbitrary link */ }
 });
 const placeholder=computed(()=>{
   if(busy.value)return '正在核对原订单…';
   if(expired.value)return '付款已超时，请核对原订单后重试或取消。';
   if(props.existingId&&!checked.value)return '请先核对原订单状态。';
+  if(rules.value && !scan.value && channel.value!=='MOCK')return order.value?'原订单暂不支持支付宝付款，请核对支付结果或取消原订单。':'支付宝暂不可用';
   if(rules.value&&!acceptVersion.value)return '暂不可付款';
   if(!props.purchase&&!order.value)return '确认商品和报价后可付款。';
   return agreed.value?'暂未取得支付信息，请重试原订单。':'确认协议后可继续付款';
 });
 const resultLink=computed(()=>({name:'payment-result',query:{order:order.value?.orderId,detail:'1'}}));
 
+function clearCredential() {
+  payment.value=undefined;
+  frameUrl.value='';
+  qr.value='';
+  pagePayReady.value=false;
+}
 function finish(next:OrderView) {
   const wasProcessing=processing.value;
   order.value=next;
@@ -247,24 +258,24 @@ function finish(next:OrderView) {
   window.clearTimeout(expiryTimer);
   window.clearTimeout(pollTimer);
   if(next.status==='PAID'||next.status==='CLOSED') {
-    pagePayReady.value=false;
-    payment.value=undefined;qr.value='';expired.value=false;
+    clearCredential();expired.value=false;
     phase.value=next.status==='PAID'?'paid':'closed';
     emit('terminal',next);
     void verifyCredit(next);
     return;
   }
   if(processing.value){
-    pagePayReady.value=false;
+    clearCredential();
     canceling.value=true;
-    payment.value=undefined;qr.value='';expired.value=false;error.value='';
+    expired.value=false;error.value='';
     if(!wasProcessing){pollCount=0;emit('ordered',next);}
     return;
   }
   const expiry=Date.parse(next.paymentExpiresAt??'');
   expired.value=Number.isFinite(expiry)&&expiry<=Date.now();
+  if(expired.value)clearCredential();
   if(Number.isFinite(expiry)&&!expired.value)expiryTimer=window.setTimeout(()=>{
-    expired.value=true;qr.value='';payment.value=undefined;pagePayReady.value=false;
+    expired.value=true;clearCredential();
     // Hide the link immediately. Its signed deadline is rounded down to seconds;
     // the subscription quote can still be valid for the rest of that second.
     expiryTimer=window.setTimeout(()=>void checkPayment(),next.type==='POINT_RECHARGE'?0:1000);
@@ -306,23 +317,9 @@ async function checkPayment(showError=true) {
   } finally { busy.value=false;schedulePoll(); }
 }
 function agree() { if(!agreed.value&&canAgree.value){agreed.value=true;void prepare();} }
-async function payByPage() {
-  if(!pagePayReady.value||!order.value||expired.value||busy.value||canceling.value||!active())return;
-  // Open synchronously within the user gesture. Do not sign if the popup was blocked.
-  const tab=window.open('about:blank','_blank');
-  if(!tab){error.value='请允许浏览器打开支付宝付款窗口后重试。';return;}
-  tab.opener=null;
-  try {
-    await prepare(true);
-    if(!tab.closed&&active()&&!canceling.value&&!expired.value&&alipayPage.value){
-      tab.location.replace(alipayPage.value);
-      return;
-    }
-  } catch { /* The validated link remains available for a manual retry. */ }
-  tab.close();
-}
 async function prepare(issuePage=false) {
   if(previewOnly.value||!agreed.value||busy.value||canceling.value||!active())return;
+  if(issuePage && (!order.value || (!pagePayReady.value && !expired.value)))return;
   busy.value=true;error.value='';
   try {
     let original=order.value;
@@ -333,21 +330,31 @@ async function prepare(issuePage=false) {
       order.value=original;
       emit('ordered',original);
     }
-    const latest=issuePage?original:await checkOrderPayment(original.orderId,lifetime.signal);
+    const latest=issuePage&&!expired.value?original:await checkOrderPayment(original.orderId,lifetime.signal);
     if(!active())return;
+    if(latest.orderId!==original.orderId || latest.payableFen!==original.payableFen) {
+      clearCredential();error.value='支付信息与原订单不一致，请核对原订单。';return;
+    }
     finish(latest);
     if(latest.status!=='PENDING_PAY'||processing.value)return;
     const result=await prepareCheckout(latest.orderId,lifetime.signal,acceptVersion.value,!issuePage);
     if(!active())return;
+    if(result.order.orderId!==original.orderId || result.order.payableFen!==original.payableFen) {
+      clearCredential();error.value='支付信息与原订单不一致，请核对原订单。';return;
+    }
     if(result.pagePayReady)issuedChannel.value='ALIPAY';
     else if(result.payment)issuedChannel.value=result.payment.channel;
     finish(result.order);
     if(result.order.status!=='PENDING_PAY'||processing.value)return;
     phase.value=result.confirming?'confirming':'waiting';
-    pagePayReady.value=!!result.pagePayReady&&!result.confirming&&!result.payment&&!expired.value;
-    payment.value=result.payment??undefined;qr.value='';pollCount=0;
-    const raw=payment.value?.channel==='WECHAT'&&payment.value.codeUrl?.startsWith('weixin://wxpay/')
-      ? payment.value.codeUrl : mobileAlipay.value;
+    clearCredential();pollCount=0;
+    if(result.confirming||expired.value)return;
+    // Older checkouts may already have a credential. Never reveal it on consent alone.
+    pagePayReady.value=!!result.pagePayReady || (!issuePage && result.payment?.channel==='ALIPAY');
+    if(pagePayReady.value)return;
+    payment.value=result.payment??undefined;
+    frameUrl.value=alipayFrameUrl(payment.value,result.alipayQrUrl,result.order.payableFen) ?? '';
+    const raw=mobileAlipay.value;
     if(raw&&!expired.value) {
       const data=await (await import('qrcode')).toDataURL(raw,{width:256,margin:1});
       if(active()&&!expired.value)qr.value=data;
@@ -357,7 +364,7 @@ async function prepare(issuePage=false) {
       error.value='原订单支付信息暂不可用，请重新核对。';
     }
   } catch(failure) {
-    if(active()){payment.value=undefined;qr.value='';error.value=requestFailure(failure).message;}
+    if(active()){clearCredential();error.value=requestFailure(failure).message;}
   }
   finally { busy.value=false;schedulePoll(); }
 }
@@ -433,10 +440,6 @@ onBeforeUnmount(()=>{
 .cashier-due { margin:23px 0 18px; }
 .cashier-due small { display:block; }
 .cashier-amount { font-size:clamp(25px,4vw,37px); letter-spacing:-.8px; line-height:1.5; color:var(--av4-brand); font-weight:650; overflow-wrap:anywhere; }
-.cashier-channels { display:flex; margin:0 5px 14px; gap:8px; }
-.cashier-channels span { flex:1; padding:8px 4px; border:1px solid var(--av4-line); border-radius:7px; color:var(--dialog-muted); font-size:11px; }
-.cashier-channels .selected { color:var(--av4-brand); border-color:var(--av4-brand); background:var(--av4-soft); }
-.cashier-channels [aria-disabled=true] { opacity:.55; }
 .cashier-info { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:11px; min-height:240px; color:var(--dialog-muted); border:1px solid var(--av4-line); border-radius:13px; background:color-mix(in srgb,var(--av4-soft) 55%,var(--av4-card)); padding:12px; }
 .cashier-info strong { font-size:14px; font-weight:600; }
 .cashier-info p { line-height:1.8; font-size:11px; }
@@ -449,6 +452,9 @@ onBeforeUnmount(()=>{
 .cashier a:not(.btn-modal-primary) { color:var(--av4-brand); }
 .cashier-trust { margin-top:12px; }
 .cashier-code img { display:block; margin:0 auto 6px; width:216px; max-width:100%; height:auto; border-radius:13px; border:1px solid var(--av4-line); padding:16px; background:white; }
+.alipay-frame { display:grid; place-items:center; margin:auto; width:min(228px,100%); min-height:228px; background:white; border:1px solid var(--av4-line); border-radius:13px; }
+.alipay-frame iframe { display:block; border:0; }
+.cashier-code a { font-size:11px; }
 .cashier-code p { margin:9px 0 4px; font-size:11px; color:var(--dialog-muted); }
 .cashier-code b { color:var(--av4-brand); font-variant-numeric:tabular-nums; }
 .cashier-error { margin:12px 20px; color:var(--av4-danger); }
