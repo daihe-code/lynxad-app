@@ -246,6 +246,9 @@ public class CreationState {
         public Integer width, height;
         public Double durationSec;
         public boolean actualVideoDuration;
+        public com.fasterxml.jackson.databind.JsonNode speechUsage;
+        public com.fasterxml.jackson.databind.JsonNode happyWanClips;
+        public String generationImageTier;
         public boolean museOptionalCarouselAudio;
         public Integer billingImageUnits;
         public String failureStage;

@@ -10,7 +10,7 @@
           <el-radio v-for="option in options" :key="option.code" :value="option.code" border>
             <span class="option-points">{{ number(option.points) }}<small> 积分</small></span>
             <span class="option-amount">¥{{ (option.priceFen/100).toLocaleString('zh-CN',{minimumFractionDigits:2}) }}</span>
-            <small>约{{ Math.floor(option.points/2400) }}条基础20秒视频</small>
+            <small>约{{ Math.floor(option.points/2400) }}条标准版 720p 纯输出 20 秒视频</small>
           </el-radio>
         </el-radio-group>
         <template v-if="selectedOption">
@@ -21,7 +21,7 @@
               <dt>预计抵扣后余额</dt><dd>{{ number(balance+selectedOption.points) }} 积分</dd>
             </template>
             <dt>积分有效期</dt><dd>购买成功到账起 {{ selectedOption.validityMonths }} 个自然月</dd>
-            <dt>基础视频参考量</dt><dd>约 {{ Math.floor(selectedOption.points/2400) }} 条 20 秒 720p 视频</dd>
+            <dt>标准版纯输出参考量</dt><dd>约 {{ Math.floor(selectedOption.points/2400) }} 条 20 秒 720p 视频</dd>
           </dl>
           <h4>购买须知</h4>
           <p class="pack-notice">需有效正式订阅。停订期间不能使用，有效期继续计算。仅增加积分，不增加广告账户或成员名额，不延长订阅周期。</p>

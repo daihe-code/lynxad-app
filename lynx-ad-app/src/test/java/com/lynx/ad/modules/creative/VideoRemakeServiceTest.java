@@ -661,8 +661,8 @@ class VideoRemakeServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"false,/confirm-template", "true,/confirm-remake"})
-    void admittedQuoteQueuesOnceWithoutCheckingTheBalanceAgain(boolean happyWan, String endpoint) throws Exception {
+    @CsvSource({"false,/confirm-template,false", "true,/confirm-remake,false", "true,/confirm-remake,true"})
+    void admittedQuoteQueuesOnceWithoutCheckingTheBalanceAgain(boolean happyWan, String endpoint, boolean metered) throws Exception {
         String request = happyWan ? """
                 {"model_profile":"happywan_remake_v1","follow_source":true,"remake":{"preview":false}}
                 """ : AUTO_TEMPLATE_REQUEST;
@@ -682,11 +682,17 @@ class VideoRemakeServiceTest {
             data.put("model_profile", "happywan_remake_v1");
             data.set("remake_quote", data.remove("template_quote"));
         }
+        if(metered) {
+            data.put("video_model","happywan-prime");
+            ((com.fasterxml.jackson.databind.node.ObjectNode)data.get("remake_quote")).put("clip_count",2)
+                    .put("reference_seconds","14.2").put("narration_planned",true);
+        }
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(data);
         var unit = WorkspacePricing.REMAKE_720P_SECOND;
-        var units = Map.of(unit, 45);
+        var units = metered?Map.of("happywan_points",9634,"narration",45):Map.of(unit,45);
         when(charges.quote("tenant", "remake:" + ID)).thenReturn(
-                new GenerationCharges.Quote(null, units, Map.of(unit, BigDecimal.valueOf(120))));
+                new GenerationCharges.Quote(null, units, metered?Map.of("happywan_points",BigDecimal.ONE,"narration",BigDecimal.ONE)
+                        :Map.of(unit, BigDecimal.valueOf(120))));
 
         service.advance();
         service.advance();
@@ -1186,8 +1192,9 @@ class VideoRemakeServiceTest {
         else verify(charges, never()).finishMeasured(any(), any(), any());
     }
 
-    @Test
-    void happyWanRepeatedPollAndDuplicateDeliveryOnlySettleTheOriginalChargeOnce() throws Exception {
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void happyWanRepeatedPollAndDuplicateDeliveryOnlySettleTheOriginalChargeOnce(boolean metered) throws Exception {
         String token = "c".repeat(64);
         var task = row("GENERATING", """
                 {"model_profile":"happywan_remake_v1","product":{"id":"sku"}}
@@ -1196,8 +1203,10 @@ class VideoRemakeServiceTest {
         when(store.due()).thenReturn(List.of(task));
         when(store.claim(eq(task), anyString())).thenReturn(true);
         when(store.update(eq(task), anyString(), eq("SUCCEEDED"), eq(ENGINE), isNull(), eq(0L))).thenReturn(true, false);
-        when(charges.quote("tenant", "remake:" + ID)).thenReturn(new GenerationCharges.Quote(null,
-                Map.of(unit, 45), Map.of(unit, BigDecimal.valueOf(40))));
+        when(charges.quote("tenant", "remake:" + ID)).thenReturn(metered?
+                new GenerationCharges.Quote(null,Map.of("happywan_points",12960,"narration",45),
+                        Map.of("happywan_points",BigDecimal.ONE,"narration",BigDecimal.ONE)):
+                new GenerationCharges.Quote(null,Map.of(unit, 45), Map.of(unit, BigDecimal.valueOf(40))));
         var waiting = json.createObjectNode().put("id", ENGINE).put("store_id", "tenant")
                 .put("status", "review_processing").put("stage", "waiting_network");
         var done = json.readTree("""
@@ -1207,6 +1216,16 @@ class VideoRemakeServiceTest {
                  "width":720,"height":1280,"duration_seconds":44,"billable_seconds":44,
                  "video_url":"https://example.com/v.mp4","cover_url":"https://example.com/c.png"}}
                 """.formatted(ENGINE, token));
+        if(metered) {
+            ((com.fasterxml.jackson.databind.node.ObjectNode)done).put("video_model","happywan-prime");
+            ((com.fasterxml.jackson.databind.node.ObjectNode)done.get("remake_quote"))
+                    .put("clip_count",2).put("reference_seconds","45").put("narration_planned",true);
+            var video=(com.fasterxml.jackson.databind.node.ObjectNode)done.get("delivery");
+            video.putArray("speech_usage").addObject().put("model","qwen-audio-3.0-tts-flash").put("request_id","tts").put("characters",201);
+            var clips=video.putArray("happywan_clips");
+            for(String id:List.of("a","b"))clips.addObject().put("task_id",id).put("resolution",720)
+                    .put("input_seconds","22.001").put("output_seconds","22.001").put("model","happywan-prime");
+        }
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(waiting, waiting, done, done);
         service.advance();
         service.advance();
@@ -1217,7 +1236,7 @@ class VideoRemakeServiceTest {
         verify(engine, times(4)).remake("GET", TASK_PATH + "?store_id=tenant", null);
         verifyNoMoreInteractions(engine);
         verify(charges).finishMeasured("tenant", "remake:" + ID,
-                new GenerationCharges.MeasuredUsage(Map.of(unit, 44), List.of()));
+                new GenerationCharges.MeasuredUsage(metered?Map.of("happywan_points",12673,"narration",6):Map.of(unit,44),List.of()));
         verify(charges, never()).finish(any(), any(), any());
     }
 

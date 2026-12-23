@@ -15,7 +15,7 @@
           <div><small>{{ quote.term==='TRIAL'?'体验积分':'每服务月积分' }}</small><strong>{{ quote.sku.monthlyPoints.toLocaleString('zh-CN') }}</strong></div>
         </div>
         <div v-if="quote && quote.action!=='UPGRADE'" class="cashier-reference">
-          <span>基础20秒视频参考量</span>
+          <span>标准版 720p 纯输出 20 秒参考量</span>
           <b>约 {{ Math.floor(quote.sku.monthlyPoints/2400) }} 条，全部积分用于视频时</b>
         </div>
         <template v-if="!purchase?.rechargePoints || existingId">

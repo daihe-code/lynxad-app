@@ -74,10 +74,12 @@ public class GenerationUsageVerification {
                 Integer amount=null;
                 if(probe.assetId()!=null&&Instant.now().isBefore(pending.deadline))amount=switch(probe.unit()) {
                     case WorkspacePricing.VIDEO_SECOND -> importer.videoSeconds(tenant,probe.assetId());
-                    case WorkspacePricing.IMAGE_UNIT -> importer.imageUnits(tenant,probe.assetId());
+                    case WorkspacePricing.IMAGE_UNIT, MediaCost.IMAGE_1K -> importer.imageUnits(tenant,probe.assetId());
                     default -> null;
                 };
                 if(amount==null||amount<=0)missing.add(probe);
+                // Verify the delivered object as before, but local resizing does not change the supplier tier.
+                else if(MediaCost.IMAGE_1K.equals(probe.unit()))verified.merge(WorkspacePricing.IMAGE_UNIT,1,Math::addExact);
                 else verified.merge(probe.unit(),amount,Math::addExact);
             }
             Instant retry=missing.stream().allMatch(probe->probe.assetId()==null)?pending.deadline:Instant.now().plusSeconds(300);

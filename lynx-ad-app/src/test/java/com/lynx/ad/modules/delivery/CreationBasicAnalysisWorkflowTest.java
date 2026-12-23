@@ -284,7 +284,7 @@ class CreationBasicAnalysisWorkflowTest {
                 CreationState.VideoStyle.CREAM,counts));
         assertEquals(counts,CreationView.of(copy(queued)).generationRequestedCounts());
         verify(charges).beginDelivery(eq("tenant"),anyString(),eq("account"),eq("user"),
-                eq(Map.of(WorkspacePricing.VIDEO_SECOND,150,WorkspacePricing.IMAGE_UNIT,140,"title",10)));
+                eq(Map.of("video_ceiling_second",150,"narration",450,WorkspacePricing.IMAGE_UNIT,140,"title",10)));
         when(engine.post(eq("/api/v1/capabilities/generation/jobs"),any())).thenAnswer(call->{
             var payload=json.valueToTree(call.getArgument(1));
             assertEquals("user",payload.path("generation_actor").path("user_id").asText());
@@ -435,7 +435,7 @@ class CreationBasicAnalysisWorkflowTest {
         var key="postpaid:plan:"+id+":1:";
         for(int n=1;n<=2;n++)verify(charges).admitPlanning("tenant",key+"group-"+n,"account","user");
         when(charges.holdAdmittedPlanned("tenant","planned:"+id+":job","account","user",
-                Map.of(WorkspacePricing.VIDEO_SECOND,22),key+"group-1")).thenReturn(true);
+                Map.of(WorkspacePricing.VIDEO_SECOND,22,"narration",22),key+"group-1")).thenReturn(true);
         when(engine.get(JOB_POLL)).thenReturn(json.readTree("""
             {"job_id":"job","store_id":"tenant","ai_plan_task_id":"task","status":"awaiting_render_budget",
              "render_budget":{"plan_id":"%s","state":"pending","groups":[{"group_id":"group-1","titles":0,
@@ -729,7 +729,7 @@ class CreationBasicAnalysisWorkflowTest {
     @ParameterizedTest @ValueSource(ints={0,8,30})
     void automaticTitlesApproveRemainingSlotsWhenSecondCardFailsPlanning(int titles) throws Exception {
         var charges=queuePlannedBatch(new CreationState.BatchGenerationCounts(1,2,2,null));
-        var quote=Map.of(WorkspacePricing.VIDEO_SECOND,20,WorkspacePricing.IMAGE_UNIT,26,"title",30);
+        var quote=Map.of(WorkspacePricing.VIDEO_SECOND,20,"narration",80,WorkspacePricing.IMAGE_UNIT,26,"title",30);
         String key="planned:"+id+":job";
         when(charges.holdAdmittedPlanned("tenant",key,"account","user",quote,saved.get().generationAdmissionKey)).thenReturn(true);
         when(engine.get(JOB_POLL)).thenReturn(json.readTree("""
@@ -789,7 +789,7 @@ class CreationBasicAnalysisWorkflowTest {
             verify(engine,never()).post(eq(BUDGET_ROUTE),any());
             return;
         }
-        var quote=Map.of(WorkspacePricing.VIDEO_SECOND,duration+16);
+        var quote=Map.of(WorkspacePricing.VIDEO_SECOND,duration+16,"narration",duration+16);
         var admission=saved.get().generationAdmissionKey;
         when(charges.holdAdmittedPlanned("tenant","planned:"+id+":job","account","user",quote,admission)).thenReturn(true);
         when(engine.post(eq(BUDGET_ROUTE),any())).thenReturn(json.createObjectNode().put("decision","approved"));
@@ -798,12 +798,18 @@ class CreationBasicAnalysisWorkflowTest {
         assertEquals(Map.of("group-1/video-01",duration,"group-1/video-02",16),saved.get().generationBudgetVideoSeconds);
     }
 
-    @Test void templateDurationsReplaceTheFifteenSecondEstimateBeforeApproval() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void templateDurationsReplaceTheFifteenSecondEstimateBeforeApproval(boolean prime) throws Exception {
         var charges=queuePlannedBatch(); // Two videos admitted at 15 seconds each, no hold yet.
         String chargeKey="planned:"+id+":job";
         String admission=saved.get().generationAdmissionKey;
-        var quote=Map.of(WorkspacePricing.VIDEO_SECOND,37);
-        when(engine.get(JOB_POLL)).thenReturn(json.readTree(plannedReceipt(22,15)));
+        var quote=prime?Map.of("happywan_points",6660,"narration",37)
+                :Map.of(WorkspacePricing.VIDEO_SECOND,37,"narration",37);
+        String receipt=plannedReceipt(22,15);
+        if(prime)receipt=receipt.replace("\"type\":\"video\"",
+                "\"type\":\"video\",\"video_model\":\"happywan-prime\",\"resolution\":\"720p\"");
+        when(engine.get(JOB_POLL)).thenReturn(json.readTree(receipt));
         when(charges.holdAdmittedPlanned("tenant",chargeKey,"account","user",quote,admission)).thenReturn(true);
         when(engine.post(eq(BUDGET_ROUTE),any())).thenReturn(json.createObjectNode().put("decision","approved"));
 
@@ -821,7 +827,7 @@ class CreationBasicAnalysisWorkflowTest {
         var charges=queuePlannedBatch();
         String chargeKey="planned:"+id+":job";
         String admission=saved.get().generationAdmissionKey;
-        var quote=Map.of(WorkspacePricing.VIDEO_SECOND,46);
+        var quote=Map.of(WorkspacePricing.VIDEO_SECOND,46,"narration",46);
         when(charges.holdAdmittedPlanned("tenant",chargeKey,"account","user",quote,admission)).thenReturn(true);
         when(engine.get(JOB_POLL)).thenReturn(json.readTree(plannedReceipt()));
         when(engine.post(eq(BUDGET_ROUTE),any())).thenThrow(new BizException(8003,"回执超时"))

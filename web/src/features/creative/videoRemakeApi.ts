@@ -8,7 +8,7 @@ export interface RemakeCapability {
   subscribed: boolean;
   balanceStatus?: 'SUFFICIENT' | 'LOW' | 'EMPTY';
   availablePoints?: number;
-  pointsPerSecond?: Record<'720p' | '1080p', number>;
+  pointsPerSecond?: Partial<Record<'720p' | '1080p' | 'input720p' | 'narration' | 'montage', number>>;
   kling4Available?: boolean;
   museAvailable?: boolean;
   modelProfile?: string;

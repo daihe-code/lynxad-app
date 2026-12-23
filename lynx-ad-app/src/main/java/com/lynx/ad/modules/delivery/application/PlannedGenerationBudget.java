@@ -3,6 +3,8 @@ package com.lynx.ad.modules.delivery.application;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.application.WorkspacePricing;
+import com.lynx.ad.modules.billing.application.MediaCost;
+import java.math.BigDecimal;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
 import com.lynx.ad.modules.delivery.domain.service.ProductTitlePool;
 import java.util.HashMap;
@@ -63,7 +65,19 @@ record PlannedGenerationBudget(String id, Map<String,Integer> requested, Map<Str
                             ||seconds.intValue()<(extended?MIN_SECONDS:1)
                             ||seconds.intValue()>Math.min(ceiling,extended?MAX_SECONDS:60))throw invalid();
                     videos.put(slotKey(groupId,slotId),seconds.intValue());
-                    requested.merge(WorkspacePricing.VIDEO_SECOND,seconds.intValue(),Integer::sum);
+                    if(slot.has("video_model")) {
+                        int resolution=switch(slot.path("resolution").asText()) {
+                            case "480p" -> 480;
+                            case "720p" -> 720;
+                            case "1080p" -> 1080;
+                            default -> throw invalid();
+                        };
+                        try {
+                            requested.merge(MediaCost.HAPPY,MediaCost.video(slot.path("video_model").asText(),
+                                    resolution,BigDecimal.ZERO,seconds.decimalValue()),Math::addExact);
+                        } catch(IllegalArgumentException unknown) { throw invalid(); }
+                    } else requested.merge(WorkspacePricing.VIDEO_SECOND,seconds.intValue(),Integer::sum);
+                    requested.merge(MediaCost.NARRATION,MediaCost.voiceLimit(seconds.intValue()),Math::addExact);
                 } else {
                     MaterialPointUsage.reserve(type,1).forEach((unit,count)->requested.merge(unit,count,Integer::sum));
                 }

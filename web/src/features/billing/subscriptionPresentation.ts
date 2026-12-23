@@ -82,7 +82,7 @@ export function benefitRows(series: ContractSeries, plans: readonly ContractSku[
       { label: '每服务月积分', values: plans.map(sku => formatCount(sku.monthlyPoints) + (sku.code === 'P0' ? ' / 7天' : '')) },
       { label: '可接入广告账户', values: plans.map(sku => formatCount(sku.accounts) + '个') },
       { label: '使用人数（含所有者）', values: plans.map(sku => formatCount(sku.members) + '人') },
-      { label: '基础20秒720p视频', values: units(2400, '条') },
+      { label: '标准版 720p 纯输出 20 秒', values: units(2400, '条') },
       { label: '独立图片', values: units(50, '张') },
       { label: '五图图文图片部分', values: units(250, '套') },
       { label: '推荐、盯盘等模型任务', values: plans.map(() => '按任务报价使用积分') },

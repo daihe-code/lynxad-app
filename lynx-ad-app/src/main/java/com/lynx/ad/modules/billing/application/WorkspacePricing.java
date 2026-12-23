@@ -13,13 +13,13 @@ import org.springframework.stereotype.Component;
 @Component
 @ConfigurationProperties(prefix = "lynx.ad.workspace-pricing")
 public class WorkspacePricing {
-    public static final String RATE_VERSION="cny-004-v4.1";
+    public static final String RATE_VERSION="cny-004-media-v5";
     static long costPoints(BigDecimal billableCny){
         if(billableCny.signum()<0)throw new IllegalArgumentException("Negative billable usage");
         return billableCny.divide(new BigDecimal("0.004"),0,java.math.RoundingMode.CEILING).longValueExact();
     }
     private static final long SECOND_720=costPoints(new BigDecimal("0.48"));
-    private static final long IMAGE_PRICE=costPoints(new BigDecimal("0.20"));
+    private static final long IMAGE_PRICE=MediaCost.image("0.20");
     public static final String VIDEO_SECOND = "video_second";
     public static final String IMAGE_UNIT = "image_unit";
     public static final String REMAKE_720P_SECOND = "remake_720p_second";
@@ -52,6 +52,10 @@ public class WorkspacePricing {
         try{return ContractCatalog.find(PlanCode.parse(plan));}catch(IllegalArgumentException ignored){return null;}
     }
     public BigDecimal rate(String type) {
+        if (MediaCost.HAPPY.equals(type) || MediaCost.NARRATION.equals(type))
+            return BigDecimal.ONE; // converted once per film or soundtrack
+        if (MediaCost.FLEX.equals(type)) return BigDecimal.valueOf(
+                MediaCost.video("happywan-prime",1080,BigDecimal.ZERO,BigDecimal.ONE)).max(rate(VIDEO_SECOND));
         Long rate = generationPoints.get(type);
         if (rate == null || rate <= 0) throw new IllegalStateException("Missing or invalid generation rate for " + type);
         return BigDecimal.valueOf(rate);

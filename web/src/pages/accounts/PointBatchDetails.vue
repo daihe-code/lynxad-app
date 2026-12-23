@@ -35,7 +35,7 @@
           <div v-if="detail.rateVersion"><dt>费率版本</dt><dd :title="detail.rateVersion">{{ detail.rateVersion.slice(0,16) }}</dd></div>
         </dl>
         <p v-if="detail.items?.length" class="point-breakdown">
-          <span v-for="item in detail.items" :key="item.unit">{{ item.quantity }} {{ units[item.unit] || '单位' }} × {{ item.unitPoints }} 积分 = {{ item.points }} 积分</span>
+          <span v-for="item in detail.items" :key="item.unit"><template v-if="item.unit === 'happywan_points'">HappyWan 视频（含实际参考输入） {{ item.points }} 积分</template><template v-else-if="item.unit === 'narration'">旁白语音合成 {{ item.points }} 积分</template><template v-else>{{ item.quantity }} {{ units[item.unit] || '单位' }} × {{ item.unitPoints }} 积分 = {{ item.points }} 积分</template></span>
         </p>
       </template>
       <p v-if="detail.state==='HELD'">{{ detail.reserved==='0'?'待结算，未扣分。':'当前暂占 '+detail.held }}</p>

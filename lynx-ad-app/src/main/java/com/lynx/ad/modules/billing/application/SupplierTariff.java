@@ -27,15 +27,15 @@ public class SupplierTariff {
         } catch(Exception invalid){throw new IllegalArgumentException("Invalid recommendation tariff");}
     }
     Text text(){return text;}
-    private static String version(Object tariff){
+    private static String version(String contract,Object tariff){
         try {
             // A grant for prepaid execution cannot authorize debt. Require fresh workflow consent.
-            byte[] data=("postpaid-debt-v1:"+WorkspacePricing.RATE_VERSION+":"+tariff).getBytes(StandardCharsets.UTF_8);
+            byte[] data=("postpaid-debt-v1:"+contract+":"+tariff).getBytes(StandardCharsets.UTF_8);
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
         }catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
     }
-    String textVersion(){return !pricing.isEnabled()||text==null?"":version(text);}
-    String mediaVersion(){return pricing.isEnabled()?version(new TreeMap<>(pricing.getGenerationPoints())):"";}
+    String textVersion(){return !pricing.isEnabled()||text==null?"":version("cny-004-v4.1",text);}
+    String mediaVersion(){return pricing.isEnabled()?version(WorkspacePricing.RATE_VERSION,new TreeMap<>(pricing.getGenerationPoints())):"";}
 
     // One line per delivered component, including combined prices. Never add child components to a package.
     static long points(Collection<Line> lines,long cap) {

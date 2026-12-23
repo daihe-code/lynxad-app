@@ -2,6 +2,7 @@ package com.lynx.ad.application.billing;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lynx.ad.modules.billing.application.GenerationCharges;
+import com.lynx.ad.modules.billing.application.MediaCost;
 import com.lynx.ad.modules.billing.application.WorkspacePricing;
 import com.lynx.ad.modules.delivery.application.MaterialPointUsage;
 import com.lynx.ad.modules.delivery.domain.model.CreationState.Material;
@@ -15,6 +16,45 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class MaterialPointUsageTest {
+    @Test
+    void providerChargesUseDecimalPricesAndDoNotRoundComponents() throws Exception {
+        assertEquals(50,MediaCost.image("0.20"));
+        assertEquals(51,MediaCost.image("0.200001"));
+        assertEquals(4032,MediaCost.video("happywan-prime",720,new BigDecimal("14"),new BigDecimal("14")));
+        assertEquals(2400,MediaCost.video("happywan",720,BigDecimal.ZERO,new BigDecimal("20")));
+        assertEquals(7200,MediaCost.video("happywan-prime",1080,BigDecimal.ZERO,new BigDecimal("20")));
+        assertEquals(1,MediaCost.video("happywan-prime",720,new BigDecimal("0.001"),new BigDecimal("0.001")));
+        var json=new ObjectMapper();
+        var lines=json.createArrayNode();
+        var first=lines.addObject().put("request_id","a").put("characters",1).put("model","qwen-audio-3.0-tts-plus");
+        lines.add(first.deepCopy());
+        lines.addObject().put("request_id","b").put("characters",399).put("model","qwen-audio-3.0-tts-plus");
+        assertEquals(14,MediaCost.speech(lines));
+        lines.add(first.deepCopy().put("characters",2));
+        org.junit.jupiter.api.Assertions.assertNull(MediaCost.speech(lines));
+        org.junit.jupiter.api.Assertions.assertNull(MediaCost.speech(json.readTree("[{}]")));
+    }
+
+    @Test
+    void deliveredCarouselUsesSupplierTierAndOnlyAnActualSpeechReceipt() throws Exception {
+        var carousel=new Material();
+        carousel.type="CAROUSEL";
+        carousel.imageAssetIds.addAll(List.of("a","b"));
+        MaterialPointUsage.readVideoDuration(carousel,new ObjectMapper().readTree("""
+            {"detail":{"image_tier":"1k","speech_usage":[
+                {"request_id":"tts","characters":41,"model":"qwen-audio-3.0-tts-flash"}]}}
+            """));
+        var scope=MaterialPointUsage.reserve("CAROUSEL",1);
+        var usage=MaterialPointUsage.meter(new GenerationCharges.Quote(null,scope,Map.of()),List.of(carousel));
+        assertEquals(Map.of("narration",2),usage.verified());
+        assertEquals(List.of(new GenerationCharges.UsageProbe(MediaCost.IMAGE_1K,"a"),
+                new GenerationCharges.UsageProbe(MediaCost.IMAGE_1K,"b")),usage.missing());
+        var old=MaterialPointUsage.meter(new GenerationCharges.Quote(null,Map.of("image_unit",12),
+                Map.of("image_unit",BigDecimal.TEN),"cny-004-v4.1"),List.of(carousel));
+        assertEquals(Map.of(),old.verified());
+        assertEquals("image_unit",old.missing().getFirst().unit());
+    }
+
     @Test
     void metersVerifiedSecondsAndLooksUpEachDeliveredCarouselImage() {
         var video = new Material();
@@ -67,9 +107,9 @@ class MaterialPointUsageTest {
         var video = new Material(); video.type="VIDEO"; video.durationSec=37.8;
         video.actualVideoDuration=true;
         var reserved=MaterialPointUsage.reserve("VIDEO",2,45);
-        assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,90),reserved);
-        assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,60),MaterialPointUsage.reserve("VIDEO",2));
-        assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,60),MaterialPointUsage.reserve("VIDEO",1,200));
+        assertEquals(Map.of("video_ceiling_second",90,"narration",90),reserved);
+        assertEquals(Map.of("video_ceiling_second",60,"narration",60),MaterialPointUsage.reserve("VIDEO",2));
+        assertEquals(Map.of("video_ceiling_second",60,"narration",60),MaterialPointUsage.reserve("VIDEO",1,200));
         var quote=new GenerationCharges.Quote(null,reserved,Map.of(WorkspacePricing.VIDEO_SECOND,BigDecimal.valueOf(65)));
         assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,38),MaterialPointUsage.delivered(quote,List.of(video),45));
         assertEquals(Map.of(WorkspacePricing.VIDEO_SECOND,38),MaterialPointUsage.delivered(quote,List.of(video)));

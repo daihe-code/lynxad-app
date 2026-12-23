@@ -185,6 +185,10 @@ public class GenerationCharges {
             if (count <= 0) throw new IllegalArgumentException("Generation quantity must be positive");
             rates.put(type,pricing.rate(type));
         });
+        // Addition/revision jobs have no storyboard yet. Lock the non-HappyWan fallback
+        // too, but never bill the ceiling itself or add it to the measured video cost.
+        if(requested.containsKey(MediaCost.FLEX))
+            rates.put(WorkspacePricing.VIDEO_SECOND,pricing.rate(WorkspacePricing.VIDEO_SECOND));
         var quote = new Quote(scope,new TreeMap<>(requested),rates);
         BigDecimal value = quote.total();
         credits.ensureCurrentGrant(tenant);
@@ -327,11 +331,21 @@ public class GenerationCharges {
     private void settle(String tenant,String task,Quote quote,Map<String,Integer> delivered,boolean billActualVideo) {
         if (quote.total().signum() == 0) return;
         if (wallet.lockWalletAndReservation(tenant,task).filter(r -> "HELD".equals(r.status())).isEmpty()) return;
-        List<SettledItem> items = quote.requested().entrySet().stream().sorted(Map.Entry.comparingByKey())
+        var limits=new TreeMap<>(quote.requested());
+        var rates=new TreeMap<>(quote.rates());
+        var flexible=limits.remove(MediaCost.FLEX);
+        if(flexible!=null) {
+            int max=rates.get(MediaCost.FLEX).multiply(BigDecimal.valueOf(flexible)).intValueExact();
+            int seconds=Math.clamp(delivered.getOrDefault(WorkspacePricing.VIDEO_SECOND,0),0,flexible);
+            limits.put(WorkspacePricing.VIDEO_SECOND,seconds);
+            limits.put(MediaCost.HAPPY,max-rates.get(WorkspacePricing.VIDEO_SECOND).multiply(BigDecimal.valueOf(seconds)).intValueExact());
+            rates.put(MediaCost.HAPPY,BigDecimal.ONE);
+        }
+        List<SettledItem> items = limits.entrySet().stream().sorted(Map.Entry.comparingByKey())
                 .map(entry -> {
                     int quantity = Math.clamp(delivered.getOrDefault(entry.getKey(), 0), 0,
                             quote.rateVersion()==null&&billActualVideo&&measuredUnit(entry.getKey()) ? Integer.MAX_VALUE : entry.getValue());
-                    BigDecimal rate = quote.rates().get(entry.getKey());
+                    BigDecimal rate = rates.get(entry.getKey());
                     return new SettledItem(entry.getKey(), quantity, rate.toPlainString(),
                             rate.multiply(BigDecimal.valueOf(quantity)).toPlainString());
                 }).filter(item -> item.quantity() > 0).toList();

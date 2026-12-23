@@ -158,7 +158,7 @@ public class OptimizationStoreIT {
                 """,com.lynx.ad.modules.delivery.domain.model.CreationState.Product.class));
         when(tactics.generationState(eq(plan),any(),eq("item"))).thenReturn(context);
         var charges=mock(GenerationCharges.class);
-        when(charges.beginDelivery(a.value(),"optimization:"+e.id(),"account","user",Map.of(WorkspacePricing.VIDEO_SECOND,30)))
+        when(charges.beginDelivery(a.value(),"optimization:"+e.id(),"account","user",Map.of("video_ceiling_second",30,"narration",30)))
                 .thenThrow(new BizException(1903,"积分不足，当前欠 5 积分"));
         var service=new OptimizationCreativeService(store,j,c,gateway,monitoring,null,null,json);
         service.workspaceGeneration(charges,null);

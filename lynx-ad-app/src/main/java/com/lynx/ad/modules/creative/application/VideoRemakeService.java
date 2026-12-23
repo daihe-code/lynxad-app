@@ -10,6 +10,7 @@ import com.lynx.ad.common.domain.Ids.UserId;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.application.GenerationCharges;
 import com.lynx.ad.modules.billing.application.WorkspacePricing;
+import com.lynx.ad.modules.billing.application.MediaCost;
 import com.lynx.ad.modules.delivery.application.MaterialPointUsage;
 import com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient;
 import com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient.RemakeEngineError;
@@ -190,14 +191,11 @@ public class VideoRemakeService {
                        List<VideoRemakeGeneration.ShotRetry> shotRetries, List<String> progressSteps,
                        RequestedSound requestedSound, Double issueSecond, SourceIssue sourceIssue) {}
 
-    private record RemakeCharge(String kind, int quantity, BigDecimal rate, int images, BigDecimal imageRate) {
-        Map<String, Integer> units() {
-            return images > 0 ? Map.of(kind, quantity, WorkspacePricing.IMAGE_UNIT, images) : Map.of(kind, quantity);
-        }
-
-        RemakeQuote quote() {
-            var total = rate.multiply(BigDecimal.valueOf(quantity)).add(imageRate.multiply(BigDecimal.valueOf(images)));
-            return new RemakeQuote(total, "video".equals(kind) ? null : rate);
+    private record RemakeCharge(Map<String,Integer> units, RemakeQuote quote) {
+        RemakeCharge(String kind, int quantity, BigDecimal rate, int images, BigDecimal imageRate) {
+            this(images>0 ? Map.of(kind,quantity,WorkspacePricing.IMAGE_UNIT,images) : Map.of(kind,quantity),
+                    new RemakeQuote(rate.multiply(BigDecimal.valueOf(quantity)).add(imageRate.multiply(BigDecimal.valueOf(images))),
+                            "video".equals(kind)?null:rate));
         }
     }
 
@@ -209,6 +207,14 @@ public class VideoRemakeService {
                 "1080p", pricing.rate(WorkspacePricing.REMAKE_1080P_SECOND));
         try {
             var status = engine.remake("GET", "/capabilities", null);
+            String model=status.path("video_model").asText();
+            if(HAPPYWAN.equals(status.path("model_profile").asText()) && Set.of("happywan","happywan-prime").contains(model)) {
+                pointsPerSecond=Map.of("720p", BigDecimal.valueOf(MediaCost.video(model,720,BigDecimal.ZERO,BigDecimal.ONE)),
+                        "input720p", BigDecimal.valueOf(MediaCost.video(model,720,BigDecimal.ONE,BigDecimal.ONE)
+                                -MediaCost.video(model,720,BigDecimal.ZERO,BigDecimal.ONE)),
+                        "montage", pricing.rate(WorkspacePricing.REMAKE_720P_SECOND),
+                        "narration", BigDecimal.valueOf(MediaCost.voiceLimit(1)));
+            }
             return new Capability(status.path("ready").asBoolean() && status.path("review_worker_ready").asBoolean(),
                     true, membership.balanceStatus().name(), rate, status.path("kling_4_available").asBoolean(),
                     membership.availablePoints(), status.path("source_matching_hd").asBoolean(),
@@ -763,6 +769,22 @@ public class VideoRemakeService {
                     || cap.intValue() < 4 || cap.intValue() > 120
                     || !quote.path("quote_token").asText("").matches("[a-f0-9]{64}")) return null;
             String kind = WorkspacePricing.REMAKE_720P_SECOND;
+            if(HAPPYWAN.equals(data.path("model_profile").asText()) && quote.has("clip_count")) {
+                var input=MediaCost.seconds(quote.path("reference_seconds"));
+                int count=quote.path("clip_count").asInt(-1);
+                if(count<0 || count>cap.intValue() || input.compareTo(cap.decimalValue())>0
+                        || !quote.path("narration_planned").isBoolean())return null;
+                // Local montage is not a paid HappyWan submission; retain its original service tariff.
+                boolean local=count==0;
+                int quantity=local?cap.intValue():MediaCost.video(data.path("video_model").asText(),720,input,cap.decimalValue());
+                String key=local?kind:MediaCost.HAPPY;
+                boolean voice=quote.path("narration_planned").booleanValue();
+                BigDecimal total=pricing.rate(key).multiply(BigDecimal.valueOf(quantity));
+                int voiceLimit=MediaCost.voiceLimit(cap.intValue());
+                if(voice)total=total.add(BigDecimal.valueOf(voiceLimit));
+                return new RemakeCharge(voice?Map.of(key,quantity,MediaCost.NARRATION,voiceLimit):Map.of(key,quantity),
+                        new RemakeQuote(total,null));
+            }
             return new RemakeCharge(kind, cap.intValue(), pricing.rate(kind), 0, BigDecimal.ZERO);
         }
         if (!request.path("follow_source").asBoolean()) {
@@ -870,6 +892,20 @@ public class VideoRemakeService {
 
     private GenerationCharges.MeasuredUsage remakeUsage(Task task,JsonNode remote,GenerationCharges.Quote held) {
         var video=remote.path("delivery");
+        var usage=new java.util.HashMap<String,Integer>();
+        if(held.requested().containsKey(MediaCost.NARRATION)) {
+            var amount=MediaCost.speech(video.get("speech_usage"));
+            if(amount!=null)usage.put(MediaCost.NARRATION,amount);
+        }
+        if(held.requested().containsKey(MediaCost.HAPPY)) {
+            var plan=quoteFor(remote,true);
+            Integer amount=MediaCost.measured(video.path("happywan_clips"),remote.path("video_model").asText(),720,
+                    plan.path("clip_count").asInt(),MediaCost.seconds(plan.path("reference_seconds")).signum()>0);
+            if(amount==null)return new GenerationCharges.MeasuredUsage(usage,
+                    List.of(new GenerationCharges.UsageProbe(MediaCost.HAPPY,null)));
+            usage.put(MediaCost.HAPPY,amount);
+            return new GenerationCharges.MeasuredUsage(usage,List.of());
+        }
         String unit=List.of(WorkspacePricing.REMAKE_720P_SECOND,WorkspacePricing.REMAKE_1080P_SECOND,"video").stream()
                 .filter(held.requested()::containsKey).findFirst().orElse(null);
         Integer seconds=null;
@@ -896,7 +932,8 @@ public class VideoRemakeService {
             return new GenerationCharges.MeasuredUsage(Map.of(),List.of(new GenerationCharges.UsageProbe(
                     unit==null?WorkspacePricing.REMAKE_720P_SECOND:unit,null)));
         // Planned boards/keyframes are not independently delivered, verified billable images.
-        return new GenerationCharges.MeasuredUsage(Map.of(unit,"video".equals(unit)?1:seconds),List.of());
+        usage.put(unit,"video".equals(unit)?1:seconds);
+        return new GenerationCharges.MeasuredUsage(usage,List.of());
     }
 
     public CheckpointQuote continuationPreview(String tenant, String actor, String id) {
@@ -1109,7 +1146,8 @@ public class VideoRemakeService {
                 && HAPPYWAN.equals(current.path("model_profile").asText())
                 && request.path("product").path("id").asText().equals(current.path("delivery").path("target_product_id").asText())
                 && parse(task.confirmation()).path("quote_token").asText().equals(quote.path("quote_token").asText())
-                && deliveredSeconds(current, held.requested().getOrDefault(WorkspacePricing.REMAKE_720P_SECOND, 0), HAPPYWAN) > 0;
+                && deliveredSeconds(current, held.requested().containsKey(MediaCost.HAPPY)
+                    ? quote.path("ceiling_seconds").asInt() : held.requested().getOrDefault(WorkspacePricing.REMAKE_720P_SECOND, 0), HAPPYWAN) > 0;
     }
 
     private void finishDelivery(Task task, String token, JsonNode current, boolean paid) {

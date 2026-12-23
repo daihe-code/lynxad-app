@@ -88,7 +88,8 @@ test('单条视频、商品卡、图文分别使用本次类型和对应计费�
   for (const [type, name] of Object.entries({VIDEO:'视频',IMAGE:'图片',CAROUSEL:'图文'})) {
     const view = additionProgress(state({type}), 'new');
     assert.equal(view.label, name + '生成中');
-    assert.match(additionCharge(type), type === 'VIDEO' ? /按实际成片时长/ : /按实际生成张数/);
+    assert.match(additionCharge(type), type === 'VIDEO' ? /标准版 120 .*优速版 180/ : /50 积分\/张/);
+    assert.equal(additionCharge(type).includes('独立旁白'), type !== 'IMAGE');
     const failed = additionProgress(state({type, status:'FAILED', error:'ReadError'}), 'new');
     assert.equal(failed.label,'生成失败');
     assert.doesNotMatch(failed.detail,/ReadError/);

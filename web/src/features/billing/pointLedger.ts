@@ -55,6 +55,8 @@ const units: Record<string, [string, string]> = {
   product_analysis: ['深度分析', '次'],
 };
 export function ledgerItemLabel(item: PointLedgerItem) {
+  if (item.unit === 'happywan_points') return 'HappyWan 视频（含实际参考输入） ' + formatLedgerPoints(item.points) + ' 积分';
+  if (item.unit === 'narration') return '旁白语音合成 ' + formatLedgerPoints(item.points) + ' 积分';
   const [name, unit] = units[item.unit] ?? ['用量', '单位'];
   return `${name} ${item.quantity} ${unit} × ${formatLedgerPoints(item.unitPoints)} = ${formatLedgerPoints(item.points)} 积分`;
 }

@@ -759,6 +759,43 @@ public class AccountSystemPersistenceTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void paidMediaCostIsPostedOnceFromPinnedDelivery(String mode) throws Exception {
+        var f=fixture(mode);
+        bind(f,"a","x","1001","ACTIVE","a",null);
+        var pricing=new WorkspacePricing();
+        pricing.setEnabled(true);
+        var subscriptions=mock(SubscriptionSupport.class);
+        var tenant=new TenantId("a");
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        when(subscriptions.effective(eq(tenant),any())).thenReturn(Optional.of(activeSubscription(tenant,9900)));
+        var charges=new GenerationCharges(pricing,mock(WorkspacePointOrders.class),new WorkspaceFoundation(f.jdbc),
+                f.points,f.bindings,f.jdbc,json,subscriptions);
+        f.tx.executeWithoutResult(s->f.points.credit("a","first-credit",BigDecimal.valueOf(10000)));
+        var video=new com.lynx.ad.modules.delivery.domain.model.CreationState.Material();
+        video.id="one";
+        video.type="VIDEO";
+        com.lynx.ad.modules.delivery.application.MaterialPointUsage.readVideoDuration(video,json.readTree("""
+                {"detail":{"speech_usage":[{"request_id":"tts","model":"qwen-audio-3.0-tts-plus","characters":400}],"happywan_clips":[
+                  {"task_id":"first","model":"happywan-prime","resolution":720,"input_seconds":"0","output_seconds":"10.001"},
+                  {"task_id":"last","model":"happywan-prime","resolution":720,"input_seconds":"0","output_seconds":"10.001"}]}}
+                """));
+        for(String task:List.of("addition:test","regenerate:test","planned:test")) {
+            f.tx.executeWithoutResult(s->{
+                var scope=task.startsWith("planned:")?Map.of("happywan_points",3780,"narration",21)
+                        :com.lynx.ad.modules.delivery.application.MaterialPointUsage.reserve("VIDEO",1);
+                assertTrue(charges.beginDelivery("a",task,"x","a",scope));
+                var quote=charges.quote("a",task);
+                var delivered=com.lynx.ad.modules.delivery.application.MaterialPointUsage.meter(quote,List.of(video,video));
+                assertEquals(Map.of("happywan_points",3601,"narration",14),delivered.verified());
+                charges.finishMeasured("a",task,delivered);
+                charges.finishMeasured("a",task,delivered);
+                assertEquals(3615,charges.receipt("a",task).points().intValueExact());
+            });
+        }
+        assertEquals(10845,f.points.balance("a").consumed().intValueExact());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void positiveBalanceAdmitsEntireBatchAndOnlyActualDeliveryCreatesDebt(String mode) throws Exception {
         var f=fixture(mode);
         bind(f,"a","x","1001","ACTIVE","a",null);

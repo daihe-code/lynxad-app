@@ -823,6 +823,15 @@ const estimate = computed(() => {
   const spec = expectedOutput.value;
   if (!spec) return;
   const rate = capability.value?.pointsPerSecond?.[Math.min(spec.width, spec.height) === 1080 ? '1080p' : '720p'];
+  const rates = capability.value?.pointsPerSecond;
+  if (isHappyWan.value && rates?.input720p != null && rate != null) {
+    const mode = remake.value.mode;
+    const seconds = spec.duration_seconds;
+    const incoming = followsSource.value ? seconds : 0;
+    const output = mode === 'montage' ? rates.montage ?? rate : rate;
+    const voice = ['auto', 'narration'].includes(remake.value.audio) ? (rates.narration ?? 0) * seconds : 0;
+    return formatPoints(Math.ceil(output * seconds + rates.input720p * incoming) + voice);
+  }
   if (rate != null) return formatPoints(rate * spec.duration_seconds);
 });
 const feeLabel = computed(() => estimate.value ? '预估 ' + estimate.value + ' 积分' :

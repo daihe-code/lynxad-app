@@ -210,7 +210,7 @@
           </tr></tbody>
         </table>
       </div>
-      <p class="subscription-footnote subscription-muted">✧　基础20秒视频2,400积分，图片50积分；额外参考输入、文案、分析等收费环节计入任务报价。生成素材不可下载，自行上传原始素材可下载。</p>
+      <p class="subscription-footnote subscription-muted">✧　720p 纯输出 20 秒：标准版 2,400 积分、优速版 3,600 积分，基础图片 50 积分/张，旁白按语音合成用量计费；额外参考输入、文案、分析等收费环节计入任务报价。生成素材不可下载，自行上传原始素材可下载。</p>
     </section>
     <section id="subscription-billing-rules" class="acct-card subscription-section" aria-labelledby="subscription-faq-heading" tabindex="-1">
       <header class="subscription-section__head"><h2 id="subscription-faq-heading" class="acct-card__t">购买前了解</h2><button class="link-act" type="button" @click="billingRulesOpen=true">完整计费规则 ↗</button></header>
@@ -276,8 +276,8 @@
   </AccountModal>
   <AccountModal v-if="billingRulesOpen && !loading && !loadError" title="计费规则" expanded @close="billingRulesOpen=false">
     <dl class="billing-rules">
-      <div><dt>基础素材如何计费？</dt><dd>基础 720p 视频每秒 120 积分，20 秒为 2,400 积分；独立图片每张 50 积分，五图图文的图片部分为 250 积分。额外输入、文案和分析以任务报价为准。</dd></div>
-      <div v-if="topUpRate"><dt>增购怎么换算？</dt><dd>每积分 {{ topUpRate }} 元；基础20秒视频折合 {{ money(topUpRate*2400) }}，以实际任务用量和报价为准。</dd></div>
+      <div><dt>基础素材如何计费？</dt><dd>HappyWan 720p：标准版输入和输出均为 120 积分/秒，优速版输入 108、输出 180 积分/秒。只计实际视频用量，独立旁白按实际语音合成费用除以 0.004 向上取整；独立图片每张 50 积分，五图图文的图片部分为 250 积分。额外输入、文案和分析以任务报价为准。</dd></div>
+      <div v-if="topUpRate"><dt>增购怎么换算？</dt><dd>每积分 {{ topUpRate }} 元；标准版 720p 纯输出 20 秒折合 {{ money(topUpRate*2400) }}，以实际任务用量和报价为准。</dd></div>
       <div><dt>复刻会重复计费吗？</dt><dd>复刻按实际收费环节合计，不按固定倍数计费。提价需重新确认，平台原因重试不重复收费。</dd></div>
       <div><dt>积分什么时候扣？</dt><dd>可用积分大于 0 即可发起计费任务，不预扣、不冻结。按成功交付的实际用量扣分，不超过已确认的计费上限。未交付不扣分。</dd></div>
       <div><dt>实际用量超过余额怎么办？</dt><dd>本次正常交付，余额可以为负。充值先抵欠分，未还清的部分继续保留；余额大于 0 后可发起新的计费任务。</dd></div>
