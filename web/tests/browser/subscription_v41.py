@@ -3,7 +3,7 @@ from playwright.sync_api import sync_playwright
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse, urlencode
-import sys, os, hashlib, json, yaml
+import sys, os, hashlib, json, subprocess, yaml
 DIST = Path("dist").resolve()
 OUT = Path(sys.argv[1])
 OUT.mkdir(exist_ok=True,parents=True)
@@ -16,7 +16,7 @@ rules=dict(version='subscription-terms-v4.1',digest=digest,service=terms['servic
 assert hashlib.sha256('\n'.join(rules[k] for k in ('version','service','refund','points')).encode()).hexdigest()==digest
 EXPECTED={
     1:'个人工作',2:'包年一次支付',3:'选择标准版',4:'包年一次支付',5:'¥799.00',6:'¥1,599.00',7:'¥20,389.80',
-    8:'¥4,999.00',9:'¥99.00',10:'确认协议后可查看付款码',11:'购买 28,800 积分',12:'购买 96,000 积分',
+    8:'¥4,999.00',9:'¥99.00',10:'勾选协议后自动显示付款码',11:'购买 28,800 积分',12:'购买 96,000 积分',
     13:'20 秒商品视频',14:'全部使用人',15:'退回未使用积分',16:'暂占不等于实际扣费',17:'支付账单',
     18:'修改或删除资料不会改变已提交的开票申请',19:'申请开票',20:'渠道正在确认付款',21:'+28,800 积分',
     22:'¥1,600.00',23:'增购需要有效正式订阅',24:'积分与服务规则',25:'取消后续订阅',26:'购买 28,800 积分',
@@ -307,10 +307,38 @@ def check_selection(page,n,calls):
         return
     check_plan_quotes(page,card,selected,n,calls)
 
-def run(browser,n,fast_cancel=False):
-    case=f'{n}-cancel' if fast_cancel else n
+# A non-payable 200px QR with document margins. A zero-margin text fixture cannot detect clipping.
+QR_PAGE="""<!doctype html><style>
+html { display:grid; place-items:center; min-height:100% }
+body { margin:8px; padding:8px }
+svg { display:block }
+</style>""" + subprocess.check_output(['node','-e',
+    "require('qrcode').toString('offline checkout fixture only',{type:'svg',width:200,margin:0}).then(s=>process.stdout.write(s))"
+],cwd=DIST.parent,text=True)
+
+def assert_complete_qr(page):
+    code=page.frame_locator('.cashier-code iframe').locator('svg')
+    code.wait_for()
+    # Check actual edges and document dimensions, not just scrollbar visibility.
+    assert code.evaluate("""svg=>{
+        const r=svg.getBoundingClientRect(), doc=document.scrollingElement;
+        return r.width===200 && r.height===200 && r.left>=0 && r.top>=0 &&
+          r.right<=innerWidth && r.bottom<=innerHeight &&
+          doc.scrollWidth<=innerWidth && doc.scrollHeight<=innerHeight;
+    }"""), 'QR exceeds embedded viewport'
+    assert page.locator('.cashier-code iframe').evaluate("""el=>{
+        const r=el.getBoundingClientRect(), panel=el.closest('.modal__body').getBoundingClientRect();
+        const amount=el.closest('.cashier-payment').querySelector('.cashier-amount').getBoundingClientRect();
+        return r.left>=panel.left && r.top>=panel.top && r.right<=panel.right && r.bottom<=panel.bottom &&
+          (panel.height<440 || amount.top>=panel.top);
+    }"""), 'QR not fully visible in checkout'
+
+def run(browser,n,cancel_after_issue=False):
+    case=f'{n}-cancel' if cancel_after_issue else n
     mobile=n in (26,27,39,45,57,83)
-    page=browser.new_page(viewport=dict(width=390,height=844) if mobile else dict(width=1600,height=1100),timezone_id="Asia/Shanghai",locale="zh-CN",service_workers='block')
+    viewport=dict(width=390,height=844) if mobile else dict(width=1600,height=1100)
+    if n==22:viewport=dict(width=1016,height=680)
+    page=browser.new_page(viewport=viewport,timezone_id="Asia/Shanghai",locale="zh-CN",service_workers='block')
     page.set_default_timeout(5000)
     errors=[]
     calls=[]
@@ -320,7 +348,7 @@ def run(browser,n,fast_cancel=False):
         if r.request.url==mode.get('frame'):
             mode['loads']=mode.get('loads',0)+1
             if not r.request.frame.parent_frame:errors.append('unexpected top-level QR')
-            r.fulfill(content_type='text/html',body='<body style="margin:0;display:grid;place-items:center">Offline Alipay QR</body>')
+            r.fulfill(content_type='text/html',body=QR_PAGE)
             return
         if r.request.url in (GATEWAY,mode.get('full')):
             r.fulfill(content_type='text/html',body='<title>offline cashier</title>')
@@ -470,7 +498,6 @@ def run(browser,n,fast_cancel=False):
             page.set_viewport_size(dict(width=1600,height=1050))
         if n==49:
             page.locator('.cashier-agreement input').check()
-            click('显示付款码')
             page.locator('.cashier-alipay a').wait_for()
             click('取消原订单')
             page.get_by_text('原付款凭证仍待核对',exact=False).wait_for()
@@ -478,7 +505,7 @@ def run(browser,n,fast_cancel=False):
             assert not page.locator('.cashier-alipay a').count()
             page.get_by_text('订单已关闭').wait_for()
             assert not any(p.endswith('/close') for p in calls)
-            assert mode['prepare']==[True,False]
+            assert mode['prepare']==[False]
         if n==53:
             page.locator('.account-pending-order').get_by_text('取消订单').click()
             page.get_by_role('button',name='确认取消',exact=True).wait_for()
@@ -572,33 +599,33 @@ def run(browser,n,fast_cancel=False):
         if n in (6,7,8,9,11,12,20,21,22,34,35,36,37,73,75,76,77,78,79,80,81,83):
             consent=page.locator('.cashier-agreement input')
             assert not consent.is_checked()
+            assert not mode.get('loads') and not any(p.endswith('/prepare') for p in calls)
             consent.click()  # A successful response can unmount the checkbox immediately.
-            if n not in (20,21,34):
-                page.get_by_role('button',name='显示付款码').wait_for()
-                assert mode['prepare']==[True] and 'loads' not in mode
-                assert not page.locator('.cashier-code, .cashier-alipay a').count()
-                if n not in PAGE_PAY:click('显示付款码')
+            if n not in (20,21,34,36,37,79,80):
+                assert_complete_qr(page)
+                assert mode['prepare']==[False] and mode['loads']==1
+                assert not page.get_by_role('button',name='显示付款码',exact=True).count()
         if n in (79,80):
             page.locator('.cashier-alipay a').wait_for()
             assert page.locator('.cashier-alipay a').get_attribute('href')==mode['full']
             assert not mode.get('loads') and not page.locator('.cashier-code iframe').count()
         if n in (81,83):
-            page.frame_locator('.cashier-code iframe').get_by_text('Offline Alipay QR').wait_for()
             if n==81:
                 page.get_by_text('支付成功',exact=True).wait_for()
                 assert not page.locator('.cashier-code, .cashier-alipay').count()
             else:
                 assert page.locator('.alipay-frame').evaluate('el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth')
-            assert mode['loads']==1 and mode['prepare']==[True,False]
+            assert mode['loads']==1 and mode['prepare']==[False]
         if n in (73,78):
             page.locator('.cashier-code iframe').wait_for()
             page.get_by_text('付款码已过期',exact=True).wait_for()
             assert not page.locator('.cashier-code, .cashier-alipay a').count()
-            assert mode['prepare']==[True,False]
+            assert mode['prepare']==[False]
             if n==78:
                 click('重新获取付款码')
                 page.locator('.cashier-code iframe').wait_for()
-                assert mode['prepare']==[True,False,False]
+                assert_complete_qr(page)
+                assert mode['prepare']==[False,False]
             assert sum(p.endswith('/points/orders') for p in calls)==1
         if n==25:
             click('管理订阅')
@@ -661,17 +688,12 @@ def run(browser,n,fast_cancel=False):
         if n==37:page.locator('.cashier-code img').wait_for()
         if n in (7,8,9,12,75,76,77):page.locator('.cashier-code iframe').wait_for()
         if n in PAGE_PAY:
-            pay=page.get_by_role('button',name='显示付款码')
-            pay.wait_for()
-            assert mode['prepare']==[True]
-            assert not page.locator('.cashier-alipay a').count()
-            if page.locator('.cashier-code').count():errors.append('unexpected QR')
-            if fast_cancel:
+            if cancel_after_issue:
                 click('取消原订单')
                 click('确认取消')
                 page.get_by_text('订单已关闭',exact=True).wait_for()
-                assert mode['prepare']==[True]
-                assert sum(p.endswith('/check-payment') for p in calls)==1
+                assert mode['prepare']==[False]
+                assert sum(p.endswith('/check-payment') for p in calls)>=2
                 assert not page.get_by_text('取消处理中',exact=True).count()
                 assert not page.locator('.account-pending-order, .cashier-alipay').count()
                 expected='/points/orders/order/close' if n==11 else '/billing/orders/order/close'
@@ -684,11 +706,8 @@ def run(browser,n,fast_cancel=False):
                     page.locator('[data-plan='+product[n]+'] button').click()
                 page.locator('.cashier-agreement input').wait_for()
                 assert not page.locator('.cashier-agreement input').is_checked()
-                assert mode['prepare']==[True]
+                assert mode['prepare']==[False]
             else:
-                pay.click()
-                frame=page.frame_locator('.cashier-code iframe')
-                frame.get_by_text('Offline Alipay QR').wait_for()
                 assert len(page.context.pages)==1 and mode['loads']==1
                 assert page.locator('.cashier-code iframe').get_attribute('src')==mode['frame']
                 assert page.locator('.cashier-code a').get_attribute('href')==mode['full']
@@ -696,14 +715,14 @@ def run(browser,n,fast_cancel=False):
                 popup.value.wait_for_url(mode['full'])
                 popup.value.close()
                 click('核对支付结果')
-                assert mode['prepare']==[True,False]
+                assert mode['prepare']==[False]
             if sum(p.endswith(('/checkout','/points/orders')) for p in calls)!=1:errors.append('duplicate order')
         if n==36 and page.locator('.cashier-alipay a').count():errors.append('untrusted gateway')
         page.wait_for_timeout(360)
     except Exception as e:errors.append(str(e)[:96])
     content=page.locator('body').inner_text()
     if page.locator('.cashier-payment').count() and '微信' in page.locator('.cashier-payment').inner_text():errors.append('unexpected payment channel')
-    expected_text='我已阅读并同意' if fast_cancel else EXPECTED[n]
+    expected_text='我已阅读并同意' if cancel_after_issue else EXPECTED[n]
     if expected_text not in content:errors.append('missing '+expected_text)
     if n in (5,10,23) and any(p.endswith(('/checkout','/prepare','/points/orders')) for p in calls):errors.append('premature checkout')
     if n==34 and '积分已到账' in content:errors.append('premature credit')
@@ -726,6 +745,6 @@ with sync_playwright() as engine:
     browser=engine.chromium.launch(headless=True,executable_path=os.getenv('BROWSER_EXECUTABLE'))
     for n in (list(map(int,sys.argv[2:])) or sorted(EXPECTED)):
         run(browser,n)
-        if n in PAGE_PAY:run(browser,n,fast_cancel=True)
+        if n in PAGE_PAY:run(browser,n,cancel_after_issue=True)
     browser.close()
     if FAILED:raise SystemExit('Failed: '+str(FAILED))
