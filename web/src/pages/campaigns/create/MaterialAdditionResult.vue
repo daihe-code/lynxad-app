@@ -26,7 +26,6 @@
       </div>
       <template v-if="result.type === 'VIDEO'">
         <div class="cost">{{ billing.label }}</div>
-        <p v-if="billing.detail">{{ billing.detail }}</p>
       </template>
     </div>
     <dialog v-if="isImage" ref="viewer" class="image-viewer" aria-label="图片大图预览"

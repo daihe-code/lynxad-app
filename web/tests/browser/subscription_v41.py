@@ -19,7 +19,7 @@ EXPECTED={
     8:'¥4,999.00',9:'¥99.00',10:'勾选协议后自动显示付款码',11:'购买 28,800 积分',12:'购买 96,000 积分',
     13:'20 秒商品视频',14:'全部使用人',15:'退回未使用积分',16:'暂占不等于实际扣费',17:'支付账单',
     18:'修改或删除资料不会改变已提交的开票申请',19:'申请开票',20:'渠道正在确认付款',21:'+28,800 积分',
-    22:'¥1,600.00',23:'增购需要有效正式订阅',24:'积分与服务规则',25:'取消后续订阅',26:'购买 28,800 积分',
+    22:'¥1,600.00',23:'增购需要有效正式订阅',24:'积分使用说明',25:'取消后续订阅',26:'购买 28,800 积分',
     27:'选择适合你的服务方案',28:'个人工作',29:'包年一次支付',30:'选择标准版',31:'包年一次支付',
     32:'确认自动扣分预算',33:'原票号 BLUE-1',34:'积分到账状态待核对',35:'确认下期方案',
     36:'原订单支付信息暂不可用',37:'请使用支付宝扫码支付',
@@ -692,7 +692,9 @@ def run(browser,n,cancel_after_issue=False):
             click('管理订阅')
             assert '按实付分摊退款' in page.locator('.subscription-current-details').inner_text()
         if n==1:
-            assert '约3条' in page.locator('#subscription-benefits').inner_text()
+            benefits = page.locator('#subscription-benefits').inner_text()
+            assert '7,500 / 7天' in benefits
+            assert not any(label in benefits for label in ('约3条','约150张','约30套','纯输出'))
             assert page.locator('.subscription-faq b').count()==4
             assert '付款记录、退款进度及开票申请' in page.locator('.finance-entry').inner_text()
         if n in (13,14):
@@ -712,7 +714,10 @@ def run(browser,n,cancel_after_issue=False):
             page.get_by_role('button',name='核对付款信息 ↓').click()
             assert page.locator('.cashier-agreement input').evaluate('el=>el===document.activeElement && !el.checked && el.getBoundingClientRect().bottom < innerHeight')
             assert not any(p.endswith(('/checkout','/prepare','/points/orders')) for p in calls)
-        if n==24:page.get_by_text('查看计费规则').first.click()
+        if n==24:
+            page.get_by_text('积分使用说明').first.click()
+            page.locator('.modal__title').filter(has_text='积分使用说明').wait_for()
+            assert not any(term in page.locator('body').text_content() for term in ('积分/秒','积分/张','元/积分','纯输出','HappyWan'))
         if n in (27,28,29,30,31):page.locator('#subscription-plans').evaluate('el=>el.scrollIntoView()')
         page.get_by_text(EXPECTED[n]).last.wait_for(state='attached')
         if n==21:
@@ -743,9 +748,9 @@ def run(browser,n,cancel_after_issue=False):
             assert '预留' not in page.locator('.point-timeline').inner_text()
         if n==15:
             page.get_by_text('0 / 200 积分').wait_for()
-            assert '20秒视频' in page.locator('.dialog-facts.usage').inner_text()
+            assert '20秒视频' not in page.locator('.dialog-facts.usage').inner_text()
             assert page.locator('.point-timeline li').count()==3
-            assert '20 秒视频 × 120 积分 = 2400 积分' in page.locator('.point-breakdown').text_content()
+            assert page.locator('.point-breakdown').count()==0
         if n==37:page.locator('.cashier-code img').wait_for()
         if n in (7,8,9,12,75,76,77):page.locator('.cashier-code iframe').wait_for()
         if n in PAGE_PAY:

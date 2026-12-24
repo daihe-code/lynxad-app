@@ -273,13 +273,37 @@ class VideoRemakeServiceTest {
 
         var capability = service.capability("tenant");
         assertEquals(available, capability.availablePoints());
-        assertEquals(0, RATE.compareTo(capability.points()));
+        var payload = json.valueToTree(capability);
+        assertTrue(payload.has("availablePoints"));
+        assertFalse(payload.has("points"));
+        assertFalse(payload.has("pointsPerSecond"));
         assertTrue(capability.ready());
         assertTrue(capability.sourceMatchingAvailable());
         assertTrue(capability.sourceMatchingHd());
         assertTrue(capability.sourcePeopleSupported());
         assertTrue(capability.productPeopleSupported());
-        assertEquals(Map.of("720p", BigDecimal.valueOf(120), "1080p", BigDecimal.valueOf(60)), capability.pointsPerSecond());
+        assertEquals(BigDecimal.valueOf(1200), service.estimate("tenant", 10, 720, "auto", "auto").points());
+        assertEquals(BigDecimal.valueOf(600), service.estimate("tenant", 10, 1080, "auto", "auto").points());
+    }
+
+    @Test
+    void previewReturnsOnlyTotalForCurrentConfigurationWithoutCreatingATask() {
+        when(charges.access("tenant")).thenReturn(new GenerationCharges.Access(true,
+                GenerationCharges.BalanceStatus.LOW, BigDecimal.TEN));
+        when(engine.remake("GET", "/capabilities", null)).thenReturn(json.createObjectNode()
+                .put("ready", true).put("review_worker_ready", true)
+                .put("model_profile", "happywan_remake_v1").put("video_model", "happywan-prime"));
+        var full = service.estimate("tenant", 10, 720, "auto", "narration");
+        assertEquals(2890, full.points().intValueExact());
+        assertEquals(1, json.valueToTree(full).size());
+        assertEquals(1800, service.estimate("tenant", 10, 720, "idea", "silent").points().intValueExact());
+        assertEquals(1210, service.estimate("tenant", 10, 720, "montage", "auto").points().intValueExact());
+        assertNull(service.estimate("tenant", 10, 1080, "auto", "auto").points());
+        assertThrows(BizException.class, () -> service.estimate("tenant", 1, 720, "edit", "auto"));
+        verify(engine, times(4)).remake("GET", "/capabilities", null);
+        verify(charges, times(4)).access("tenant");
+        verifyNoMoreInteractions(engine, charges);
+        verifyNoInteractions(store);
     }
 
     @Test
@@ -522,7 +546,7 @@ class VideoRemakeServiceTest {
 
         var quote = service.get("tenant", "actor", ID).quote();
         assertEquals(expected, quote.points());
-        assertEquals(BigDecimal.valueOf(rate), quote.pointsPerSecond());
+        assertFalse(json.valueToTree(quote).has("pointsPerSecond"));
         var shots = List.of(new VideoRemakeService.ShotEdit("镜头缓慢从杯口移到杯身的把手", "不锈钢杯身", "杯身细节"),
                 new VideoRemakeService.ShotEdit("镜头转向桌面的水杯并拉近", "水杯细节", "水杯"));
         assertThrows(BizException.class, () -> service.confirm("tenant", "actor", ID,
@@ -555,7 +579,7 @@ class VideoRemakeServiceTest {
 
         var quote = service.get("tenant", "actor", ID).quote();
         assertEquals(expected, quote.points());
-        assertEquals(BigDecimal.valueOf(120), quote.pointsPerSecond());
+        assertFalse(json.valueToTree(quote).has("pointsPerSecond"));
         var shots = List.of(new VideoRemakeService.ShotEdit("镜头缓慢从杯口移到杯身的把手", "新台词一", "新字幕一"),
                 new VideoRemakeService.ShotEdit("镜头转向桌面的水杯并拉近", "新台词二", "新字幕二"),
                 new VideoRemakeService.ShotEdit("镜头拉近水杯的杯身细节", "新台词三", "新字幕三"),

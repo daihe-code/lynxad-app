@@ -362,7 +362,7 @@
               </div>
               <div class="remake-quote"><AssetIcon name="mountain" /><strong>成片规格</strong><span>{{ specLabel }}</span></div>
               <div class="remake-quote"><AssetIcon name="tag" /><strong>费用</strong><div><b>{{ feeLabel }}</b>
-                <p class="remake-muted">分析后自动生成，按实际成片结算。{{ useMuse || isHappyWan ? '' : '如有分镜图费用，按实际生成数量结算。' }}</p></div></div>
+                <p class="remake-muted">分析后自动生成。</p></div></div>
             </div>
           </form>
         </div>
@@ -524,7 +524,7 @@
                 <p v-if="task.plan.product_action">{{ task.plan.product_action }}</p>
                 <details><summary>展开分镜</summary>{{ task.plan.script }}</details>
               </div>
-              <p v-if="task.quote" class="remake-muted">预计 {{ formatPoints(task.quote.points) }} 积分，交付后按实际用量结算。</p>
+              <p v-if="task.quote" class="remake-muted">预计 {{ formatPoints(task.quote.points) }} 积分。</p>
               <p v-if="task.stage === 'receipt_pending'" class="remake-muted">请勿重复创建。若状态长时间未更新，请将上方任务 ID 提供给客服核对。</p>
               <p v-else-if="task.stage?.startsWith('recovering_')" class="remake-muted">已保留完成的片段，正在查询原任务，无需重新提交。可关闭弹窗，稍后查看进度。</p>
               <p v-else-if="progressStage && !legacyPreviewQuote" class="remake-muted">可关闭弹窗，稍后从任务记录查看进度。</p>
@@ -591,7 +591,7 @@ import { storeToRefs } from 'pinia';
 import { useAdvertisingAccountsStore } from '@/stores/advertisingAccounts';
 import { creationProducts, type CreationProduct } from '@/features/delivery/creationApi';
 import {
-  createRemake, confirmTemplateRemake, getRemake, getRemakeCapability, getRemakeResumeQuote, resumeRemake, importRemakeLink, listRemakes, saveRemake, uploadRemakeMedia,
+  createRemake, confirmTemplateRemake, getRemake, getRemakeCapability, getRemakeEstimate, getRemakeResumeQuote, resumeRemake, importRemakeLink, listRemakes, saveRemake, uploadRemakeMedia,
   type RemakeCapability, type RemakeInput, type RemakeTask, type RemakeSound, type RemakeUpload, type RemakeVideoSpec,
 } from '@/features/creative/videoRemakeApi';
 import AssetIcon from './AssetIcon.vue';
@@ -821,23 +821,32 @@ const specLabel = computed(() => {
   if (!spec) return rangeError.value ? '请调整选段或时长' : hasReference.value ? '跟随原片，分析后确定' : '选择参考后确认';
   return '1 条 · ' + spec.duration_seconds + ' 秒 · ' + orientationLabel(spec).slice(3) + ' · ' + resolutionLabel(spec);
 });
-const estimate = computed(() => {
+const estimate = ref<string>();
+const estimating = ref(false);
+watch(() => {
   const spec = expectedOutput.value;
-  if (!spec) return;
-  const rate = capability.value?.pointsPerSecond?.[Math.min(spec.width, spec.height) === 1080 ? '1080p' : '720p'];
-  const rates = capability.value?.pointsPerSecond;
-  if (isHappyWan.value && rates?.input720p != null && rate != null) {
-    const mode = remake.value.mode;
-    const seconds = spec.duration_seconds;
-    const incoming = followsSource.value ? seconds : 0;
-    const output = mode === 'montage' ? rates.montage ?? rate : rate;
-    const voice = ['auto', 'narration'].includes(remake.value.audio) ? (rates.narration ?? 0) * seconds : 0;
-    return formatPoints(Math.ceil(output * seconds + rates.input720p * incoming) + voice);
-  }
-  if (rate != null) return formatPoints(rate * spec.duration_seconds);
+  if (!capability.value?.ready || !spec) return;
+  return { seconds: spec.duration_seconds, resolution: Math.min(spec.width, spec.height),
+    mode: remake.value.mode, audio: remake.value.audio };
+}, (params, _, cleanup) => {
+  estimate.value = undefined;
+  estimating.value = !!params;
+  if (!params) return;
+  const request = new AbortController();
+  const timer = window.setTimeout(async () => {
+    try {
+      const { points } = await getRemakeEstimate(params, request.signal);
+      if (!request.signal.aborted && points != null && Number.isFinite(points)) estimate.value = formatPoints(points);
+    } catch {
+      // A preview is optional; never reuse an estimate for a different configuration.
+    } finally {
+      if (!request.signal.aborted) estimating.value = false;
+    }
+  }, 300);
+  cleanup(() => { window.clearTimeout(timer); request.abort(); });
 });
 const feeLabel = computed(() => estimate.value ? '预估 ' + estimate.value + ' 积分' :
-  !hasReference.value ? '选择参考后估算' : '按实际成片结算');
+  !hasReference.value ? '选择参考后估算' : estimating.value ? '正在估算…' : '以任务报价为准');
 const hasReference = computed(() => !!(reference.value || libraryVideo.value || extractedReferenceLinkUrl.value));
 const appearance = computed(() => {
   if (isHappyWan.value && remake.value.mode === 'montage') return '商品图展示（不额外生成演员）';
@@ -1644,7 +1653,7 @@ async function resumeCheckpoint() {
     const quote = await getRemakeResumeQuote(id);
     if (!alive || revision !== taskRequest) return;
     const repair = quote.referenceRepair ? '先重新导入报错的参考图，只补交失败的分镜。' : '';
-    await ElMessageBox.confirm(`${repair}保留已审核的 ${quote.retainedSeconds} 秒，只生成剩余 ${quote.remainingSeconds} 秒。预计 ${formatPoints(quote.points)} 积分，成片交付后按实际用量结算。`,
+    await ElMessageBox.confirm(`${repair}保留已审核的 ${quote.retainedSeconds} 秒，只生成剩余 ${quote.remainingSeconds} 秒。预计 ${formatPoints(quote.points)} 积分。`,
       '从审核断点继续', { confirmButtonText: '确认续跑', cancelButtonText: '取消', type: 'info' });
     if (!alive || revision !== taskRequest) return;
     const result = await resumeRemake(id, quote);

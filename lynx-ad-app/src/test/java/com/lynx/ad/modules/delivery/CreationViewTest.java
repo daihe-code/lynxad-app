@@ -15,6 +15,19 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class CreationViewTest {
+    @Test void additionReturnsOnlyTheSettledTotal() {
+        var addition = new CreationState.GenerationAddition();
+        addition.type = "VIDEO";
+        addition.status = "SUCCEEDED";
+        addition.chargedPoints = BigDecimal.valueOf(2700);
+        var state = new CreationState();
+        state.generationAdditions.add(addition);
+        var payload = new ObjectMapper().valueToTree(CreationView.of(state).generationAdditions().getFirst());
+        assertEquals(2700, payload.path("chargedPoints").asInt());
+        assertFalse(payload.has("pointsPerSecond"));
+        assertFalse(payload.has("billedSeconds"));
+    }
+
     @Test void revisionFailureOnlyShowsTheMatchingSafeReasonAndActualSettlement() {
         var s=new CreationState();
         var r=s.regeneration=new CreationState.Regeneration();

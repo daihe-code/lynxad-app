@@ -24,6 +24,12 @@ public class VideoRemakeController {
     @GetMapping
     public ApiResponse<List<VideoRemakeService.View>> history() { return ApiResponse.ok(service.history(tenant(), actor())); }
 
+    @GetMapping("/estimate")
+    public ApiResponse<VideoRemakeService.Estimate> estimate(@RequestParam int seconds, @RequestParam int resolution,
+            @RequestParam String mode, @RequestParam String audio) {
+        return ApiResponse.ok(service.estimate(tenant(), seconds, resolution, mode, audio));
+    }
+
     @GetMapping("/{id}")
     public ApiResponse<VideoRemakeService.View> task(@PathVariable String id) { return ApiResponse.ok(service.get(tenant(), actor(), id)); }
 

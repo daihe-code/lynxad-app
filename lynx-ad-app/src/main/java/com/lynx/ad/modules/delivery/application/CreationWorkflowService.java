@@ -299,8 +299,6 @@ public class CreationWorkflowService {
                 var receipt=charges.receipt(tenant.value(),"addition:"+s.planId+":"+last.id);
                 if(receipt!=null) {
                     last.chargedPoints=receipt.points();
-                    last.billedSeconds=receipt.videoSeconds();
-                    last.pointsPerSecond=receipt.pointsPerSecond();
                 }
             }
         }

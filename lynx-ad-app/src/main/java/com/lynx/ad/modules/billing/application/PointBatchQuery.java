@@ -2,6 +2,7 @@ package com.lynx.ad.modules.billing.application;
 
 import static java.math.BigDecimal.ZERO;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.lynx.ad.common.exception.BizException;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
@@ -24,7 +25,8 @@ public class PointBatchQuery {
     public record Split(String batchId,Source source,Instant expiresAt,String held,String charged,String expiredReturn,boolean repayment) {}
     public record TaskBatches(String taskId,String taskKey,String state,String held,String charged,String debt,
                               String heldWithoutBatch,String chargedWithoutBatch,boolean legacy,List<Split> batches,String quoted,String reserved,String released,
-                              String rateVersion,List<GenerationCharges.SettledItem> items,java.util.Map<String,Integer> requested) {}
+                              @JsonIgnore String rateVersion,@JsonIgnore List<GenerationCharges.SettledItem> items,
+                              @JsonIgnore java.util.Map<String,Integer> requested) {}
 
     private record Position(BigDecimal grossAvailable,BigDecimal frozen,BigDecimal debt) {}
     private record Reservation(String key,String state,BigDecimal funded,BigDecimal charged,BigDecimal debt,boolean legacy,

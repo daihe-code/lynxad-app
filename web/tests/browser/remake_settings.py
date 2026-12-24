@@ -46,7 +46,11 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
                     productPeopleSupported=True, sourcePeopleSupported=True, sourceMatchingAvailable=True,
                     cardModelSupported=True, cardFallbackSupported=fallback_supported, alternateCardSupported=True,
                     platformOverlaySupported=fallback_supported,
-                    pointsPerSecond={"720p": 65}, availablePoints=15000)
+                    availablePoints=15000)
+    if path.endswith("/video-remakes/estimate"):
+        params = parse_qs(urlparse(request.url).query)
+        assert set(params) == {"seconds", "resolution", "mode", "audio"}
+        return dict(points=762 if params["mode"] == ["idea"] else 1731)
     if path.endswith("/uploads/link"):
         assert parse_qs(urlparse(request.url).query)["bindingId"] == ["binding"]
         return dict(assetId="issued", durationSeconds=17, width=720, height=1280, status="ready")
@@ -214,6 +218,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             expect(option).to_be_enabled()
         expect(controls).to_contain_text("优先保留原配乐及演唱 · 优先原片音色")
         expect(page.locator(".remake-summary")).to_contain_text("优先保留原配乐及演唱 · 优先原片音色")
+        expect(page.locator(".remake-summary")).to_contain_text("预估 1,731 积分")
         page.screenshot(path=OUT / f"default-{width}.png", animations="disabled")
         mode, audio, orientation = [controls.locator("select").nth(i) for i in range(3)]
         mode_tip = controls.locator("#remake-mode-effect")
@@ -224,7 +229,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             expect(mode.locator('option[value="montage"]')).to_have_js_property("disabled", True)
             expect(mode.locator('option[value="reference"]')).to_have_js_property("disabled", False)
             enabled = fallback_supported and not opt_out
-            expect(mode_tip).to_contain_text("确认图中无人时由 AI 生成新模特" if enabled else "只用所选图")
+            expect(mode_tip).to_contain_text("若需改用商品图重拍，会先请你确认")
             expect(page.locator(".remake-summary")).to_contain_text(
                 "无人则用 AI 新模特" if enabled else "仅使用商品卡模特")
             advance.click()
@@ -291,7 +296,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             assert not errors, errors
             print("Verified source model", width)
             return
-        expect(mode_tip).to_contain_text("优先原片换品，其次参考拍法")
+        expect(mode_tip).to_contain_text("用完整选段作参考")
         expect(audio_tip).to_contain_text("原片的人声和音乐")
         for field, tip in ((mode, mode_tip), (audio, audio_tip)):
             expect(tip).to_be_visible()
@@ -304,6 +309,8 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             expect(mode_tip).to_contain_text(effect)
             if value == "idea":
                 expect(audio_tip).to_contain_text("新剧情")
+                expect(page.locator(".remake-summary")).to_contain_text("预估 762 积分")
+                assert not submissions
             if value == "montage":
                 expect(audio_tip).to_contain_text("商品图切换")
                 expect(audio.locator('[value="native"]')).to_have_js_property("disabled", True)
@@ -330,7 +337,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
         expect(audio).to_have_value("auto")
         expect(audio_tip).to_contain_text("商品图切换")
         mode.select_option("auto")
-        expect(mode_tip).to_contain_text("优先原片换品，其次参考拍法")
+        expect(mode_tip).to_contain_text("用完整选段作参考")
         expect(audio_tip).to_contain_text("原片的人声和音乐")
         voice.uncheck()
         page.locator(".remake-actions").get_by_role("button", name="上一步").click()

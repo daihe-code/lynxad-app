@@ -29,20 +29,18 @@
           <div><dt>任务状态</dt><dd><span class="task-status" :class="{ completed: task.status==='COMPLETED' }">{{ pointStatuses[task.status] }}</span></dd></div>
         </dl>
         <dl class="dialog-facts usage">
-          <div><dt>确认的服务规格</dt><dd>{{ specification || pointTaskTypes(task) }}</dd></div>
+          <div><dt>任务类型</dt><dd>{{ pointTaskTypes(task) }}</dd></div>
           <div><dt>最高扣分上限</dt><dd>{{ count(detail.quoted) }} 积分</dd></div>
           <div><dt>实际已使用</dt><dd>{{ count(detail.charged ?? task.used) }} 积分</dd></div>
           <div><dt>暂占中 / 已退回</dt><dd>{{ count(detail.held) }} / {{ count(task.returned) }} 积分</dd></div>
           <div><dt>积分来源</dt><dd>{{ sources || (detail.state==='HELD' ? '待结算' : '未记录批次') }}</dd></div>
-          <div><dt>计费版本</dt><dd>{{ detail.rateVersion || '未记录' }}</dd></div>
           <div v-if="Number(detail.debt)>0"><dt>尚欠积分</dt><dd>{{ count(detail.debt) }} 积分</dd></div>
         </dl>
-        <p class="dialog-note">同一项生成只扣一次积分。{{ prepaid ? '开始时先预留，完成后按实际用量扣分，多余部分自动退回；失败部分不收费。' : '不预扣、不冻结，按实际交付用量扣分；未交付不扣分。' }}</p>
         <h3 class="timeline-title">积分流水</h3>
         <ol class="point-timeline">
           <li>
             <b>{{ prepaid ? '开始生成，预留　'+count(detail.reserved)+' 积分' : '提交任务' }}</b>
-            <p>{{ task.submittedAt ? pointTaskTime(task.submittedAt)+' · ' : '' }}使用确认时的规格与费率</p>
+            <p>{{ task.submittedAt ? pointTaskTime(task.submittedAt)+' · ' : '' }}按已确认的报价执行</p>
           </li>
           <li v-if="detail.state==='HELD'"><b>{{ prepaid ? '当前暂占　'+count(detail.held)+' 积分' : '待结算，未扣分' }}</b></li>
           <li v-else-if="detail.state==='RELEASED'"><b>任务已结束，未扣分</b></li>
@@ -58,10 +56,7 @@
         </ol>
       </template>
       <details class="dialog-extra">
-        <summary>计费明细与批次分摊</summary>
-        <p v-if="detail.items?.length" class="point-breakdown">
-          <span v-for="item in detail.items" :key="item.unit"><template v-if="item.unit === 'happywan_points'">HappyWan 视频（含实际参考输入） {{ item.points }} 积分</template><template v-else-if="item.unit === 'narration'">旁白语音合成 {{ item.points }} 积分</template><template v-else>{{ item.quantity }} {{ units[item.unit] || '单位' }} × {{ item.unitPoints }} 积分 = {{ item.points }} 积分</template></span>
-        </p>
+        <summary>积分批次分摊</summary>
         <p v-if="prepaid">释放暂占 {{ count(detail.released) }} 积分。释放暂占不等于退款，过期批次的释放金额不会再计入可用积分。</p>
         <p v-if="detail.legacy" class="acct-hint">这条历史任务原扣分没有完整的批次记录，只显示账本中可查的分摊。</p>
         <p v-if="detail.heldWithoutBatch!=='0'" class="acct-hint">{{ detail.heldWithoutBatch }} 积分暂占未记录批次。</p>
@@ -94,7 +89,6 @@ import AccountModal from './AccountModal.vue';
 import type { PointTaskRow } from '@/features/billing/pointTaskReportApi';
 import { pointStatuses,pointTaskAccount,pointTaskTime,pointTaskTypes } from '@/features/billing/pointTaskReportFormat';
 
-const units:Record<string,string>={video:'条视频',image:'张图片',native_image_text:'套图文',generated_1k:'张1K图片',video_ceiling_second:'秒视频上限',video_second:'秒视频',image_unit:'张图片',remake_720p_second:'秒 720p 复刻',remake_1080p_second:'秒 1080p 复刻',recommendation:'次组合推荐',title:'条标题'};
 const props=defineProps<{ task?: PointTaskRow; focusBatch?: string }>();
 const emit=defineEmits<{ close: [] }>();
 const user=useUserStore();
@@ -104,9 +98,6 @@ const walletList=ref<HTMLElement>();
 const count=(value?:string|null)=>value?.replace(/^\d+/,whole=>whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')) ?? '—';
 const prepaid=computed(()=>Number(detail.value?.reserved)>0);
 const sources=computed(()=>[...new Set(detail.value?.batches.map(batch=>pointBatchSources[batch.source]))].join('、'));
-const specification=computed(()=>Object.entries(detail.value?.requested ?? {})
-  .filter(([unit])=>Object.hasOwn(units,unit))
-  .map(([unit,quantity])=>quantity+units[unit]).join(' · '));
 let active: AbortController | undefined;
 async function load(){
   active?.abort();const controller=new AbortController();active=controller;
@@ -143,7 +134,6 @@ onBeforeUnmount(()=>active?.abort());
 .point-timeline li { position:relative; margin-bottom:20px; }
 .point-timeline li::before { content:''; position:absolute; width:8px; height:8px; border-radius:50%; left:-25px; top:6px; background:color-mix(in srgb,var(--av4-brand) 48%,var(--av4-selected)); }
 .point-timeline p { color:var(--dialog-muted); margin-top:3px; }
-.point-breakdown span { display:block; color:var(--av4-brand); margin:5px 0; }
 .point-batch-group{margin:16px 0}.point-batch-group h3{font-weight:600;margin:0 0 6px}.point-batch-group table{width:100%}.task-ref{overflow-wrap:anywhere}
 .point-batch-highlight{background:var(--el-color-warning-light-9)}
 </style>

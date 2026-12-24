@@ -3,7 +3,7 @@
     <template #header-extra><div class="current-product"><img v-if="product?.imageUrl" :src="product.imageUrl" alt="" /><span>当前商品<strong>{{ product?.name }}</strong></span></div></template>
     <div class="format-tabs" role="tablist" aria-label="新增素材类型"><button v-for="(label, key) in formats" :key="key" type="button" role="tab" :aria-selected="type === key" :disabled="locked" @click="chooseType(key)">{{ label }}</button></div>
     <div v-if="!localCarousel || !carouselForm.started" class="source-row"><span>添加方式</span><div class="source-options" role="group" aria-label="素材来源"><button v-for="(label, key) in availableSources" :key="key" type="button" :aria-pressed="source === key" :disabled="locked || key === 'AI' && generationBusy" @click="chooseSource(key)"><span class="radio-dot" />{{ label }}</button></div></div>
-    <div v-if="source === 'AI'" class="ai-source"><ReferenceIcon name="sparkle" /><div><strong>我会结合商品信息，为当前商品新增 {{ generationUnit }}。</strong><p>{{ generationCharge }}</p></div></div>
+    <div v-if="source === 'AI'" class="ai-source"><ReferenceIcon name="sparkle" /><strong>我会结合商品信息，为当前商品新增 {{ generationUnit }}。</strong></div>
     <div v-if="source === 'LIBRARY'" class="library-source">
       <form class="library-search" @submit.prevent="search">
         <div class="search-field">
@@ -96,7 +96,7 @@ import { assetDate } from '@/features/creative/assetDates';
 import { listLibraryFull, type LibraryItemVo } from '@/features/creative/creativeApi';
 import type { CreationAdditionBody, CreationState, creationAdd } from '@/features/delivery/creationApi';
 import { materialSelectionAccepted } from '@/features/delivery/materialSelection';
-import { additionCharge, additionKinds } from '@/features/delivery/materialAdditionProgress';
+import { additionKinds } from '@/features/delivery/materialAdditionProgress';
 import type { LocalUploadBatch, UploadBatchReceipt, UploadBatchState } from '@/features/creative/localUploadBatch';
 type Format = CreationAdditionBody['type'];
 type Source = 'AI' | 'LIBRARY' | 'UPLOAD';
@@ -108,7 +108,6 @@ const availableSources = computed<Partial<Record<Source, string>>>(() => props.g
   ? { LIBRARY: sources.LIBRARY, UPLOAD: sources.UPLOAD } : sources);
 const type = ref<Format>(props.initialType), source = ref<Source>(props.generationAllowed === false ? 'LIBRARY' : props.generationBusy ? 'UPLOAD' : 'AI');
 const generationUnit = computed(() => additionKinds[type.value].quantity);
-const generationCharge = computed(() => additionCharge(type.value));
 const generationButton = computed(() => ({ VIDEO: '生成 1 条视频', IMAGE: '生成 1 张图片', CAROUSEL: '生成 1 套图文' })[type.value]);
 const awaiting = ref(false), submitError = ref(props.initialError || ''), uploadBlocked = ref(false), uploadMounted = ref(!!props.generationBusy);
 const uploader = ref<InstanceType<typeof LocalMaterialUpload>>();
@@ -275,7 +274,6 @@ onUnmounted(() => { alive = false; ++loadNumber; });
 .ai-source { display: flex; align-items: center; gap: 16px; padding: 20px 24px; border-radius: 12px; background: linear-gradient(110deg,#f2f0ff,#eeecff); color: #38316a; }
 .ai-source > svg { width: 32px; height: 32px; flex-shrink: 0; color: #5b48ff; }
 .ai-source strong { font-size: 15px; font-weight: 600; line-height: 1.7; }
-.ai-source p { margin: 5px 0 0; color: #696485; line-height: 1.6; }
 
 .hint { margin: 11px 0; color: #656b92; line-height: 21px; }
 .library-search { display: flex; align-items: center; gap: 12px; color: #505683; font-size: 15px; }

@@ -7,12 +7,6 @@ export const additionKinds = {
   CAROUSEL: { name: '图文', quantity: '1 套图文' },
 } as const;
 
-export function additionCharge(type: GenerationAddition['type']) {
-  return type === 'VIDEO'
-    ? 'HappyWan 720p 输出：标准版 120 积分/秒，优速版 180 积分/秒。独立旁白按实际语音合成用量计费。'
-    : '基础图片 50 积分/张，按实际交付张数结算。';
-}
-
 // Always resolve by request ID. Old batch counts and other products' ready materials are unrelated.
 export function additionProgress(state: Pick<CreationState, 'generationAdditions' | 'materials' | 'products'>,
   id?: string, submitting?: CreationAdditionBody) {
@@ -53,10 +47,7 @@ export function additionBilling(job: GenerationAddition) {
   const points = job.chargedPoints;
   if (points == null || !Number.isFinite(points) || points < 0) return { label: '积分结算待确认，请以积分明细为准。' };
   if (points === 0) return { label: '本次未扣除积分' };
-  const seconds = job.billedSeconds, rate = Number(job.pointsPerSecond);
-  const detail = job.type === 'VIDEO' && seconds && seconds > 0 && rate > 0 && Math.abs(seconds * rate - points) < 0.00001
-    ? `${seconds}秒 × ${rate}积分/秒` : '';
-  return { label: `本次扣除：${points.toLocaleString('zh-CN', { maximumFractionDigits: 8 })} 积分`, detail };
+  return { label: `本次扣除：${points.toLocaleString('zh-CN', { maximumFractionDigits: 8 })} 积分` };
 }
 
 export function additionFailure(job: Pick<GenerationAddition, 'type' | 'status' | 'error'>) {

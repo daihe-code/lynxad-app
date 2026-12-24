@@ -5,7 +5,7 @@
     </div>
     <p role="alert" v-if="error && !selected">{{ error }} <button class="link-act" @click="load">刷新</button></p>
     <div v-for="row in rows" :key="row.workflow" class="line">
-      <div><strong>{{ row.scope }}</strong><small>{{ row.month }} · {{ row.limitPoints?'本月上限 '+count(row.limitPoints)+' 积分':row.enabled?'未授权':'暂未配置计量' }}</small></div>
+      <div><strong>{{ row.scope }}</strong><small>{{ row.month }} · {{ row.limitPoints?'本月上限 '+count(row.limitPoints)+' 积分':row.enabled?'未授权':'暂不可用' }}</small></div>
       <div>已扣 {{ count(row.spent) }} · 待结算预算 {{ count(row.held) }}</div>
       <div class="tools">
         <button v-if="row.limitPoints" class="link-act" @click="edit(row,true)">撤销</button>
@@ -24,7 +24,7 @@
           <label>本月累计上限（积分）
             <el-input-number v-model="amount" :min="minimum" :max="1000000000" :precision="0" controls-position="right" />
           </label>
-          <p>本月已占用 {{ count(selected.held + selected.spent) }} 积分。月底、额度用尽、费率变更或撤销后停止新增扣分。</p>
+          <p>本月已占用 {{ count(selected.held + selected.spent) }} 积分。月底、额度用尽、报价变更或撤销后停止新增扣分。</p>
         </template>
         <p v-if="error" role="alert">{{ error }}</p>
         <label class="budget-consent">

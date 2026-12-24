@@ -3,7 +3,7 @@
     <template #head-actions>
       <nav class="subscription-page-links" aria-label="订阅页快捷入口">
         <button v-if="billing?.showTopUp" class="av4-button av4-button--primary" type="button" @click="billing.topUp()">增购积分</button>
-        <button v-else class="link-act" type="button" @click="billingRules=true">查看计费规则 ↗</button>
+        <button v-else class="link-act" type="button" @click="billingRules=true">积分有效期与常见问题 ↗</button>
       </nav>
     </template>
     <SubscriptionBilling ref="billing" header-actions :key="[user.me?.tenantId,user.me?.memberRole].join(':')" v-model:billing-rules="billingRules" />

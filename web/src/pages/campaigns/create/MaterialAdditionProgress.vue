@@ -54,7 +54,6 @@
       </li>
     </ol>
     <template v-if="!finished">
-      <p v-if="progress.job.type === 'VIDEO'" class="charge">{{ additionCharge(progress.job.type) }}</p>
       <p class="notice"><ReferenceIcon name="info" />关闭弹框不会中断生成，{{ isCarousel ? '整套图文' : '' }}完成后将自动加入当前计划的素材列表。</p>
     </template>
     <template #footer>
@@ -74,7 +73,7 @@ import { computed, ref } from 'vue';
 import ReferenceModal from '../reference/ReferenceModal.vue';
 import ReferenceIcon from '../reference/ReferenceIcon.vue';
 import type { CreationMaterial } from '@/features/delivery/creationApi';
-import { additionBilling, additionCharge, additionFailure, type AdditionProgress } from '@/features/delivery/materialAdditionProgress';
+import { additionBilling, additionFailure, type AdditionProgress } from '@/features/delivery/materialAdditionProgress';
 import MaterialAdditionResult from './MaterialAdditionResult.vue';
 
 const props = defineProps<{ progress: AdditionProgress; reconnecting?: boolean; editing?: boolean; canRetry?: boolean; retrying?: boolean; retryError?: string }>();
@@ -134,7 +133,6 @@ li.complete span { color: white; background: #24b32a; border: none; }
 li[aria-current] { color: var(--accent); }
 li[aria-current]::before { background: #877dff; }
 li[aria-current] span { border: 6px solid var(--accent); }
-.charge { text-align: center; font-size: 13px; margin: 18px 0 12px; color: var(--muted); }
 .notice { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-radius: 8px; font-size: 13px; background: #efedff; color: #493add; }
 .notice svg { width: 19px; flex: none; }
 .addition-progress :deep(footer) { border-top: 1px solid #dfdef4; padding-top: 15px; align-items: center; flex-wrap: wrap; }

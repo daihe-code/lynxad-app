@@ -27,8 +27,8 @@
         <template #default="{ row }">
           <div v-if="ledgerTaskName(row.reference)">{{ ledgerTaskName(row.reference) }}</div>
           <div v-if="row.advertiserId" class="ledger-context">广告账户 ID {{ row.advertiserId }}</div>
-          <div v-for="item in row.items" :key="item.unit" class="ledger-context">{{ ledgerItemLabel(item) }}</div>
-          <span v-if="!ledgerTaskName(row.reference) && !row.advertiserId && !row.items?.length">—</span>
+          <slot name="breakdown" :row="row" />
+          <span v-if="!ledgerTaskName(row.reference) && !row.advertiserId && !($slots.breakdown && row.items?.length)">—</span>
         </template>
       </el-table-column>
       <el-table-column :label="rechargeOnly ? '到账积分' : '积分数量'" min-width="100" align="right">
@@ -51,7 +51,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
-import { formatLedgerPoints, ledgerItemLabel, ledgerTaskName, pointKinds, type PointKind, type PointLedgerAccount, type PointLedgerEntry, type PointLedgerPage, type PointLedgerQuery } from '@/features/billing/pointLedger';
+import { formatLedgerPoints, ledgerTaskName, pointKinds, type PointKind, type PointLedgerAccount, type PointLedgerEntry, type PointLedgerPage, type PointLedgerQuery } from '@/features/billing/pointLedger';
 
 const props = defineProps<{
   fetchPage: (query: PointLedgerQuery) => Promise<PointLedgerPage>;

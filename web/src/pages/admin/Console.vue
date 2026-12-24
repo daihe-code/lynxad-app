@@ -107,7 +107,11 @@
     <PointAdjustmentDialog v-if="pointsTarget" :target="pointsTarget" @close="pointsTarget = undefined" />
     <el-dialog v-if="ledgerTarget?.tenantId" :model-value="true" title="积分流水" width="min(1050px, 96vw)" append-to-body @close="ledgerTarget = undefined">
       <p class="ledger-workspace">{{ ledgerTarget.tenantName || ledgerTarget.tenantId }}</p>
-      <PointLedgerTable :key="ledgerTarget.tenantId" :fetch-page="fetchLedgerPage" />
+      <PointLedgerTable :key="ledgerTarget.tenantId" :fetch-page="fetchLedgerPage">
+        <template #breakdown="{ row }">
+          <div v-for="item in row.items" :key="item.unit" class="text-secondary">{{ ledgerItemLabel(item) }}</div>
+        </template>
+      </PointLedgerTable>
     </el-dialog>
     <el-dialog v-model="packageChangeOpen" title="修改套餐" width="min(520px, 95vw)" append-to-body
       :close-on-click-modal="false" :close-on-press-escape="!changingPackage" :show-close="!changingPackage">
@@ -183,6 +187,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { blockPhone, changePackage, deleteAdminUser, getAdminPhones, getAdminPointHistory, grantAdminPhone, type AdminMe, type ChangePackage } from '@/features/admin/adminApi';
+import { ledgerItemLabel } from './ledgerBreakdown';
 import type { PointLedgerQuery } from '@/features/billing/pointLedger';
 import { workspaceAccountLabel } from '@/features/tenant/workspaceApi';
 import { adminSession, adminLogout, getAdminOverview, getAdminUsers, getAdminUser, getAdminLogins, getPackageAdjustments, getAdminAudit, extendPackage, type AdminOverview, type AdminPage, type AdminUser, type AdminUserDetail, type AdminLoginLog, type PackageAdjustment, type AdminAudit } from '@/features/admin/adminApi';

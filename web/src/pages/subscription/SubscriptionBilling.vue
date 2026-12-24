@@ -9,7 +9,7 @@
     <template v-if="active==='plans'">
     <div v-if="canManage && (expired || outOfPoints)" class="subscription-alert">
       <div v-if="expired"><b>订阅已到期，新的生成与自动优化已暂停</b><p>广告平台原计划仍可能继续花费。增购积分保留原有效期，续订后可用。</p></div>
-      <div v-else><b>当前可用积分已用完</b><p>有效订阅内，已包含的不需积分的功能继续可用；新的计费模型任务需补充积分。</p></div>
+      <div v-else><b>当前可用积分已用完</b><p>有效订阅内，已包含的不需积分的功能继续可用；新任务如需积分，请先补充。</p></div>
       <button v-if="expired" class="obtn" type="button" @click="viewPlans">查看续订方案</button>
       <button v-else class="obtn" type="button" @click="rechargeOpen=true">按需增购</button>
     </div>
@@ -199,15 +199,15 @@
       <div v-if="canManage" id="subscription-recharge" class="subscription-recharge">
         <span class="subscription-mark subscription-mark--small"><AccountIcon name="sparkle" /></span>
         <div><strong>账户容量够用，只需补充素材？</strong><p class="subscription-muted">{{ topUpLine }}</p></div>
-        <button class="link-act" @click="billingRulesOpen=true">查看扣分规则</button>
+        <button class="link-act" @click="billingRulesOpen=true">积分使用说明</button>
         <button class="subscription-button" :class="{ 'subscription-button--primary': !rechargeOpen }" type="button"
           :aria-expanded="rechargeOpen" aria-controls="subscription-recharge-panel" @click="rechargeOpen=!rechargeOpen">{{ rechargeOpen?'收起':'增购积分' }}</button>
       </div>
     </section>
     <section v-if="visiblePlans.length" id="subscription-benefits" class="acct-card subscription-section" aria-labelledby="subscription-benefits-heading" tabindex="-1">
       <header class="subscription-section__head">
-        <div><h2 id="subscription-benefits-heading" class="acct-card__t">权益与素材参考量</h2><p class="subscription-muted">各类数量为积分全部用于单一任务的参考，不能叠加。</p></div>
-        <button class="link-act" type="button" @click="billingRulesOpen=true">查看计费规则</button>
+        <h2 id="subscription-benefits-heading" class="acct-card__t">套餐权益对比</h2>
+        <button class="link-act" type="button" @click="billingRulesOpen=true">积分使用说明</button>
       </header>
       <div class="subscription-table-wrap" tabindex="0" role="region" aria-label="套餐权益对比表">
         <table class="subscription-table">
@@ -218,10 +218,10 @@
           </tr></tbody>
         </table>
       </div>
-      <p class="subscription-footnote subscription-muted">✧　720p 纯输出 20 秒：标准版 2,400 积分、优速版 3,600 积分，基础图片 50 积分/张，旁白按语音合成用量计费；额外参考输入、文案、分析等收费环节计入任务报价。生成素材不可下载，自行上传原始素材可下载。</p>
+      <p class="subscription-footnote subscription-muted">✧　生成素材不可下载，自行上传原始素材可下载。</p>
     </section>
     <section id="subscription-billing-rules" class="acct-card subscription-section" aria-labelledby="subscription-faq-heading" tabindex="-1">
-      <header class="subscription-section__head"><h2 id="subscription-faq-heading" class="acct-card__t">购买前了解</h2><button class="link-act" type="button" @click="billingRulesOpen=true">完整计费规则 ↗</button></header>
+      <header class="subscription-section__head"><h2 id="subscription-faq-heading" class="acct-card__t">购买前了解</h2><button class="link-act" type="button" @click="billingRulesOpen=true">更多常见问题 ↗</button></header>
       <div class="subscription-faq">
         <div v-for="item in purchaseQuestions" :key="item.title">
           <b>{{ item.title }}</b><p class="subscription-muted">{{ item.answer }}</p>
@@ -274,7 +274,7 @@
       <div><dt>2 · 核对交付</dt><dd>以实际交付和核实的用量结算。结果不确定时，暂占会保留到核对结束或超时释放。</dd></div>
       <div><dt>3 · 释放余额</dt><dd>未用完的积分按原批次释放，有效期不延长。</dd></div>
     </dl>
-    <p class="billing-tip">例如：暂占 2,600 积分，实际使用 2,400 积分，剩余 200 积分退回原批次。已过期的积分不再可用。</p>
+    <p class="billing-tip">未使用的暂占积分退回原批次。已过期的积分不再可用。</p>
     <template #footer>
       <button type="button" class="btn-modal-ghost" @click="showRunningTasks">查看相关记录</button>
       <button type="button" class="btn-modal-primary" @click="heldOpen=false">我知道了</button></template>
@@ -284,21 +284,15 @@
     <template #footer><button class="av4-button" type="button" @click="pointsOpen=false">关闭</button></template>
   </AccountModal>
   <AccountModal v-if="billingRulesOpen && !loading && !loadError" class="billing-dialog billing-dialog--wide"
-    title="积分与服务规则" description="先看清报价，再确认执行" expanded @close="billingRulesOpen=false">
+    title="积分使用说明" expanded @close="billingRulesOpen=false">
     <dl class="dialog-facts summary">
-      <div><dt>基础20秒720p视频</dt><dd>标准版纯输出 2,400积分</dd></div>
-      <div><dt>独立图片 / 五图图片部分</dt><dd>50 / 250积分</dd></div>
-      <div><dt>增购价格</dt><dd>{{ topUpRate ? topUpRate+'元/积分；基础20秒视频折合'+money(topUpRate*2400) : '以可用积分包报价为准' }}</dd></div>
       <div><dt>套餐积分</dt><dd>按服务月发放，当月有效</dd></div>
       <div><dt>增购积分</dt><dd>12个自然月有效，需有效正式订阅</dd></div>
     </dl>
-    <p class="dialog-note">每项业务按执行前报价核算；参考输入、文案、分析等收费环节可能增加积分。复刻按实际收费环节合计，不按固定倍数计费。</p>
-    <p class="dialog-note">推荐、盯盘中的计费模型任务也消耗积分，普通浏览不扣分。新任务不预扣、不冻结，按成功交付的实际用量扣分，不超过已确认的计费上限；未交付不扣分，平台原因重试不重复收费。</p>
-    <p class="dialog-note">模型切换导致费用增加时，重新确认预算。已售权益及任务报价按确认版本执行。</p>
-    <details class="dialog-extra"><summary>计费明细与常见问题</summary>
+    <p class="dialog-note">未交付不扣分，平台原因重试不重复扣分。超出已确认的预算时，需重新确认。</p>
+    <details class="dialog-extra"><summary>常见问题</summary>
       <dl class="billing-rules">
-        <div><dt>基础素材如何计费？</dt><dd>HappyWan 720p：标准版输入和输出均为 120 积分/秒，优速版输入 108、输出 180 积分/秒。只计实际视频用量，独立旁白按实际语音合成费用除以 0.004 向上取整。</dd></div>
-        <div><dt>实际用量超过余额怎么办？</dt><dd>本次正常交付，余额可以为负。充值先抵欠分，未还清的部分继续保留；余额大于 0 后可发起新的计费任务。</dd></div>
+        <div><dt>实际用量超过余额怎么办？</dt><dd>本次正常交付，余额可以为负。充值先抵欠分，未还清的部分继续保留；余额大于 0 后可发起需要积分的新任务。</dd></div>
         <div v-for="item in billingQuestions" :key="item.title"><dt>{{ item.title }}</dt><dd>{{ item.answer }}</dd></div>
       </dl>
     </details>
@@ -400,7 +394,6 @@ function selectTab(tab: string) {
   if(route.hash!==hash) void router.replace({query:route.query,hash});
   window.scrollTo(0,0);
 }
-const topUpRate=ref<number>();
 const topUpLine=ref('增购不增加账户或成员名额，不延长服务期。');
 const batchOpen=ref(false),heldOpen=ref(false);
 const pointsOpen=ref(false),rechargeOpen=ref(false),detailOrder=ref<string>();
@@ -441,8 +434,8 @@ const currentHint=computed(()=>{
   if(expired.value)return '订阅已到期，请续订后继续使用。原广告可能仍在消耗，订阅到期不会自动停投。';
   if(!hasCurrentSubscription.value)return canTrial.value?'可购买7天体验，或直接选择正式套餐。':'选择正式套餐，开通后即可使用。';
   if(trial.value)return '体验剩余 '+sub.value?.remainingDays+' 天，体验积分于 '+date(currentEndsAt.value)+' 到期，不结转。';
-  if(workspace.value?.wallet && workspace.value.wallet.available<=0)return '不需积分的功能仍可使用，新的计费任务需先补充积分。';
-  return '套餐提供持续投放经营服务；生成、复刻及其他计费模型任务按积分使用。';
+  if(workspace.value?.wallet && workspace.value.wallet.available<=0)return '不需积分的功能仍可使用，需要积分的新任务请先补充积分。';
+  return '生成、复刻、推荐和盯盘等任务共用套餐积分。';
 });
 const canSeeBalance=computed(() => canManage.value || user.me?.memberRole === 'FINANCE' || user.me?.memberRoles?.includes('FINANCE'));
 const pendingOrder=ref<OrderView|null>(null),checkoutOrder=ref<string>(),checkoutCancel=ref(false),billRefresh=ref(0);
@@ -508,12 +501,12 @@ const manageOpen=ref(false), manageOptions=ref<RetentionOptions>(), scheduledRet
 const manageOrder=ref<string>(), manageError=ref(''),manageBusy=ref<'load'|'save'|'cancel'>();
 function planNotes(sku:ContractSku) {
   if(sku.code==='P0')return {intro:'7天体验投放经营流程',title:'先体验，再决定',
-    description:'素材、复刻与其他计费任务共享'+formatCount(sku.monthlyPoints)+'积分。',points:'小成本体验'};
+    description:'生成、复刻等任务共享'+formatCount(sku.monthlyPoints)+'积分。',points:'小成本体验'};
   const base=sku.code==='P1'||sku.code==='E1';
   return {
     intro:formatCount(sku.accounts)+'个广告账户 · '+(sku.series==='TEAM'?formatCount(sku.members)+'人协作':'个人经营投放'),
     title:base?'适合持续开展投放经营':sku.code===recommendedCode.value?'为持续投放经营而设计':'适合高频开展投放经营',
-    description:'同一租户共用积分；素材之外的计费模型任务也会使用积分。',
+    description:'同一服务下的任务共用积分。',
     points:base?'积分基准':undefined,
   };
 }
@@ -524,7 +517,7 @@ function pointRatio(sku: ContractSku) {
     ? (sku.monthlyPoints/baseline.monthlyPoints).toLocaleString('zh-CN',{minimumFractionDigits:1,maximumFractionDigits:1}) : '';
 }
 const purchaseQuestions = [
-  {title:'积分不只用于生成视频？',answer:'生成、复刻及推荐、盯盘中的计费模型任务共用积分；无模型调用的普通查看不扣分。'},
+  {title:'哪些任务会使用积分？',answer:'生成、复刻、智能推荐和盯盘等任务共用积分，普通浏览不消耗积分。'},
   {title:'年付积分何时到账？',answer:'每服务月发放，当月有效，不一次发放全年积分。'},
   {title:'为什么增购不能替代套餐？',answer:'订阅提供持续经营服务与账户、成员容量；增购只补充积分。'},
   {title:'不再使用后如何退款？',answer:'已使用当月不作普通退订退款；未来未开始服务月按实付分摊退款，法定及平台未履约例外保留。'},
@@ -580,12 +573,8 @@ async function reload(){
       if(experience)onPlan(experience);
     }
     void readOverview();
-    topUpRate.value=undefined;
     if(canTopUp.value)void getRechargeCatalog().then(catalog=>{
       if(catalog.pending?.cancellationRequested)cancellingRecharge.value=catalog.pending.orderId;
-      const first=catalog.options[0];
-      if(first && first.points>0 && catalog.options.every(o=>o.points>0 && o.priceFen*first.points===first.priceFen*o.points))
-        topUpRate.value=Number((first.priceFen/100/first.points).toFixed(6));
       if(catalog.options.length)topUpLine.value=catalog.options.map(item=>money(item.priceFen/100)+' / '+formatCount(item.points)+'积分').join('　·　');
     }).catch(()=>{ /* The cashier has a separate retry state. */ });
     await user.loadMe();

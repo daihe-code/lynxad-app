@@ -156,8 +156,6 @@ public class CreationState {
         public int preparationRetries;
         // Read-time projection: settlement can complete after the material is available.
         public transient BigDecimal chargedPoints;
-        public transient Integer billedSeconds;
-        public transient String pointsPerSecond;
         public JsonNode engineRequest;
     }
     public List<Material> materials = new ArrayList<>();

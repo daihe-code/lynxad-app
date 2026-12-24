@@ -28,12 +28,16 @@ class ApprovedCheckoutRulesTest {
             var rules = context.getBean(CheckoutRules.class);
             var published = rules.published();
             assertEquals("subscription-terms-v4.1", published.version());
-            assertEquals("3c70b72bb395b82c7116ddbb95f9d5968e2e3ff045992179d85affa68f509fcd", published.digest());
+            assertEquals("3f2c8b753249ba74c53eac7d75a7a153822841124ba10f6b80605f643be974a7", published.digest());
             assertTrue(published.service().startsWith("拾个向付费服务协议\n"));
             assertTrue(published.refund().startsWith("拾个向订阅与退款规则\n"));
             assertTrue(published.points().contains("不预扣、不冻结"));
             assertTrue(published.points().contains("下次充值先抵欠分"));
             assertFalse(published.points().contains("最多扣至 0"));
+            assertTrue(published.points().contains("任务积分以确认的报价为准。"));
+            assertTrue(published.points().contains("已确认的最高扣分额不会事后上调"));
+            for (var internal : List.of("每秒", "每张", "向上取整", "720p", "换算口径"))
+                assertFalse(published.points().contains(internal));
             var accepted = published.version() + ":" + published.digest();
             db.execute("""
                     CREATE TABLE billing_contract_quote (tenant_id VARCHAR, id VARCHAR, buyer_id VARCHAR,
@@ -71,7 +75,7 @@ class ApprovedCheckoutRulesTest {
     }
 
     @Test void unapprovedOverridesDoNotPublishAnyTerms() {
-        for (String override : List.of("point-terms=unapproved", "refund-terms=", "v41-rules-digest=")) {
+        for (String override : List.of("v41-rules-digest=3c70b72bb395b82c7116ddbb95f9d5968e2e3ff045992179d85affa68f509fcd", "point-terms=unapproved", "refund-terms=", "v41-rules-digest=")) {
             config.withPropertyValues("lynx.ad.billing." + override).run(context ->
                     assertNull(context.getBean(CheckoutRules.class).published().digest()));
         }

@@ -194,7 +194,7 @@ export function pointsBalanceWarning(access?: GenerationAccess) {
     const debt = Math.abs(access.availablePoints).toLocaleString('zh-CN', { maximumFractionDigits: 4 });
     return `积分不足，当前欠 ${debt} 积分。充值将先抵扣所欠积分，余额大于 0 后可发起新任务。`;
   }
-  if (access.balanceStatus === 'LOW') return '积分余额较低，本次按实际生成量扣分，超出余额的部分将在充值时抵扣。';
+  if (access.balanceStatus === 'LOW') return '积分余额较低，超出余额的部分将在充值时抵扣。';
   return access.balanceStatus === 'EMPTY' ? '积分不足，请充值后再发起生成任务。' : '';
 }
 export const getGenerationAccess = (signal?: AbortSignal) =>

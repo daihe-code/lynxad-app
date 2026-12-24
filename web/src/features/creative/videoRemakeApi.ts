@@ -8,7 +8,6 @@ export interface RemakeCapability {
   subscribed: boolean;
   balanceStatus?: 'SUFFICIENT' | 'LOW' | 'EMPTY';
   availablePoints?: number;
-  pointsPerSecond?: Partial<Record<'720p' | '1080p' | 'input720p' | 'narration' | 'montage', number>>;
   kling4Available?: boolean;
   museAvailable?: boolean;
   modelProfile?: string;
@@ -75,7 +74,7 @@ export interface RemakeTask {
   coverUrl?: string;
   adNotices?: string[];
   outputSpec?: RemakeVideoSpec;
-  quote?: { points: number; pointsPerSecond?: number };
+  quote?: { points: number };
 }
 
 export interface RemakeInput {
@@ -122,6 +121,8 @@ export interface RemakeLinkImport {
 }
 
 export const getRemakeCapability = () => apiGet<RemakeCapability>(root + '/capability', quiet);
+export const getRemakeEstimate = (params: { seconds: number; resolution: number; mode: string; audio: string }, signal: AbortSignal) =>
+  apiGet<{ points: number | null }>(root + '/estimate', { ...quiet, params, signal });
 export const listRemakes = () => apiGet<RemakeTask[]>(root, quiet);
 export const getRemake = (id: string) => apiGet<RemakeTask>(root + '/' + encodeURIComponent(id), quiet);
 export interface RemakeResumeQuote {

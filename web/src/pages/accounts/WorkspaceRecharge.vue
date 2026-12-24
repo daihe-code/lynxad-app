@@ -10,7 +10,6 @@
           <el-radio v-for="option in options" :key="option.code" :value="option.code" border>
             <span class="option-points">{{ number(option.points) }}<small> 积分</small></span>
             <span class="option-amount">¥{{ (option.priceFen/100).toLocaleString('zh-CN',{minimumFractionDigits:2}) }}</span>
-            <small>约{{ Math.floor(option.points/2400) }}条基础20秒视频</small>
           </el-radio>
         </el-radio-group>
         <template v-if="selectedOption">
@@ -21,7 +20,6 @@
               <dt>预计抵扣后余额</dt><dd>{{ number(balance+selectedOption.points) }} 积分</dd>
             </template>
             <dt>积分有效期</dt><dd>购买成功到账起{{ selectedOption.validityMonths }}个自然月</dd>
-            <dt>基础视频参考量</dt><dd>{{ Math.floor(selectedOption.points/2400) }}条20秒720p视频（标准版纯输出）</dd>
           </dl>
           <div class="cashier-notice">
             <h4>购买须知</h4>

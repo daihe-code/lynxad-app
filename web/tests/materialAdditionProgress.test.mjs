@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { additionProgress, additionCharge, additionBilling, additionMetadata, additionFailure, prepareAddition } from '../src/features/delivery/materialAdditionProgress.ts';
+import { additionProgress, additionBilling, additionMetadata, additionFailure, prepareAddition } from '../src/features/delivery/materialAdditionProgress.ts';
 import { batchGenerationRunning, activeGenerationAddition } from '../src/features/delivery/generationSelection.ts';
 
 const job = { id: 'new', productId: 'p2', type: 'VIDEO', status: 'RUNNING' };
@@ -84,12 +84,11 @@ test('历史计数、其他商品、其他类型及尚未入库的素材不能�
   assert.equal(additionProgress(state({status:'SUCCEEDED'},[material]),'new').result.id,'video');
 });
 
-test('单条视频、商品卡、图文分别使用本次类型和对应计费口径，失败不透出技术信息', () => {
+test('单条视频、商品卡、图文只展示本次类型和进度，失败不透出技术信息', () => {
   for (const [type, name] of Object.entries({VIDEO:'视频',IMAGE:'图片',CAROUSEL:'图文'})) {
     const view = additionProgress(state({type}), 'new');
     assert.equal(view.label, name + '生成中');
-    assert.match(additionCharge(type), type === 'VIDEO' ? /标准版 120 .*优速版 180/ : /50 积分\/张/);
-    assert.equal(additionCharge(type).includes('独立旁白'), type === 'VIDEO');
+    assert.doesNotMatch(view.detail, /积分|计费|HappyWan/);
     const failed = additionProgress(state({type, status:'FAILED', error:'ReadError'}), 'new');
     assert.equal(failed.label,'生成失败');
     assert.doesNotMatch(failed.detail,/ReadError/);
@@ -106,8 +105,8 @@ test('成功弹框只展示真实结算，时长、画幅和张数取自本次�
   assert.equal(additionMetadata({...material,type:'IMAGE'},{width:900,height:1200}), '图片 · 900 × 1200 · 3:4');
   assert.equal(additionMetadata({...material,type:'IMAGE'}), '图片');
   assert.deepEqual(additionBilling({...job,chargedPoints:1170,billedSeconds:18,pointsPerSecond:'65.0000'}),
-    {label:'本次扣除：1,170 积分',detail:'18秒 × 65积分/秒'});
-  assert.equal(additionBilling({...job,chargedPoints:100,billedSeconds:18,pointsPerSecond:'65'}).detail,'');
+    {label:'本次扣除：1,170 积分'});
+  assert.equal(additionBilling({...job,chargedPoints:100,billedSeconds:18,pointsPerSecond:'65'}).detail,undefined);
   assert.match(additionBilling({...job,status:'FAILED'}).label,/待确认/);
   assert.match(additionBilling({...job,chargedPoints:0}).label,/未扣除/);
   assert.doesNotMatch(additionFailure({...job,error:'ReadError 403'}).join(''),/ReadError|403/);

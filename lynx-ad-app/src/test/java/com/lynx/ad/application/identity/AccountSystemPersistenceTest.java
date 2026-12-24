@@ -14,6 +14,8 @@ import com.lynx.ad.modules.billing.application.*;
 import com.lynx.ad.modules.billing.domain.model.*;
 import com.lynx.ad.modules.billing.domain.port.*;
 import com.lynx.ad.modules.tenant.application.*;
+import com.lynx.ad.common.security.MemberRole;
+import com.lynx.ad.modules.tenant.api.WorkspaceController;
 import com.lynx.ad.modules.tenant.infrastructure.persistence.InboxOutboxStore;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -608,7 +610,7 @@ public class AccountSystemPersistenceTest {
             assertEquals("0",detail.reserved());
             assertEquals("0",detail.released());
             assertEquals("3",detail.items().getFirst().points());
-            // Only customer-facing quantities belong in the service summary, not ceilings or cost units.
+            // Historical charge data is retained internally but must not reach the customer.
             f.jdbc.update("UPDATE workspace_generation_charge SET rates_json=? WHERE task_key=(SELECT task_key FROM point_reservation WHERE id=?)",
                     """
                     {"requested":{"video_second":20,"image_unit":5,"happywan_points":3200,"narration":10},"rateVersion":"snapshot"}
@@ -616,6 +618,10 @@ public class AccountSystemPersistenceTest {
             var quoted=batchQuery.task(new PointTaskReport.Scope("a","a"),id);
             assertEquals(java.util.Map.of("video_second",20,"image_unit",5),quoted.requested());
             assertEquals("snapshot",quoted.rateVersion());
+            var payload=rec.json.valueToTree(quoted);
+            assertEquals("10",payload.path("quoted").asText());
+            assertEquals("3",payload.path("charged").asText());
+            for (var field:List.of("items","requested","rateVersion")) assertFalse(payload.has(field));
             assertThrows(BizException.class,()->batchQuery.task(new PointTaskReport.Scope("a","b"),id));
         }
     }
@@ -1059,6 +1065,16 @@ public class AccountSystemPersistenceTest {
         assertEquals("remake:task-a", expense.reference());
         assertEquals("1001", expense.advertiserId());
         assertEquals(List.of(new GenerationCharges.SettledItem(WorkspacePricing.REMAKE_1080P_SECOND, 3, "60", "180")), expense.items());
+        var access = mock(WorkspaceAccess.class);
+        when(access.require(MemberRole.OWNER, MemberRole.FINANCE))
+                .thenReturn(new WorkspaceAccess.Membership("m", "a", "a", MemberRole.OWNER, 1));
+        var controller = new WorkspaceController(null, access, null, null, null, null, ledger);
+        var history = controller.pointHistory("child", PointLedgerService.Kind.SETTLE, 1, null, null).data();
+        var publicRow = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
+                .valueToTree(history.records().getFirst());
+        assertEquals(expense.amount(), publicRow.path("amount").asText());
+        assertEquals(expense.reference(), publicRow.path("reference").asText());
+        assertFalse(publicRow.has("items"));
         assertEquals("0.0000", ledger.netConsumptionByAccount("a").get("child"));
         assertTrue(ledger.netConsumptionByAccount("b").isEmpty());
         f.jdbc.update("UPDATE point_ledger SET created_at=? WHERE tenant_id='a' AND event_type='SETTLE'",

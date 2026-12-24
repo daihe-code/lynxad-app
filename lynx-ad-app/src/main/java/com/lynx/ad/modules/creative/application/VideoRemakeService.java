@@ -108,10 +108,10 @@ public class VideoRemakeService {
         this.json = json;
     }
 
-    public record Capability(boolean ready, boolean subscribed, String balanceStatus, BigDecimal points,
+    public record Capability(boolean ready, boolean subscribed, String balanceStatus,
                              boolean kling4Available, BigDecimal availablePoints, boolean sourceMatchingHd,
                              boolean sourceMatchingAvailable, boolean sourcePeopleSupported, boolean productPeopleSupported,
-                             Map<String, BigDecimal> pointsPerSecond, boolean museAvailable, String modelProfile,
+                             boolean museAvailable, String modelProfile,
                              boolean cardModelSupported, boolean cardFallbackSupported, boolean alternateCardSupported,
                              boolean platformOverlaySupported) {}
     public record Upload(String requestId, String mediaType, String filename, long size, String sha256) {}
@@ -186,7 +186,7 @@ public class VideoRemakeService {
     public record ContinueCheckpoint(String checkpoint, BigDecimal points) {}
     public record CheckpointQuote(String checkpoint, int retainedSeconds, int remainingSeconds, int totalSeconds,
                                   int remainingImages, BigDecimal points, boolean referenceRepair) {}
-    public record RemakeQuote(BigDecimal points, BigDecimal pointsPerSecond) {}
+    public record RemakeQuote(BigDecimal points) {}
     public record RequestedSound(String audio, boolean reuseMusic, boolean reuseSinging, boolean reuseVoice) {}
     public record SourceIssue(String subject, String reason, Integer image) {}
     public record View(String id, String product, String phase, String stage, String error, Instant createdAt,
@@ -199,38 +199,56 @@ public class VideoRemakeService {
     private record RemakeCharge(Map<String,Integer> units, RemakeQuote quote) {
         RemakeCharge(String kind, int quantity, BigDecimal rate, int images, BigDecimal imageRate) {
             this(images>0 ? Map.of(kind,quantity,WorkspacePricing.IMAGE_UNIT,images) : Map.of(kind,quantity),
-                    new RemakeQuote(rate.multiply(BigDecimal.valueOf(quantity)).add(imageRate.multiply(BigDecimal.valueOf(images))),
-                            "video".equals(kind)?null:rate));
+                    new RemakeQuote(rate.multiply(BigDecimal.valueOf(quantity)).add(imageRate.multiply(BigDecimal.valueOf(images)))));
         }
+    }
+
+    public record Estimate(BigDecimal points) {}
+
+    // Preview only: no reservation or generation. The accepted task quote remains authoritative.
+    public Estimate estimate(String tenant, int seconds, int resolution, String mode, String audio) {
+        if (seconds < 4 || seconds > 120 || (resolution != 720 && resolution != 1080)
+                || !Set.of("auto", "edit", "reference", "idea", "montage").contains(mode)
+                || !Set.of("auto", "native", "silent", "narration").contains(audio))
+            throw new BizException(400, "请检查成片设置");
+        if (!charges.access(tenant).enabled()) return new Estimate(null);
+        JsonNode status;
+        try {
+            status = engine.remake("GET", "/capabilities", null);
+        } catch (RemakeEngineError ex) {
+            return new Estimate(null);
+        }
+        if (!status.path("ready").asBoolean() || !status.path("review_worker_ready").asBoolean()) return new Estimate(null);
+        var duration = BigDecimal.valueOf(seconds);
+        if (!HAPPYWAN.equals(status.path("model_profile").asText())) {
+            String kind = resolution == 1080 ? WorkspacePricing.REMAKE_1080P_SECOND : WorkspacePricing.REMAKE_720P_SECOND;
+            return new Estimate(pricing.rate(kind).multiply(duration));
+        }
+        String model = status.path("video_model").asText();
+        if (resolution != 720 || !Set.of("happywan", "happywan-prime").contains(model)) return new Estimate(null);
+        var input = "idea".equals(mode) ? BigDecimal.ZERO : duration;
+        var output = "montage".equals(mode) ? pricing.rate(WorkspacePricing.REMAKE_720P_SECOND).multiply(duration)
+                : pricing.rate(MediaCost.HAPPY).multiply(BigDecimal.valueOf(MediaCost.video(model, resolution, input, duration)));
+        var voice = Set.of("auto", "narration").contains(audio) ? MediaCost.voiceLimit(seconds) : 0;
+        return new Estimate(output.add(BigDecimal.valueOf(voice)));
     }
 
     public Capability capability(String tenant) {
         var membership = charges.access(tenant);
-        var rate = pricing.rate("video");
-        if (!membership.enabled()) return new Capability(false, false, null, rate, false, null, false, false, false, false, Map.of(), false, null, false, false, false, false);
-        var pointsPerSecond = Map.of("720p", pricing.rate(WorkspacePricing.REMAKE_720P_SECOND),
-                "1080p", pricing.rate(WorkspacePricing.REMAKE_1080P_SECOND));
+        if (!membership.enabled()) return new Capability(false, false, null, false, null, false, false, false, false, false, null, false, false, false, false);
         try {
             var status = engine.remake("GET", "/capabilities", null);
-            String model=status.path("video_model").asText();
-            if(HAPPYWAN.equals(status.path("model_profile").asText()) && Set.of("happywan","happywan-prime").contains(model)) {
-                pointsPerSecond=Map.of("720p", BigDecimal.valueOf(MediaCost.video(model,720,BigDecimal.ZERO,BigDecimal.ONE)),
-                        "input720p", BigDecimal.valueOf(MediaCost.video(model,720,BigDecimal.ONE,BigDecimal.ONE)
-                                -MediaCost.video(model,720,BigDecimal.ZERO,BigDecimal.ONE)),
-                        "montage", pricing.rate(WorkspacePricing.REMAKE_720P_SECOND),
-                        "narration", BigDecimal.valueOf(MediaCost.voiceLimit(1)));
-            }
             return new Capability(status.path("ready").asBoolean() && status.path("review_worker_ready").asBoolean(),
-                    true, membership.balanceStatus().name(), rate, status.path("kling_4_available").asBoolean(),
+                    true, membership.balanceStatus().name(), status.path("kling_4_available").asBoolean(),
                     membership.availablePoints(), status.path("source_matching_hd").asBoolean(),
                     status.path("source_matching_available").asBoolean(), status.path("source_people_supported").asBoolean(),
-                    status.path("product_people_supported").asBoolean(), pointsPerSecond,
+                    status.path("product_people_supported").asBoolean(),
                     status.path("muse_available").asBoolean(), status.path("model_profile").asText(null),
                     status.path("card_model_supported").asBoolean(), status.path("card_fallback_supported").asBoolean(),
                     status.path("alternate_card_supported").asBoolean(), status.path("platform_overlay_supported").asBoolean());
         } catch (RemakeEngineError ex) {
-            return new Capability(false, true, membership.balanceStatus().name(), rate, false,
-                    membership.availablePoints(), false, false, false, false, pointsPerSecond, false, null, false, false, false, false);
+            return new Capability(false, true, membership.balanceStatus().name(), false,
+                    membership.availablePoints(), false, false, false, false, false, null, false, false, false, false);
         }
     }
 
@@ -662,7 +680,7 @@ public class VideoRemakeService {
             }
         } else if (task.confirmation() != null && (finished || "GENERATING".equals(task.phase()))) {
             var reserved = charges.quote(tenant, chargeKey(task));
-            if (reserved != null) quote = new RemakeQuote(reserved.total(), null);
+            if (reserved != null) quote = new RemakeQuote(reserved.total());
         }
         return new View(task.id(), task.product(), task.phase(), progressStage(task, data), publicTaskError(task),
                 task.createdAt(), task.asset(), data.get("plan"), finished ? result.path("video_url").asText(null) : null,
@@ -788,7 +806,7 @@ public class VideoRemakeService {
                 int voiceLimit=MediaCost.voiceLimit(cap.intValue());
                 if(voice)total=total.add(BigDecimal.valueOf(voiceLimit));
                 return new RemakeCharge(voice?Map.of(key,quantity,MediaCost.NARRATION,voiceLimit):Map.of(key,quantity),
-                        new RemakeQuote(total,null));
+                        new RemakeQuote(total));
             }
             return new RemakeCharge(kind, cap.intValue(), pricing.rate(kind), 0, BigDecimal.ZERO);
         }

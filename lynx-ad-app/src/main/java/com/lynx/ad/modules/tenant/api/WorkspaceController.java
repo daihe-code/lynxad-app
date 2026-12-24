@@ -49,13 +49,25 @@ public class WorkspaceController {
     @GetMapping("/current/points") public ApiResponse<?> ledger(@RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize) {
         var member=access.require(MemberRole.OWNER,MemberRole.FINANCE);return ApiResponse.ok(points.ledger(member.tenantId(),page,pageSize));
     }
+    // The admin ledger also carries per-unit settlement details. Only expose the transaction summary here.
+    public record LedgerRow(String id, PointLedgerService.Kind kind, String amount, String availableChange,
+                            PointLedgerService.Account account, String reference, java.time.Instant createdAt, String advertiserId) {
+        static LedgerRow from(PointLedgerService.Entry entry) {
+            return new LedgerRow(entry.id(), entry.kind(), entry.amount(), entry.availableChange(), entry.account(),
+                    entry.reference(), entry.createdAt(), entry.advertiserId());
+        }
+    }
+    public record LedgerHistory(List<LedgerRow> records, List<PointLedgerService.Account> accounts,
+                                int page, boolean hasMore, String netConsumed) {}
     @GetMapping("/current/points/history")
-    public ApiResponse<PointLedgerService.Page> pointHistory(@RequestParam(required = false) String account,
+    public ApiResponse<LedgerHistory> pointHistory(@RequestParam(required = false) String account,
             @RequestParam(required = false) PointLedgerService.Kind kind, @RequestParam(defaultValue = "1") int page,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         var member = access.require(MemberRole.OWNER, MemberRole.FINANCE);
-        return ApiResponse.ok(pointLedger.history(member.tenantId(), account, kind, page, from, to));
+        var history = pointLedger.history(member.tenantId(), account, kind, page, from, to);
+        return ApiResponse.ok(new LedgerHistory(history.records().stream().map(LedgerRow::from).toList(),
+                history.accounts(), history.page(), history.hasMore(), history.netConsumed()));
     }
     public record ClientRequest(String name) {}
     public record AssignRequest(String clientSpaceId) {}

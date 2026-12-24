@@ -13,7 +13,6 @@
     <div><strong>{{ formatCount(sku.monthlyPoints) }}</strong><span>积分 / {{ trial ? '7天' : '服务月' }}</span></div>
   </div>
   <dl class="cashier-facts">
-    <dt>基础20秒视频参考量</dt><dd>{{ Math.floor(sku.monthlyPoints/2400) }}条，全部积分用于标准版720p纯输出时</dd>
     <dt>生效时间</dt><dd>{{ next ? time(quote.startsAt).slice(0,16)+' 起，当前合同不变' : '付款成功并开通后' }}</dd>
     <template v-if="upgrade">
       <dt>本期剩余时间</dt><dd>{{ remaining }}，按剩余时间补差</dd>

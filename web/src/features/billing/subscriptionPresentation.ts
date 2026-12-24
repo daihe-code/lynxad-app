@@ -77,15 +77,12 @@ export function benefitRows(series: ContractSeries, plans: readonly ContractSku[
     { label: '成员名额（含所有者）', values: plans.map(sku => `${formatCount(sku.members)} 人`) },
   ];
   if (plans.some(sku => sku.version === 'subscription-v4.1')) {
-    const units = (cost: number, suffix: string) => plans.map(sku => '约' + Math.floor(sku.monthlyPoints / cost) + suffix);
     return [
       { label: '每服务月积分', values: plans.map(sku => formatCount(sku.monthlyPoints) + (sku.code === 'P0' ? ' / 7天' : '')) },
       { label: '可接入广告账户', values: plans.map(sku => formatCount(sku.accounts) + '个') },
       { label: '使用人数（含所有者）', values: plans.map(sku => formatCount(sku.members) + '人') },
-      { label: '标准版 720p 纯输出 20 秒', values: units(2400, '条') },
-      { label: '独立图片', values: units(50, '张') },
-      { label: '五图图文图片部分', values: units(250, '套') },
-      { label: '推荐、盯盘等模型任务', values: plans.map(() => '按任务报价使用积分') },
+      { label: '智能生成与爆款复刻', values: plans.map(() => '按积分使用') },
+      { label: '持续盯盘与自动优化', values: plans.map(sku => sku.monitoring ? '包含' : '不包含') },
       { label: '积分增购', values: plans.map(sku => sku.code === 'P0' ? '暂不开放' : '有效订阅内支持') },
     ];
   }

@@ -126,10 +126,9 @@ public record CreationView(
         return java.util.Map.copyOf(result);
     }
     public record AdditionView(String id,String productId,String type,String description,String status,
-                               String createdAt,String materialId,String error,java.math.BigDecimal chargedPoints,
-                               Integer billedSeconds,String pointsPerSecond) {
+                               String createdAt,String materialId,String error,java.math.BigDecimal chargedPoints) {
         static AdditionView of(CreationState.GenerationAddition r,boolean systemIssue){return new AdditionView(r.id,r.productId,r.type,r.description,r.status,r.createdAt,r.materialId,
-                systemIssue?null:"FAILED".equals(r.status)?failureReason(r.error):r.error,r.chargedPoints,r.billedSeconds,r.pointsPerSecond);}
+                systemIssue?null:"FAILED".equals(r.status)?failureReason(r.error):r.error,r.chargedPoints);}
         private static String failureReason(String error) {
             if(error==null)return GENERATION_FAILED;
             if(error.contains("积分不足")||error.contains("余额不足"))return "可用积分不足";

@@ -50,7 +50,7 @@ lynx:
   ad:
     billing:
       # Reviewed version and three verbatim bodies. Missing or modified terms must block new checkout.
-      v41-rules-digest: "3c70b72bb395b82c7116ddbb95f9d5968e2e3ff045992179d85affa68f509fcd"
+      v41-rules-digest: "3f2c8b753249ba74c53eac7d75a7a153822841124ba10f6b80605f643be974a7"
       approved-refund-wechat-mch-id: ${LYNXAD_APPROVED_REFUND_WECHAT_MCH_ID:}
       approved-refund-alipay-seller-id: ${LYNXAD_APPROVED_REFUND_ALIPAY_SELLER_ID:}
       reconciliation:
