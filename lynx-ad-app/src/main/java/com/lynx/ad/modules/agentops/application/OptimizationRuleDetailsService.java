@@ -60,12 +60,12 @@ public class OptimizationRuleDetailsService {
         if(transfer)limits.add("转投后须核对规则");
         if(!enabled && view.policy().rules()!=null)limits.add("经营规则已暂停，广告状态不变");
         if(view.pendingRules()!=null)limits.add("待生效修改未应用，需重新核对");
-        var checks=OptimizationPatrol.checks(view.result(),stopped,!enabled || OptimizationStore.lifecycleHold(view.holdReason()) && !OptimizationStore.WRITE_HOLD.equals(view.holdReason()));
+        var checks=OptimizationPatrol.checks(view.result(),stopped,!enabled || OptimizationStore.lifecycleHold(view.holdReason()) && !OptimizationStore.WRITE_HOLD.equals(view.holdReason()),view.policy().rules());
+        boolean delivering=view.result()!=null && "DELIVERING".equals(view.result().path("plan_status").asText());
         for(var c:checks){
-            if(c.code().equals("SPEND") && c.status().equals("PARTIAL"))limits.add("缺少可靠分钟消耗，跑飞判断不可用；当天金额保护独立检查");
-            if(c.code().equals("SPEND") && c.status().equals("WAITING"))limits.add("当天实际消耗待核实，不能据此自动暂停");
-            if(c.code().equals("ROI") && c.status().equals("WAITING"))limits.add("净成交样本或回传不足，ROI 判断受限，暂不新增投入");
-            if(c.status().equals("ISSUE"))limits.add(c.result());
+            if(c.status().equals("ISSUE") || delivering && (
+                    c.code().equals("SPEND") && (c.status().equals("PARTIAL") || c.status().equals("WAITING"))
+                    || c.code().equals("ROI") && c.status().equals("WAITING")))limits.add(c.result());
         }
         var pending=segment(errors,"操作核实",()->journal.rulePending(tenantId,planId),List.<OptimizationAutomationStore.Event>of());
         var actions=segment(errors,"待办建议",()->journal.ruleActions(tenantId,planId,view.version()),List.<OptimizationAutomationStore.Event>of());

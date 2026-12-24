@@ -10,29 +10,46 @@ function details() {
     view: { policy: { enabled: true }, result: { complete: true, daily_spend: '0', fetched_at: time } },
     pending: [],
     coverage: [
-      { code: 'DELIVERY', status: 'PARTIAL', result: '部分可用' },
-      { code: 'OBJECTS', status: 'WAITING', result: '无检查' },
+      { code: 'DELIVERY', status: 'PARTIAL', result: '千川显示计划已暂停。本项只查计划，不单独检查店铺和抖音号。' },
+      { code: 'OBJECTS', status: 'WAITING', result: '广告已暂停，盯盘本轮未查素材审核和调控任务。' },
       { code: 'DATA', status: 'PARTIAL', fetchedAt: time },
-      { code: 'SPEND', status: 'PARTIAL' },
+      { code: 'SPEND', status: 'WAITING', result: '广告已暂停，投放后重新收集 10 分钟的消耗和净成交数据，再判断是否跑飞。' },
       { code: 'ROI', status: 'WAITING' },
       { code: 'GROWTH', status: 'WAITING' },
     ],
   };
 }
 
-test('广告手动暂停不等于盯盘暂停；缺少分钟数据不影响当天消耗检查', () => {
+test('广告暂停时不把暂停采样当故障，保留真实检查范围和恢复时长', () => {
   const data = details();
   data.view.result.delivery_pause_source = 'MANUAL';
   const focus = monitoringFocus(data, manual, state, true);
   assert.equal(focus.manual, true);
   assert.equal(focus.frozenDuration, true);
-  assert.match(focus.warning, /当天金额保护的数据检查仍可继续/);
-  assert.deepEqual(focus.conditions.map(c => c.title), ['广告恢复投放', '分钟消耗数据', '成交数据']);
+  assert.equal(focus.warning, '');
+  assert.match(focus.description, /不会自动恢复广告/);
+  assert.deepEqual(focus.conditions.map(c => c.title), ['广告恢复投放']);
+  assert.match(focus.conditions[0].description, /10 分钟/);
   assert.deepEqual(monitoringTodos(data, false, false, [], () => undefined), []);
   const rows = checkRows(data.coverage, data.view.result, true);
-  assert.deepEqual(rows.map(c => c.label), ['待核实', '待核实', '部分可用', '部分可用', '等待投放', '等待投放']);
-  assert.match(rows[2].result, /当日消耗 ¥0；成交数据待更新；报表读取于 12\/15 18:03/);
+  assert.deepEqual(rows.map(c => c.label), ['已查计划', '等待投放', '已读报表', '等待投放', '等待投放', '等待投放']);
+  assert.match(rows[0].result, /不单独检查店铺和抖音号/);
+  assert.match(rows[2].result, /当日消耗 ¥0；报表未返回净成交金额；报表读取于 12\/15 18:03/);
   assert.doesNotMatch(rows[2].result, /更新至|数据截至/);
+});
+
+test('投放时顶部和列表使用同一条具体原因，净成交为零不算缺失', () => {
+  const data = details();
+  data.view.result.daily_net_revenue = '0';
+  const reason = '连续记录还没满 5 分钟，暂不判断跑飞。当日消耗仍按设定金额检查。';
+  data.coverage[3] = {code:'SPEND', status:'PARTIAL', result:reason};
+  const focus = monitoringFocus(data, {group:'DELIVERING'}, {label:'等待数据'}, true);
+  const rows = checkRows(data.coverage, data.view.result);
+  assert.equal(focus.warning, reason);
+  assert.equal(rows[3].result, reason);
+  assert.equal(rows[3].label, '仅查金额');
+  assert.match(rows[2].result, /净成交 ¥0/);
+  assert.equal(monitoringFocus(data, manual, state, true).warning, '');
 });
 
 test('正在盯盘不等于经营数据已齐，也不放宽有效时长条件', () => {

@@ -38,6 +38,47 @@ class OptimizationRulesTest {
         }
         return report;
     }
+    @Test void pausedPlanReportsWhatWasCheckedWithoutImplyingAnAccountFailure() {
+        var p=policy("AUTO_PAUSE");
+        var initial=data("0",null).put("plan_status","PAUSED").put("platform_status","DISABLE")
+            .put("plan_checked_at",now.toInstant().toString()).put("fetched_at",now.toInstant().toString());
+        for (String source:List.of("PROTECTION","MANUAL")) {
+            var paused=OptimizationRulesEvaluator.evaluate(initial.put("delivery_pause_source",source),null,p);
+            var checks=OptimizationPatrol.checks(paused,null,false,p.rules());
+            assertTrue(checks.get(0).result().contains("计划已暂停"));
+            assertTrue(checks.get(0).result().contains("不单独检查店铺和抖音号"));
+            assertTrue(checks.get(1).result().contains("暂停期间不查素材审核"));
+            assertTrue(checks.get(2).result().contains("未返回净成交金额"));
+            var spend=checks.get(3);
+            assertEquals("WAITING",spend.status());
+            assertNull(spend.lastSuccessAt());
+            assertTrue(spend.result().contains("重新收集 5 分钟"));
+            assertTrue(checks.get(4).result().contains("恢复投放后"));
+            assertTrue(checks.get(5).result().contains("暂停期间不建议追加预算"));
+            assertTrue(OptimizationPatrol.checks(paused,"授权失效",false,p.rules()).stream()
+                .allMatch(c->"STOPPED".equals(c.status()) && c.result().equals("授权失效")));
+        }
+        initial.put("platform_status","OFFLINE_BALANCE");
+        assertEquals("广告账户余额不足",OptimizationPatrol.checks(initial,null,false,p.rules()).get(0).result());
+    }
+    @Test void spendCoverageExplainsTheActualMissingMinuteEvidence() {
+        var p=interceptPolicy("CONFIRM","AUTO_PAUSE");
+        java.util.function.Function<JsonNode,OptimizationPatrol.Check> spend=r->OptimizationPatrol.checks(r,null,false,p.rules()).get(3);
+        var ok=series(p,10,0,(i,d)->{});
+        assertEquals("CHECKED",spend.apply(ok).status());
+        var restarted=series(p,10,0,(i,d)->{if(i==2)d.put("observation_interrupted",true);});
+        assertTrue(spend.apply(restarted).result().contains("还没满 5 分钟"));
+        var missing=series(p,10,0,(i,d)->{if(i==2)d.remove("daily_net_revenue");});
+        assertTrue(missing.path("short_window_ready").asBoolean());
+        assertEquals("PARTIAL",spend.apply(missing).status());
+        assertTrue(spend.apply(missing).result().contains("未返回净成交金额"));
+        assertTrue(spend.apply(missing).result().contains("仍按设定金额检查"));
+        var delayed=series(p,10,0,(i,d)->{if(i==2)d.put("fetched_at",now.minusMinutes(4).toInstant().toString());});
+        assertTrue(spend.apply(delayed).result().contains("未能按时"));
+        var corrected=series(p,10,0,(i,d)->{if(i==5)d.put("daily_spend","1");});
+        assertTrue(spend.apply(corrected).result().contains("累计消耗比上次少"));
+        assertTrue(spend.apply(data("0",null).put("complete",false)).result().contains("没查到当日消耗"));
+    }
     @Test void separateAuthorizationAndConfirmationOnlyForVerifiedRunaway() throws Exception {
         var old=json.valueToTree(rules("AUTO_PAUSE"));
         ((ObjectNode)old).remove("runawayAction");

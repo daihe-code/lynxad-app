@@ -264,7 +264,7 @@ public class OptimizationAutomationStore {
         String status=result.path("plan_status").asText();
         if(status.isBlank() || "UNKNOWN".equals(status))return;
         var at=Instant.parse(result.path("plan_checked_at").asText());
-        var checks=com.lynx.ad.modules.agentops.application.OptimizationPatrol.checks(result,null,state.basicOnly());
+        var checks=com.lynx.ad.modules.agentops.application.OptimizationPatrol.checks(result,null,state.basicOnly(),state.policy().rules());
         var signature=hash(encode(List.of(status,result.path("platform_status").asText(),state.basicOnly(),result.path("delivery_pause_source").asText(),
             checks.stream().map(c->List.of(c.code(),c.status(),c.result())).toList())));
         var report=json.createObjectNode().put("activity","PATROL").put("signature",signature)

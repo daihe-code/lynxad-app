@@ -1,5 +1,6 @@
 """Run from web after building. No calls to real advertising accounts."""
 from pathlib import Path
+import sys
 from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
@@ -18,8 +19,11 @@ def check(browser):
     report = dict(state="WAITING_DATA", plan_status="DELIVERING", platform_status="DELIVERY_OK", complete=True,
                   daily_spend="17.18", daily_net_revenue="0", effective_monitoring=False, recommendations=[])
     view = dict(accountId="shop", version=4, bidType="CONSERVATIVE", policy=dict(enabled=True, rules=rules), result=report)
+    reason = "连续记录还没满 10 分钟，暂不判断跑飞。当日消耗仍按设定金额检查。"
+    roi = "有效投放还没满 4 小时，先看是否有曝光和消耗，暂不判断 ROI。"
     coverage = [dict(code="OBJECTS", status="CHECKED", result="素材审核已通过；暂无进行中的调控任务"),
-                dict(code="SPEND", status="PARTIAL"), dict(code="ROI", status="WAITING")]
+                dict(code="SPEND", status="PARTIAL", result=reason), dict(code="ROI", status="WAITING", result=roi)]
+    limitations = [reason, roi]
     errors = []
     saves = []
     def serve(route):
@@ -51,7 +55,7 @@ def check(browser):
             data = dict(view, available=True)
         elif path.endswith("/optimization/details"):
             data = dict(planId="demo", view=view, accountStatus="ACTIVE", revisions=dict(active=dict(number=4)),
-                        pending=[], history=dict(records=[], total=0), coverage=coverage, operations=dict(configure=True))
+                        pending=[], history=dict(records=[], total=0), coverage=coverage, limitations=limitations, operations=dict(configure=True))
         elif path == PLAN:
             data = plan
         elif path.endswith("/plans"):
@@ -67,9 +71,42 @@ def check(browser):
     page.goto(LIST + "?tab=optimization&plan=demo")
     drawer = page.locator(".monitor-details")
     expect(drawer.locator(".heading .badge")).to_have_text("● 盯盘中")
-    expect(drawer.locator(".focus")).to_contain_text("正在积累完整小时")
+    expect(drawer.locator(".focus")).to_contain_text(roi)
+    expect(drawer.locator(".focus .limit")).to_contain_text(reason)
+    expect(drawer.locator(".focus .limit")).not_to_contain_text("查看全部")
     expect(drawer.locator(".checks > div").filter(has_text="素材与调控任务")).to_contain_text("已检查")
     expect(drawer.locator(".rule-summary .title span")).to_have_text("已开启")
+    live_report = report.copy()
+    stamp = "2026-12-24T02:45:00Z"
+    plan["status"] = "PAUSED"
+    report.update(state="PAUSED", plan_status="PAUSED", platform_status="DISABLE", delivery_pause_source="PROTECTION",
+                  daily_spend="0", daily_net_revenue=None, fetched_at=stamp, plan_checked_at=stamp)
+    limitations.clear()
+    coverage = [
+        dict(code="DELIVERY", scope="投放可用性", status="PARTIAL", result="千川显示计划已暂停。本项不单独检查店铺和抖音号。"),
+        dict(code="OBJECTS", scope="素材与调控任务", status="WAITING", result="暂停期间不查素材审核。独立任务请到调控工具查看。"),
+        dict(code="DATA", scope="数据可靠性", status="PARTIAL", fetchedAt=stamp, result="已读到当日消耗，千川报表未返回净成交金额。"),
+        dict(code="SPEND", scope="消耗保护", status="WAITING", result="暂停期间不记录每分钟消耗。恢复投放后重新收集 10 分钟的消耗和净成交数据，再判断是否跑飞。"),
+        dict(code="ROI", scope="目标ROI保护", status="WAITING", result="恢复投放后，按整小时的消耗和净成交金额计算 ROI。"),
+        dict(code="GROWTH", scope="增长机会洞察", status="WAITING", result="暂停期间不建议追加预算。"),
+    ]
+    page.reload()
+    expect(drawer.locator(".focus")).to_contain_text("已因消耗保护暂停")
+    expect(drawer.locator(".focus .limit")).to_have_count(0)
+    checks = drawer.locator(".checks")
+    expect(checks).to_contain_text("不单独检查店铺和抖音号")
+    expect(checks).to_contain_text("当日消耗 ¥0；报表未返回净成交金额")
+    expect(checks).to_contain_text("重新收集 10 分钟")
+    expect(checks).not_to_contain_text("不可用")
+    if len(sys.argv) > 1:
+        checks.scroll_into_view_if_needed()
+        drawer.screenshot(path=sys.argv[1])
+    drawer.get_by_role("button", name="查看检查详情 ›").click()
+    expect(drawer.locator(".coverage")).to_contain_text("重新收集 10 分钟")
+    plan["status"] = "DELIVERING"
+    report = live_report
+    view["result"] = report
+    coverage = []
     view["policy"]["enabled"] = False
     page.reload()
     expect(drawer.locator(".heading .badge")).to_have_text("● 已暂停")

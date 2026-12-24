@@ -427,8 +427,8 @@ const limits = computed(() => {
   const list = data.value?.limitations || [];
   const remaining = runningTasks.value.length && planDisplay.value.group === 'PAUSED'
     ? ['主计划已暂停，仍有 ' + runningTasks.value.length + ' 项独立任务运行，可能继续消耗'] : [];
-  return [...new Set([...remaining, ...list, taskError.value].filter(Boolean).concat(
-    focus.value?.warning && !list.some(item => item.includes('分钟')) ? [focus.value.warning] : []))];
+  return [...new Set([...remaining, ...list, taskError.value, focus.value?.warning || '']
+    .filter(item => item && item !== focus.value?.description))];
 });
 function todoEvidence(id: string) {
   const event = [...(data.value?.pending || []), ...(data.value?.actions || [])].find(item => item.id === id);
@@ -652,7 +652,8 @@ async function loadTasks(forRecovery = false): Promise<boolean> {
   if ((data.value?.view.qcStatus ?? props.plan?.qcStatus) === 'TRANSFER_ARCHIVED') { tasks.value = []; taskError.value = ''; return true; }
   if (props.plan?.smartBidType !== 'SMART_BID_CUSTOM' && data.value?.view.bidType !== 'CUSTOM') return true;
   tasksLoading.value = true;
-  const values = await Promise.allSettled(['一键起量', '素材追投'].map(async kind => (await listControlTasks(props.planId, kind)).map(task => ({ ...task, kind }))));
+  const kinds = ['一键起量', '素材追投'];
+  const values = await Promise.allSettled(kinds.map(async kind => (await listControlTasks(props.planId, kind)).map(task => ({ ...task, kind }))));
   tasksLoading.value = false;
   if (!data.value || disposed || recoveryBlocked.value && !forRecovery) return false;
   if (values.some(value => value.status === 'rejected' && handleAuthorizationFailure(value.reason))) {
@@ -660,7 +661,8 @@ async function loadTasks(forRecovery = false): Promise<boolean> {
     return false;
   }
   tasks.value = values.flatMap(value => value.status === 'fulfilled' ? value.value : []).filter(task => !['FROZEN', 'OFFLINE_TIME', 'OFFLINE_BUDGET', 'DELETED'].includes(task.task_status || ''));
-  taskError.value = values.some(value => value.status === 'rejected') ? '独立任务状态暂未核实，请到调控中查看。' : '';
+  const failed = kinds.filter((_, i) => values[i].status === 'rejected');
+  taskError.value = failed.length ? failed.join('、') + '任务查询失败，请到调控工具查看是否仍在消耗。' : '';
   return !taskError.value;
 }
 function openPauseConfirmation() {

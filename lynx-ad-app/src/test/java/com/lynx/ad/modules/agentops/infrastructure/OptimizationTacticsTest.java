@@ -93,7 +93,7 @@ class OptimizationTacticsTest {
     private OptimizationPatrol.Check objectCheck(JsonNode context) {
         var report=json.createObjectNode();
         report.set("diagnostic_context",context);
-        return OptimizationPatrol.checks(report,null,false).stream().filter(check->check.code().equals("OBJECTS")).findFirst().orElseThrow();
+        return OptimizationPatrol.checks(report,null,false,null).stream().filter(check->check.code().equals("OBJECTS")).findFirst().orElseThrow();
     }
     @Test void patrolSeparatesAuditCoverageFromIndependentTaskRisk() {
         var now=ZonedDateTime.parse("2026-11-23T10:30:00+08:00");
@@ -102,7 +102,7 @@ class OptimizationTacticsTest {
         when(ads.materialReport(c,"11",now.toLocalDate(),now.toLocalDate(),"VIDEO")).thenReturn(List.of(first));
         var partial=objectCheck(gateway.merchantContext(p,now));
         assertEquals("PARTIAL",partial.status());
-        assertTrue(partial.result().contains("素材审核待核实"));
+        assertTrue(partial.result().contains("没查到全部素材的审核结果"));
         when(ads.materialReport(c,"11",now.toLocalDate(),now.toLocalDate(),"VIDEO")).thenReturn(List.of(first,second));
         var complete=objectCheck(gateway.merchantContext(p,now.plusMinutes(11)));
         assertEquals("CHECKED",complete.status());
@@ -115,7 +115,7 @@ class OptimizationTacticsTest {
         when(ads.controls(c,"11")).thenThrow(new IllegalStateException("unavailable"));
         var failed=objectCheck(gateway.merchantContext(p,now.plusMinutes(33)));
         assertEquals("PARTIAL",failed.status());
-        assertTrue(failed.result().contains("调控任务待核实"));
+        assertTrue(failed.result().contains("没查到调控任务列表"));
         var legacy=json.createObjectNode();
         legacy.putArray("tasks");
         assertEquals("WAITING",objectCheck(legacy).status());
@@ -128,7 +128,7 @@ class OptimizationTacticsTest {
         var context=gateway.merchantContext(p,now);
         assertEquals(3,context.path("tasks").size());
         assertEquals("PARTIAL",objectCheck(context).status());
-        assertTrue(objectCheck(context).result().contains("3 项调控任务状态待核实"));
+        assertTrue(objectCheck(context).result().contains("3 项调控任务无法确认是否在运行"));
         assertFalse(context.path("task_risk_known").asBoolean(true));
         assertFalse(context.path("complete").asBoolean(true));
     }

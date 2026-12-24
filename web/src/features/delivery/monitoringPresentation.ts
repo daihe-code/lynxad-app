@@ -25,7 +25,7 @@ function spendText(report?: MonitoringReport) {
 function dataText(check: MonitoringCoverage, report?: MonitoringReport) {
   const stamp = [check.dataAsOf && '数据截至 ' + checkTime(check.dataAsOf),
     check.fetchedAt && '报表读取于 ' + checkTime(check.fetchedAt)].filter(Boolean).join('；');
-  const sales = report?.complete ? (report.daily_net_revenue == null ? '成交数据待更新' : '净成交 ' + amount(report.daily_net_revenue)) : '';
+  const sales = report?.complete ? (report.daily_net_revenue == null ? '报表未返回净成交金额' : '净成交 ' + amount(report.daily_net_revenue)) : '';
   return [spendText(report), sales, stamp].filter(Boolean).join('；') || check.result;
 }
 
@@ -36,21 +36,22 @@ export function checkRows(checks: MonitoringCoverage[], report?: MonitoringRepor
     if (check.status === 'ISSUE' || check.status === 'STOPPED') return row;
     switch (check.code) {
       case 'DELIVERY':
-        if (check.status === 'PARTIAL') return { ...row, label: '待核实', result: '已核实计划状态；店铺、抖音号等关联信息尚未核实完整' };
+        if (check.status === 'PARTIAL') return { ...row, label: '已查计划' };
         break;
       case 'OBJECTS':
         if (taskError) return { ...row, label: '检查受限', tone: 'LIMITED', result: taskError };
+        if (waiting && check.status === 'WAITING') return { ...row, label: '等待投放' };
         break;
       case 'DATA':
-        if (check.status !== 'WAITING') return { ...row, result: dataText(check, report) };
+        if (check.status !== 'WAITING') return { ...row, label: report?.complete ? '已读报表' : row.label, result: dataText(check, report) };
         break;
       case 'SPEND':
-        if (check.status === 'PARTIAL') return { ...row, result: '当天金额数据可读；分钟跑飞判断不可用' };
+        if (waiting) return { ...row, tone: 'WAITING', label: '等待投放' };
+        if (check.status === 'PARTIAL') return { ...row, label: '仅查金额' };
         break;
       case 'ROI':
       case 'GROWTH':
-        if (waiting) return { ...row, tone: 'WAITING', label: '等待投放',
-          result: check.code === 'ROI' ? '恢复投放并满足数据条件后继续判断' : '当前不提出新增投入建议' };
+        if (waiting) return { ...row, tone: 'WAITING', label: '等待投放' };
         if (check.code === 'ROI' && check.status === 'CHECKED' && report?.actual_net_roi != null)
           return { ...row, result: '成熟窗口净成交ROI ' + report.actual_net_roi };
     }
@@ -74,17 +75,19 @@ export function monitoringFocus(data: OptimizationDetails, plan: PlanStatusDispl
   const manual = paused && plan.detail === 'DISABLE' && view.result?.delivery_pause_source === 'MANUAL';
   const protectedPause = paused && plan.detail === 'DISABLE' && view.result?.delivery_pause_source === 'PROTECTION';
   const spend = coverage.find(c => c.code === 'SPEND');
-  const minutesMissing = active && spend?.status === 'PARTIAL';
-  const salesMissing = active && coverage.some(c => c.code === 'DATA' && c.status === 'PARTIAL')
+  const minutesMissing = active && !waiting && spend?.status === 'PARTIAL';
+  const salesMissing = active && !waiting && coverage.some(c => c.code === 'DATA' && c.status === 'PARTIAL')
     && view.result?.daily_net_revenue == null;
   const basic = coverage.find(c => c.code === 'DELIVERY');
   const conditions: { title: string; description: string }[] = [];
-  if (waiting) conditions.push({ title: plan.group === 'PAUSED' ? '广告恢复投放' : '广告开始投放', description: '随后按有效规则及数据条件继续经营判断' });
-  if (active && spend?.status === 'WAITING') conditions.push({ title: '当天消耗数据', description: '核实当天消耗后，再对照提醒与保护金额' });
-  if (minutesMissing) conditions.push({ title: '分钟消耗数据', description: '恢复可用后重新校验跑飞判断条件' });
-  if (salesMissing) conditions.push({ title: '成交数据', description: '更新并满足判断条件后继续ROI与增长分析' });
-  else if (active && !waiting && coverage.some(c => c.code === 'ROI' && c.status === 'WAITING'))
-    conditions.push({ title: '成熟成交窗口', description: '样本和成交回传满足条件后再判断目标ROI' });
+  const roi = coverage.find(c => c.code === 'ROI');
+  if (waiting) conditions.push({ title: paused ? '广告恢复投放' : '广告开始投放',
+    description: spend?.result || '投放后重新记录每分钟消耗，等千川返回净成交金额后再判断跑飞。' });
+  if (active && !waiting && spend?.status === 'WAITING') conditions.push({ title: '消耗保护', description: spend.result });
+  if (minutesMissing) conditions.push({ title: '跑飞拦截', description: spend.result });
+  if (salesMissing) conditions.push({ title: '成交数据', description: '千川报表未返回净成交金额，不能把它当作零成交。' });
+  else if (active && !waiting && roi?.status === 'WAITING')
+    conditions.push({ title: '目标ROI保护', description: roi.result });
   const hasIssue = basic?.status === 'ISSUE';
   // A running patrol can still be collecting ROI samples. Effective duration has stricter criteria.
   const monitoring = active && !view.pendingRules && plan.group === 'DELIVERING' && !hasIssue
@@ -94,15 +97,17 @@ export function monitoringFocus(data: OptimizationDetails, plan: PlanStatusDispl
     : waiting ? '广告' + (plan.group === 'PAUSED' ? '已暂停' : '等待投放') + '，盯盘规则保持开启'
     : monitoring && state.label === '等待数据' ? '经营数据积累中'
     : monitoring && state.label === '盯盘中' ? '盯盘提示' : state.label;
-  const description = waiting ? (hasIssue ? basic.result + '。' : state.label === '部分生效' ? '独立调控任务仍在运行，需单独核对。' : '当前等待投放，继续可用的基础检查与操作结果核实，') + '不会自动恢复广告。'
+  const description = waiting ? (hasIssue ? basic.result : paused
+    ? '暂停期间仍会查看计划状态和当日报表。小灵不会自动恢复广告，如需继续投放，请在计划列表手动恢复。'
+    : '计划开始投放后，小灵会按你设置的规则检查消耗和成交。')
     : state.reason || (state.label === '持续无曝光' ? '请核对商品、素材、预算及投放设置。' : '');
   const follow = !active ? (basic?.status === 'STOPPED' ? basic.result : state.reason)
-    : basic?.status === 'PARTIAL' ? '仅运行当前可用的检查，关联信息仍待核实' : basic?.result;
+    : basic?.result;
   return {
     active, monitoring, waiting, paused, manual, headline, description, conditions, follow,
-    warning: minutesMissing ? '跑飞判断暂不可用：缺少可靠的分钟消耗数据，当天金额保护的数据检查仍可继续。' : '',
+    warning: minutesMissing ? spend.result : '',
     frozenDuration: waiting || !active || view.result?.effective_monitoring === false,
-    ruleNote: active ? [waiting ? '当前等待投放' : '', minutesMissing ? '跑飞判断受限' : '',
+    ruleNote: active ? [waiting ? '投放后按以下规则检查' : '', minutesMissing ? '本轮只检查当日消耗，不判断跑飞' : '',
       '新增投入和恢复广告均需确认'].filter(Boolean).join('；') + '。' : '',
   };
 }
@@ -131,13 +136,13 @@ export function patrolSummary(event: OptimizationEvent) {
   const spend = checks.find(c => c.code === 'SPEND');
   const data = checks.find(c => c.code === 'DATA');
   const title = [report?.basic_only ? '基础巡检' : '巡检', report?.plan_status && monitoringPlanLabel(status, report)].filter(Boolean).join(' · ');
-  const tag = issue ? '发现异常' : report?.basic_only ? '仅基础检查'
+  const tag = issue ? '发现异常' : report?.basic_only ? '仅基础检查' : status.group === 'PAUSED' ? '等待投放'
     : checks.some(c => c.status !== 'CHECKED') ? '部分受限' : checks.length ? '已检查' : '历史摘要';
   const description = [
     issue?.result, spendText(report) || (data?.status === 'PARTIAL' ? '已读取当日消耗，未留存金额' : data?.result),
     report?.actual_net_roi != null ? '成熟窗口净成交ROI ' + report.actual_net_roi : '',
-    report?.basic_only ? '经营规则未运行' : spend?.status === 'PARTIAL' ? '缺少分钟数据，未判断跑飞' : '',
-    status.group === 'PAUSED' && !report.basic_only ? '经营判断等待投放' : '',
+    report?.basic_only ? '盯盘规则未运行' : status.group === 'PAUSED' ? '广告暂停期间不判断跑飞'
+      : spend?.status === 'PARTIAL' ? spend.result : '',
   ].filter(Boolean).join('；') || checks[0]?.result || event.evidence || '未留存分项数据';
   const subtitle = [report?.check_count ? '检查 ' + report.check_count + ' 次' : '',
     data?.fetchedAt ? '报表读取 ' + checkTime(data.fetchedAt) : '',

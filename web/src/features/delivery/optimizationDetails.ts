@@ -27,10 +27,11 @@ export function optimizationDetailState(data: OptimizationDetails, planStatus?: 
   if (deliveryCheck) return { label: '投放受阻', tone: 'warning', reason: deliveryCheck.result };
   const result = data.view.result;
   if (result?.state === 'NO_DELIVERY') return { label: '持续无曝光', tone: 'warning', reason: '' };
-  if (result?.state === 'READY' && result.complete === false) return { label: '等待数据', tone: 'muted', reason: '当天消耗待核实，暂缓消耗保护与新增投入判断。' };
-  if (result?.daily_spend != null && result.daily_net_revenue == null) return { label: '部分受限', tone: 'warning', reason: '净成交数据未齐，当日消耗检查仍可用。' };
-  if (result?.state !== 'READY') return { label: '等待数据', tone: 'muted', reason: '正在积累完整小时和成交回补数据，暂不贸然调整。' };
-  if (result.business_ready === false) return { label: '部分受限', tone: 'warning', reason: '消耗检查继续运行，部分经营判断的数据仍待核实。' };
+  if (result?.state === 'READY' && result.complete === false) return { label: '等待数据', tone: 'muted', reason: '没查到当日消耗，暂时无法按金额或跑飞规则暂停计划。' };
+  if (result?.daily_spend != null && result.daily_net_revenue == null) return { label: '部分受限', tone: 'warning', reason: '千川报表只返回了消耗，未返回净成交金额。' };
+  const waiting = data.coverage?.find(c => c.code === 'ROI' && c.status === 'WAITING');
+  if (result?.state !== 'READY') return { label: '等待数据', tone: 'muted', reason: waiting?.result || '等千川返回连续整小时的消耗和净成交数据后，再判断 ROI。' };
+  if (result.business_ready === false) return { label: '部分受限', tone: 'warning', reason: waiting?.result || data.coverage?.find(c => c.code === 'GROWTH' && c.status === 'WAITING')?.result || '暂不建议追加预算，请查看下方的增长机会检查结果。' };
   return { label: '盯盘中', tone: 'success', reason: result.strategy_approved === false ? '消耗保护继续运行，经营判断策略仍在校准。' : '' };
 }
 export function monitoringDuration(seconds: number | null) {
