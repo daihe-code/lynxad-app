@@ -96,10 +96,11 @@ public class OptimizationTacticsGateway {
                 }
             }
             n.put("all_products_blocked",!ids.isEmpty() && blockedProducts==ids.size());
-            currentMaterialAudit(p,now.toLocalDate(),current,deliveryIssues,cleared);
+            n.put("material_audit_checked",currentMaterialAudit(p,now.toLocalDate(),current,deliveryIssues,cleared));
             var defaults=OptimizationPolicy.defaults();var old=defaults.tactics();var readPolicy=new OptimizationPolicy(false,"OBSERVE",defaults.dailySpendLimit(),defaults.maxLoss(),defaults.minSpend(),defaults.minOrders(),3,60,List.of(),defaults.automation(),new OptimizationPolicy.Tactics(false,false,false,false,false,false,old.taskBudget(),old.taskHours(),old.extraBudgetPerDay(),4,1,1,List.of()));
             n.set("entities",entityRows(p,null,readPolicy,now,current));
-            var tasks=n.putArray("tasks");boolean known=true;for(var task:ads.controls(credential(p),p.qcPlanId().orElseThrow().value())){
+            var controls=ads.controls(credential(p),p.qcPlanId().orElseThrow().value());
+            var tasks=n.putArray("tasks");boolean known=true;for(var task:controls){
                 tasks.add(task.deepCopy());String status=task.path("task_status").asText();
                 if(!Set.of("FROZEN","OFFLINE_TIME","OFFLINE_BUDGET","DELETED").contains(status))known=false;
             }
@@ -111,9 +112,11 @@ public class OptimizationTacticsGateway {
         if(merchantCache.size()>256)merchantCache.clear();merchantCache.put(key,new MerchantCache(now.toInstant(),n));return n.deepCopy();
     }
 
-    private void currentMaterialAudit(AdPlan plan,LocalDate day,ArrayNode bound,ArrayNode issues,ArrayNode cleared) {
+    private boolean currentMaterialAudit(AdPlan plan,LocalDate day,ArrayNode bound,ArrayNode issues,ArrayNode cleared) {
         var boundObjects=new HashSet<String>();
         for(var group:bound)boundObjects.addAll(objects(group));
+        var passed=new HashSet<String>();
+        boolean reportsAvailable=true;
         var credential=credential(plan);
         String qcId=plan.qcPlanId().orElseThrow().value();
         for(String type:List.of("VIDEO","IMAGE","CAROUSEL")) {
@@ -123,15 +126,18 @@ public class OptimizationTacticsGateway {
                     if(row.hasNonNull("ad_id") && !qcId.equals(row.path("ad_id").asText()) || row.path("is_delete").asBoolean())continue;
                     var material=row.path("material_info").path(type.toLowerCase(Locale.ROOT)+"_material");
                     String id=material.path("material_id").asText();
-                    if(id.isBlank() || !boundObjects.contains(objectKey(credential,type,material)))continue;
+                    if(id.isBlank())continue;
+                    var key=objectKey(credential,type,material);
+                    if(!boundObjects.contains(key))continue;
                     String status=row.path("audit_status").asText().toUpperCase(Locale.ROOT);
-                    if("PASS".equals(status))cleared.add("MATERIAL:"+id);
+                    if("PASS".equals(status)){cleared.add("MATERIAL:"+id);passed.add(key);}
                     else if(Set.of("REJECT","REJECTED","AUDIT_REJECT","AUDIT_REJECTED","AUDIT_FAIL").contains(status))
                         issues.addObject().put("object_type","MATERIAL").put("object_id",id)
                             .put("title","素材审核未通过").put("evidence","素材 "+id+" 的审核未通过，请查看千川审核原因。");
                 }
-            }catch(RuntimeException ignored){/* An unavailable report does not confirm or clear an audit issue. */}
+            }catch(RuntimeException ignored){reportsAvailable=false;}
         }
+        return reportsAvailable && !boundObjects.isEmpty() && passed.containsAll(boundObjects);
     }
     private CreationStore creations;
     private OptimizationCreativeStore creativeStore;

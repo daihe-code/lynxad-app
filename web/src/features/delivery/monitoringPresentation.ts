@@ -29,7 +29,7 @@ function dataText(check: MonitoringCoverage, report?: MonitoringReport) {
   return [spendText(report), sales, stamp].filter(Boolean).join('；') || check.result;
 }
 
-export function checkRows(checks: MonitoringCoverage[], report?: MonitoringReport, waiting = false, taskNote = '') {
+export function checkRows(checks: MonitoringCoverage[], report?: MonitoringReport, waiting = false, taskError = '') {
   return checks.map(check => {
     const name = names[check.code] || check.scope;
     const row = { name, label: labels[check.status], result: check.result, tone: check.status };
@@ -39,8 +39,7 @@ export function checkRows(checks: MonitoringCoverage[], report?: MonitoringRepor
         if (check.status === 'PARTIAL') return { ...row, label: '待核实', result: '已核实计划状态；店铺、抖音号等关联信息尚未核实完整' };
         break;
       case 'OBJECTS':
-        if (check.status !== 'CHECKED') return { ...row, label: '检查受限', tone: 'LIMITED',
-          result: taskNote ? '素材状态待核实；' + taskNote : check.result };
+        if (taskError) return { ...row, label: '检查受限', tone: 'LIMITED', result: taskError };
         break;
       case 'DATA':
         if (check.status !== 'WAITING') return { ...row, result: dataText(check, report) };
@@ -87,16 +86,20 @@ export function monitoringFocus(data: OptimizationDetails, plan: PlanStatusDispl
   else if (active && !waiting && coverage.some(c => c.code === 'ROI' && c.status === 'WAITING'))
     conditions.push({ title: '成熟成交窗口', description: '样本和成交回传满足条件后再判断目标ROI' });
   const hasIssue = basic?.status === 'ISSUE';
+  // A running patrol can still be collecting ROI samples. Effective duration has stricter criteria.
+  const monitoring = active && !view.pendingRules && plan.group === 'DELIVERING' && !hasIssue
+    && (view.result?.state === 'WAITING_DATA' || view.result?.state === 'READY');
   const headline = manual ? '广告已手动暂停，盯盘规则保持开启'
     : protectedPause ? '广告已因消耗保护暂停，盯盘规则保持开启'
     : waiting ? '广告' + (plan.group === 'PAUSED' ? '已暂停' : '等待投放') + '，盯盘规则保持开启'
-    : active ? '规则开启 · ' + state.label : state.label;
+    : monitoring && state.label === '等待数据' ? '经营数据积累中'
+    : monitoring && state.label === '盯盘中' ? '盯盘提示' : state.label;
   const description = waiting ? (hasIssue ? basic.result + '。' : state.label === '部分生效' ? '独立调控任务仍在运行，需单独核对。' : '当前等待投放，继续可用的基础检查与操作结果核实，') + '不会自动恢复广告。'
     : state.reason || (state.label === '持续无曝光' ? '请核对商品、素材、预算及投放设置。' : '');
   const follow = !active ? (basic?.status === 'STOPPED' ? basic.result : state.reason)
     : basic?.status === 'PARTIAL' ? '仅运行当前可用的检查，关联信息仍待核实' : basic?.result;
   return {
-    active, waiting, paused, manual, headline, description, conditions, follow,
+    active, monitoring, waiting, paused, manual, headline, description, conditions, follow,
     warning: minutesMissing ? '跑飞判断暂不可用：缺少可靠的分钟消耗数据，当天金额保护的数据检查仍可继续。' : '',
     frozenDuration: waiting || !active || view.result?.effective_monitoring === false,
     ruleNote: active ? [waiting ? '当前等待投放' : '', minutesMissing ? '跑飞判断受限' : '',

@@ -30,9 +30,37 @@ test('广告手动暂停不等于盯盘暂停；缺少分钟数据不影响当�
   assert.deepEqual(focus.conditions.map(c => c.title), ['广告恢复投放', '分钟消耗数据', '成交数据']);
   assert.deepEqual(monitoringTodos(data, false, false, [], () => undefined), []);
   const rows = checkRows(data.coverage, data.view.result, true);
-  assert.deepEqual(rows.map(c => c.label), ['待核实', '检查受限', '部分可用', '部分可用', '等待投放', '等待投放']);
+  assert.deepEqual(rows.map(c => c.label), ['待核实', '待核实', '部分可用', '部分可用', '等待投放', '等待投放']);
   assert.match(rows[2].result, /当日消耗 ¥0；成交数据待更新；报表读取于 12\/15 18:03/);
   assert.doesNotMatch(rows[2].result, /更新至|数据截至/);
+});
+
+test('正在盯盘不等于经营数据已齐，也不放宽有效时长条件', () => {
+  const data = details();
+  const plan = { group: 'DELIVERING' };
+  const collecting = { label: '等待数据', reason: '正在积累完整小时和成交回补数据' };
+  Object.assign(data.view.result, { state: 'WAITING_DATA', effective_monitoring: false });
+  const focus = monitoringFocus(data, plan, collecting, true);
+  assert.equal(focus.monitoring, true);
+  assert.equal(focus.frozenDuration, true);
+  assert.equal(focus.description, collecting.reason);
+  assert.equal(monitoringFocus(data, plan, collecting, false).monitoring, false);
+  assert.equal(monitoringFocus(data, manual, state, true).monitoring, false);
+  for (const change of [{stale:true}, {error:'读取失败'}, {holdReason:'TRANSFER_REVIEW'}, {policy:{enabled:false}}, {pendingRules:{}}]) {
+    const held = {...data,view:{...data.view,...change}};
+    assert.equal(monitoringFocus(held, plan, collecting, true).monitoring, false);
+  }
+});
+
+test('素材和调控按巡检证据展示，只有实际查询报错才显示检查受限', () => {
+  const checks = ['CHECKED','PARTIAL','WAITING','ISSUE','STOPPED'].map(status => ({code:'OBJECTS', status, result:'巡检结果'}));
+  const rows = checkRows(checks);
+  assert.deepEqual(rows.map(row => row.label), ['已检查','部分可用','待核实','发现异常','已停止']);
+  assert.ok(rows.every(row => row.result === '巡检结果'));
+  const failed = checkRows(checks, {}, false, '调控任务查询失败');
+  assert.equal(failed[0].label, '检查受限');
+  assert.equal(failed[0].result, '调控任务查询失败');
+  assert.deepEqual(failed.slice(3), rows.slice(3));
 });
 
 test('投放条件异常、暂停规则与授权中断不能显示正常经营中', () => {

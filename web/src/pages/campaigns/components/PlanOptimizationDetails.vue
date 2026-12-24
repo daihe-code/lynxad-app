@@ -3,7 +3,7 @@
     <header>
       <div class="heading">
         <h2>盯盘优化详情</h2>
-        <span class="badge" :class="focus?.active && state.tone !== 'warning' ? 'accent' : state.tone">● {{ focus?.active ? '规则开启 · ' : '' }}{{ state.label }}</span>
+        <span class="badge" :class="focus?.monitoring ? 'success' : state.tone">● {{ focus?.monitoring ? '盯盘中' : state.label }}</span>
         <small v-if="data" class="started-at">
           <time v-if="data.firstEnabledAt" :datetime="data.firstEnabledAt">首次开启 {{ checkTime(data.firstEnabledAt) }} · </time>
           更新于 {{ checkTime(data.generatedAt) }}
@@ -276,7 +276,7 @@
         </template>
         <template v-if="!detail && data.view.policy.rules">
           <PlanMonitoringRuleSummary :rules="data.view.policy.rules"
-            :title="ruleSummaryTitle" :version="data.revisions?.active?.number"
+            :title="ruleSummaryTitle" :version="planEnded || transferInactive ? data.revisions?.active?.number : undefined"
             :note="ruleSummaryNote || (data.view.policy.enabled ? '已开启' : '未开启')"
             :description="focus.ruleNote || focus.description || limits[0]" />
           <small v-if="data.revisions?.active && (planEnded || transferInactive)">
@@ -441,12 +441,7 @@ function locateAction(id: string) {
 }
 const isSave = (event: OptimizationEvent) => ['ENABLE','EDIT','EDIT_PENDING','TRANSFER_REVIEW_CONFIRMED'].includes(event.report?.activity || '');
 const focus = computed(() => data.value && monitoringFocus(data.value, planDisplay.value, state.value, !!verifiedDelivery.value));
-const rows = computed(() => {
-  const note = taskError.value ? '调控任务未核实' : tasksLoading.value ? '正在核对调控任务'
-    : runningTasks.value.length ? runningTasks.value.length + ' 项调控任务进行中'
-    : tasks.value.length ? tasks.value.length + ' 项调控任务状态待核实' : data.value?.view.bidType === 'CUSTOM' ? '本次查询未发现进行中任务' : '独立调控任务未单独查询';
-  return checkRows(data.value?.coverage || [], data.value?.view.result, focus.value?.waiting, note);
-});
+const rows = computed(() => checkRows(data.value?.coverage || [], data.value?.view.result, focus.value?.waiting, taskError.value));
 const canShowCurrent = computed(() => !!data.value && !planEnded.value && !error.value && !data.value.pending.length && data.value.view.policy.enabled && !data.value.view.error && !data.value.view.stale && !data.value.view.holdReason && planDisplay.value.group === 'DELIVERING' && state.value.label !== '授权失效');
 const recommendations = computed(() => canShowCurrent.value ? data.value?.view.result?.recommendations || [] : []);
 const todos = computed(() => {

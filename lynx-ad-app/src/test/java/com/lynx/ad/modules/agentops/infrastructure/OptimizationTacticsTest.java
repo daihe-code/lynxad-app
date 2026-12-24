@@ -88,6 +88,37 @@ class OptimizationTacticsTest {
         assertEquals("101",checked.at("/delivery_issues/0/object_id").asText());
         assertEquals("MATERIAL:102",checked.at("/verified_deliverable/0").asText());
         assertFalse(checked.path("all_products_blocked").asBoolean());
+        assertEquals("ISSUE",objectCheck(checked).status());
+    }
+    private OptimizationPatrol.Check objectCheck(JsonNode context) {
+        var report=json.createObjectNode();
+        report.set("diagnostic_context",context);
+        return OptimizationPatrol.checks(report,null,false).stream().filter(check->check.code().equals("OBJECTS")).findFirst().orElseThrow();
+    }
+    @Test void patrolSeparatesAuditCoverageFromIndependentTaskRisk() {
+        var now=ZonedDateTime.parse("2026-11-23T10:30:00+08:00");
+        var first=materialRow("11","101","v1",false);
+        var second=materialRow("11","102","v2",false);
+        when(ads.materialReport(c,"11",now.toLocalDate(),now.toLocalDate(),"VIDEO")).thenReturn(List.of(first));
+        var partial=objectCheck(gateway.merchantContext(p,now));
+        assertEquals("PARTIAL",partial.status());
+        assertTrue(partial.result().contains("素材审核待核实"));
+        when(ads.materialReport(c,"11",now.toLocalDate(),now.toLocalDate(),"VIDEO")).thenReturn(List.of(first,second));
+        var complete=objectCheck(gateway.merchantContext(p,now.plusMinutes(11)));
+        assertEquals("CHECKED",complete.status());
+        assertTrue(complete.result().contains("暂无进行中的调控任务"));
+        when(ads.controls(c,"11")).thenReturn(List.of(json.createObjectNode().put("task_status","PROCESSING")));
+        var context=gateway.merchantContext(p,now.plusMinutes(22));
+        assertFalse(context.path("task_risk_known").asBoolean(true));
+        assertEquals("CHECKED",objectCheck(context).status());
+        assertTrue(objectCheck(context).result().contains("1 项调控任务进行中"));
+        when(ads.controls(c,"11")).thenThrow(new IllegalStateException("unavailable"));
+        var failed=objectCheck(gateway.merchantContext(p,now.plusMinutes(33)));
+        assertEquals("PARTIAL",failed.status());
+        assertTrue(failed.result().contains("调控任务待核实"));
+        var legacy=json.createObjectNode();
+        legacy.putArray("tasks");
+        assertEquals("WAITING",objectCheck(legacy).status());
     }
     @Test void historicalSubmissionReceiptsAreNotEvidenceOfSettledTasks() {
         var now=ZonedDateTime.parse("2026-11-23T10:30:00+08:00");
@@ -96,6 +127,8 @@ class OptimizationTacticsTest {
         when(ads.controls(c,"11")).thenReturn(receipts);
         var context=gateway.merchantContext(p,now);
         assertEquals(3,context.path("tasks").size());
+        assertEquals("PARTIAL",objectCheck(context).status());
+        assertTrue(objectCheck(context).result().contains("3 项调控任务状态待核实"));
         assertFalse(context.path("task_risk_known").asBoolean(true));
         assertFalse(context.path("complete").asBoolean(true));
     }
