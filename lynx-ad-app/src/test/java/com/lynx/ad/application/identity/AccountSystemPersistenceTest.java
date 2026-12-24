@@ -795,18 +795,18 @@ public class AccountSystemPersistenceTest {
                 """));
         for(String task:List.of("addition:test","regenerate:test","planned:test")) {
             f.tx.executeWithoutResult(s->{
-                var scope=task.startsWith("planned:")?Map.of("happywan_points",3780,"narration",21)
+                var scope=task.startsWith("planned:")?Map.of("happywan_points",2835,"narration",21)
                         :com.lynx.ad.modules.delivery.application.MaterialPointUsage.reserve("VIDEO",1);
                 assertTrue(charges.beginDelivery("a",task,"x","a",scope));
                 var quote=charges.quote("a",task);
                 var delivered=com.lynx.ad.modules.delivery.application.MaterialPointUsage.meter(quote,List.of(video,video));
-                assertEquals(Map.of("happywan_points",3601,"narration",14),delivered.verified());
+                assertEquals(Map.of("happywan_points",2701,"narration",14),delivered.verified());
                 charges.finishMeasured("a",task,delivered);
                 charges.finishMeasured("a",task,delivered);
-                assertEquals(3615,charges.receipt("a",task).points().intValueExact());
+                assertEquals(2715,charges.receipt("a",task).points().intValueExact());
             });
         }
-        assertEquals(10845,f.points.balance("a").consumed().intValueExact());
+        assertEquals(8145,f.points.balance("a").consumed().intValueExact());
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})

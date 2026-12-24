@@ -20,9 +20,11 @@ class MaterialPointUsageTest {
     void providerChargesUseDecimalPricesAndDoNotRoundComponents() throws Exception {
         assertEquals(50,MediaCost.image("0.20"));
         assertEquals(51,MediaCost.image("0.200001"));
-        assertEquals(4032,MediaCost.video("happywan-prime",720,new BigDecimal("14"),new BigDecimal("14")));
-        assertEquals(2400,MediaCost.video("happywan",720,BigDecimal.ZERO,new BigDecimal("20")));
-        assertEquals(7200,MediaCost.video("happywan-prime",1080,BigDecimal.ZERO,new BigDecimal("20")));
+        assertEquals(3024,MediaCost.video("happywan-prime",720,new BigDecimal("14"),new BigDecimal("14")));
+        assertEquals(1800,MediaCost.video("happywan",720,BigDecimal.ZERO,new BigDecimal("20")));
+        assertEquals(2700,MediaCost.video("happywan-prime",720,BigDecimal.ZERO,new BigDecimal("20")));
+        assertEquals(5400,MediaCost.video("happywan-prime",1080,BigDecimal.ZERO,new BigDecimal("20")));
+        assertEquals(270,new WorkspacePricing().rate(MediaCost.FLEX).intValueExact());
         assertEquals(1,MediaCost.video("happywan-prime",720,new BigDecimal("0.001"),new BigDecimal("0.001")));
         var json=new ObjectMapper();
         var lines=json.createArrayNode();
@@ -33,6 +35,26 @@ class MaterialPointUsageTest {
         lines.add(first.deepCopy().put("characters",2));
         org.junit.jupiter.api.Assertions.assertNull(MediaCost.speech(lines));
         org.junit.jupiter.api.Assertions.assertNull(MediaCost.speech(json.readTree("[{}]")));
+    }
+
+    @Test
+    void settlesVideoUsingTheStoredQuoteAndLeavesUnknownTariffsPending() throws Exception {
+        var video = new Material();
+        video.type = "VIDEO";
+        MaterialPointUsage.readVideoDuration(video,new ObjectMapper().readTree("""
+            {"detail":{"happywan_clips":[{"task_id":"one","model":"happywan","resolution":720,
+                "input_seconds":"0","output_seconds":"20"}]}}
+            """));
+        var scope = Map.of(MediaCost.HAPPY,2400);
+        var rates = Map.of(MediaCost.HAPPY,BigDecimal.ONE);
+        var legacy = new GenerationCharges.Quote(null,scope,rates,"cny-004-media-v5");
+        var current = new GenerationCharges.Quote(null,scope,rates);
+        assertEquals(Map.of(MediaCost.HAPPY,2400), MaterialPointUsage.meter(legacy,List.of(video)).verified());
+        assertEquals(Map.of(MediaCost.HAPPY,1800), MaterialPointUsage.meter(current,List.of(video)).verified());
+        var unknown = new GenerationCharges.Quote(null,scope,rates,"unrecognized");
+        var usage = MaterialPointUsage.meter(unknown,List.of(video));
+        assertEquals(Map.of(),usage.verified());
+        assertEquals(List.of(new GenerationCharges.UsageProbe(MediaCost.HAPPY,null)),usage.missing());
     }
 
     @Test
@@ -53,6 +75,8 @@ class MaterialPointUsageTest {
         assertEquals(Map.of("narration",2),usage.verified());
         assertEquals(List.of(new GenerationCharges.UsageProbe(MediaCost.IMAGE_1K,"a"),
                 new GenerationCharges.UsageProbe(MediaCost.IMAGE_1K,"b")),usage.missing());
+        var v5 = new GenerationCharges.Quote(null,scope,Map.of(),"cny-004-media-v5");
+        assertEquals(usage, MaterialPointUsage.meter(v5,List.of(carousel)));
         var old=MaterialPointUsage.meter(new GenerationCharges.Quote(null,Map.of("image_unit",12),
                 Map.of("image_unit",BigDecimal.TEN),"cny-004-v4.1"),List.of(carousel));
         assertEquals(Map.of(),old.verified());

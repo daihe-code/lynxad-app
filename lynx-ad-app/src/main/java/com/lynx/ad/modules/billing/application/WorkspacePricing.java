@@ -13,7 +13,11 @@ import org.springframework.stereotype.Component;
 @Component
 @ConfigurationProperties(prefix = "lynx.ad.workspace-pricing")
 public class WorkspacePricing {
-    public static final String RATE_VERSION="cny-004-media-v5";
+    static final String MEDIA_V5="cny-004-media-v5";
+    public static final String RATE_VERSION="cny-004-media-v6";
+    public static boolean usesImageTier(String version) {
+        return MEDIA_V5.equals(version) || RATE_VERSION.equals(version);
+    }
     static long costPoints(BigDecimal billableCny){
         if(billableCny.signum()<0)throw new IllegalArgumentException("Negative billable usage");
         return billableCny.divide(new BigDecimal("0.004"),0,java.math.RoundingMode.CEILING).longValueExact();

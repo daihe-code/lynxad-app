@@ -78,7 +78,7 @@ public final class MaterialPointUsage {
                     || units.containsKey(MediaCost.FLEX) && material.happyWanClips!=null)) {
                 var clips=material.happyWanClips;
                 Integer amount=clips==null?null:MediaCost.measured(clips,clips.path(0).path("model").asText(),
-                        clips.path(0).path("resolution").asInt(),clips.size(),false);
+                        clips.path(0).path("resolution").asInt(),clips.size(),false,quote.rateVersion());
                 if(amount==null)probes.add(new GenerationCharges.UsageProbe(MediaCost.HAPPY,null));
                 else totals.merge(MediaCost.HAPPY,amount,Math::addExact);
             } else if("VIDEO".equals(material.type)&&(units.containsKey(WorkspacePricing.VIDEO_SECOND)||units.containsKey(MediaCost.FLEX))) {
@@ -87,7 +87,7 @@ public final class MaterialPointUsage {
                 else probes.add(new GenerationCharges.UsageProbe(WorkspacePricing.VIDEO_SECOND,material.videoAssetId));
             } else if(!"VIDEO".equals(material.type)&&quote.requested().containsKey(WorkspacePricing.IMAGE_UNIT)) {
                 // Each image slot must have a registered delivered object. Do not infer a missing slot from the preview.
-                String imageProbe=WorkspacePricing.RATE_VERSION.equals(quote.rateVersion())
+                String imageProbe=WorkspacePricing.usesImageTier(quote.rateVersion())
                         && "1k".equals(material.generationImageTier)?MediaCost.IMAGE_1K:WorkspacePricing.IMAGE_UNIT;
                 var sourceFrames=material.sourceUrls.keySet().stream().filter(k->k.startsWith("IMAGE_")).sorted().toList();
                 if(!sourceFrames.isEmpty())for(var slot:sourceFrames) {

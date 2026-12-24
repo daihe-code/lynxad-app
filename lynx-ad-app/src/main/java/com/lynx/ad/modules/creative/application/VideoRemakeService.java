@@ -923,7 +923,8 @@ public class VideoRemakeService {
         if(held.requested().containsKey(MediaCost.HAPPY)) {
             var plan=quoteFor(remote,true);
             Integer amount=MediaCost.measured(video.path("happywan_clips"),remote.path("video_model").asText(),720,
-                    plan.path("clip_count").asInt(),MediaCost.seconds(plan.path("reference_seconds")).signum()>0);
+                    plan.path("clip_count").asInt(),MediaCost.seconds(plan.path("reference_seconds")).signum()>0,
+                    held.rateVersion());
             if(amount==null)return new GenerationCharges.MeasuredUsage(usage,
                     List.of(new GenerationCharges.UsageProbe(MediaCost.HAPPY,null)));
             usage.put(MediaCost.HAPPY,amount);

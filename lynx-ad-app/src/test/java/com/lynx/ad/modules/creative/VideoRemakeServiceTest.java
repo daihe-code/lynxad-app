@@ -294,9 +294,9 @@ class VideoRemakeServiceTest {
                 .put("ready", true).put("review_worker_ready", true)
                 .put("model_profile", "happywan_remake_v1").put("video_model", "happywan-prime"));
         var full = service.estimate("tenant", 10, 720, "auto", "narration");
-        assertEquals(2890, full.points().intValueExact());
+        assertEquals(2170, full.points().intValueExact());
         assertEquals(1, json.valueToTree(full).size());
-        assertEquals(1800, service.estimate("tenant", 10, 720, "idea", "silent").points().intValueExact());
+        assertEquals(1350, service.estimate("tenant", 10, 720, "idea", "silent").points().intValueExact());
         assertEquals(1210, service.estimate("tenant", 10, 720, "montage", "auto").points().intValueExact());
         assertNull(service.estimate("tenant", 10, 1080, "auto", "auto").points());
         assertThrows(BizException.class, () -> service.estimate("tenant", 1, 720, "edit", "auto"));
@@ -715,7 +715,7 @@ class VideoRemakeServiceTest {
         }
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(data);
         var unit = WorkspacePricing.REMAKE_720P_SECOND;
-        var units = metered?Map.of("happywan_points",9634,"narration",45):Map.of(unit,45);
+        var units = metered?Map.of("happywan_points",7226,"narration",45):Map.of(unit,45);
         when(charges.quote("tenant", "remake:" + ID)).thenReturn(
                 new GenerationCharges.Quote(null, units, metered?Map.of("happywan_points",BigDecimal.ONE,"narration",BigDecimal.ONE)
                         :Map.of(unit, BigDecimal.valueOf(120))));
@@ -1219,8 +1219,9 @@ class VideoRemakeServiceTest {
     }
 
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
-    void happyWanRepeatedPollAndDuplicateDeliveryOnlySettleTheOriginalChargeOnce(boolean metered) throws Exception {
+    @CsvSource({"false,cny-004-v4.1,0,0", "true,cny-004-media-v5,12960,12673", "true,cny-004-media-v6,9720,9505"})
+    void happyWanRepeatedPollAndDuplicateDeliveryOnlySettleTheOriginalChargeOnce(
+            boolean metered, String tariff, int ceiling, int actual) throws Exception {
         String token = "c".repeat(64);
         var task = row("GENERATING", """
                 {"model_profile":"happywan_remake_v1","product":{"id":"sku"}}
@@ -1230,9 +1231,9 @@ class VideoRemakeServiceTest {
         when(store.claim(eq(task), anyString())).thenReturn(true);
         when(store.update(eq(task), anyString(), eq("SUCCEEDED"), eq(ENGINE), isNull(), eq(0L))).thenReturn(true, false);
         when(charges.quote("tenant", "remake:" + ID)).thenReturn(metered?
-                new GenerationCharges.Quote(null,Map.of("happywan_points",12960,"narration",45),
-                        Map.of("happywan_points",BigDecimal.ONE,"narration",BigDecimal.ONE)):
-                new GenerationCharges.Quote(null,Map.of(unit, 45), Map.of(unit, BigDecimal.valueOf(40))));
+                new GenerationCharges.Quote(null,Map.of("happywan_points",ceiling,"narration",45),
+                        Map.of("happywan_points",BigDecimal.ONE,"narration",BigDecimal.ONE),tariff):
+                new GenerationCharges.Quote(null,Map.of(unit, 45), Map.of(unit, BigDecimal.valueOf(40)),tariff));
         var waiting = json.createObjectNode().put("id", ENGINE).put("store_id", "tenant")
                 .put("status", "review_processing").put("stage", "waiting_network");
         var done = json.readTree("""
@@ -1263,7 +1264,7 @@ class VideoRemakeServiceTest {
         verify(engine, times(4)).remake("GET", TASK_PATH + "?store_id=tenant", null);
         verifyNoMoreInteractions(engine);
         verify(charges).finishMeasured("tenant", "remake:" + ID,
-                new GenerationCharges.MeasuredUsage(metered?Map.of("happywan_points",12673,"narration",6):Map.of(unit,44),List.of()));
+                new GenerationCharges.MeasuredUsage(metered?Map.of("happywan_points",actual,"narration",6):Map.of(unit,44),List.of()));
         verify(inbox).enqueue(eq(new TenantId("tenant")), eq("remake:done:" + ID), eq("你的爆款复刻视频已生成"),
                 eq("新视频已生成，可查看复刻效果。"), argThat(ref -> ref.bizType().equals("VIDEO_REMAKE_COMPLETED")
                         && ref.bizId().equals(ID)), any());

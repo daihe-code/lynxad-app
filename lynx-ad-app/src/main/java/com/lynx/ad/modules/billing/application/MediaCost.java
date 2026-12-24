@@ -4,13 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.math.BigDecimal;
 import java.util.HashSet;
 
-/** Beijing SDR list prices (CNY), locked to the v5 quote contract. Not client-supplied prices. */
+/** Beijing SDR list prices (CNY). Settlement uses the server's stored quote version. */
 public final class MediaCost {
     public static final String HAPPY = "happywan_points";
     public static final String NARRATION = "narration";
     public static final String FLEX = "video_ceiling_second";
     public static final String IMAGE_1K = "generated_1k";
-    private static final BigDecimal FACTOR = new BigDecimal("0.8");
+    private static final BigDecimal FACTOR = new BigDecimal("0.6");
+    private static final BigDecimal V5_FACTOR = new BigDecimal("0.8");
     private MediaCost() {}
 
     public static long image(String yuan) { return WorkspacePricing.costPoints(new BigDecimal(yuan)); }
@@ -51,6 +52,10 @@ public final class MediaCost {
 
     // https://help.aliyun.com/zh/model-studio/model-pricing
     public static int video(String model, int resolution, BigDecimal input, BigDecimal output) {
+        return video(model, resolution, input, output, FACTOR);
+    }
+
+    private static int video(String model, int resolution, BigDecimal input, BigDecimal output, BigDecimal factor) {
         if(input.signum()<0 || output.signum()<=0) throw new IllegalArgumentException("Invalid video duration");
         int scale = switch(resolution) {
             case 480 -> 1;
@@ -63,7 +68,7 @@ public final class MediaCost {
             case "happywan" -> input.add(output).multiply(new BigDecimal("0.30"));
             default -> throw new IllegalArgumentException("Unpriced video model");
         };
-        return Math.toIntExact(WorkspacePricing.costPoints(cost.multiply(BigDecimal.valueOf(scale)).multiply(FACTOR)));
+        return Math.toIntExact(WorkspacePricing.costPoints(cost.multiply(BigDecimal.valueOf(scale)).multiply(factor)));
     }
 
     public static BigDecimal seconds(JsonNode value) {
@@ -72,7 +77,12 @@ public final class MediaCost {
     }
 
     /** One rounding boundary per film, not per segment, poll or second. */
-    public static Integer measured(JsonNode clips, String model, int resolution, int count, boolean inputAllowed) {
+    public static Integer measured(JsonNode clips, String model, int resolution, int count, boolean inputAllowed,
+                                   String rateVersion) {
+        BigDecimal factor;
+        if (WorkspacePricing.RATE_VERSION.equals(rateVersion)) factor = FACTOR;
+        else if (WorkspacePricing.MEDIA_V5.equals(rateVersion)) factor = V5_FACTOR;
+        else return null; // No verified tariff: leave this usage pending instead of repricing it.
         if(!clips.isArray() || count<1 || count>60 || clips.size()!=count)return null;
         var seen = new HashSet<String>();
         BigDecimal input = BigDecimal.ZERO, output = BigDecimal.ZERO;
@@ -88,7 +98,7 @@ public final class MediaCost {
                 input=input.add(in);
                 output=output.add(out);
             }
-            return video(model,resolution,input,output);
+            return video(model,resolution,input,output,factor);
         } catch(IllegalArgumentException invalid) { return null; }
     }
 }

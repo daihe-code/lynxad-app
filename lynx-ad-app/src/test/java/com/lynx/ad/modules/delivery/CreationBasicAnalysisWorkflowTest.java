@@ -805,7 +805,7 @@ class CreationBasicAnalysisWorkflowTest {
         var charges=queuePlannedBatch(); // Two videos admitted at 15 seconds each, no hold yet.
         String chargeKey="planned:"+id+":job";
         String admission=saved.get().generationAdmissionKey;
-        var quote=prime?Map.of("happywan_points",6660,"narration",37)
+        var quote=prime?Map.of("happywan_points",4995,"narration",37)
                 :Map.of(WorkspacePricing.VIDEO_SECOND,37,"narration",37);
         String receipt=plannedReceipt(22,15);
         if(prime)receipt=receipt.replace("\"type\":\"video\"",
