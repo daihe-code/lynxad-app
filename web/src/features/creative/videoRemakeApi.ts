@@ -69,6 +69,7 @@ export interface RemakeTask {
   plan?: { title?: string; shots?: RemakeShot[]; hook?: string; product_action?: string; script?: string; sound_summary?: string;
     adapted?: boolean; mode?: string; card_model?: boolean; generated_actor?: boolean; image_reshoot?: boolean;
     follow_scene?: boolean; scene_change?: 'full' | 'partial' | 'idea';
+    restage_reason?: 'effects' | 'composition' | 'motion' | 'cast' | 'format';
     platform_overlay?: { method: 'local' | 'matched' | 'tail'; trimmed_seconds: number; reshoot?: number[][] } };
   videoUrl?: string;
   coverUrl?: string;

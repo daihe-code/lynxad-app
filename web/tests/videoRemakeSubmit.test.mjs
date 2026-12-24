@@ -29,6 +29,13 @@ test('场景变更需明确同意，展示变化范围，不重复确认或新�
     assert.match(api.sceneChange.value, expected);
     assert.equal(calls.length, 0);
   }
+  for (const [reason, detail] of [['effects', '特效和节奏'], ['composition', '构图'], ['motion', '动作'],
+    ['cast', '人脸'], ['format', '画幅']]) {
+    task.value.plan = { scene_change: 'full', restage_reason: reason };
+    assert.ok(api.sceneChange.value.includes(detail));
+    assert.match(api.sceneChange.value, /创意重拍.*不会使用原片画面/);
+    assert.equal(calls.length, 0);
+  }
   await Promise.all([api.startLegacyPreview(), api.startLegacyPreview()]);
   assert.deepEqual(calls, [['same', 1680, true]]);
   task.value.plan = {};

@@ -469,7 +469,7 @@
               <p v-if="task.plan?.scene_change === 'idea'" class="remake-muted">经确认，已按原片节奏用商品图重创，未使用原片画面和声音。</p>
               <p v-if="task.plan?.platform_overlay?.reshoot?.length" class="remake-muted">已单独重拍角标遮挡的镜头，其余镜头继续参考原片。</p>
               <p v-if="task.plan?.generated_actor" class="remake-muted">已使用同款无人商品图，已按设置使用 AI 新模特。</p>
-              <p v-if="task.plan?.image_reshoot" class="remake-muted">已按原片镜头节奏用商品图重拍，未使用原片画面。</p>
+              <p v-if="task.plan?.image_reshoot" class="remake-muted">已按原片节奏用商品图{{ task.plan.restage_reason ? '创意重拍' : '重拍' }}，未使用原片画面。</p>
               <p v-if="task.plan?.adapted" class="remake-muted">{{ task.plan.mode === 'idea'
                 ? '原画面不适合直接使用，已按原片节奏用商品图重新创作。'
                 : '原片不适合直接换品，已参考原片拍法重新制作。' }}</p>
@@ -877,7 +877,7 @@ const modes: Record<string, RemakeOption & { borrow: string; redo: string }> = {
   },
   edit: {
     label: '原片换品', borrow: '原片构图、动作与节奏', redo: '商品外观与相关口播',
-    effect: '尽量保留原场景、动作和剪辑，只换商品和相关口播。适合同类商品，需保持原时长和画幅。',
+    effect: '尽量保留原场景和动作。不能直接换品时，会先评估创意重拍，等你确认后再生成。',
   },
   reference: {
     label: '只学拍法', borrow: '镜头顺序、运镜与节奏', redo: '商品画面与具体文案',
@@ -1017,6 +1017,20 @@ const sceneChange = computed(() => {
   if (!change) return '';
   if (change === 'partial') return '部分镜头无法保留原场景。是否仅用商品图重拍这些镜头，其余镜头继续参考原片？';
   if (change === 'idea') return '无法沿用原场景。是否改用商品图重新创作？不会使用原片画面和声音。';
+  const reason = task.value?.plan?.restage_reason;
+  if (reason) {
+    const why = {
+      effects: '原片特效与主体融在一起，无法直接替换商品。',
+      composition: '原片构图不适合直接换品。',
+      motion: '原片动作不适合展示这件商品。',
+      cast: '直接换品会保留原片人脸，与你的出镜设置不符。',
+      format: '当前画幅、时长或出镜设置不适合直接换品。',
+    };
+    if (Object.hasOwn(why, reason)) {
+      const keep = reason === 'effects' ? '尽量还原特效和节奏' : '尽量保留运镜和节奏';
+      return why[reason] + '是否用商品图创意重拍？会' + keep + '，不会使用原片画面。';
+    }
+  }
   return '无法保留原场景。是否仅按原片节奏用商品图重拍？重拍不会使用原片画面。';
 });
 const legacyPreviewQuote = computed(() => task.value?.phase === 'REVIEW' && (task.value.outputSpec?.remake_driven || task.value.outputSpec?.template_driven)
@@ -1033,12 +1047,12 @@ const sourceIssue: Record<string, string> = {
   source_watermark: '请调整选段或更换已获授权的无水印原片。',
   source_overlay_uncertain: '无法安全处理平台标识或复检未通过。请调整选段或使用已获授权的无水印原片。',
   source_overlay_short: '去除独立片尾后不足 4 秒，请延长正文选段。',
-  source_interference: '背景标识或遮挡影响画面复刻，请选择背景更干净、商品清晰可见的片段。',
+  source_interference: '原片中的特效、构图或遮挡让系统无法单独替换商品。请改选能清楚看到实物的片段，或选择「只借创意」。',
   source_motion: '原片动作不适合直接展示这件商品，请换个选段，或选择「只学拍法」。',
-  source_visual_uncertain: '复核后仍无法确认画面是否适合复刻，请选取更清晰的片段或更换参考视频。',
+  source_visual_uncertain: '复核后仍无法确认原片中的主体和动作。请截取商品连续、清晰出镜的一段。',
   source_safety: '未通过内容或授权检查，请更换合规且已获授权的素材。',
   source_safety_uncertain: '未能确认素材内容和授权是否符合要求，请检查或更换相关素材。',
-  source_gallery: '商品图与出镜要求不匹配，请补充同款商品单品图。',
+  source_gallery: '没有找到符合出镜要求的同款商品图。请补一张同色、无遮挡、不露脸的商品全貌图。',
   source_edit_mismatch: '原片动作、出镜方式或成片规格不适合直接换品。请调整设置，或自行改选「跟随原片」。',
   source_model_incompatible: '无法确认原片模特适合保留。请选择已获授权、成年模特清晰且无其他无关人脸的片段。',
   source_model_product_image: '为避免混用其他模特，请补充一张不含人脸的同款商品图。',
@@ -1068,6 +1082,7 @@ const taskProgress = computed(() => {
   if (!task.value) return '';
   if (legacyPreviewQuote.value) return phaseLabel('REVIEW');
   const stage = task.value.stage ?? '';
+  if (task.value.phase === 'FAILED' && stage === 'source_interference') return '无法直接替换原片中的商品';
   if (task.value.phase === 'FAILED' && needsAdjustment(task.value.phase, stage)) return '未生成可交付的成片';
   const segment = /^segment_(\d+)_of_(\d+)$/.exec(stage);
   if (segment) return '已完成 ' + segment[1] + ' / ' + segment[2] + ' 段';
