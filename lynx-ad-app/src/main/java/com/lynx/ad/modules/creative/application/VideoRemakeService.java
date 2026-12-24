@@ -55,13 +55,15 @@ public class VideoRemakeService {
     private static final String GENERATION_FAILED = "生成失败";
     private static final String ADJUSTMENT_PREFIX = "remake_adjust:";
     private static final String RECEIPT_PENDING = "原提交结果待确认，未重复提交";
-    private static final Set<String> OUTPUT_ISSUES = Set.of("output_brand_unconfirmed", "output_safety_unconfirmed");
+    private static final Set<String> OUTPUT_ISSUES = Set.of("output_brand_unconfirmed", "output_safety_unconfirmed",
+            "output_lip_timing", "output_cast_mismatch", "output_pitch_unconfirmed", "output_dialogue_unconfirmed");
     private static final Set<String> SOURCE_ISSUES = Set.of("source_incompatible", "source_face", "source_logo",
             "source_safety", "source_safety_uncertain", "source_edit_mismatch", "source_gallery", "source_model_ratio",
             "source_watermark", "source_overlay_uncertain", "source_overlay_short",
             "source_interference", "source_motion", "source_visual_uncertain",
             "source_model_product_image", "source_model_incompatible", "source_brand_position",
-            "source_card_model", "source_card_image", "source_face_uncertain");
+            "source_card_model", "source_card_image", "source_face_uncertain",
+            "pitch_legacy", "pitch_timing", "pitch_benefit", "pitch_evidence");
     private static final String NO_DELIVERABLE_VIDEO = "本次未生成可交付的视频。";
     public static final int CHUNK_BYTES = 1024 * 1024;
 
@@ -1375,9 +1377,12 @@ public class VideoRemakeService {
         try {
             var data = detail(task);
             String stage = data.path("stage").asText();
+            if (stage.startsWith("pitch_") && SOURCE_ISSUES.contains(stage)
+                    && task.confirmation() == null && HAPPYWAN.equals(parse(task.request()).path("model_profile").asText()))
+                return summary(task, stage);
             if (OUTPUT_ISSUES.contains(stage) && HAPPYWAN.equals(parse(task.request()).path("model_profile").asText()))
                 return summary(task, stage);
-            if (SOURCE_ISSUES.contains(stage) && (!stage.startsWith("source_model_")
+            if (stage.startsWith("source_") && SOURCE_ISSUES.contains(stage) && (!stage.startsWith("source_model_")
                     || parse(task.request()).path("source_portrait_confirmed").asBoolean())) {
                 var time = data.path("issue_second");
                 double seconds = time.asDouble(-1);

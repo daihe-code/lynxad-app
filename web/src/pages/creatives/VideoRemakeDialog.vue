@@ -1003,6 +1003,14 @@ const retryStatusLabel = (status: string) => retryStatuses[status] || '重试中
 const legacyPreviewQuote = computed(() => task.value?.phase === 'REVIEW' && (task.value.outputSpec?.remake_driven || task.value.outputSpec?.template_driven)
   ? task.value.quote : undefined);
 const sourceIssue: Record<string, string> = {
+  pitch_legacy: '旁白没通过检查：卖点依据不足，或台词与说话时长不匹配。请选用商品细节清楚、说话连贯的片段。',
+  pitch_timing: '旁白已自动重写两次，台词仍对不上原片的说话时段。请换一段说话更连贯的原片。',
+  pitch_evidence: '旁白已自动重写两次，仍有说法无法从商品资料或图片中确认。请换用能清楚展示商品特点的同款图片。',
+  pitch_benefit: '旁白已自动重写两次，仍没说清商品适合谁、为什么值得买。请选一段能展示实际用途的视频。',
+  output_lip_timing: '无法确认人物口型和配音逐句对齐。请换用嘴部清晰、没有遮挡的片段。',
+  output_cast_mismatch: '成片声音与出镜人物不匹配。请换用声音清晰的单人口播片段。',
+  output_pitch_unconfirmed: '成片旁白没有清楚说明有依据的购买理由。请选用能展示实际用途的片段。',
+  output_dialogue_unconfirmed: '未能确认成片的声音和画面与定稿逐句一致。请选用声音清晰、画面连续的片段。',
   source_face: '原片人物不适合当前复刻方式，请检查选段有无受限或无关人脸，或改用可重拍的片段。',
   source_face_uncertain: '复核后仍无法确认人物画面是否适合当前出镜方式。请换用清晰、没有无关人脸的选段。',
   source_card_image: '所选商品卡模特图无法读取，请刷新商品或重新选图。',

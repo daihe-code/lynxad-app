@@ -134,6 +134,9 @@ test('复核在原任务内完成，未交付显示具体原因且不再挂起',
     source_visual_uncertain: '复核后仍无法确认',
     source_brand_position: '稳定跟踪', output_brand_unconfirmed: '成片未通过标识检查',
     output_safety_unconfirmed: '未能确认成片内容',
+    pitch_legacy: '旁白没通过检查', pitch_timing: '说话时段', pitch_evidence: '商品资料或图片',
+    pitch_benefit: '为什么值得买', output_lip_timing: '口型和配音', output_cast_mismatch: '出镜人物不匹配',
+    output_pitch_unconfirmed: '购买理由', output_dialogue_unconfirmed: '逐句一致',
   })) {
     assert.equal(state.needsAdjustment('FAILED', code), true);
     assert.ok(state.sourceIssue[code].includes(text));

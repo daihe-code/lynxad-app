@@ -1432,7 +1432,8 @@ class VideoRemakeServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"output_brand_unconfirmed", "output_safety_unconfirmed"})
+    @CsvSource({"output_brand_unconfirmed", "output_safety_unconfirmed", "output_lip_timing", "output_cast_mismatch",
+            "output_pitch_unconfirmed", "output_dialogue_unconfirmed"})
     void outputCheckFailureAfterRenderNeverResubmitsOrChargesTwice(String stage) {
         String request = "{\"model_profile\":\"happywan_remake_v1\"}";
         var task = row("GENERATING", request);
@@ -1467,7 +1468,7 @@ class VideoRemakeServiceTest {
     @ParameterizedTest
     @CsvSource({"source_logo", "source_watermark", "source_interference", "source_motion", "source_visual_uncertain",
             "source_brand_position", "source_card_image", "source_card_model", "source_face", "source_face_uncertain",
-            "source_safety", "source_safety_uncertain"})
+            "source_safety", "source_safety_uncertain", "pitch_timing", "pitch_evidence", "pitch_benefit", "pitch_legacy"})
     void blockedPreflightHasOnlySafeAdjustmentDataAndReleasesAdmissionOnce(String stage) {
         String req = """
                 {"model_profile":"happywan_remake_v1","_delivery_admitted":true}
@@ -1488,7 +1489,8 @@ class VideoRemakeServiceTest {
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(row("FAILED", req, null)));
         var view = service.get("tenant", "actor", ID);
         assertEquals(stage, view.stage());
-        assertEquals(3.25, view.issueSecond());
+        if (stage.startsWith("pitch_")) assertNull(view.issueSecond());
+        else assertEquals(3.25, view.issueSecond());
         assertFalse(view.toString().contains("private diagnostic"));
         reply.put("issue_second", -1);
         assertNull(service.get("tenant", "actor", ID).issueSecond());
