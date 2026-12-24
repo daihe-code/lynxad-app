@@ -20,7 +20,7 @@ export const defaultOptimizationRules = (roi?: number | null, budget?: number | 
   roiFloor: roi && roi > 0 ? roi : 4,
   spendReminder: budget && budget > 0 ? budget : 400,
   spendProtection: budget && budget > 0 ? Math.round(budget * 120) / 100 : 480,
-  protectionAction: 'CONFIRM', runawayMinutes: 5, runawaySpend: 100, maxAddition: 100, dailyAddition: 200,
+  protectionAction: 'CONFIRM', runawayMinutes: 5, runawaySpend: 100, runawayAction: 'CONFIRM', maxAddition: 100, dailyAddition: 200,
 });
 export function validateOptimizationRules(rules: OptimizationRules) {
   const errors: Partial<Record<keyof OptimizationRules, string>> = {};
@@ -43,10 +43,12 @@ export function validateOptimizationRules(rules: OptimizationRules) {
   else if (!/^\d+(\.\d{1,2})?$/.test(spend)) errors.runawaySpend = '请输入有效金额，最多两位小数';
   else if (Number(spend) < .01 || Number(spend) > 999999999.99) errors.runawaySpend = '金额须在 0.01–999,999,999.99 元之间';
   if (!['CONFIRM', 'AUTO_PAUSE'].includes(rules.protectionAction)) errors.protectionAction = '请选择处理方式';
+  if (!['CONFIRM', 'AUTO_PAUSE'].includes(rules.runawayAction)) errors.runawayAction = '请选择跑飞处理方式';
   return errors;
 }
 export const numericOptimizationRules = (rules: OptimizationRules): OptimizationRules => ({
   roiFloor: Number(rules.roiFloor), spendReminder: Number(rules.spendReminder), spendProtection: Number(rules.spendProtection),
   protectionAction: rules.protectionAction, runawayMinutes: Number(rules.runawayMinutes), runawaySpend: Number(rules.runawaySpend),
+  runawayAction: rules.runawayAction ?? 'CONFIRM',
   maxAddition: Number(rules.maxAddition), dailyAddition: Number(rules.dailyAddition),
 });

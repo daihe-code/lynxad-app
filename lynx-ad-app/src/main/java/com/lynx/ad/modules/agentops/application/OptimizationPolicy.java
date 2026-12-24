@@ -10,9 +10,10 @@ public record OptimizationPolicy(boolean enabled,String mode,BigDecimal dailySpe
     public OptimizationPolicy {
         if(rules!=null){
             rules.validate();
-            mode=OptimizationRules.AUTO_PAUSE.equals(rules.protectionAction())?"AUTO_LIMITED":"OBSERVE";
+            boolean pause=rules.automaticPause("DAILY_LIMIT") || rules.automaticPause("RUNAWAY");
+            mode=pause?"AUTO_LIMITED":"OBSERVE";
             dailySpendLimit=rules.spendProtection();
-            automation=new Automation(false,false,OptimizationRules.AUTO_PAUSE.equals(rules.protectionAction()),false,new BigDecimal("50"),new BigDecimal("500"),new BigDecimal("0.01"),new BigDecimal("100"),BigDecimal.TEN,120,3,9);
+            automation=new Automation(false,false,pause,false,new BigDecimal("50"),new BigDecimal("500"),new BigDecimal("0.01"),new BigDecimal("100"),BigDecimal.TEN,120,3,9);
             tactics=Tactics.defaults();creativeGeneration=CreativeGeneration.defaults();
             economics=List.of();
         }

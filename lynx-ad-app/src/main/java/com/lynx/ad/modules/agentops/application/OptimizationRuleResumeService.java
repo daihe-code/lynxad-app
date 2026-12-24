@@ -78,8 +78,9 @@ public class OptimizationRuleResumeService {
         }
         var existing=state==null?null:state.policy().rules();
         if (existing!=null && !state.enabled())throw new BizException(1803,"请先核对当天消耗，再确认恢复盯盘优化");
-        if (existing!=null && OptimizationRules.AUTO_PAUSE.equals(existing.protectionAction())
-                && OptimizationRules.CONFIRM.equals(rules.protectionAction()) && state.holdReason()==null) {
+        if (existing!=null && state.holdReason()==null &&
+                (existing.automaticPause("DAILY_LIMIT") && !rules.automaticPause("DAILY_LIMIT")
+                || existing.automaticPause("RUNAWAY") && !rules.automaticPause("RUNAWAY"))) {
             // Revoke before any network read or account lease. The dispatch journal also checks the version under lock.
             store.deferRules(plan,state,rules,OptimizationStore.REVISION_HOLD,operator);
             return;

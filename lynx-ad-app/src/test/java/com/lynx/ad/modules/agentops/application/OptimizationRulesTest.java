@@ -22,6 +22,81 @@ class OptimizationRulesTest {
         for(var action:List.of("CONFIRM","AUTO_PAUSE")){var p=policy(action);assertFalse(p.automation().budget());assertFalse(p.automation().roi());assertFalse(p.automation().resumeNextDay());assertFalse(p.tactics().active());assertFalse(p.creativeGeneration().enabled());assertTrue(p.economics().isEmpty());assertEquals(action.equals("AUTO_PAUSE"),p.automation().pause());assertDoesNotThrow(()->p.validate(Set.of("new-product")));assertEquals(p,json.readValue(json.writeValueAsString(p),OptimizationPolicy.class));}
         assertNull(json.readValue(json.writeValueAsString(OptimizationPolicy.defaults()),OptimizationPolicy.class).rules());
     }
+    OptimizationPolicy interceptPolicy(String daily,String runaway) {
+        var r=rules(daily);
+        return new OptimizationRules(r.roiFloor(),r.spendReminder(),r.spendProtection(),daily,5,r.runawaySpend(),
+            r.maxAddition(),r.dailyAddition(),runaway).policy(true);
+    }
+    JsonNode series(OptimizationPolicy p,int initial,int netPerMinute,java.util.function.BiConsumer<Integer,ObjectNode> change){
+        JsonNode report=null;
+        for(int i=0;i<=5;i++){
+            var at=now.minusMinutes(5-i);
+            var sample=data(""+(initial+20*i),""+(500+netPerMinute*i))
+                .put("observed_at",at.toString()).put("fetched_at",at.toInstant().toString());
+            change.accept(i,sample);
+            report=OptimizationRulesEvaluator.evaluate(sample,report,p);
+        }
+        return report;
+    }
+    @Test void separateAuthorizationAndConfirmationOnlyForVerifiedRunaway() throws Exception {
+        var old=json.valueToTree(rules("AUTO_PAUSE"));
+        ((ObjectNode)old).remove("runawayAction");
+        assertEquals("CONFIRM",json.treeToValue(old,OptimizationRules.class).runawayAction());
+        assertThrows(BizException.class,()->interceptPolicy("CONFIRM","AUTO_ALL"));
+        for(boolean auto:List.of(false,true)){
+            var p=interceptPolicy(auto?"CONFIRM":"AUTO_PAUSE",auto?"AUTO_PAUSE":"CONFIRM");
+            var report=series(p,10,79,(i,d)->{});
+            var item=report.path("recommendations").get(0);
+            assertEquals("RUNAWAY_RISK",item.path("type").asText());
+            assertEquals(auto,item.path("execution_allowed").asBoolean());
+            assertEquals(!auto,item.path("requires_confirmation").asBoolean());
+            var at=now.toInstant();
+            var facts=json.createObjectNode().put("qcId","123").put("status","DELIVERING");
+            var state=new OptimizationStore.State("t","p",1,true,p,null,at,null,report);
+            var event=new OptimizationAutomationStore.Event("e","t","p","a","plan",1,"PAUSE","title","evidence",
+                item.path("action"),report,auto?"READY":"RECOMMENDED",null,null,at,null,null);
+            assertDoesNotThrow(()->OptimizationDecisionService.validate(state,event,facts,at));
+            if(auto)assertDoesNotThrow(()->OptimizationExecutionService.validate(state,event,facts,at,0));
+            else assertThrows(BizException.class,()->OptimizationExecutionService.validate(state,event,facts,at,0));
+            var overlap=series(p,380,79,(i,d)->{}).path("recommendations");
+            assertEquals(1,overlap.size());
+            assertEquals(auto?"RUNAWAY":"DAILY_LIMIT",overlap.get(0).path("action").path("cause").asText());
+            assertTrue(overlap.get(0).path("execution_allowed").asBoolean());
+        }
+    }
+    @Test void delayedPollDoesNotCountSpendFromThePreviousInterval(){
+        var p=interceptPolicy("CONFIRM","AUTO_PAUSE");
+        for(int step:List.of(20,25)){
+            var report=series(p,0,0,(i,d)->{
+                var at=now.minusSeconds(70L*(5-i));
+                d.put("observed_at",at.toString()).put("fetched_at",at.toInstant().toString()).put("daily_spend",step*i);
+            });
+            var w=RunawayWindow.read(report,p.rules());
+            assertTrue(w.verified());
+            assertEquals(BigDecimal.valueOf(step*4),w.spend());
+            assertEquals(step==25,w.triggered(p.rules()));
+        }
+    }
+    @Test void recoveredRoiOrUnreliableEvidenceCannotPause(){
+        var p=interceptPolicy("CONFIRM","AUTO_PAUSE");
+        assertTrue(series(p,10,80,(i,d)->{}).path("recommendations").isEmpty());
+        for(var report:List.of(
+            series(p,10,0,(i,d)->{if(i==2)d.remove("daily_net_revenue");}),
+            series(p,10,0,(i,d)->{if(i==3)d.put("daily_net_revenue","499");}),
+            series(p,10,0,(i,d)->{if(i==2)d.put("fetched_at",now.minusMinutes(4).toInstant().toString());}),
+            series(p,10,0,(i,d)->{if(i==2)d.put("observation_interrupted",true);}),
+            series(p,10,0,(i,d)->{if(i==5)d.put("daily_spend_date","2026-11-04");}),
+            series(p,10,0,(i,d)->{if(i==5)d.put("daily_spend","109.99");})))
+            for(var item:report.path("recommendations")) assertFalse(item.has("action"));
+        var held=series(p,10,0,(i,d)->d.put("write_review_required",true)).path("recommendations").get(0);
+        assertFalse(held.path("execution_allowed").asBoolean());
+        var w=RunawayWindow.read(series(p,10,0,(i,d)->{}),p.rules());
+        var at=now.toInstant();
+        assertTrue(w.confirmed(p.rules(),w.cost(),w.revenue(),at.plusSeconds(2)));
+        assertFalse(w.confirmed(p.rules(),w.cost(),new BigDecimal("900"),at.plusSeconds(2)));
+        assertFalse(w.confirmed(p.rules(),w.cost(),w.revenue(),at));
+        assertFalse(w.confirmed(p.rules(),w.cost(),null,at.plusSeconds(2)));
+    }
     @Test void dailyProtectionDoesNotWaitForRevenueAndAutoPauseIsExplicit(){
         for(var action:List.of("CONFIRM","AUTO_PAUSE")){var r=OptimizationRulesEvaluator.evaluate(data("480",null),null,policy(action));var advice=r.path("recommendations").get(0);assertEquals("SPEND_PROTECTION",advice.path("type").asText());assertEquals(action.equals("AUTO_PAUSE"),advice.path("execution_allowed").asBoolean());assertEquals("WAITING_DATA",r.path("state").asText());assertFalse(r.has("actual_net_roi"));}
     }

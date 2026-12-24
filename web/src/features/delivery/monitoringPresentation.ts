@@ -149,6 +149,7 @@ export function patrolSummary(event: OptimizationEvent) {
 const labelsByField: Record<keyof OptimizationRules, string> = {
   roiFloor: '目标净成交ROI', spendReminder: '当天消耗提醒', spendProtection: '消耗保护',
   protectionAction: '达到保护金额', runawayMinutes: '跑飞观察时间', runawaySpend: '跑飞消耗',
+  runawayAction: '跑飞拦截处理方式',
   maxAddition: '单次追加上限', dailyAddition: '当日累计追加上限',
 };
 export function ruleDifferences(before?: OptimizationRules | null, after?: OptimizationRules | null) {
@@ -156,8 +157,8 @@ export function ruleDifferences(before?: OptimizationRules | null, after?: Optim
   return (Object.keys(labelsByField) as (keyof OptimizationRules)[]).flatMap(key => {
     const describe = (rules: OptimizationRules) => {
       const value = rules[key];
+      if (key === 'runawayAction' || key === 'protectionAction') return value === 'AUTO_PAUSE' ? '允许自动暂停本计划' : '暂停须确认';
       if (value == null) return '未记录';
-      if (key === 'protectionAction') return value === 'AUTO_PAUSE' ? '允许自动暂停本计划' : '暂停须确认';
       if (key === 'runawayMinutes') return value + '分钟';
       return key === 'roiFloor' ? Number(value).toFixed(2) : amount(String(value));
     };

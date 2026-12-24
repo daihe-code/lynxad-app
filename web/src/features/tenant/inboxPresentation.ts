@@ -81,7 +81,13 @@ export function inboxReminder(item: InboxMessage, outcome = generationNotice(ite
     return { kind: 'success', shield: true, label: '消耗保护', duration: 5000,
       title: '小灵已按规则暂停 1 个计划', body: '当天消耗已达到保护金额' + (threshold ? ' ¥' + threshold : '') + '。' };
   }
-  if (execution && item.title === '消耗保护暂停未成功') {
+  if (execution && item.title === '跑飞拦截已暂停投放') {
+    return { kind: 'success', shield: true, label: '跑飞拦截', duration: 5000 };
+  }
+  if (type === 'OPTIMIZATION_ADVICE' && item.title === '跑飞拦截待确认' && item.decision?.pending !== false) {
+    return { kind: 'risk', label: '跑飞拦截', duration: null };
+  }
+  if (execution && ['消耗保护暂停未成功', '跑飞拦截暂停未成功'].includes(item.title)) {
     return { kind: 'risk', shield: true, label: '重要风险', duration: null,
       title: item.title, body: '计划可能仍在消耗，请立即核对。' };
   }

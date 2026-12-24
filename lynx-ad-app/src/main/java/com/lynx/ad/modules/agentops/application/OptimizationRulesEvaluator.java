@@ -113,7 +113,9 @@ public final class OptimizationRulesEvaluator {
                 "已核实连续 1 小时无曝光和消耗。继续观察至累计满 4 个有效投放小时。");
         }
         if(!startup.complete() && !deliveryBlocked) reasons.add("新计划前 4 个有效投放小时继续观察");
-        if(previous!=null)for(var sample:previous.path("rule_samples")){
+        if(previous!=null && !data.path("observation_interrupted").asBoolean()
+                && previous.path("plan_id").asText(data.path("plan_id").asText()).equals(data.path("plan_id").asText()))
+            for(var sample:previous.path("rule_samples")){
             try{var time=OffsetDateTime.parse(sample.path("at").asText());
                 if(time.toLocalDate().equals(observed.toLocalDate()) && !time.isAfter(observed) && time.isAfter(observed.minusMinutes(65))
                     && (restarted==null || !time.toInstant().isBefore(restarted)))history.add(sample.deepCopy());
@@ -153,40 +155,35 @@ public final class OptimizationRulesEvaluator {
         // One sample per minute; repeated reads cannot create evidence of elapsed time.
         if(history.isEmpty() || !history.get(history.size()-1).path("at").asText().startsWith(observed.toString().substring(0,16))){
             var sample=history.addObject();sample.put("at",observed.toString());sample.put("spend",spend.toPlainString());
+            if(data.hasNonNull("fetched_at"))sample.put("fetched_at",data.path("fetched_at").asText());
             if(revenue!=null && revenue.signum()>=0)sample.put("revenue",revenue.toPlainString());
         }
         if(history.size()>66){var trimmed=JSON.createArrayNode();for(int i=history.size()-66;i<history.size();i++)trimmed.add(history.get(i));result.set("rule_samples",trimmed);history=trimmed;}
         result.put("window_end",observed.toLocalDate().toString()); // Daily scope for spend measurements.
         boolean protection=spend.compareTo(rules.spendProtection())>=0;
-        boolean runaway=false;
-        if(protection){
-            var item=advice(advice,"SPEND_PROTECTION","当天消耗达到保护金额","当天消耗 ¥"+spend.toPlainString()+"，保护金额 ¥"+rules.spendProtection()+"。");
-            boolean automatic=OptimizationRules.AUTO_PAUSE.equals(rules.protectionAction())
-                    && !data.path("write_review_required").asBoolean();
-            item.put("execution_allowed",automatic);item.put("requires_confirmation",!automatic);
-            item.putObject("action").put("kind","PAUSE").put("expected","DELIVERING").put("target","PAUSED").put("cause","DAILY_LIMIT");
-        }else if(spend.compareTo(rules.spendReminder())>=0)advice(advice,"SPEND_REMINDER","当天消耗达到提醒金额","当天消耗 ¥"+spend.toPlainString()+"，提醒金额 ¥"+rules.spendReminder()+"。");
+        var window=RunawayWindow.read(result,rules);
+        boolean runaway=window!=null && window.spend().compareTo(rules.runawaySpend())>=0;
+        boolean intercept=runaway && window.triggered(rules);
+        result.put("short_window_ready",window!=null);
         if(revenue!=null && revenue.signum()>=0 && spend.signum()>0)
             result.put("cumulative_net_roi",revenue.divide(spend,8,RoundingMode.HALF_UP).toPlainString());
-        // Spend acceleration is an independent lead. Intraminute conversion deltas are not mature ROI.
-        JsonNode baseline=null;var cutoff=observed.minusMinutes(rules.runawayMinutes());
-        for(var sample:history){var at=OffsetDateTime.parse(sample.path("at").asText());if(!at.isAfter(cutoff) && !at.isBefore(cutoff.minusSeconds(90)))baseline=sample;}
-        boolean continuous=baseline!=null;OffsetDateTime last=baseline==null?null:OffsetDateTime.parse(baseline.path("at").asText());
-        BigDecimal lastSpend=baseline==null?null:decimal(baseline,"spend");
-        for(var sample:history){var at=OffsetDateTime.parse(sample.path("at").asText());if(last!=null && at.isAfter(last)){
-            var value=decimal(sample,"spend");
-            if(Duration.between(last,at).getSeconds()>150||value==null||lastSpend==null||value.compareTo(lastSpend)<0)continuous=false;
-            last=at;lastSpend=value;
-        }}
-        if(continuous && last!=null && Duration.between(last,observed).getSeconds()<=90){
-            var oldSpend=decimal(baseline,"spend");
-            if(oldSpend!=null && oldSpend.signum()>=0){var delta=spend.subtract(oldSpend);
-                result.put("short_window_ready",delta.signum()>=0);
-                if(delta.signum()>0 && delta.compareTo(rules.runawaySpend())>=0){
-                    runaway=true;advice(advice,"RUNAWAY_CHECK","消耗加快，成交数据待核对","最近约 "+rules.runawayMinutes()+" 分钟消耗 ¥"+delta+"；继续核对成交回补，尚不能确认跑飞，暂停仍需确认。");
-                }
-            }
+
+        // Emit just one pause proposal. A separately authorized interception takes priority over a daily reminder.
+        boolean useRunaway=intercept && (!protection || !rules.automaticPause("DAILY_LIMIT") && rules.automaticPause("RUNAWAY"));
+        if(protection || useRunaway) {
+            String cause=useRunaway?"RUNAWAY":"DAILY_LIMIT";
+            var item=useRunaway
+                ? advice(advice,"RUNAWAY_RISK","触发跑飞拦截","最近约 "+rules.runawayMinutes()+" 分钟消耗 ¥"+window.spend()
+                    +"，净成交 ¥"+window.revenue().subtract(window.startRevenue())+"，净成交ROI低于 "+rules.roiFloor()+"。")
+                : advice(advice,"SPEND_PROTECTION","当天消耗达到保护金额","当天消耗 ¥"+spend.toPlainString()+"，保护金额 ¥"+rules.spendProtection()+"。");
+            boolean automatic=rules.automaticPause(cause) && !data.path("write_review_required").asBoolean();
+            item.put("execution_allowed",automatic).put("requires_confirmation",!automatic);
+            item.putObject("action").put("kind","PAUSE").put("expected","DELIVERING").put("target","PAUSED").put("cause",cause);
         }
+        if(!protection && spend.compareTo(rules.spendReminder())>=0)
+            advice(advice,"SPEND_REMINDER","当天消耗达到提醒金额","当天消耗 ¥"+spend.toPlainString()+"，提醒金额 ¥"+rules.spendReminder()+"。");
+        if(runaway && !window.verified() && !protection)
+            advice(advice,"RUNAWAY_CHECK","消耗加快，成交数据待核对","最近约 "+rules.runawayMinutes()+" 分钟消耗 ¥"+window.spend()+"；数据尚未核实，暂不执行跑飞拦截。").put("requires_confirmation",false);
         if(revenue==null)reasons.add("净成交数据未齐，消耗保护继续运行");
         if(!protection && !runaway && spend.compareTo(rules.spendReminder())<0 && matureRoi!=null && matureRoi.compareTo(rules.roiFloor())>=0){
             var item=advice(advice,"GROWTH_REVIEW","可核对是否适合继续增长","已取得成熟净成交窗口，仍需核对预算瓶颈、素材和运行任务。");

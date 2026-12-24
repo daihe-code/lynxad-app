@@ -48,7 +48,14 @@ public class OptimizationDecisionService {
         if(!Set.of("BUDGET","PAUSE").contains(kind)||!kind.equals(event.kind()))throw new BizException(1802,"该操作须进入原有流程独立确认");
         boolean current=false;for(var item:report.path("recommendations"))if(action.equals(item.path("action")))current=true;
         if(!current)throw new BizException(1803,"最新判断已不支持原方案");
-        if(kind.equals("PAUSE")){if(!action.path("expected").asText().equals("DELIVERING")||!action.path("target").asText().equals("PAUSED"))throw new BizException(1802,"暂停方案不正确");return;}
+        if(kind.equals("PAUSE")){
+            if(!action.path("expected").asText().equals("DELIVERING")||!action.path("target").asText().equals("PAUSED"))throw new BizException(1802,"暂停方案不正确");
+            if("RUNAWAY".equals(action.path("cause").asText())){
+                var window=RunawayWindow.read(report,s.policy().rules());
+                if(window==null || !window.triggered(s.policy().rules()))throw new BizException(1803,"跑飞条件已变化，请等待最新判断");
+            }
+            return;
+        }
         if(!report.path("strategy_approved").asBoolean()||!report.path("business_ready").asBoolean()||!report.path("diagnostic_context").path("ledger_verified").asBoolean()||!report.path("diagnostic_context").path("budget_constrained").asBoolean())throw new BizException(1803,"策略、预算瓶颈及当日新增投入尚未核实");
         var expected=OptimizationExecutionService.decimal(action,"expected");var target=OptimizationExecutionService.decimal(action,"target");
         if(expected.compareTo(OptimizationExecutionService.decimal(facts,"budget"))!=0||target.stripTrailingZeros().scale()>2||target.compareTo(new BigDecimal("999999999.99"))>0||target.signum()<=0)throw new BizException(1803,"预算值已变化或不合法");

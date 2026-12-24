@@ -34,18 +34,22 @@
           <el-form-item label="达到保护金额后的处理方式" required :error="errors.protectionAction" class="protection-action"><el-radio-group v-model="form.protectionAction"><el-radio value="CONFIRM">提醒我确认暂停</el-radio><el-radio value="AUTO_PAUSE">允许小灵自动暂停本计划</el-radio></el-radio-group></el-form-item>
           <p>选择自动暂停即授予本计划消耗保护权限；独立调控任务另行处理。恢复投放始终需你确认。</p>
           <div class="panel runaway">
-            <h4>跑飞提醒 <span class="tag">每分钟检查</span></h4>
-            <p>消耗异常快、成交没有跟上时，及时提醒。</p>
+            <h4>跑飞拦截 · <span class="tag">每分钟检查</span></h4>
             <div class="runaway-fields">
-              <el-form-item label="观察时长" :error="errors.runawayMinutes">
+              <el-form-item label="最近" required :error="errors.runawayMinutes">
                 <el-input v-model="form.runawayMinutes" inputmode="numeric" aria-label="跑飞观察时长"><template #append>分钟</template></el-input>
               </el-form-item>
-              <el-form-item label="消耗达到" :error="errors.runawaySpend">
-                <el-input v-model="form.runawaySpend" inputmode="decimal" aria-label="跑飞提醒消耗"><template #append>元</template></el-input>
+              <el-form-item label="消耗达到" required :error="errors.runawaySpend">
+                <el-input v-model="form.runawaySpend" inputmode="decimal" aria-label="跑飞拦截消耗"><template #append>元</template></el-input>
               </el-form-item>
             </div>
-            <p>在该时长内达到消耗金额，且成交表现未达到本计划要求时提醒。</p>
-            <small>核对成交回传与投放变化；数据不足时继续观察。跑飞暂停仍需你确认。</small>
+            <el-form-item label="达到跑飞标准后的处理方式" required :error="errors.runawayAction" class="protection-action">
+              <el-radio-group v-model="form.runawayAction" aria-label="达到跑飞标准后的处理方式">
+                <el-radio value="CONFIRM">提醒我确认暂停</el-radio>
+                <el-radio value="AUTO_PAUSE">允许小灵自动暂停本计划</el-radio>
+              </el-radio-group>
+            </el-form-item>
+            <small>时段内净成交 ROI 低于目标时，{{ form.runawayAction === 'AUTO_PAUSE' ? '核实后自动暂停本计划' : '提醒你确认是否暂停' }}。数据延迟时先核实。</small>
           </div>
           <p class="note">暂停生效和数据更新存在延迟，最终消耗可能超过设置金额。</p>
         </section>
@@ -99,8 +103,8 @@ function useLatest(keep: boolean) {
   if (!value) return;
   view.value = value;
   const rules = value.pendingRules || value.policy.rules;
-  if (!keep && rules) form.value = { ...rules };
-  saved.value = JSON.stringify(rules || {});
+  if (!keep && rules) form.value = numericOptimizationRules(rules);
+  saved.value = JSON.stringify(rules ? numericOptimizationRules(rules) : {});
   conflict.value = undefined;
   error.value = '';
 }
@@ -140,10 +144,13 @@ async function save() {
   const wasReviewing = reviewingConfig.value;
   const confirmingTransfer = transferReview.value;
   try {
-    if (!paused.value && rules.protectionAction === 'AUTO_PAUSE') {
+    const triggers = [];
+    if (rules.protectionAction === 'AUTO_PAUSE') triggers.push(`当天消耗达到 ¥${format(rules.spendProtection)}`);
+    if (rules.runawayAction === 'AUTO_PAUSE') triggers.push(`最近 ${rules.runawayMinutes} 分钟消耗达到 ¥${format(rules.runawaySpend)} 且时段净成交 ROI 低于 ${rules.roiFloor}`);
+    if (triggers.length) {
       try {
         await ElMessageBox.confirm(
-          `当天消耗达到 ¥${format(rules.spendProtection)} 时，允许自动暂停本计划。独立调控任务不在此次授权内，恢复投放需再次确认。`,
+          `盯盘开启后，${triggers.join('；或')}，允许小灵核实后自动暂停本计划。独立调控任务不在此次授权内，恢复投放需再次确认。`,
           '确认消耗保护授权', { confirmButtonText: '确认并保存', cancelButtonText: '取消' },
         );
       } catch { return; }
@@ -184,7 +191,7 @@ async function save() {
   }
   finally { saving.value = false; }
 }
-onMounted(async () => { try { const value = await getOptimizationRules(props.planId); if (!disposed) { view.value = value; form.value = { ...(value.pendingRules || value.policy.rules || defaultOptimizationRules(props.plan?.roi2Goal, props.plan?.budget)) }; saved.value = JSON.stringify(form.value); } } catch (err: any) { if (!disposed) error.value = err?.response?.data?.message || err?.message || '暂时无法加载规则，请重试'; } finally { if (!disposed) loading.value = false; } });
+onMounted(async () => { try { const value = await getOptimizationRules(props.planId); if (!disposed) { view.value = value; form.value = numericOptimizationRules(value.pendingRules || value.policy.rules || defaultOptimizationRules(props.plan?.roi2Goal, props.plan?.budget)); saved.value = JSON.stringify(form.value); } } catch (err: any) { if (!disposed) error.value = err?.response?.data?.message || err?.message || '暂时无法加载规则，请重试'; } finally { if (!disposed) loading.value = false; } });
 watch(form, () => { if (form.value && Object.keys(errors.value).length) errors.value = validateOptimizationRules(form.value); }, { deep: true });
 onBeforeUnmount(() => { disposed = true; });
 </script>
@@ -239,7 +246,9 @@ h4 { font-size: 13px; line-height: 1.5; margin: 0 0 var(--copy-gap); }
 .concerns span { background: #fff; padding: 6px 8px; font-size: 11px; line-height: 1.5; color: #7d83a6; border-radius: 5px; }
 .runaway { border: 1px solid #dad5ff; background: #f4f1ff; }
 .runaway h4 { color: #5947fb; }
-.runaway-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); align-items: start; }
+.runaway-fields { grid-template-columns: minmax(0, 185px) minmax(0, 235px); align-items: start; }
+.runaway-fields :deep(.el-form-item) { display: flex; flex-direction: row; align-items: flex-start; }
+.runaway-fields :deep(.el-form-item__label) { white-space: nowrap; margin: 0 8px 0 0; line-height: 32px; }
 .runaway-fields :deep(.el-input-group__append) { padding-inline: 10px; }
 .note { background: #f1efff; color: #737aa0; border-radius: 6px; padding: 8px 10px; }
 .summary { background: #f2f3ff; border-radius: 6px; padding: 8px 10px; margin-bottom: var(--section-gap); display: flex; flex-wrap: wrap; gap: var(--copy-gap) var(--section-gap); font-size: 12px; line-height: 1.5; }

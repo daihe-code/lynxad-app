@@ -32,7 +32,7 @@ final class MonitoringTickets {
     static String amounts(OptimizationRules rules){
         if(rules==null)return "";
         rules.validate();
-        return rules.protectionAction()+":"+rules.runawayMinutes()+":"+List.of(rules.roiFloor(),rules.spendReminder(),
+        return rules.protectionAction()+":"+rules.runawayAction()+":"+rules.runawayMinutes()+":"+List.of(rules.roiFloor(),rules.spendReminder(),
             rules.spendProtection(),rules.runawaySpend(),rules.maxAddition(),rules.dailyAddition())
             .stream().map(v->v.movePointRight(2).longValueExact()).toList();
     }

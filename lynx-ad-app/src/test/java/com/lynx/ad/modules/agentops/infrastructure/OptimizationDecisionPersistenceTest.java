@@ -146,6 +146,32 @@ class OptimizationDecisionPersistenceTest {
         assertFalse(advice.decisions("tenant").containsKey(second.id()));
     }
 
+    @Test void runawayCanQueueOnlyWithItsOwnAuthorizationAndOnlyOnce(){
+        var r=state.policy().rules();
+        var automatic=new OptimizationRules(r.roiFloor(),r.spendReminder(),r.spendProtection(),
+            OptimizationRules.CONFIRM,r.runawayMinutes(),r.runawaySpend(),r.maxAddition(),r.dailyAddition(),OptimizationRules.AUTO_PAUSE);
+        store.save(plan,automatic.policy(true),state.version());
+        var enabled=store.get(plan.tenantId(),plan.id()).orElseThrow();
+        var data=report("runaway");
+        data.withArray("recommendations").removeAll().addObject().put("type","RUNAWAY_RISK")
+            .put("title","触发跑飞拦截").put("execution_allowed",true)
+            .putObject("action").put("kind","PAUSE").put("cause","RUNAWAY");
+        journal.recordAdvice(enabled,data);
+        journal.recordAdvice(enabled,data);
+        assertEquals("READY",jdbc.queryForObject("SELECT status FROM optimization_event WHERE kind='PAUSE'",String.class));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM notification WHERE biz_type='OPTIMIZATION_ADVICE'",Integer.class));
+        var gateway=mock(OptimizationExecutionGateway.class);
+        when(gateway.rulePlan("tenant","plan")).thenReturn(plan);
+        var insights=mock(PlanInsightsService.class);
+        var service=new OptimizationRuleResumeService(store,journal,gateway,insights,confirmations,mock(OptimizationExecutionService.class),json);
+        service.configure(plan.tenantId(),plan.id(),r,true,enabled.version(),null,"测试操作人");
+        verifyNoInteractions(insights);
+        var held=store.get(plan.tenantId(),plan.id()).orElseThrow();
+        assertEquals(OptimizationStore.REVISION_HOLD,held.holdReason());
+        assertEquals(OptimizationRules.CONFIRM,held.pendingRules().runawayAction());
+        assertTrue(journal.pending().stream().noneMatch(e->"READY".equals(e.status())));
+    }
+
     @Test void queuedAutomaticProtectionDoesNotRequestManualConfirmation(){
         var rules=state.policy().rules();
         var automatic=new OptimizationRules(rules.roiFloor(),rules.spendReminder(),rules.spendProtection(),

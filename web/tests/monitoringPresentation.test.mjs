@@ -132,6 +132,8 @@ test('未生效修改只展示发生变化的字段，已启用的旧配置仍�
   const after={...before,spendProtection:100,protectionAction:'CONFIRM'};
   assert.deepEqual(ruleDifferences(before,after),['消耗保护：¥120 → ¥100','达到保护金额：允许自动暂停本计划 → 暂停须确认']);
   assert.deepEqual(ruleDifferences(null,after),[]);
+  assert.deepEqual(ruleDifferences(before,{...before,runawayAction:'CONFIRM'}),[]);
+  assert.deepEqual(ruleDifferences(before,{...before,runawayAction:'AUTO_PAUSE'}),['跑飞拦截处理方式：暂停须确认 → 允许自动暂停本计划']);
   const value=details();
   value.view.policy.rules=before;
   value.view.pendingRules=after;

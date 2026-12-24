@@ -22,6 +22,16 @@ test('rule validation catches amount relationships, incomplete values and fracti
   }
   assert.equal(numericOptimizationRules({ ...rules, spendProtection: '480.50' }).spendProtection, 480.5);
 });
+test('跑飞拦截默认提醒，可独立于当天消耗保护授权', () => {
+  const rules = defaultOptimizationRules();
+  assert.equal(rules.runawayAction, 'CONFIRM');
+  const legacy = { ...rules, protectionAction: 'AUTO_PAUSE', runawayAction: undefined };
+  assert.equal(numericOptimizationRules(legacy).runawayAction, 'CONFIRM');
+  assert.equal(validateOptimizationRules({ ...rules, runawayAction: 'AUTO_ALL' }).runawayAction, '请选择跑飞处理方式');
+  const request = numericOptimizationRules({ ...rules, runawayAction: 'AUTO_PAUSE' });
+  assert.equal(request.protectionAction, 'CONFIRM');
+  assert.equal(request.runawayAction, 'AUTO_PAUSE');
+});
 test('runaway validation gives independent field messages and keeps the original limits', () => {
   const rules = defaultOptimizationRules();
   assert.deepEqual(validateOptimizationRules({ ...rules, runawayMinutes: '', runawaySpend: '' }), {

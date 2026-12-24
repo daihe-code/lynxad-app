@@ -24,6 +24,7 @@
         <div><small>今天已消耗</small><strong>{{ money(preview.spend) }}</strong></div>
         <div><small>当天消耗保护金额</small><strong>{{ money(preview.rules.spendProtection) }}</strong></div>
       </div>
+      <div class="resume-method"><span>跑飞拦截：近{{ preview.rules.runawayMinutes }}分钟消耗达到{{ money(preview.rules.runawaySpend) }} 且净成交 ROI 低于 {{ preview.rules.roiFloor }}</span><strong>{{ runawayAuto ? '核实后自动暂停本计划' : '提醒我确认暂停' }}</strong></div>
       <template v-if="pausedPlan">
         <p class="resume-copy">确认后将启用已保存的规则。基础异常监控和历史任务核实继续，经营判断等待广告恢复投放。</p>
         <dl class="resume-pause-details">
@@ -36,12 +37,11 @@
         <div v-if="!autoPause && !remind" class="resume-rules">
           <div><small>目标ROI保护</small>净成交ROI不低于 {{ preview.rules.roiFloor }}</div>
           <div><small>消耗提醒 / 保护</small>{{ money(preview.rules.spendReminder) }} / {{ money(preview.rules.spendProtection) }}</div>
-          <div><small>跑飞提醒</small>最近{{ preview.rules.runawayMinutes }}分钟消耗达到{{ money(preview.rules.runawaySpend) }}</div>
           <div><small>追加预算</small>每次{{ money(preview.rules.maxAddition) }} · 每日累计{{ money(preview.rules.dailyAddition) }}</div>
         </div>
-        <div v-if="!autoPause" class="resume-method"><span>当前保存的处理方式</span><strong>{{ automatic ? '允许小灵自动暂停本计划' : '提醒我确认暂停' }}</strong></div>
+        <div v-if="!autoPause" class="resume-method"><span>当天消耗保护</span><strong>{{ automatic ? '允许小灵自动暂停本计划' : '提醒我确认暂停' }}</strong></div>
         <p v-if="autoPause" class="resume-copy">请确认本次暂停，或先修改保护规则。提交后会继续核实暂停结果。</p>
-        <p v-else-if="remind" class="resume-copy"><strong>本次只恢复盯盘优化，广告仍会继续投放并产生消耗。</strong><br>需要暂停广告时，由你单独确认。</p>
+        <p v-else-if="remind" class="resume-copy"><strong>本次只恢复盯盘优化，广告仍会继续投放并产生消耗。</strong><br>因当天消耗达到保护金额而暂停广告，需你单独确认。</p>
         <p v-else-if="preview.outcome === 'PLAN_NOT_DELIVERING'" class="resume-copy">仅恢复盯盘优化。恢复广告投放需单独确认。</p>
         <p v-else-if="automatic" class="resume-copy">当天消耗达到 {{ money(preview.rules.spendProtection) }} 后，将按已保存的授权暂停本计划。</p>
         <div v-if="autoPause && runningTaskCount" class="resume-warning">
@@ -62,7 +62,7 @@
       <el-button v-if="autoPause && !error" :disabled="busy" @click="emit('edit')">先修改规则</el-button>
       <el-button v-if="error" type="primary" @click="emit('refresh')">重新核对</el-button>
       <el-button v-else type="primary" :loading="busy" :disabled="loading || !preview" @click="emit('confirm')">
-        {{ autoPause ? '明确确认：恢复盯盘并暂停本计划' : remind ? '恢复盯盘优化，仅提醒' : '确认恢复盯盘优化' }}
+        {{ autoPause ? '明确确认：恢复盯盘并暂停本计划' : remind && !runawayAuto ? '恢复盯盘优化，仅提醒' : '确认恢复盯盘优化' }}
       </el-button>
     </template>
   </el-dialog>
@@ -100,6 +100,7 @@ watch(() => props.modelValue && manualPause.value ? props.preview : undefined, a
 const autoPause = computed(() => props.preview?.outcome === 'LIMIT_PAUSE');
 const remind = computed(() => props.preview?.outcome === 'LIMIT_REMINDER');
 const automatic = computed(() => props.preview?.rules.protectionAction === 'AUTO_PAUSE');
+const runawayAuto = computed(() => props.preview?.rules.runawayAction === 'AUTO_PAUSE');
 const fetchedAt = computed(() => props.preview?.fetchedAt ? new Date(props.preview.fetchedAt).toLocaleString('zh-CN', {
   timeZone: 'Asia/Shanghai', hour12: false,
 }) : '');

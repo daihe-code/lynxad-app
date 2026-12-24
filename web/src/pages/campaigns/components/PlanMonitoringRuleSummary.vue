@@ -7,7 +7,7 @@
       <dl><dt>当天消耗提醒</dt><dd>{{ money(rules.spendReminder) }}</dd></dl>
       <dl><dt>消耗保护</dt><dd>{{ money(rules.spendProtection) }}</dd></dl>
       <dl><dt>达到保护金额</dt><dd>{{ rules.protectionAction === 'AUTO_PAUSE' ? '允许自动暂停本计划' : '暂停须逐次确认' }}</dd></dl>
-      <dl><dt>跑飞</dt><dd>近{{ rules.runawayMinutes }}分钟消耗 ≥ {{ money(rules.runawaySpend) }} 时核对成交，暂停须确认</dd></dl>
+      <dl><dt>跑飞拦截</dt><dd>近{{ rules.runawayMinutes }}分钟消耗 ≥ {{ money(rules.runawaySpend) }} 且净成交 ROI 低于目标，{{ rules.runawayAction === 'AUTO_PAUSE' ? '核实后自动暂停本计划' : '暂停须确认' }}</dd></dl>
       <dl><dt>单次追加上限</dt><dd>{{ money(rules.maxAddition) }}</dd></dl>
       <dl><dt>当日累计追加上限</dt><dd>{{ money(rules.dailyAddition) }}</dd></dl>
     </div>

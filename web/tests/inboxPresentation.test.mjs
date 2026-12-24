@@ -87,6 +87,14 @@ test('only delivery risk stays pinned; automatic checks and observation are not 
   assert.equal(policy('AUDIT_REJECT').kind, 'attention');
 });
 
+test('跑飞待确认和失败持续提醒，已核实暂停显示成功', () => {
+  const pending = message('跑飞拦截待确认', 'OPTIMIZATION_ADVICE');
+  assert.equal(presentation.inboxReminder(pending).duration, null);
+  assert.equal(presentation.inboxReminder({ ...pending, decision: { pending: false } }).kind, 'notice');
+  const failed = message('跑飞拦截暂停未成功', 'OPTIMIZATION_EXECUTION');
+  assert.equal(presentation.inboxReminder(failed).duration, null);
+  assert.equal(presentation.inboxReminder({ ...failed, title:'跑飞拦截已暂停投放' }).kind, 'success');
+});
 test('only a verified daily spend pause uses a success shield and the real threshold', () => {
   const receipt = message('消耗保护：已暂停投放', 'OPTIMIZATION_EXECUTION');
   const detail = '计划「测试计划」已暂停投放，平台已核实。当天消耗 ¥1299.50，保护金额 ¥1088.10。这次暂停的是广告投放，不是盯盘规则。';

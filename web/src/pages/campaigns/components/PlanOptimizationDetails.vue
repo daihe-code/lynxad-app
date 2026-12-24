@@ -465,7 +465,7 @@ function windowRoi(window: { metrics: { spend: string | null; net_revenue: strin
 function ruleChangeText(event: OptimizationEvent) {
   const rules = event.report.rules;
   if (!rules) return '';
-  return `ROI 不低于 ${number(rules.roiFloor)} · ${money(rules.spendReminder)}提醒 / ${money(rules.spendProtection)}保护 · ${rules.protectionAction === 'AUTO_PAUSE' ? '授权本计划自动暂停' : '逐次确认暂停'} · 跑飞窗口 ${rules.runawayMinutes}分钟 / ${money(rules.runawaySpend)} · 追加上限 ${money(rules.maxAddition)} / 日累计 ${money(rules.dailyAddition)}`;
+  return `ROI 不低于 ${number(rules.roiFloor)} · ${money(rules.spendReminder)}提醒 / ${money(rules.spendProtection)}保护 · ${rules.protectionAction === 'AUTO_PAUSE' ? '授权本计划自动暂停' : '逐次确认暂停'} · 跑飞拦截 ${rules.runawayMinutes}分钟 / ${money(rules.runawaySpend)} · ${rules.runawayAction === 'AUTO_PAUSE' ? '核实后自动暂停本计划' : '逐次确认暂停'} · 追加上限 ${money(rules.maxAddition)} / 日累计 ${money(rules.dailyAddition)}`;
 }
 function historyItem(event: OptimizationEvent) {
   const report = event.report;
@@ -490,7 +490,7 @@ function historyItem(event: OptimizationEvent) {
       return { ...entry, title: '恢复盯盘优化', tag: entry.tag ? `${entry.tag}确认` : '',
         description: report.resume_outcome === 'LIMIT_PAUSE' ? '规则已开启，已确认按消耗保护规则处理本计划。'
           : '规则已开启，广告投放状态未改变。',
-        subtitle: rules?.protectionAction === 'AUTO_PAUSE' ? `${config} · 授权范围为本计划消耗保护` : config };
+        subtitle: config };
     case 'RESUME_CHECK':
       return { ...entry, description: `当日已消耗 ${money(report.daily_spend)}，保护金额 ${money(rules?.spendProtection)}，已用追加额度 ${money(report.daily_committed_addition)}。`,
         subtitle: report.fetched_at ? `报表读取于 ${restartTime(report.fetched_at)} · 核对通过` : '核对通过' };

@@ -26,6 +26,51 @@ class OptimizationExecutionTest {
     OptimizationStore.State state(OptimizationPolicy policy,String hold,Instant action,String reason,Instant paused){return new OptimizationStore.State("t","p",1,true,policy,null,now,null,report(),hold,facts,action,reason,paused);}
     @BeforeEach void setup(){facts=json.createObjectNode().put("qcId","123").put("status","DELIVERING").put("budget","400").put("roi","1.6").put("bidType","CUSTOM");((com.fasterxml.jackson.databind.node.ObjectNode)facts).putArray("productIds").add("p1");state=state(config("AUTO_LIMITED"),null,null,null,null);event=event("BUDGET","PERSISTENT_PROFIT","400","440","READY");
         when(plan.tenantId()).thenReturn(new TenantId("t"));when(plan.id()).thenReturn(new PlanId("p"));when(plan.accountId()).thenReturn(new AccountId("a"));when(gateway.plan("t","p")).thenReturn(plan);when(gateway.facts(plan)).thenReturn(facts);when(gateway.related(plan)).thenReturn(List.of("p"));when(store.get(new TenantId("t"),new PlanId("p"))).thenReturn(Optional.of(state));when(store.economics(plan)).thenReturn(config("AUTO_LIMITED").economics());when(journal.claimAccount(eq("t"),eq("a"),anyString())).thenReturn(true);when(journal.event("t","event")).thenReturn(Optional.of(event));when(journal.limit("t","a")).thenReturn(new BigDecimal("1000"));when(gateway.accountBudget(plan)).thenReturn(new BigDecimal("400"));when(insights.data(any(),any(),any(),eq(true))).thenReturn(new PlanInsightsService.Statistics(Map.of("cost",new BigDecimal("100")),List.of(),"stat_time_hour",now,null));}
+    Event runawayPause(int latestNet) {
+        // Production validation compares against the live Beijing business day.
+        Assumptions.assumeTrue(now.minusSeconds(62).atZone(zone).toLocalDate().equals(now.atZone(zone).toLocalDate()));
+        var rules=new OptimizationRules(BigDecimal.valueOf(4),BigDecimal.valueOf(400),BigDecimal.valueOf(480),
+            "CONFIRM",1,BigDecimal.valueOf(100),BigDecimal.valueOf(100),BigDecimal.valueOf(200),"AUTO_PAUSE");
+        var policy=rules.policy(true);
+        JsonNode result=null;
+        for(int i=0;i<2;i++){
+            var at=now.minusSeconds(62-60*i);
+            var data=json.createObjectNode().put("observed_at",at.atZone(zone).toOffsetDateTime().toString())
+                .put("fetched_at",at.toString()).put("store_id","t").put("account_id","a").put("plan_id","123")
+                .put("plan_status","DELIVERING").put("complete",true).put("daily_spend",100*i).put("daily_net_revenue",0);
+            result=OptimizationRulesEvaluator.evaluate(data,result,policy);
+        }
+        var proposal=result.path("recommendations").get(0).path("action");
+        var e=new Event("event","t","p","a","plan",1,"PAUSE","拦截","依据",proposal,result,"READY",null,null,now,null,null);
+        var live=new OptimizationExecutionGateway.PlanFacts(facts,"DELIVERY_OK");
+        var stopped=new OptimizationExecutionGateway.PlanFacts(json.createObjectNode().put("qcId","123")
+            .put("status","PAUSED").put("qcStatus","DISABLE"),"DISABLE");
+        when(gateway.readPlanFacts(plan,false)).thenReturn(live,live,stopped);
+        when(store.get(plan.tenantId(),plan.id())).thenReturn(Optional.of(new OptimizationStore.State("t","p",1,true,policy,null,now,null,result)));
+        when(store.economics(plan)).thenReturn(List.of());
+        when(journal.event("t","event")).thenReturn(Optional.of(e));
+        when(journal.dispatch(eq(e),anyString())).thenReturn(true);
+        when(insights.data(any(),any(),any(),eq(true))).thenReturn(new PlanInsightsService.Statistics(
+            Map.of("cost",BigDecimal.valueOf(100),"netGmv",BigDecimal.valueOf(latestNet)),List.of(),"stat_time_hour",now,null));
+        return e;
+    }
+    @Test void verifiedRunawayWritesOnePauseAndReadsBackPlatformStatus(){
+        var e=runawayPause(0);
+        service.process(e);
+        var order=inOrder(journal,gateway);
+        order.verify(journal).dispatch(eq(e),anyString());
+        order.verify(gateway).write(plan,e.proposal());
+        order.verify(gateway).readPlanFacts(plan,false);
+        order.verify(journal).succeeded(eq(e),any());
+        verify(gateway,times(1)).write(any(),any());
+    }
+    @Test void lateConversionStopsRunawayAtTheWriteBoundary(){
+        var e=runawayPause(400);
+        service.process(e);
+        verify(journal).finish(eq(e),eq("SKIPPED"),contains("跑飞条件已变化"),isNull());
+        verify(journal,never()).dispatch(any(),anyString());
+        verify(gateway,never()).write(any(),any());
+    }
     @Test void approvedBoundedBudgetPasses(){assertDoesNotThrow(()->OptimizationExecutionService.validate(state,event,facts,now,0));}
     @Test void automaticCostBudgetCanReach300ButCannotCrossThePlatformFloor() {
         ((com.fasterxml.jackson.databind.node.ObjectNode)facts).put("budget","333");

@@ -59,14 +59,14 @@ public class OptimizationExecutionService {
             var facts=actionFacts(gateway,p,event);validate(state,event,facts,Instant.now(),journal.actionsToday(event.tenant(),event.planId()));
             if("ROI".equals(event.kind()) && !"AD_CONVERT_TYPE_LIVE_PURE_PAY_ROI".equals(facts.path("deepExternalAction").asText()))throw new BizException(1803,"平台优化目标不属于净成交ROI，不执行自动ROI调整");
             var products=new HashSet<String>();facts.path("productIds").forEach(n->products.add(n.asText()));var economics=policies.economics(p).stream().filter(e->products.contains(e.productId())).toList();state.policy().withEconomics(economics).validate(products);
-            String cause=event.proposal().path("cause").asText();if(!Set.of("DAILY_LIMIT","NEXT_DAY","TRIAL_LOSS").contains(cause)){
+            String cause=event.proposal().path("cause").asText();if(!Set.of("DAILY_LIMIT","RUNAWAY","NEXT_DAY","TRIAL_LOSS").contains(cause)){
                 var factor=economics.stream().map(e->e.contributionMarginRate().multiply(BigDecimal.ONE.subtract(e.refundReserveRate()))).min(BigDecimal::compareTo).orElseThrow();
                 var spend=decimal(event.report(),"spend");var computed=decimal(event.report(),"net_revenue").multiply(factor).subtract(spend);
                 if(!"NEW_MATERIAL_TRIAL".equals(cause)&&spend.compareTo(state.policy().minSpend())<0 || computed.subtract(decimal(event.report(),"estimated_contribution_profit")).abs().compareTo(new BigDecimal("0.02"))>0)throw new BizException(1803,"最新利润资料或样本与执行依据不一致");
                 if("ROI".equals(event.kind()) && "PROFITABLE_LOW_DELIVERY".equals(cause) && (factor.signum()<=0 || decimal(event.proposal(),"target").multiply(factor).compareTo(new BigDecimal("1.1"))<0))throw new BizException(1803,"调整后ROI低于商品保本保护线");
             }
             if(state.policy().rules()==null && (state.baseline()==null || !state.baseline().equals(facts))){hold(p,"平台状态与自动授权基准不同，请核查后恢复自动调控");throw new BizException(1803,"平台设置已变化");}
-            BigDecimal daily=currentSpend(p,state.policy().rules()!=null);String kind=event.kind();
+            BigDecimal daily=currentSpend(p,state,event);String kind=event.kind();
             if("PAUSE".equals(kind) && "DAILY_LIMIT".equals(event.proposal().path("cause").asText()) && daily.compareTo(state.policy().dailySpendLimit())<0)throw new BizException(1803,"最新消耗尚未达到每日限额");
             if(!"PAUSE".equals(kind) && daily.compareTo(state.policy().dailySpendLimit())>=0)throw new BizException(1803,"已达到每日限额，不执行扩量或调价");
             gateway.lock(p,event.id());
@@ -87,7 +87,7 @@ public class OptimizationExecutionService {
             boolean increase="ENABLE".equals(kind) || "BUDGET".equals(kind) && decimal(event.proposal(),"target").compareTo(decimal(facts,"budget"))>0 || "ROI".equals(kind) && decimal(event.proposal(),"target").compareTo(decimal(facts,"roi"))<0;
             if(increase){var limit=journal.limit(event.tenant(),event.accountId());if(limit==null)throw new BizException(1803,"请先设置广告账户总日预算上限");var sum=gateway.accountBudget(p);var addition="ENABLE".equals(kind)?decimal(facts,"budget"):"BUDGET".equals(kind)?decimal(event.proposal(),"target").subtract(decimal(facts,"budget")):BigDecimal.ZERO;if(sum.add(addition).compareTo(limit)>0)throw new BizException(1803,"账户总日预算会超过授权上限");}
             // The durable journal is committed before any platform mutation. A restart only reads back.
-            if(policies.deliveryChangedSinceReport(state))throw new BizException(1803,"投放已变化，请等待最新判断");
+            if(("RUNAWAY".equals(cause) && !facts.equals(actionFacts(gateway,p,event))) || policies.deliveryChangedSinceReport(state))throw new BizException(1803,"投放已变化，请等待最新判断");
             journal.rememberBefore(event,facts);
             if(!journal.dispatch(event,owner))throw new BizException(1803,"授权或执行租约已变化");
             dispatched=true;
@@ -101,7 +101,22 @@ public class OptimizationExecutionService {
             else {journal.finish(event,"SKIPPED",reason,null);if(p!=null)gateway.unlock(p,event.id());}
         }finally{journal.releaseAccount(event.tenant(),event.accountId(),owner);}
     }
-    private BigDecimal currentSpend(AdPlan p,boolean rules){var today=LocalDate.now(ZONE);var data=insights.data(p.tenantId(),p.id(),new PlanStatisticsRange(today,today),true);if(data.fetchedAt()==null || data.fetchedAt().plusSeconds(rules?120:600).isBefore(Instant.now()) || data.fetchedAt().isAfter(Instant.now().plusSeconds(30)) || !today.equals(LocalDate.now(ZONE)) || (rules && !today.equals(data.fetchedAt().atZone(ZONE).toLocalDate())) || data.summary().get("cost")==null || data.summary().get("cost").signum()<0)throw new BizException(1803,"当日风险报表不完整或已过期");return data.summary().get("cost");}
+    private BigDecimal currentSpend(AdPlan p,OptimizationStore.State state,Event event){
+        var rules=state.policy().rules();
+        var today=LocalDate.now(ZONE);
+        var data=insights.data(p.tenantId(),p.id(),new PlanStatisticsRange(today,today),true);
+        var cost=data.summary().get("cost");
+        if(data.fetchedAt()==null || data.fetchedAt().plusSeconds(rules!=null?120:600).isBefore(Instant.now())
+                || data.fetchedAt().isAfter(Instant.now().plusSeconds(30)) || !today.equals(LocalDate.now(ZONE))
+                || (rules!=null && !today.equals(data.fetchedAt().atZone(ZONE).toLocalDate())) || cost==null || cost.signum()<0)
+            throw new BizException(1803,"当日风险报表不完整或已过期");
+        if("RUNAWAY".equals(event.proposal().path("cause").asText())){
+            var window=RunawayWindow.read(state.result(),rules);
+            if(window==null || !window.confirmed(rules,cost,data.summary().get("netGmv"),data.fetchedAt()))
+                throw new BizException(1803,"跑飞条件已变化或成交数据待核实，本次未暂停");
+        }
+        return cost;
+    }
     private boolean writePlan(AdPlan plan,OptimizationStore.State state,Event event) {
         try {
             gateway.write(plan,event.proposal());
@@ -125,7 +140,7 @@ public class OptimizationExecutionService {
             var state=policies.get(p.tenantId(),p.id()).orElseThrow();var facts=actionFacts(gateway,p,event);var now=Instant.now();
             if(approval.expiresAt().isBefore(now)||!approval.day().equals(now.atZone(ZONE).toLocalDate().toString())||!approval.facts().equals(facts)||!approval.action().equals(event.proposal()))throw new BizException(1804,"本次确认已过期或平台事实已变化");
             if(journal.unresolved(event.tenant(),event.accountId()))throw new BizException(1803,"账户已有操作待核实");
-            OptimizationDecisionService.validate(state,event,facts,now);var spend=currentSpend(p,true);
+            OptimizationDecisionService.validate(state,event,facts,now);var spend=currentSpend(p,state,event);
             if(event.kind().equals("PAUSE")&&event.proposal().path("cause").asText().equals("DAILY_LIMIT")&&spend.compareTo(state.policy().rules().spendProtection())<0)throw new BizException(1803,"最新消耗未达到保护金额");
             if(event.kind().equals("BUDGET")){
                 if(spend.compareTo(state.policy().rules().spendReminder())>=0||confirmations.committed(event.tenant(),event.planId(),approval.day()).compareTo(state.policy().rules().dailyAddition())>0)throw new BizException(1803,"消耗风险或新增承诺超限");
@@ -150,10 +165,16 @@ public class OptimizationExecutionService {
     public static void validate(OptimizationStore.State s,Event e,JsonNode facts,Instant now,int count){
         var policy=s.policy();var a=policy.automation();
         if(policy.rules()!=null){
-            if(!"PAUSE".equals(e.kind()) || !"DAILY_LIMIT".equals(e.proposal().path("cause").asText())
-                || !OptimizationRules.AUTO_PAUSE.equals(policy.rules().protectionAction()))
-                throw new BizException(1802,"当前规则仅授权达到消耗保护金额后暂停本计划");
+            var cause=e.proposal().path("cause").asText();
+            if(!"PAUSE".equals(e.kind()) || !policy.rules().automaticPause(cause))
+                throw new BizException(1802,"当前规则未授权此类自动暂停");
             OptimizationDecisionService.validate(s,e,facts,now);
+            if("RUNAWAY".equals(cause)){
+                boolean allowed=false;
+                for(var item:s.result().path("recommendations"))
+                    if(e.proposal().equals(item.path("action")) && item.path("execution_allowed").asBoolean())allowed=true;
+                if(!allowed)throw new BizException(1803,"本次跑飞拦截需手动确认");
+            }
             return;
         }
         if(!s.enabled() || !"AUTO_LIMITED".equals(policy.mode()) || s.holdReason()!=null || s.version()!=e.version())throw new BizException(1803,"自动执行授权已失效");

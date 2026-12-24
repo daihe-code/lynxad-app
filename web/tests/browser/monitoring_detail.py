@@ -21,6 +21,7 @@ def check(browser):
     coverage = [dict(code="OBJECTS", status="CHECKED", result="素材审核已通过；暂无进行中的调控任务"),
                 dict(code="SPEND", status="PARTIAL"), dict(code="ROI", status="WAITING")]
     errors = []
+    saves = []
     def serve(route):
         url = urlparse(route.request.url)
         path = url.path
@@ -41,6 +42,13 @@ def check(browser):
         elif path.endswith("/oauth/accounts"):
             data = [dict(accountId="shop", platform="QIANCHUAN", accountName="示例店铺", status="ACTIVE",
                          authorizedByUserId="owner", awemes=[dict(awemeId="101", name="示例", authTypes=[])])]
+        elif path.endswith("/optimization/rules/intent"):
+            data = dict(ticket="fixture")
+        elif path.endswith("/optimization/rules"):
+            if route.request.method == "PUT":
+                saves.append(route.request.post_data_json)
+                rules.update(saves[-1]["rules"])
+            data = dict(view, available=True)
         elif path.endswith("/optimization/details"):
             data = dict(planId="demo", view=view, accountStatus="ACTIVE", revisions=dict(active=dict(number=4)),
                         pending=[], history=dict(records=[], total=0), coverage=coverage, operations=dict(configure=True))
@@ -65,9 +73,29 @@ def check(browser):
     view["policy"]["enabled"] = False
     page.reload()
     expect(drawer.locator(".heading .badge")).to_have_text("● 已暂停")
+    view["policy"]["enabled"] = True
+    page.goto(LIST + "?tab=optimization-setup&plan=demo")
+    intercept = page.locator(".runaway")
+    expect(intercept.locator("h4")).to_contain_text("跑飞拦截")
+    expect(intercept.get_by_role("radio", name="提醒我确认暂停")).to_be_checked()
+    daily = page.locator(".protection-action").first
+    expect(daily.get_by_role("radio", name="允许小灵自动暂停本计划")).to_be_checked()
+    daily.get_by_text("提醒我确认暂停").click()
+    intercept.get_by_text("允许小灵自动暂停本计划").click()
+    expect(intercept.locator("small")).to_contain_text("核实后自动暂停本计划")
+    expect(daily.get_by_role("radio", name="提醒我确认暂停")).to_be_checked()
+    page.get_by_role("button", name="保存修改").click()
+    confirm = page.locator(".el-message-box")
+    expect(confirm).to_contain_text("最近 10 分钟")
+    expect(confirm).not_to_contain_text("当天消耗达到")
+    with page.expect_response(lambda res: res.request.method == "PUT" and res.url.endswith("/optimization/rules")):
+        confirm.get_by_text("确认并保存").click()
+    assert len(saves) == 1
+    assert saves[0]["rules"]["protectionAction"] == "CONFIRM"
+    assert saves[0]["rules"]["runawayAction"] == "AUTO_PAUSE"
     assert not errors, errors
     page.close()
-    print("Verified: running patrol, waiting for ROI, materials, rules and paused patrol")
+    print("Verified: patrol status, rules, legacy defaults and independent runaway authorization")
 
 
 with sync_playwright() as engine:

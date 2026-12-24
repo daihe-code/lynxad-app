@@ -22,7 +22,11 @@ export interface OptimizationPolicy {
   conversionDelayMinutes: number;
   economics: ProductEconomics[];
 }
-export interface OptimizationRules { roiFloor: number; spendReminder: number; spendProtection: number; protectionAction: 'CONFIRM' | 'AUTO_PAUSE'; runawayMinutes: number; runawaySpend: number; maxAddition: number; dailyAddition: number }
+export interface OptimizationRules {
+  roiFloor: number; spendReminder: number; spendProtection: number; protectionAction: 'CONFIRM' | 'AUTO_PAUSE';
+  runawayMinutes: number; runawaySpend: number; runawayAction: 'CONFIRM' | 'AUTO_PAUSE';
+  maxAddition: number; dailyAddition: number;
+}
 export interface Automation { budget: boolean; roi: boolean; pause: boolean; resumeNextDay: boolean; minBudget: number; maxBudget: number; minRoi: number; maxRoi: number; maxStepPercent: number; cooldownMinutes: number; maxActionsPerDay: number; resumeHour: number }
 export const defaultAutomation = (): Automation => ({ budget: true, roi: false, pause: true, resumeNextDay: false, minBudget: 50, maxBudget: 500, minRoi: .01, maxRoi: 100, maxStepPercent: 10, cooldownMinutes: 120, maxActionsPerDay: 3, resumeHour: 9 });
 export interface Tactics { boost: boolean; materialFollow: boolean; materialAdd: boolean; materialRemove: boolean; productAdd: false; productRemove: boolean; taskBudget: number; taskHours: number; extraBudgetPerDay: number; entityDays: number; retainProducts: number; retainMaterials: number; candidatePlanIds: string[] }

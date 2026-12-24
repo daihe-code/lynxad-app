@@ -58,16 +58,17 @@ public class OptimizationAutomationStore {
     private void adviceNotice(String eventId,OptimizationStore.State state,AdPlan plan,JsonNode item,boolean automatic,boolean includeEvidence){
         var action=item.path("action");
         // A queued automatic pause is neither a request for confirmation nor a verified outcome.
-        if(automatic && "PAUSE".equals(action.path("kind").asText()) && "DAILY_LIMIT".equals(action.path("cause").asText()))return;
+        if(automatic && "PAUSE".equals(action.path("kind").asText()))return;
         String type=item.path("type").asText(),summary=item.path("title").asText();
         String title=switch(type){
             case "ROI_PROTECTION" -> "净成交 ROI 低于预期";
+            case "RUNAWAY_RISK" -> "跑飞拦截待确认";
             case "E4-02" -> "净成交ROI走弱且低于要求".equals(summary) ? "净成交 ROI 低于预期" : "净成交 ROI 走弱";
             case "DELIVERY_OBSERVING" -> "盯盘观察提醒";
             default -> automatic?"自动调控建议已进入执行检查":"新的盯盘建议";
         };
         String evidence=item.path("evidence").asText();
-        boolean detail=includeEvidence || "ROI_PROTECTION".equals(type) || "E4-02".equals(type);
+        boolean detail=includeEvidence || "RUNAWAY_RISK".equals(type) || "ROI_PROTECTION".equals(type) || "E4-02".equals(type);
         // One advice notice per event. Preserve biz_id as the plan link, use the event UUID for exact status lookup.
         insertNotice(eventId,state.tenant(),state.plan(),"OPTIMIZATION_ADVICE",title,
                 plan.name().text()+"："+summary+(detail && !evidence.isBlank()?"。"+evidence:""));
@@ -87,8 +88,7 @@ public class OptimizationAutomationStore {
                 : "DELIVERY_NO_ACTIVITY".equals(family) ? "RULE_NO_DELIVERY" : "RULE_"+family;
             String id=UUID.randomUUID().toString();
             boolean auto=item.path("execution_allowed").asBoolean()&&state.enabled()&&state.holdReason()==null
-                && "PAUSE".equals(kind) && "DAILY_LIMIT".equals(item.path("action").path("cause").asText())
-                && com.lynx.ad.modules.agentops.application.OptimizationRules.AUTO_PAUSE.equals(state.policy().rules().protectionAction());
+                && "PAUSE".equals(kind) && state.policy().rules().automaticPause(item.path("action").path("cause").asText());
             jdbc.update("INSERT INTO optimization_event(id,tenant_id,plan_id,account_id,plan_name,fingerprint,policy_version,kind,title,evidence,proposal_json,report_json,status,created_at,scope_key,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",id,state.tenant(),state.plan(),plan.accountId().value(),plan.name().text(),id,state.version(),kind,item.path("title").asText(),item.path("evidence").asText(),item.hasNonNull("action")?encode(item.path("action")):null,encode(report),auto?"READY":"RECOMMENDED",now,scope,now);
             boolean watching="RULE_DELIVERY_OBSERVING".equals(kind);
             boolean deliveryNotice=watching || "RULE_NO_DELIVERY".equals(kind) || "RULE_DELIVERY_BLOCKED".equals(kind)
@@ -201,6 +201,9 @@ public class OptimizationAutomationStore {
         String title=resumed?"盯盘优化已恢复":policy.enabled()?("ENABLE".equals(activity)?RULES_ENABLED_TITLE:"盯盘规则已更新"):(previouslyEnabled?"盯盘优化已暂停":"盯盘规则已保存");
         String body=policy.enabled()?"净成交ROI要求不低于 "+policy.rules().roiFloor().stripTrailingZeros().toPlainString()+"；当天消耗 ¥"+policy.rules().spendReminder().stripTrailingZeros().toPlainString()+" 时提醒，达到 ¥"+policy.rules().spendProtection().stripTrailingZeros().toPlainString()+" 时"+(policy.rules().protectionAction().equals("AUTO_PAUSE")?"按授权自动暂停本计划。":"提醒你确认暂停。")
                 :previouslyEnabled?"盯盘优化已暂停，已提交操作继续核对。":"规则已保存，盯盘优化仍为暂停状态。";
+        if(policy.enabled())body+="跑飞拦截：最近 "+policy.rules().runawayMinutes()+" 分钟消耗达到 ¥"
+            +policy.rules().runawaySpend().stripTrailingZeros().toPlainString()+" 且净成交ROI低于目标时，"
+            +(policy.rules().automaticPause("RUNAWAY")?"核实后自动暂停本计划。":"提醒你确认暂停。");
         ruleEntry(p,version,title,body,report,at);
         if(expired>0){
             var invalidated=json.createObjectNode().put("activity","ADVICE_EXPIRED").put("operator","系统").put("expired_count",expired);
