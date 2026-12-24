@@ -9,13 +9,16 @@ export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boo
   const key = 'lynx.inbox.reminders:' + scope;
   const seen = new Set<string>();
   const loginIds = new Set<string>();
+  const unreadSummary = new Set<string>();
   let initial = true;
+  let previousUnread: Set<string> | undefined;
 
   // Keep only IDs, not message content. Restore pending risks, never dismissed cards.
   const dismissed = new Set<string>();
   const pinned = new Set<string>();
   try {
     const saved = JSON.parse(sessionStorage.getItem(key) || '{}');
+    if (Array.isArray(saved.unread)) previousUnread = new Set(saved.unread);
     if (Array.isArray(saved.dismissed)) saved.dismissed.forEach((id: string) => dismissed.add(id));
     if (Array.isArray(saved.pinned)) saved.pinned.forEach((id: string) => pinned.add(id));
     if (pinned.has(saved.collapsed)) collapsed.value = saved.collapsed;
@@ -24,12 +27,16 @@ export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boo
   function dismiss(ids: string[]) {
     const removed = new Set(ids);
     queue.value = queue.value.filter(value => !removed.has(value));
-    for (const id of removed) dismissed.add(id);
+    for (const id of removed) {
+      if (!unreadSummary.delete(id)) dismissed.add(id);
+    }
   }
 
   // Only successful list snapshots reach this watcher. Seed history without replaying a backlog.
   watch(() => inbox.value.filter(item => item.unread || item.decision?.pending), messages => {
     const login = initial && takeLogin(scope);
+    // Older snapshots only persisted pinned risks. Don't replay a downgraded pin as a new digest.
+    const restoringPins = initial && !previousUnread && pinned.size > 0;
     const eligible = new Set(messages.filter(item => loginIds.has(item.id)
       ? inboxTodo(item) !== null : item.unread).map(item => item.id));
     const next = queue.value.filter(id => eligible.has(id));
@@ -53,12 +60,27 @@ export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boo
           continue;
         }
       }
-      if (!dismissed.has(item.id) && (login || !initial || pinned.has(item.id) || Date.parse(item.sentAt) >= recent))
+      if (!dismissed.has(item.id) && (login || !initial || inboxReminder(item).kind === 'risk' || Date.parse(item.sentAt) >= recent))
         next.push(item.id);
+    }
+    // A restored session can have a badge but no recent notifications. Show one
+    // summary instead of replaying old cards. Actual alerts and login tasks win.
+    if (initial && !next.length && !panelOpen.value) {
+      const unread = messages.filter(item => item.unread);
+      const unseen = unread.some(item => !dismissed.has(item.id) && (login || !previousUnread?.has(item.id)));
+      if (unseen && (login || !restoringPins)) {
+        for (const item of unread) {
+          unreadSummary.add(item.id);
+          next.push(item.id);
+        }
+      }
     }
     for (const item of inbox.value) seen.add(item.id);
     initial = false;
     queue.value = next;
+  });
+  watch(panelOpen, open => {
+    if (open && unreadSummary.size) dismiss([...unreadSummary]);
   });
 
   const queued = computed(() => {
@@ -67,22 +89,30 @@ export function useInboxReminders(inbox: Ref<InboxMessage[]>, panelOpen: Ref<boo
     return queue.value.flatMap(id => {
       const item = byId.get(id);
       return item && (loginIds.has(id) ? inboxTodo(item) !== null : item.unread)
-        ? [{ item, reminder: inboxReminder(item), ids: [id] }] : [];
+        ? [{ item, reminder: inboxReminder(item), ids: [id], summary: unreadSummary.has(id) }] : [];
     });
   });
-  const risks = computed(() => queued.value.filter(entry => entry.reminder.duration === null));
+  // Dismissed risks still count as unread, but must not reappear as individual alerts.
+  const risks = computed(() => queued.value.filter(entry => !entry.summary && entry.reminder.duration === null));
   watch([queue, collapsed], () => {
     const ids = risks.value.map(entry => entry.item.id);
     try {
       sessionStorage.setItem(key, JSON.stringify({
         dismissed: [...dismissed].slice(-100), pinned: ids, collapsed: collapsed.value,
+        unread: inbox.value.filter(item => item.unread).map(item => item.id),
       }));
     } catch { /* In-memory only. */ }
   });
   const timed = computed(() => {
-    const messages = queued.value.filter(entry => entry.reminder.duration !== null);
+    const messages = queued.value.filter(entry => entry.summary || entry.reminder.duration !== null);
     const first = messages[0];
     if (!first) return;
+    if (first.summary) {
+      const ids = messages.filter(entry => entry.summary).map(entry => entry.item.id);
+      return { item: first.item, ids, reminder: {
+        ...inboxDigest(ids.length, [], false), title: `你有 ${ids.length} 条未读消息`,
+      } };
+    }
     // Keep messages arriving during the login card in a separate, live batch.
     const login = loginIds.has(first.item.id);
     const batch = messages.filter(entry => loginIds.has(entry.item.id) === login);

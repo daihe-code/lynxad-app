@@ -286,16 +286,19 @@ onUnmounted(() => { disposed = true; window.clearInterval(pollTimer); window.rem
 [data-kind="success"] { --notice-color: #00845f; --notice-bg: #e3f8ef; }
 [data-kind="attention"], [data-kind="decision"] { --notice-color: #b85c00; --notice-bg: #fff1da; }
 .ntc-alerts {
-  position: absolute; top: calc(50% + 40px); right: -42px; z-index: 2; width: min(310px, 100vw - 24px);
+  /* Keep the tip over the button's center, including when the header changes width. */
+  --bell-tip: clamp(24px, 100vw - 290px, 48px);
+  position: absolute; top: calc(100% + 16px); right: calc(50% - var(--bell-tip)); z-index: 2;
+  width: min(264px, 100vw - 60px);
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; --icon-size: 32px; pointer-events: none;
 }
 .ntc-alert {
-  position: relative; display: flex; gap: 11px; padding: 14px; cursor: pointer; pointer-events: auto;
+  position: relative; display: flex; gap: 9px; padding: 12px; cursor: pointer; pointer-events: auto;
   background: #fff; color: #20233d; text-align: left; font-size: 12px; line-height: 1.5;
   border-radius: 13px; border: 1px solid #dfe3f8; box-shadow: 0 10px 32px #292e571e, 0 2px 6px #292e5708;
 }
 .ntc-alert:first-child::before {
-  content: ""; position: absolute; top: -6px; right: 54px; width: 10px; height: 10px;
+  content: ""; position: absolute; top: -6px; right: calc(var(--bell-tip) - 6px); width: 10px; height: 10px;
   background: #fff; border: solid #dfe3f8; border-width: 1px 0 0 1px; transform: rotate(45deg);
 }
 .ntc-alert__content { flex: 1; min-width: 0; }
@@ -314,7 +317,7 @@ onUnmounted(() => { disposed = true; window.clearInterval(pollTimer); window.rem
 .ntc-label { margin-right: auto; color: var(--notice-color); font-size: 11px; font-weight: 550; }
 .ntc-alert .ntc-label::before, .is-unread .ntc-label::before { content: ""; display: inline-block; width: 5px; height: 5px; vertical-align: 2px; margin-right: 6px; background: currentColor; border-radius: 50%; }
 .has-quiet-risk .ntc-alerts {
-  position: absolute; top: calc(50% + 34px); right: calc(50% + 16px); width: min(310px, 100vw - 132px);
+  right: 50%; width: min(264px, 100vw - 104px);
 }
 .ntc-alert.is-collapsed {
   box-sizing: border-box; justify-self: end; width: max-content; max-width: min(100%, 258px);
@@ -330,10 +333,6 @@ onUnmounted(() => { disposed = true; window.clearInterval(pollTimer); window.rem
 }
 .is-collapsed .ntc-alert__actions { margin: 0; flex-shrink: 0; }
 .is-collapsed .ntc-label { display: none; }
-@media (max-width: 639px) {
-  .ntc-alerts { position: fixed; top: 70px; right: 12px; }
-  .ntc-alert:first-child::before { display: none; }
-}
 .ntc { border-radius: inherit; overflow: hidden; text-align: left; color: #1a1b2e; background: #fff; outline: none; }
 .ntc *, .ntc *::before, .ntc *::after { box-sizing: border-box; }
 .ntc-detail {

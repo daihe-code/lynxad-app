@@ -85,8 +85,67 @@ def serve(route):
     route.fulfill(json=dict(code=0, data=data))
 
 
+def check_creative_bell(browser):
+    original = messages[:]
+    notices = [dict(id=f"old-{i}", bizType="SYSTEM", title="历史通知", body="通知详情",
+                    sentAt="2026-12-21T10:00:00Z", unread=True) for i in range(51)]
+    messages[:] = notices
+    page = browser.new_page(viewport=dict(width=1420, height=720), device_scale_factor=4/3, service_workers="block")
+    page.clock.install(time=datetime(2026, 12, 23, 10, tzinfo=timezone.utc))
+    page.context.route("**/*", serve)
+    page.add_init_script("localStorage.setItem('lynx.token','fixture')")
+    page.goto("https://local.test/creatives")
+    bell = page.locator(".ntc-anchor .el-button")
+    card = page.locator(".ntc-alert")
+    expect(bell).to_have_attribute("aria-label", "消息通知，51 条未读")
+    expect(card).to_contain_text("你有 51 条未读消息")
+    if len(sys.argv) > 1:
+        page.screenshot(path=Path(sys.argv[1]).with_name("creative-unread.png"), animations="disabled",
+                        clip=dict(x=840, y=0, width=580, height=235))
+    page.clock.fast_forward(3100)
+    expect(card).to_have_count(0)
+    page.reload()
+    expect(bell).to_have_attribute("aria-label", "消息通知，51 条未读")
+    expect(card).to_have_count(0)
+    messages.append(dict(notices[0], id="new", title="新消息", bizType="BUDGET_EXHAUST"))
+    page.evaluate("window.dispatchEvent(new Event('lynx:inbox-changed'))")
+    expect(card).to_contain_text("新消息")
+    for width in (1420, 1896, 740, 375, 320):
+        page.set_viewport_size(dict(width=width, height=720))
+        anchor, box = bell.bounding_box(), card.bounding_box()
+        assert 0 <= box["x"] and box["x"] + box["width"] <= width, (anchor, box)
+        assert 0 < box["y"] - anchor["y"] - anchor["height"] <= 18, (anchor, box)
+        tip = card.evaluate("""el => {
+            const style = getComputedStyle(el, '::before');
+            return el.getBoundingClientRect().right - el.clientLeft - parseFloat(style.right) - parseFloat(style.width) / 2;
+        }""")
+        assert abs(tip - (anchor["x"] + anchor["width"] / 2)) < 1, (anchor, box, tip)
+        if len(sys.argv) > 1:
+            page.screenshot(path=Path(sys.argv[1]).with_name(f"notice-{width}.png"), animations="disabled",
+                            clip=dict(x=max(width-580, 0), y=0, width=min(580, width), height=235))
+    card.get_by_label("关闭提醒").click()
+    expect(card).to_have_count(0)
+    expect(bell).to_have_attribute("aria-label", "消息通知，52 条未读")
+    # A notification arriving while away can be older than one minute on return.
+    messages.append(dict(notices[0], id="away"))
+    page.reload()
+    expect(card).to_contain_text("你有 53 条未读消息")
+    expect(page.locator('.ntc-alert[data-kind="risk"]')).to_have_count(0)
+    messages.append(dict(notices[0], id="live", title="实时消息"))
+    page.evaluate("window.dispatchEvent(new Event('lynx:inbox-changed'))")
+    expect(bell).to_have_attribute("aria-label", "消息通知，54 条未读")
+    page.clock.fast_forward(3100)
+    expect(card).to_contain_text("实时消息")
+    card.get_by_text("查看消息").click()
+    expect(page.locator(".ntc__item.is-highlighted")).to_contain_text("实时消息")
+    assert not reads
+    page.close()
+    messages[:] = original
+
+
 with sync_playwright() as engine:
     browser = engine.chromium.launch()
+    check_creative_bell(browser)
     page = browser.new_page(viewport=dict(width=1920, height=1080), service_workers="block")
     page.clock.install(time=datetime(2026, 12, 23, 10, tzinfo=timezone.utc))
     page.set_default_timeout(5000)
@@ -156,7 +215,7 @@ with sync_playwright() as engine:
         anchor = page.locator(".ntc-anchor .el-button").bounding_box()
         dates = page.locator(".statistics-picker").bounding_box()
         assert chip["width"] < 260 and chip["height"] <= 40, chip
-        assert 0 <= chip["x"] and chip["x"] + chip["width"] <= anchor["x"] + anchor["width"] / 2, (chip, anchor)
+        assert 0 <= chip["x"] and abs(chip["x"] + chip["width"] - anchor["x"] - anchor["width"] / 2) < 1, (chip, anchor)
         assert chip["y"] >= anchor["y"] + anchor["height"], (chip, anchor)
         assert chip["y"] + chip["height"] <= dates["y"], (chip, dates)
     notify()
