@@ -51,7 +51,7 @@ public class PublishedMaterialService {
         edit.message="regenerate".equals(action)?"正在重新生成，原投放素材保持可用":"正在同步删除所选素材";
         var group=transfers.lockForProductChange(p,edit.key);
         if(!group.root().equals(s.planId))throw new BizException(1404,"共享素材归属已变化，请刷新");
-        var ids=new LinkedHashSet<String>();if(group.conservative()!=null)ids.add(group.conservative());if(group.custom()!=null)ids.add(group.custom());
+        var ids=PublishedPlanMembers.physicalIds(plans,p,group);
         var c=gateway.credential(tenant,s.accountId,s.awemeId);var old=payloads.optimizationMaterial(s,source);var keys=objects(old);
         if(keys.isEmpty())throw new BizException(1503,"无法确认原素材的平台绑定");
         for(String id:ids) {

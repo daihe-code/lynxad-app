@@ -54,7 +54,39 @@ class PublishedCompositionServiceTest {
         doAnswer(i->{String id=i.getArgument(1);JsonNode groups=((JsonNode)i.getArgument(3)).path("creatives");assertTrue(groups.size()<=10);assertFalse(groups.isEmpty());remote.put(id,wrap(id,groups));return null;}).when(ads).automaticContent(eq(credential),any(),eq("MATERIAL_ADD"),any());
         doAnswer(i->{String id=i.getArgument(1),product=i.getArgument(2);var list=json.createArrayNode();for(var g:remote.get(id).path("multi_product_creative_list"))if(!product.equals(g.path("product_id").asText()))list.add(g);assertFalse(list.isEmpty());remote.put(id,wrap(id,list));return null;}).when(ads).deleteProduct(eq(credential),any(),any());
     }
-    PlanTransferStore.Group group(){return new PlanTransferStore.Group("plan","plan","plan",linked?"cost":null,lock);}
+    String active="plan";
+    PlanTransferStore.Group group(){return new PlanTransferStore.Group("plan",active,"plan",linked?"cost":null,lock);}
+    @Test void manuallyPausedPlanCanEditSharedProductsAfterOriginalWasArchived(){
+        linked=true;active="cost";
+        var original=plan("plan");original.archiveForTransfer();
+        doReturn(Optional.of(original)).when(plans).findById(tenant,original.id());
+        assertThrows(BizException.class,()->service.begin(tenant,"plan"));
+        var w=adjust(service.begin(tenant,"cost"),"123","456");
+        assertEquals("PAUSED",w.publishedEdit.planStatus);
+        assertEquals("SUCCEEDED",service.save(tenant,w.planId,w.revision).publishedEdit.status);
+        assertEquals(2,read("plan").products.size());
+        verify(ads).automaticContent(eq(credential),eq("1002"),eq("MATERIAL_ADD"),any());
+        verify(ads,never()).detail(any(),eq("1001"));
+        verify(ads,never()).settings(any(),any(),any(),any(),any());
+        assertTrue(original.transferArchived());assertNull(lock);
+    }
+    @Test void rebuiltPeerInvalidatesDraftBeforeAnyWrite(){
+        linked=true;
+        var archived=plan("cost");archived.archiveForTransfer();
+        doReturn(Optional.of(archived)).when(plans).findById(tenant,archived.id());
+        var w=adjust(service.begin(tenant,"plan"),"123","456");
+        doReturn(Optional.of(plan("cost"))).when(plans).findById(tenant,archived.id());
+        assertThrows(BizException.class,()->service.save(tenant,w.planId,w.revision));
+        verify(ads,never()).automaticContent(any(),any(),any(),any());assertNull(lock);
+    }
+    @Test void missingOrDeletedPeerIsNotATransferArchive(){
+        linked=true;
+        var peer=plan("cost");peer.markDeleted();
+        doReturn(Optional.empty(),Optional.of(peer)).when(plans).findById(tenant,peer.id());
+        assertThrows(BizException.class,()->service.begin(tenant,"plan"));
+        assertThrows(BizException.class,()->service.begin(tenant,"plan"));
+        assertNull(read("plan").publishedEditDraftId);
+    }
     AdPlan plan(String id){return new AdPlan(new PlanId(id),tenant,new AccountId("account"),new AwemeId("111"),new PlanName("计划"),PlanStatus.PAUSED,PlanSource.LINGTOU,new DeliverySetting(SmartBidType.CONSERVATIVE,Money.ofYuan(300),Optional.empty(),Schedule.fromNow(),AudienceJson.empty()),List.of(new QcProductId("123")),new QcPlanId(id.equals("plan")?"1001":"1002"),"DISABLE",null,1,null,List.of());}
     CreationState.Product product(String id){return new CreationState.Product(id,id,"商品"+id,java.math.BigDecimal.TEN,null,"https://assets.test/"+id,"类目",10L,List.of(),List.of());}
     CreationState.Material material(String id){var m=new CreationState.Material();m.id="material-"+id;m.productId=id;m.type="VIDEO";m.status="READY";m.videoAssetId="video-"+id;m.engineJobId="original-job";m.groupId="group-1";return m;}

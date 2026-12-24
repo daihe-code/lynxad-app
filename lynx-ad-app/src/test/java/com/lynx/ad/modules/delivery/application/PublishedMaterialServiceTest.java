@@ -73,6 +73,24 @@ class PublishedMaterialServiceTest {
     CreationState read(){return store.get("tenant","plan");}
     CreationState readyReplacement(){return store.mutate("tenant","plan",null,s->{var m=material("new");m.replacesId="old";s.materials.add(m);s.generationStatus="SUCCEEDED";});}
     void cooldown(){store.mutate("tenant","plan",null,s->s.materialEdit.nextCheckAt=0);}
+    @Test void manuallyPausedPlanSkipsOnlyArchivedTransferPeerWhenEditingMaterials(){
+        linked=true;
+        var archived=plan("cost","account",PlanStatus.PAUSED);archived.archiveForTransfer();
+        doReturn(Optional.of(archived)).when(plans).findById(tenant,archived.id());
+        var result=service.process(begin("delete"));
+        assertEquals("SUCCEEDED",result.materialEdit.status);
+        verify(ads).deleteMaterials(credential,"qc-plan",List.of("501"));
+        verify(ads,never()).detail(any(),eq("qc-cost"));
+        verify(ads,never()).settings(any(),any(),any(),any(),any());
+        assertTrue(archived.transferArchived());assertNull(lock);
+    }
+    @Test void archivedPeerMustBelongToTheSameAccount(){
+        linked=true;
+        var archived=plan("cost","other-account",PlanStatus.PAUSED);archived.archiveForTransfer();
+        doReturn(Optional.of(archived)).when(plans).findById(tenant,archived.id());
+        assertThrows(BizException.class,()->begin("delete"));
+        assertNull(read().materialEdit);verifyNoInteractions(ads);
+    }
     @Test void deleteConfirmsRemoteBeforeRemovingLocalVisualAndKeepsDeliverySettings(){var s=begin("delete");assertEquals(2,s.materials.size());var result=service.process(s);assertEquals("SUCCEEDED",result.materialEdit.status);assertEquals(List.of("keep"),result.materials.stream().map(m->m.id).toList());assertNull(lock);verify(ads).deleteMaterials(credential,"qc-plan",List.of("501"));verify(ads,never()).settings(any(),any(),any(),any(),any());}
     @Test void regenerationRetainsOriginalUntilNewVisualIsReadyAndBound(){var s=begin("regenerate");service.process(s);verify(ads,never()).automaticContent(any(),any(),any(),any());assertEquals(2,read().materials.size());s=readyReplacement();service.process(s);assertEquals(3,read().materials.size());var result=service.process(read());assertEquals("SUCCEEDED",result.materialEdit.status);assertEquals(List.of("keep","new"),result.materials.stream().map(m->m.id).toList());var order=inOrder(ads);order.verify(ads).automaticContent(eq(credential),eq("qc-plan"),eq("MATERIAL_ADD"),any());order.verify(ads).deleteMaterials(credential,"qc-plan",List.of("501"));assertTrue(PublishedMaterialService.objects(remote.get("qc-plan").path("multi_product_creative_list").get(0)).contains("VIDEO:new"));}
     @Test void linkedPlansBothConfirmBeforeOriginalIsRetired(){linked=true;var result=service.process(begin("delete"));assertEquals("SUCCEEDED",result.materialEdit.status);verify(ads).deleteMaterials(credential,"qc-plan",List.of("501"));verify(ads).deleteMaterials(credential,"qc-cost",List.of("501"));assertNull(lock);}

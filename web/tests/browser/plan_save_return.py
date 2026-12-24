@@ -8,12 +8,20 @@ DIST = Path("dist").resolve()
 EDIT = "https://local.test/campaigns/demo/edit?step=2"
 LIST = "https://local.test/campaigns"
 PLAN = "/api/v1/delivery/plans/demo"
+BLOCKED = "当前计划状态不支持调整商品与素材"
 
 
 def check(browser, outcome):
     plan = dict(planId="demo", name="示例转投计划", status="DELIVERING", qcPlanId="456",
                 accountId="shop", awemeId="101", products=[], budget=100, scheduleType="FROM_NOW",
                 smartBidType="SMART_BID_CONSERVATIVE", settingsEdit=dict(status="IDLE", version="1"))
+    paused = outcome in ("paused-adjust", "paused-blocked")
+    if paused:
+        plan.update(status="PAUSED", qcStatus="DISABLE", products=[dict(id="123", name="示例商品")])
+        original = dict(productId="123", qcProductId="123", name="示例商品")
+        added = dict(productId="789", qcProductId="789", name="可新增商品", stock=10, price=10)
+        draft = dict(plan, planId="draft", revision=1, step=1, reachedStep=4, publishStatus="NONE",
+                     products=[original], materials=[], contentEdit=dict(planStatus="PAUSED", status="DRAFT"))
     writes, errors = [], []
     confirmed = False
 
@@ -38,7 +46,16 @@ def check(browser, outcome):
             data = [dict(accountId="shop", platform="QIANCHUAN", accountName="示例店铺", status="ACTIVE",
                          authorizedByUserId="owner", awemes=[dict(awemeId="101", name="示例", authTypes=[])])]
         elif path.endswith("/creation/demo"):
-            data = None
+            data = dict(planId="demo", publishStatus="CREATED", products=[original], materials=[]) if paused else None
+        elif path.endswith("/creation/demo/content-edit"):
+            writes.append(route.request.method)
+            if outcome == "paused-blocked":
+                return route.fulfill(json=dict(code=1403, message=BLOCKED))
+            data = draft
+        elif paused and path.endswith("/creation/draft"):
+            data = draft
+        elif paused and path.endswith("/creation/products"):
+            data = dict(items=[original, added], total=2, hasMore=False)
         elif path in (PLAN, PLAN + "/sync-detail"):
             data = plan
         elif path == PLAN + "/settings":
@@ -64,6 +81,25 @@ def check(browser, outcome):
     page.context.route("**/*", serve)
     page.add_init_script("localStorage.setItem('lynx.token','fixture')")
     page.on("pageerror", lambda err: errors.append(str(err)))
+    if paused:
+        page.goto(EDIT.replace("step=2", "step=1"))
+        adjust = page.get_by_role("button", name="调整商品", exact=True)
+        adjust.click()
+        page.get_by_role("button", name="去调整商品 →").click()
+        if outcome == "paused-blocked":
+            expect(page.locator(".el-message--error")).to_have_text([BLOCKED])
+            expect(adjust).to_be_enabled()
+        else:
+            product = page.get_by_role("option", name="可新增商品")
+            expect(product).to_be_enabled()
+            product.click()
+            expect(product).to_have_attribute("aria-selected", "true")
+            expect(page.locator(".el-message--error")).to_have_count(0)
+        assert writes == ["POST"], writes
+        assert not errors, errors
+        page.close()
+        print("Verified:", outcome)
+        return
     page.goto(EDIT)
     budget = page.locator("#in-budget")
     expect(budget).to_have_value("100")
@@ -94,6 +130,6 @@ def check(browser, outcome):
 
 with sync_playwright() as engine:
     browser = engine.chromium.launch()
-    for scenario in ("saved", "failed", "pending"):
+    for scenario in ("saved", "failed", "pending", "paused-blocked", "paused-adjust"):
         check(browser, scenario)
     browser.close()

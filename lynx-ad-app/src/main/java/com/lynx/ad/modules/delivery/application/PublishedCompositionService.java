@@ -78,8 +78,8 @@ public class PublishedCompositionService {
                 work.publishedEditDraftId=null;work.publishedEdit=new CreationState.PublishedEdit();var edit=work.publishedEdit;
                 edit.sourcePlanId=root;edit.targetPlanId=target;edit.planStatus=p.status().name();edit.original=json.valueToTree(source);
                 var c=gateway.credential(tenant,source.accountId,source.awemeId);
-                var ids=group==null?List.of(target):new LinkedHashSet<>(Arrays.asList(group.conservative(),group.custom()));
-                for(String id:ids)if(id!=null){var plan=member(tenant,id,source);var m=new CreationState.ContentMember();m.planId=id;m.qcPlanId=plan.qcPlanId().orElseThrow().value();m.before=QianchuanCreativeBindings.groups(detail(c,m.qcPlanId));
+                var ids=PublishedPlanMembers.physicalIds(plans,p,group);
+                for(String id:ids){var plan=member(tenant,id,source);var m=new CreationState.ContentMember();m.planId=id;m.qcPlanId=plan.qcPlanId().orElseThrow().value();m.before=QianchuanCreativeBindings.groups(detail(c,m.qcPlanId));
                     if(!productIds(m.before).equals(new HashSet<>(source.products.stream().map(CreationState.Product::qcProductId).toList())))throw new BizException(1404,"原计划商品与千川绑定不一致，请先同步核对");edit.members.add(m);}
                 if(edit.members.isEmpty())throw new BizException(1403,"原计划关联缺失，请先同步核对");
                 for(var m:work.materials)if(m.enginePlanId==null)m.enginePlanId=work.enginePlanId;
@@ -116,8 +116,9 @@ public class PublishedCompositionService {
         var c=gateway.credential(tenant,current.accountId,current.awemeId);
         tx.executeWithoutResult(status->store.mutate(tenant.value(),edit.sourcePlanId,edit.sourceRevision,source->{
             if(!workId.equals(source.publishedEditDraftId))throw new BizException(1404,"原计划的修改版本已变化");
-            idle(source);var g=transfers.lockForProductChange(member(tenant,edit.targetPlanId,current),workId);
-            if(!g.root().equals(edit.sourcePlanId)||!new HashSet<>(Arrays.asList(g.conservative(),g.custom()).stream().filter(Objects::nonNull).toList()).equals(new HashSet<>(edit.members.stream().map(m->m.planId).toList())))throw new BizException(1404,"关联投放计划已变化，请重新核对");
+            idle(source);var target=member(tenant,edit.targetPlanId,current);
+            var g=transfers.lockForProductChange(target,workId);
+            if(!g.root().equals(edit.sourcePlanId)||!PublishedPlanMembers.physicalIds(plans,target,g).equals(new HashSet<>(edit.members.stream().map(m->m.planId).toList())))throw new BizException(1404,"关联投放计划已变化，请重新核对");
             store.mutate(tenant.value(),workId,revision,s->{
                 var e=required(s);e.operations.clear();
                 for(var m:e.members){var p=member(tenant,m.planId,s);if(!m.qcPlanId.equals(p.qcPlanId().orElseThrow().value())||!PublishedMaterialService.same(m.before,QianchuanCreativeBindings.groups(detail(c,m.qcPlanId))))throw new BizException(1404,"千川商品或素材已变化，本次未提交；请返回详情核对");

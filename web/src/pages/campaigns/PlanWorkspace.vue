@@ -625,7 +625,11 @@ watch([() => !loading.value && transferAllowed.value && changedMode.value ? plan
   });
 watch(materialPending, scheduleMaterialPoll);
 watch([name,budget,roi,duration,end],()=>{settingsFieldErrors.value={};},{flush:'sync'});
-watch(mediaFailure, failure => { if(failure && failure.method !== 'GET' && !materialAction.value)ElMessage.error({message:failure.message,duration:3000}); });
+watch(mediaFailure, failure => {
+  if (!failure || failure.notified || failure.kind === 'CANCELLED' || failure.method === 'GET' || materialAction.value) return;
+  failure.notified = true;
+  ElMessage.error({ message: failure.message, duration: 3000 });
+});
 watch(() => !editing.value && step.value === 4 && (submissionPhase.value === 'SUBMITTING' || deliveryResult.value || pausedResult.value) ? plan.value?.planId : undefined, (id, _previous, onCleanup) => {
   if (!id) return;
   let stopped = false;
