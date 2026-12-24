@@ -10,7 +10,7 @@ function details() {
     view: { policy: { enabled: true }, result: { complete: true, daily_spend: '0', fetched_at: time } },
     pending: [],
     coverage: [
-      { code: 'DELIVERY', status: 'PARTIAL', result: '千川显示计划已暂停。本项只查计划，不单独检查店铺和抖音号。' },
+      { code: 'DELIVERY', status: 'PARTIAL', result: '计划已暂停。本项不单独检查店铺和抖音号。' },
       { code: 'OBJECTS', status: 'WAITING', result: '广告已暂停，盯盘本轮未查素材审核和调控任务。' },
       { code: 'DATA', status: 'PARTIAL', fetchedAt: time },
       { code: 'SPEND', status: 'WAITING', result: '广告已暂停，投放后重新收集 10 分钟的消耗和净成交数据，再判断是否跑飞。' },

@@ -24,7 +24,7 @@ public final class OptimizationRulesEvaluator {
             case "EXTERNAL_URL_DISABLE" -> "商品暂不可用";
             case "AWEME_ACCOUNT_DISABLED" -> "抖音号不可用";
             case "QUOTA_DISABLE" -> "在投计划配额超限";
-            case "SYSTEM_DISABLE", "ERROR" -> "千川投放异常";
+            case "SYSTEM_DISABLE", "ERROR" -> "计划投放异常";
             default -> null;
         };
     }

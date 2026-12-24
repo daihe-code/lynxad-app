@@ -943,8 +943,8 @@ footer small{display:none}
 .focus,.work-box,.pair section,.stats-strip{background:linear-gradient(110deg,#f7f6ff,#f0f2ff);border:1px solid #dedfff;border-radius:8px}
 .focus{padding:10px 14px;margin:10px 0 4px}
 .focus-title,.limit{display:flex;align-items:center;gap:10px;font-weight:600}
-.focus-title{font-size:16px}
-.monitor-details .focus p{margin:4px 0 0 28px}
+.focus-title{font-size:15px}
+.monitor-details .focus p{margin:4px 0 0 28px;font-size:13px;line-height:1.6}
 .focus .el-icon,.follow-row .el-icon,.stats-strip .el-icon{font-size:18px;color:#5744fb}
 .limit{padding:6px 12px;margin-top:8px;background:#fff1de;color:#a54800;line-height:1.5;font-size:13px;font-weight:500;border-radius:6px}
 .limit .el-icon{color:#d56306}
@@ -987,8 +987,7 @@ footer small{display:none}
  .heading h2{font-size:18px}
  .monitor-details .plan{padding-block:6px;margin-block:4px}
  .focus{padding-block:5px;margin-block:6px 0}
- .monitor-details .focus p{margin-top:2px;font-size:12px}
- .focus-title{font-size:15px}
+ .focus-title{font-size:14px}
  .limit{padding-block:4px;margin-top:5px;font-size:12px}
  .monitor-details main{padding-block:7px}
  .monitor-details .stats-strip{padding-block:4px}
@@ -1005,7 +1004,7 @@ footer small{display:none}
  .monitor-details .metrics strong{font-size:25px}
  .checks>div,.monitor-details p,.monitor-details small,.plan-links a{font-size:14px}
  .monitor-details .focus{padding:13px 16px}
- .focus-title{font-size:18px}
+ .focus-title{font-size:17px}
  .monitor-details .section-heading h3{font-size:18px}
  .monitor-details footer{padding-block:12px}
  .monitor-details footer .el-button{font-size:14px;height:36px}
@@ -1036,12 +1035,12 @@ footer small{display:none}
  .monitor-details footer{position:sticky;bottom:0;background:white;z-index:2}
  .monitor-details nav{position:sticky;top:0;background:white;z-index:2}
  .focus{padding:8px}
- .focus-title{font-size:14px}
- .monitor-details .focus p{margin-left:0}
+ .focus-title{font-size:13px}
+ .monitor-details .focus p{margin-left:0;font-size:12px}
  .limit{font-size:12px;padding:5px 8px}
 }
 @media(min-width:691px){
-  .monitor-details .focus p,.monitor-details .limit,.monitor-details .checks>div,
+  .monitor-details .limit,.monitor-details .checks>div,
   .monitor-details .follow-row,.monitor-details main p,.monitor-details .work-timeline summary{
     font-size:14px;line-height:1.5
   }

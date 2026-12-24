@@ -45,8 +45,7 @@ class OptimizationRulesTest {
         for (String source:List.of("PROTECTION","MANUAL")) {
             var paused=OptimizationRulesEvaluator.evaluate(initial.put("delivery_pause_source",source),null,p);
             var checks=OptimizationPatrol.checks(paused,null,false,p.rules());
-            assertTrue(checks.get(0).result().contains("计划已暂停"));
-            assertTrue(checks.get(0).result().contains("不单独检查店铺和抖音号"));
+            assertEquals("计划已暂停。本项不单独检查店铺和抖音号。",checks.get(0).result());
             assertTrue(checks.get(1).result().contains("暂停期间不查素材审核"));
             assertTrue(checks.get(2).result().contains("未返回净成交金额"));
             var spend=checks.get(3);
@@ -60,6 +59,15 @@ class OptimizationRulesTest {
         }
         initial.put("platform_status","OFFLINE_BALANCE");
         assertEquals("广告账户余额不足",OptimizationPatrol.checks(initial,null,false,p.rules()).get(0).result());
+    }
+    @Test void deliveryCheckDescribesThePlanWithoutPlatformBranding() {
+        var report=data("0",null);
+        var rules=rules("CONFIRM");
+        assertEquals("还没查到计划状态，请稍后刷新。",OptimizationPatrol.checks(report,null,false,rules).get(0).result());
+        report.put("plan_checked_at",now.toInstant().toString());
+        assertEquals("计划正在投放。本项不单独检查店铺和抖音号。",OptimizationPatrol.checks(report,null,false,rules).get(0).result());
+        report.put("platform_status","SYSTEM_DISABLE");
+        assertEquals("计划投放异常",OptimizationPatrol.checks(report,null,false,rules).get(0).result());
     }
     @Test void spendCoverageExplainsTheActualMissingMinuteEvidence() {
         var p=interceptPolicy("CONFIRM","AUTO_PAUSE");

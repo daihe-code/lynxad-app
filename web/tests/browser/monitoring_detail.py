@@ -83,7 +83,7 @@ def check(browser):
                   daily_spend="0", daily_net_revenue=None, fetched_at=stamp, plan_checked_at=stamp)
     limitations.clear()
     coverage = [
-        dict(code="DELIVERY", scope="投放可用性", status="PARTIAL", result="千川显示计划已暂停。本项不单独检查店铺和抖音号。"),
+        dict(code="DELIVERY", scope="投放可用性", status="PARTIAL", result="计划已暂停。本项不单独检查店铺和抖音号。"),
         dict(code="OBJECTS", scope="素材与调控任务", status="WAITING", result="暂停期间不查素材审核。独立任务请到调控工具查看。"),
         dict(code="DATA", scope="数据可靠性", status="PARTIAL", fetchedAt=stamp, result="已读到当日消耗，千川报表未返回净成交金额。"),
         dict(code="SPEND", scope="消耗保护", status="WAITING", result="暂停期间不记录每分钟消耗。恢复投放后重新收集 10 分钟的消耗和净成交数据，再判断是否跑飞。"),
@@ -92,9 +92,13 @@ def check(browser):
     ]
     page.reload()
     expect(drawer.locator(".focus")).to_contain_text("已因消耗保护暂停")
+    expect(drawer.locator(".focus-title")).to_have_css("font-size", "14px")
+    expect(drawer.locator(".focus p")).to_have_css("font-size", "13px")
     expect(drawer.locator(".focus .limit")).to_have_count(0)
     checks = drawer.locator(".checks")
-    expect(checks).to_contain_text("不单独检查店铺和抖音号")
+    delivery = checks.locator(":scope > div").filter(has_text="投放条件")
+    expect(delivery).to_contain_text("计划已暂停。本项不单独检查店铺和抖音号。")
+    expect(delivery).not_to_contain_text("千川")
     expect(checks).to_contain_text("当日消耗 ¥0；报表未返回净成交金额")
     expect(checks).to_contain_text("重新收集 10 分钟")
     expect(checks).not_to_contain_text("不可用")

@@ -29,8 +29,8 @@ public final class OptimizationPatrol {
         return List.of(
             check("DELIVERY","投放可用性",stopReason,planAt,planAt,null,
                 platformIssue!=null?"ISSUE":planAt==null?"WAITING":"PARTIAL",
-                platformIssue!=null?platformIssue:planAt==null?"还没查到千川计划状态，请稍后刷新。":
-                    "千川显示"+status+"。"+(products?"已查商品，":"本项")+"不单独检查店铺和抖音号。"),
+                platformIssue!=null?platformIssue:planAt==null?"还没查到计划状态，请稍后刷新。":
+                    status+"。"+(products?"已查商品，":"本项")+"不单独检查店铺和抖音号。"),
             objectCheck(context,stopReason,paused),
             check("DATA","数据可靠性",stopReason,spend?fetched:null,asOf,fetched,spend?"PARTIAL":"WAITING",
                 !spend?"本轮没查到当日消耗，请稍后刷新。":r.hasNonNull("daily_net_revenue")?
