@@ -503,6 +503,11 @@ async function save() {
   }
   await saveSettings();
 }
+async function finishPlanSave(planId: string) {
+  if (props.mode !== 'edit' || route.params.id !== planId) return;
+  ElMessage.success('计划修改已保存');
+  await router.replace('/campaigns');
+}
 async function saveSettings() {
   const p=plan.value;if(!p)return;
   settingsFailure.value=undefined;canAcceptCurrent.value=false;settingsFieldErrors.value={};
@@ -518,8 +523,8 @@ async function saveSettings() {
       plan.value=result.plan;
     } else plan.value=await updateDraft(p.planId, { accountId: p.accountId!, awemeId: p.awemeId!, name: name.value.trim(), smartBidType: bidType.value, dailyBudget: Number(budget.value), ...(isCost.value ? { roi2Goal: Number(roi.value) } : {}), productIds: products.value.map(x => x.qcProductId) });
     clearSettingsRecovery();
-    resetForm(); ElMessage.success('计划修改已保存');
-    await router.replace({ path: `/campaigns/${p.planId}/edit`, query: { step: String(step.value) } });
+    resetForm();
+    await finishPlanSave(p.planId);
   } catch(error) {
     settingsFailure.value=requestFailure(error,{method:'PUT'});
     if(p.qcPlanId || archivedPlan.value) {
@@ -544,7 +549,6 @@ function showSettingsConflicts(latest:PlanVo,fields:SettingsField[]) {
 }
 async function finishContentSave() {
   const before=plan.value;if(!before)return;
-  const savedStep=step.value;
   const hadSettings=dirty.value;saving.value=true;
   try {
     const latest=await refreshPlanSettings(before.planId);
@@ -558,7 +562,7 @@ async function finishContentSave() {
     }
     plan.value=latest;
     if(hadSettings)await saveSettings();
-    else {resetForm();ElMessage.success('计划修改已保存');await router.replace({path:`/campaigns/${before.planId}/edit`,query:{step:String(savedStep)}});}
+    else {resetForm();await finishPlanSave(before.planId);}
   } catch(error) {
     settingsFailure.value=requestFailure(error,{method:'GET'});
     contentDraftId.value='';contentEditor=undefined;resumedContentStep.value=undefined;
@@ -567,6 +571,8 @@ async function finishContentSave() {
 async function verifySettingsResult(acceptCurrent=false) {
   if (transferring.value && transferPending.value) { await reconcileTransfer(); return; }
   const p=plan.value, version=loadNumber;if(!p || (!p.qcPlanId && !archivedPlan.value) || settingsChecking.value || saving.value)return;
+  // A background check on opening a plan must not navigate away from it.
+  const verifyingSave = settingsUnknown.value && dirty.value;
   settingsChecking.value=true;
   try {
     const current=acceptCurrent ? latestSettings.value : await getPlan(p.planId);
@@ -581,10 +587,8 @@ async function verifySettingsResult(acceptCurrent=false) {
     if(result.status!=='UNCERTAIN') {
       const values=canRebasePlan(p,result.plan)?rebasePlanInputs(p,result.plan,settingsInputs()):undefined;
       clearSettingsRecovery();if(values)adoptSettings(result.plan,values);else{plan.value=result.plan;resetForm();}
-      if(result.status==='CONFIRMED') {
-        ElMessage.success('计划修改已保存');
-        if(!dirty.value && !contentDraftId.value)await router.replace({path:`/campaigns/${p.planId}/edit`,query:{step:String(step.value)}});
-      }
+      if(result.status==='CONFIRMED' && verifyingSave && !dirty.value && !contentDraftId.value)
+        await finishPlanSave(p.planId);
       return;
     }
     latestSettings.value=result.plan;settingsUnknown.value=true;
