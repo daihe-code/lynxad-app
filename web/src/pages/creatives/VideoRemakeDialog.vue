@@ -96,7 +96,7 @@
                 <label>抖音视频链接
                   <span class="remake-search"><AssetIcon name="link" />
                   <input v-model.trim="referenceLinkUrl" type="text" inputmode="url" :disabled="busy"
-                    placeholder="粘贴抖音分享内容或视频链接，例如 v.douyin.com/… 或 douyin.com/video/…" @paste="handleReferenceLinkPaste">
+                    placeholder="粘贴视频链接或整段分享文案" @paste="handleReferenceLinkPaste">
                   </span>
                 </label>
                 <select v-if="linkChoices.length > 1" v-model="referenceLinkUrl" :disabled="busy" aria-label="选择参考视频">
@@ -106,13 +106,7 @@
                 <p v-if="extractedReferenceLinkUrl && !referenceError && !fieldError('reference')" class="remake-success">
                   {{ referenceLinkAssetId ? '已获取参考视频' : '链接格式正确，下一步检查是否可用' }}
                 </p>
-                <div v-if="!linkPreview" class="remake-link-examples">
-                  <strong>链接示例</strong>
-                  <p>短链接：https://v.douyin.com/xxxxxx/</p>
-                  <p>视频链接：https://www.douyin.com/video/1234567890</p>
-                  <p>也可粘贴整段分享文案，系统自动提取其中的链接。</p>
-                </div>
-                <p v-if="!linkPreview" class="remake-muted">打开抖音视频 → 分享 → 复制链接 → 粘贴到此处。仅支持可访问的公开视频。</p>
+                <p v-if="!linkPreview" class="remake-muted">打开抖音公开视频，点击「分享」→「复制链接」。粘贴整段分享文案时，系统会自动提取链接。</p>
                 <template v-if="isHappyWan">
                   <el-button v-if="!linkPreview" :loading="linkBusy" :disabled="!rights || !bindingId || !extractedReferenceLinkUrl || busy" @click="previewLink">
                     {{ linkBusy ? '正在获取视频' : '获取并预览' }}

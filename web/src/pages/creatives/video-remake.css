@@ -418,7 +418,7 @@
 .remake-video-drop .el-button { min-width: 122px; }
 .remake-wizard .remake-file small { font-size: 13px; }
 .remake-file-icon svg { width: 21px; height: 21px; }
-.remake-link-examples, .remake-outline, .remake-adjust {
+.remake-outline, .remake-adjust {
   background: var(--remake-tint); border-radius: 9px; padding: 9px 16px; margin: 6px 0;
   line-height: 1.6; overflow-wrap: anywhere;
 }
