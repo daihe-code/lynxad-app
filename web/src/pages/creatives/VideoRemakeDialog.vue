@@ -225,8 +225,8 @@
                   : remake.mode === 'montage' ? '商品图卡点不支持指定演员。'
                   : useCustomPortrait ? '上传已获授权的成年人像，作为独立角色参考。商品图卡点不支持自选人像。'
                   : portraitMode === 'none' ? '只展示商品与环境，不安排人物出镜。'
-                  : remake.mode === 'auto' ? '原片有人时，优先用同款商品卡中已授权的成年模特替换原演员。要指定人选，请选「使用商品卡模特」。'
-                  : '按剧情决定是否出镜，不复用原片人物身份。' }}</p>
+                  : remake.mode === 'edit' ? '直接换品不自动替换演员。如需更换演员，请选「跟随原片」或「只学拍法」。'
+                  : '需要人物出镜时，优先从形象库匹配适合商品和使用场景的成年模特，不沿用原片人物身份。' }}</p>
               </div>
               <div v-else-if="productPeopleSupported" class="remake-person-options">
                 <label class="remake-person-option">
@@ -901,11 +901,11 @@ const modes: Record<string, RemakeOption & { borrow: string; redo: string }> = {
 const selectedMode = computed(() => modes[remake.value.mode]);
 const sounds = computed<Record<string, RemakeOption>>(() => ({
   auto: followsSource.value
-    ? { label: '自动（参考节奏）', effect: '根据原片的人声和音乐，自动选择现场声、旁白、仅配乐或静音。' }
+    ? { label: '自动（参考节奏）', effect: '有口播时根据你的商品重写台词，人物说话时按新配音同步口型。' }
     : { label: '自动（按剧情）', effect: remake.value.mode === 'montage'
       ? '根据商品图切换的节奏安排声音，通常以配乐为主。'
       : '根据新剧情和人物表现安排对白、旁白、配乐或静音。' },
-  native: { label: '现场声（音画同步）', effect: '根据画面同步生成人物对白、动作音效和环境声，适合真人口播、商品演示和沉浸式展示。' },
+  native: { label: '现场声（音画同步）', effect: '人物口播按新台词和配音同步口型，无法对齐时优先切换为商品特写。' },
   narration: { label: '独立旁白', effect: '单独生成画外音讲解商品，画面中的人物无需开口。适合介绍卖点和用法。' },
   silent: { label: '静音', effect: '成片只保留画面，不含人声、环境音和配乐。适合后期自行配音。' },
 }));

@@ -140,6 +140,8 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
         if width == 1280:
             page.screenshot(path=OUT / "product-account.png", animations="disabled")
         advance.click()
+        expect(page.get_by_role("radio", name="自动选角", exact=True)).to_be_checked()
+        expect(page.locator(".remake-person-hint")).to_contain_text("优先从形象库匹配")
         if card:
             grant = page.locator(".remake-rights-row input")
             page.get_by_role("radio", name="保留原片模特").check()
@@ -297,7 +299,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             print("Verified source model", width)
             return
         expect(mode_tip).to_contain_text("用完整选段作参考")
-        expect(audio_tip).to_contain_text("原片的人声和音乐")
+        expect(audio_tip).to_contain_text("根据你的商品重写台词")
         for field, tip in ((mode, mode_tip), (audio, audio_tip)):
             expect(tip).to_be_visible()
             expect(field).to_have_attribute("aria-describedby", tip.get_attribute("id"))
@@ -322,8 +324,8 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
         mode.select_option("reference")
         mode.select_option("edit")
         expect(adapt).not_to_be_checked()
-        for value, effect in (("native", "根据画面同步生成人物对白、动作音效和环境声"), ("narration", "画外音讲解"),
-                              ("silent", "不含人声"), ("auto", "原片的人声和音乐")):
+        for value, effect in (("native", "按新台词和配音同步口型"), ("narration", "画外音讲解"),
+                              ("silent", "不含人声"), ("auto", "根据你的商品重写台词")):
             audio.select_option(value)
             expect(audio_tip).to_contain_text(effect)
             expect(mode_tip).to_contain_text("尽量保留原场景")
@@ -338,7 +340,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
         expect(audio_tip).to_contain_text("商品图切换")
         mode.select_option("auto")
         expect(mode_tip).to_contain_text("用完整选段作参考")
-        expect(audio_tip).to_contain_text("原片的人声和音乐")
+        expect(audio_tip).to_contain_text("根据你的商品重写台词")
         voice.uncheck()
         page.locator(".remake-actions").get_by_role("button", name="上一步").click()
         advance.click()
