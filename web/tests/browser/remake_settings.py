@@ -140,6 +140,14 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
         expect(link_panel).not_to_contain_text(re.compile(r"douyin|https?://", re.I))
         link_input.fill("https://v.douyin.com/example/")
         expect(link_panel).to_contain_text("链接格式正确")
+        if width in (390, 1280) and card:
+            page.screenshot(path=OUT / f"reference-link-{width}.png", animations="disabled")
+            rows = [link_input, link_panel.locator(".remake-success"), link_panel.locator(".remake-muted"),
+                    link_panel.get_by_role("button", name="获取并预览"), page.locator(".remake-rights-row label")]
+            boxes = [row.bounding_box() for row in rows]
+            for above, below in zip(boxes, boxes[1:]):
+                assert below["y"] - above["y"] - above["height"] >= 10, boxes
+            assert page.locator(".remake-main").evaluate("el => el.scrollWidth <= el.clientWidth")
         page.locator(".remake-rights-row input").check()
         advance = page.locator(".remake-submit")
         advance.click()

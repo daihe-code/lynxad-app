@@ -353,13 +353,18 @@
 .remake-link-preview { width: 100%; max-height: 240px; border-radius: 8px; background: #111; }
 .remake-plan { white-space: pre-line; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
 
+.remake-link-import {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 .remake-link-import label {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   font-weight: 600;
   color: var(--remake-ink);
-  margin-bottom: 8px;
 }
+.remake-link-import select { margin-top: 0; }
 .remake-link-import input {
   width: 100%;
   border: 1px solid var(--remake-border);
@@ -368,7 +373,14 @@
   background: #fff;
   font: inherit;
 }
-.remake-link-import .remake-muted { margin: 0 0 8px; }
+.remake-link-import .el-button { align-self: flex-start; }
+.remake-link-import ~ .remake-rights-row {
+  margin-top: 6px;
+  border-top: 1px solid var(--remake-border);
+  padding-top: 16px;
+  row-gap: 8px;
+  line-height: 1.7;
+}
 
 .remake-heading { display: flex; gap: 18px; align-items: center; padding-right: 32px; }
 .remake-heading > span + span { border-left: 2px solid var(--remake-accent); padding-left: 16px; font-size: 15px; color: var(--remake-muted); line-height: 1.25; }
@@ -399,6 +411,7 @@
 }
 .remake-wizard h3 { font-size: 19px; }
 .remake-wizard .remake-muted { font-size: 14px; }
+.remake-wizard .remake-link-import .remake-muted { font-size: 13px; line-height: 1.7; }
 .remake-wizard .remake-form { gap: 10px; }
 .remake-wizard .remake-step-body { gap: 10px; grid-template-columns: minmax(0,1fr); }
 .remake-wizard .remake-steps { padding-bottom: 10px; margin: 0; }
