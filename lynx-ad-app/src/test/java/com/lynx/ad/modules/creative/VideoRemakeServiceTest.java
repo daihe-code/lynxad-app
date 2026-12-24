@@ -649,24 +649,24 @@ class VideoRemakeServiceTest {
 
     @ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"full", "partial", "idea"})
-    void sceneChangeRequiresExplicitConsentOnOriginalQuote(String change) throws Exception {
+    void existingSceneReviewDoesNotStartRetroactively(String change) throws Exception {
         String request = """
                 {"model_profile":"happywan_remake_v1","follow_source":true,"_delivery_admitted":true,
+                 "rights_confirmed":true,"costs_confirmed":true,
                  "remake":{"mode":"auto","preview":false}}
                 """;
-        var planning = row("PLANNING", request);
         var review = row("REVIEW", request);
         var data = (com.fasterxml.jackson.databind.node.ObjectNode) awaitingTemplateQuote("a".repeat(64), 14, 720);
         data.put("model_profile", "happywan_remake_v1");
         data.putObject("plan").put("scene_change", change);
         data.set("remake_quote", data.remove("template_quote"));
-        when(store.due()).thenReturn(List.of(planning));
-        when(store.claim(eq(planning), anyString())).thenReturn(true);
+        when(store.due()).thenReturn(List.of(review));
+        when(store.claim(eq(review), anyString())).thenReturn(true);
         when(store.find("tenant", ID, false)).thenReturn(Optional.of(review));
         when(store.find("tenant", ID, true)).thenReturn(Optional.of(review), Optional.of(row("CONFIRMING", request)));
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(data);
         service.advance();
-        verify(store).update(eq(planning), anyString(), eq("REVIEW"), eq(ENGINE), isNull(), eq(30L));
+        verify(store).update(eq(review), anyString(), eq("REVIEW"), eq(ENGINE), isNull(), eq(30L));
         var points = BigDecimal.valueOf(1680);
         assertThrows(BizException.class, () -> service.confirm("tenant", "actor", ID,
                 new VideoRemakeService.Confirm(null, null, true, points)));
@@ -687,10 +687,13 @@ class VideoRemakeServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"false,/confirm-template,false", "true,/confirm-remake,false", "true,/confirm-remake,true"})
-    void admittedQuoteQueuesOnceWithoutCheckingTheBalanceAgain(boolean happyWan, String endpoint, boolean metered) throws Exception {
+    @CsvSource({"false,/confirm-template,false,", "true,/confirm-remake,false,", "true,/confirm-remake,true,",
+            "true,/confirm-remake,false,full", "true,/confirm-remake,true,partial", "true,/confirm-remake,false,idea"})
+    void admittedQuoteQueuesOnceWithoutCheckingTheBalanceAgain(boolean happyWan, String endpoint, boolean metered,
+                                                               String change) throws Exception {
         String request = happyWan ? """
-                {"model_profile":"happywan_remake_v1","follow_source":true,"remake":{"preview":false}}
+                {"model_profile":"happywan_remake_v1","follow_source":true,"remake":{"preview":false},
+                 "rights_confirmed":true,"costs_confirmed":true}
                 """ : AUTO_TEMPLATE_REQUEST;
         var waiting = row("PLANNING", json.readValue(request, com.fasterxml.jackson.databind.node.ObjectNode.class)
                 .put("_delivery_admitted", true).toString());
@@ -708,6 +711,7 @@ class VideoRemakeServiceTest {
             data.put("model_profile", "happywan_remake_v1");
             data.set("remake_quote", data.remove("template_quote"));
         }
+        if (change != null) data.putObject("plan").put("scene_change", change);
         if(metered) {
             data.put("video_model","happywan-prime");
             ((com.fasterxml.jackson.databind.node.ObjectNode)data.get("remake_quote")).put("clip_count",2)
@@ -733,6 +737,8 @@ class VideoRemakeServiceTest {
         verify(store, never()).update(any(), anyString(), eq("REVIEW"), any(), any(), anyLong());
         var payload = json.readTree(confirmation.getValue());
         assertEquals(quoteToken, payload.path("quote_token").asText());
+        assertEquals(change != null, payload.has("accept_scene_change"));
+        if (change != null) assertTrue(payload.path("accept_scene_change").booleanValue());
         assertEquals("tenant", payload.path("store_id").asText());
         assertEquals(ID, payload.path("request_id").asText());
         assertFalse(payload.has("plan"));
@@ -754,6 +760,32 @@ class VideoRemakeServiceTest {
         order.verify(charges).validate("tenant", "remake:" + ID);
         order.verify(engine).remake("POST", TASK_PATH + endpoint, payload);
         order.verify(store).update(eq(sending), anyString(), eq("GENERATING"), eq(ENGINE), isNull(), eq(8L));
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"rights", "preserve", "unknown", "access"})
+    void automaticReshootStopsBeforeHoldingPointsWhenNotAllowed(String veto) throws Exception {
+        var request = json.createObjectNode().put("model_profile", "happywan_remake_v1")
+                .put("_delivery_admitted", true).put("rights_confirmed", !"rights".equals(veto))
+                .put("costs_confirmed", true).put("preserve_source_people", "preserve".equals(veto));
+        request.putObject("remake").put("mode", "edit").put("preview", false);
+        var waiting = row("PLANNING", request.toString());
+        var data = (com.fasterxml.jackson.databind.node.ObjectNode) awaitingTemplateQuote("a".repeat(64), 14, 720);
+        data.put("model_profile", "happywan_remake_v1");
+        data.set("remake_quote", data.remove("template_quote"));
+        data.putObject("plan").put("scene_change", "unknown".equals(veto) ? "unspecified" : "full");
+        when(store.due()).thenReturn(List.of(waiting));
+        when(store.claim(eq(waiting), anyString())).thenReturn(true);
+        when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(data);
+        when(store.update(eq(waiting), anyString(), eq("FAILED"), eq(ENGINE), anyString(), eq(0L))).thenReturn(true);
+        if ("access".equals(veto)) doThrow(new BizException(1903, "授权失效")).when(charges).requireAccess("tenant");
+
+        service.advance();
+
+        verify(charges).releasePlanningAdmission("tenant", "postpaid:remake:" + ID);
+        verify(charges, never()).holdAdmittedPlanned(any(), any(), any(), any(), any(), any());
+        verify(store, never()).queueConfirmation(any(), anyString());
+        verify(engine, never()).remake(eq("POST"), anyString(), any());
     }
 
     @Test

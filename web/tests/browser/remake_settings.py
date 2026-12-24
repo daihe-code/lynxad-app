@@ -83,6 +83,8 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
                               platform_overlay=(dict(method="local", trimmed_seconds=3.08)
                                                 if submissions[0]["remake"].get("processPlatformOverlay") else None),
                               generated_actor=generated, image_reshoot=generated,
+                              scene_change="full" if generated else None,
+                              restage_reason="effects" if generated else None,
                               card_model=submissions[0].get("productPeopleMode") == "card" and not generated))
     return []
 
@@ -237,7 +239,8 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             expect(mode.locator('option[value="montage"]')).to_have_js_property("disabled", True)
             expect(mode.locator('option[value="reference"]')).to_have_js_property("disabled", False)
             enabled = fallback_supported and not opt_out
-            expect(mode_tip).to_contain_text("若需改用商品图重拍，会先请你确认")
+            expect(mode_tip).to_contain_text("用完整选段作参考")
+            expect(mode_tip).not_to_contain_text("确认")
             expect(page.locator(".remake-summary")).to_contain_text(
                 "无人则用 AI 新模特" if enabled else "仅使用商品卡模特")
             advance.click()
@@ -250,7 +253,9 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
                 expect(advance).to_be_disabled()
             elif empty_photo:
                 expect(page.get_by_text("已按设置使用 AI 新模特", exact=False)).to_be_visible()
-                expect(page.get_by_text("未使用原片画面", exact=False)).to_be_visible()
+                expect(page.get_by_text("成片已就绪", exact=True)).to_be_visible()
+                expect(page.locator(".remake-result-info")).not_to_contain_text(re.compile("重拍|未使用原片画面"))
+                expect(page.get_by_role("button", name=re.compile("重拍|开始生成"))).to_have_count(0)
             else:
                 expect(page.get_by_text("出镜设置：使用商品卡模特", exact=False)).to_be_visible()
             if enabled or not empty_photo:
@@ -325,11 +330,10 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
 
         mode.select_option("edit")
         adapt = page.get_by_role("checkbox", name=re.compile("无法直接换品时"))
-        expect(adapt).not_to_be_checked()
-        adapt.check()
+        expect(adapt).to_have_count(0)
         mode.select_option("reference")
         mode.select_option("edit")
-        expect(adapt).not_to_be_checked()
+        expect(adapt).to_have_count(0)
         for value, effect in (("native", "按新台词和配音同步口型"), ("narration", "画外音讲解"),
                               ("silent", "不含人声"), ("auto", "根据你的商品重写台词")):
             audio.select_option(value)

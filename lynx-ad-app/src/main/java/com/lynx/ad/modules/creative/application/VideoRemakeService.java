@@ -719,7 +719,7 @@ public class VideoRemakeService {
         var task = owned(tenant, actor, id);
         if (!"REVIEW".equals(task.phase())) return summary(task);
         var data = detail(task);
-        boolean change = needsSceneConsent(task, data);
+        boolean change = hasSceneChange(task, data);
         if (!change && autoConfirmQuote(task)) return summary(task);
         if (change && !request.acceptSceneChange()) throw input("请先确认是否接受重拍方案");
         if (change) requireGeneration(tenant, actor, task.binding());
@@ -863,7 +863,7 @@ public class VideoRemakeService {
         return requiresQuote(task) ? "/confirm-template" : "/confirm-plan";
     }
 
-    private boolean needsSceneConsent(Task task, JsonNode data) {
+    private boolean hasSceneChange(Task task, JsonNode data) {
         return HAPPYWAN.equals(parse(task.request()).path("model_profile").asText())
                 && data.path("plan").hasNonNull("scene_change");
     }
@@ -1122,7 +1122,9 @@ public class VideoRemakeService {
         switch (remote) {
             case "awaiting_confirmation" -> {
                 if (!"PLANNING".equals(task.phase()) && !"REVIEW".equals(task.phase())) throw input("引擎确认记录待核对");
-                if (requiresQuote(task) && (!autoConfirmQuote(task) || needsSceneConsent(task, current))) {
+                // A job already parked for review was promised no generation without a click.
+                if (requiresQuote(task) && (!autoConfirmQuote(task)
+                        || "REVIEW".equals(task.phase()) && hasSceneChange(task, current))) {
                     if (remakeCharge(task, current) == null) throw input("复刻预算尚未核对");
                     store.update(task, token, "REVIEW", task.engine(), null, 30);
                 } else autoConfirm(task, token, current);
@@ -1210,6 +1212,17 @@ public class VideoRemakeService {
         if (template) payload.put("quote_token", quoteOf(task, data).path("quote_token").asText());
         else payload.set("plan", plan);
         try {
+            if (hasSceneChange(task, data)) {
+                var request = parse(task.request());
+                if (!template || !"PLANNING".equals(task.phase()) || !request.path(DELIVERY_ADMITTED).booleanValue()
+                        || !request.path("rights_confirmed").booleanValue() || !request.path("costs_confirmed").booleanValue()
+                        || request.path("preserve_source_people").asBoolean()
+                        || !Set.of("full", "partial", "idea").contains(plan.path("scene_change").asText("")))
+                    throw input("当前任务的授权或出镜设置不支持自动重拍，请核对设置后重新提交");
+                requireGeneration(task.tenant(), task.actor(), task.binding());
+                // Authorize only this engine proposal, using the same request, quote and hold.
+                payload.put("accept_scene_change", true);
+            }
             var queued = tx.execute(status -> {
                 store.lockWorkspace(task.tenant());
                 var locked = store.find(task.tenant(), task.id(), true).orElseThrow();

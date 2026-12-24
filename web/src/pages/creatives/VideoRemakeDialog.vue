@@ -289,10 +289,6 @@
                     <p id="remake-mode-effect" class="remake-muted" aria-live="polite">{{ preserveSourcePeople
                       ? '为保留原片模特，已锁定原片换品、画幅和时长。仍可选片段和声音，配乐与音色需另行授权。'
                       : selectedMode.effect }}</p>
-                    <label v-if="remake.mode === 'edit' && !preserveSourcePeople" class="remake-check">
-                      <input v-model="adaptEdit" type="checkbox" :disabled="busy">
-                      无法直接换品时，改用跟随原片，不沿用原片人物身份
-                    </label>
                   </div>
                   <div class="remake-choice">
                     <label>声音
@@ -466,13 +462,7 @@
               </p>
               <p v-if="task.plan?.card_model" class="remake-muted">出镜设置：使用商品卡模特 · 不沿用原片人物身份</p>
               <p v-if="task.plan?.follow_scene" class="remake-muted">已使用完整选段作视频参考，跟随原片场景、运镜和动作。</p>
-              <p v-if="task.plan?.scene_change === 'idea'" class="remake-muted">经确认，已按原片节奏用商品图重创，未使用原片画面和声音。</p>
-              <p v-if="task.plan?.platform_overlay?.reshoot?.length" class="remake-muted">已单独重拍角标遮挡的镜头，其余镜头继续参考原片。</p>
               <p v-if="task.plan?.generated_actor" class="remake-muted">已使用同款无人商品图，已按设置使用 AI 新模特。</p>
-              <p v-if="task.plan?.image_reshoot" class="remake-muted">已按原片节奏用商品图{{ task.plan.restage_reason ? '创意重拍' : '重拍' }}，未使用原片画面。</p>
-              <p v-if="task.plan?.adapted" class="remake-muted">{{ task.plan.mode === 'idea'
-                ? '原画面不适合直接使用，已按原片节奏用商品图重新创作。'
-                : '原片不适合直接换品，已参考原片拍法重新制作。' }}</p>
               <div v-if="task.plan?.sound_summary" class="remake-sound-result">
                 <p v-if="task.requestedSound"><span>提交设置</span>{{ describeSound(task.requestedSound) }}</p>
                 <p><span>成片声音</span>{{ deliveredSoundLabel(task.plan.sound_summary) }}</p>
@@ -509,11 +499,11 @@
             <span v-else class="remake-task-icon"><AssetIcon name="info-line" /></span>
             <div class="remake-progress-content">
               <h3 aria-live="polite">{{ taskProgress }}</h3>
-              <p v-if="sceneChange" class="remake-muted" role="status">{{ sceneChange }} 确认前不会生成视频或扣积分。</p>
+              <p v-if="legacyPreviewQuote && task.plan?.scene_change" class="remake-muted">这是旧版待生成任务。开始生成后，系统会自动重拍不适合换品的镜头。</p>
               <p v-if="needsAdjustment(task.phase, task.stage) && task.stage" class="remake-muted">
                 {{ adjustmentMessage(task) }}{{ task.stage.startsWith('output_') ? '未交付成片，未扣积分。' : '未发起视频生成，未扣积分。' }}
               </p>
-              <div v-if="task.plan?.script" class="remake-plan">
+              <div v-if="legacyPreviewQuote && task.plan?.script" class="remake-plan">
                 <p v-if="task.plan.hook">{{ task.plan.hook }}</p>
                 <p v-if="task.plan.product_action">{{ task.plan.product_action }}</p>
                 <details><summary>展开分镜</summary>{{ task.plan.script }}</details>
@@ -524,8 +514,7 @@
               <p v-else-if="progressStage && !legacyPreviewQuote" class="remake-muted">可关闭弹窗，稍后从任务记录查看进度。</p>
               <p v-if="taskError" class="remake-error" role="alert">{{ taskError }}</p>
               <div class="remake-progress-actions">
-                <el-button v-if="sceneChange" :disabled="busy || taskLoading" @click="adjustSource">暂不重拍，调整设置</el-button>
-                <el-button v-if="legacyPreviewQuote" type="primary" :loading="busy" :disabled="taskLoading" @click="startLegacyPreview">{{ sceneChange ? '同意重拍并生成' : '开始生成' }}</el-button>
+                <el-button v-if="legacyPreviewQuote" type="primary" :loading="busy" :disabled="taskLoading" @click="startLegacyPreview">开始生成</el-button>
                 <el-button v-if="inProgress.has(task.phase)" :loading="taskLoading" :disabled="busy" @click="refreshTask">刷新状态</el-button>
                 <el-button v-else-if="resumableStage(task.stage)" type="primary" :loading="busy" @click="resumeCheckpoint">
                   {{ referenceRepairAvailable(task.stage) ? '修复参考图并继续' : '从审核断点继续' }}
@@ -672,7 +661,6 @@ const portraitMode = ref<'auto' | 'card' | 'source' | 'replace' | 'none'>('auto'
 const cardModelUrl = ref('');
 const generateIfEmpty = ref(true);
 const alternateCard = ref(false);
-const adaptEdit = ref(false);
 const lastDraft = ref<{ id: string; portrait: typeof portraitMode.value; cardUrl: string; generateIfEmpty: boolean }>();
 const useCustomPortrait = computed({
   get: () => portraitMode.value === 'replace',
@@ -873,11 +861,11 @@ interface RemakeOption { label: string; effect: string }
 const modes: Record<string, RemakeOption & { borrow: string; redo: string }> = {
   auto: {
     label: '跟随原片', borrow: '场景、构图、运镜、动作与节奏', redo: '商品、选定的人物与文案',
-    effect: '用完整选段作参考，尽量保留原场景、运镜和动作。若需改用商品图重拍，会先请你确认。',
+    effect: '用完整选段作参考，尽量保留原场景、运镜、动作和节奏。',
   },
   edit: {
     label: '原片换品', borrow: '原片构图、动作与节奏', redo: '商品外观与相关口播',
-    effect: '尽量保留原场景和动作。不能直接换品时，会先评估创意重拍，等你确认后再生成。',
+    effect: '尽量保留原场景和动作，自动适配商品与原片节奏。',
   },
   reference: {
     label: '只学拍法', borrow: '镜头顺序、运镜与节奏', redo: '商品画面与具体文案',
@@ -1012,27 +1000,6 @@ const retryStatuses: Record<string, string> = {
 };
 const retryReasonLabel = (reason: string) => retryReasons[reason] || '视频一致性检查未通过';
 const retryStatusLabel = (status: string) => retryStatuses[status] || '重试中';
-const sceneChange = computed(() => {
-  const change = task.value?.phase === 'REVIEW' && task.value.plan?.scene_change;
-  if (!change) return '';
-  if (change === 'partial') return '部分镜头无法保留原场景。是否仅用商品图重拍这些镜头，其余镜头继续参考原片？';
-  if (change === 'idea') return '无法沿用原场景。是否改用商品图重新创作？不会使用原片画面和声音。';
-  const reason = task.value?.plan?.restage_reason;
-  if (reason) {
-    const why = {
-      effects: '原片特效与主体融在一起，无法直接替换商品。',
-      composition: '原片构图不适合直接换品。',
-      motion: '原片动作不适合展示这件商品。',
-      cast: '直接换品会保留原片人脸，与你的出镜设置不符。',
-      format: '当前画幅、时长或出镜设置不适合直接换品。',
-    };
-    if (Object.hasOwn(why, reason)) {
-      const keep = reason === 'effects' ? '尽量还原特效和节奏' : '尽量保留运镜和节奏';
-      return why[reason] + '是否用商品图创意重拍？会' + keep + '，不会使用原片画面。';
-    }
-  }
-  return '无法保留原场景。是否仅按原片节奏用商品图重拍？重拍不会使用原片画面。';
-});
 const legacyPreviewQuote = computed(() => task.value?.phase === 'REVIEW' && (task.value.outputSpec?.remake_driven || task.value.outputSpec?.template_driven)
   ? task.value.quote : undefined);
 const sourceIssue: Record<string, string> = {
@@ -1214,7 +1181,6 @@ watch(useCardModel, (enabled) => {
 });
 watch(() => selectedProduct.value?.qcProductId, () => { cardModelUrl.value = ''; });
 watch([photos, cardModelUrl, portraitMode], () => { alternateCard.value = false; });
-watch([() => remake.value.mode, portraitMode, reference, libraryVideo, referenceLinkUrl], () => { adaptEdit.value = false; });
 watch([portraitMode, productPeopleMode, usePhotoPortrait, portraitId, portraitName, photos, cardModelUrl, () => selectedProduct.value?.qcProductId,
   reference, libraryVideo, referenceLinkUrl, referenceSource, rights, allowGeneratedActor, allowAlternateCard], () => {
   portraitTerms.value = false;
@@ -1224,7 +1190,7 @@ watch(referenceMetadata, () => {
 });
 watch([reference, portraitImage, portraitMode, productPeopleMode, bindingId, awemeId, () => selectedProduct.value?.qcProductId,
   portraitId, portraitName, rights, portraitTerms, referenceLinkUrl, referenceSource, photos, libraryVideo, cardModelUrl,
-  allowGeneratedActor, allowAlternateCard, adaptEdit], () => {
+  allowGeneratedActor, allowAlternateCard], () => {
   requestId = crypto.randomUUID();
   setupIssue.value = undefined;
   setupError.value = '';
@@ -1518,7 +1484,6 @@ async function continueSetup() {
       portraitTermsConfirmed, followSource: true,
       remake: isHappyWan.value ? { ...remake.value, ...sourceSound.value, preview: false, start: remake.value.start || 0,
         processPlatformOverlay: undefined,
-        mode: !preserve && remake.value.mode === 'edit' && adaptEdit.value ? 'auto' : remake.value.mode,
         end: remake.value.end || undefined, seconds: remake.value.seconds || undefined } : undefined });
     if (!result) return;
     requestId = crypto.randomUUID();
@@ -1611,7 +1576,7 @@ async function fetchTask(id: string, revision: number, keepPolling: boolean) {
     if (!alive || revision !== taskRequest) return;
     taskError.value = '';
     show(result);
-    again = inProgress.has(result.phase) && !sceneChange.value;
+    again = inProgress.has(result.phase) && !legacyPreviewQuote.value;
   } catch {
     if (alive && revision === taskRequest && !keepPolling) taskError.value = '暂未获取任务进度，请稍后刷新。';
   } finally {
@@ -1646,7 +1611,7 @@ async function startLegacyPreview() {
   const revision = ++taskRequest;
   taskError.value = '';
   try {
-    const result = await confirmTemplateRemake(id, quote.points, !!sceneChange.value);
+    const result = await confirmTemplateRemake(id, quote.points, !!task.value?.plan?.scene_change);
     if (alive && revision === taskRequest) await openTask(id, result);
   } catch (cause) {
     if (alive && revision === taskRequest) taskError.value = message(cause);

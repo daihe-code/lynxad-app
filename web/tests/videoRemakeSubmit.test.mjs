@@ -10,12 +10,12 @@ const source = readFileSync(new URL('../src/pages/creatives/VideoRemakeDialog.vu
 const { descriptor } = parse(source);
 const asJs = code => ts.transpile(code, { target: ts.ScriptTarget.ES2022 });
 
-test('场景变更需明确同意，展示变化范围，不重复确认或新建，历史预览不附加授权', async () => {
+test('重拍由后台处理，不暂停轮询或显示重拍选择，仅旧版预览允许手动开始', async () => {
   const setup = descriptor.scriptSetup.content;
   const logic = [
-    setup.slice(setup.indexOf('const sceneChange ='), setup.indexOf('const sourceIssue:')),
+    setup.slice(setup.indexOf('const legacyPreviewQuote ='), setup.indexOf('const sourceIssue:')),
     setup.slice(setup.indexOf('async function startLegacyPreview'), setup.indexOf('async function resumeCheckpoint')),
-    '({sceneChange, startLegacyPreview})',
+    '({legacyPreviewQuote, startLegacyPreview})',
   ].join('\n');
   const task = ref({ id: 'same', phase: 'REVIEW', outputSpec: { remake_driven: true }, quote: { points: 1680 } });
   const calls = [];
@@ -23,19 +23,18 @@ test('场景变更需明确同意，展示变化范围，不重复确认或新�
     task, computed, busy: ref(false), taskRequest: 0, poll: null, clearTimeout, alive: true, taskError: ref(''),
     confirmTemplateRemake: async (...args) => { calls.push(args); }, openTask: async () => {},
   });
-  assert.match(descriptor.template.content, /同意重拍并生成/);
-  for (const [change, expected] of [['full', /不会使用原片画面/], ['partial', /部分镜头/], ['idea', /画面和声音/]]) {
-    task.value.plan = { scene_change: change };
-    assert.match(api.sceneChange.value, expected);
-    assert.equal(calls.length, 0);
+  assert.doesNotMatch(source, /暂不重拍|同意重拍|会先请你确认|等你确认后再生成|adaptEdit|经确认，已按原片/);
+  assert.match(setup, /again = inProgress.has\(result.phase\) && !legacyPreviewQuote.value/);
+  for (const phase of ['PLANNING', 'CONFIRMING', 'SENDING', 'GENERATING', 'SUCCEEDED']) {
+    for (const change of ['full', 'partial', 'idea']) {
+      task.value.phase = phase;
+      task.value.plan = { scene_change: change };
+      assert.equal(api.legacyPreviewQuote.value, undefined);
+      await api.startLegacyPreview();
+      assert.equal(calls.length, 0);
+    }
   }
-  for (const [reason, detail] of [['effects', '特效和节奏'], ['composition', '构图'], ['motion', '动作'],
-    ['cast', '人脸'], ['format', '画幅']]) {
-    task.value.plan = { scene_change: 'full', restage_reason: reason };
-    assert.ok(api.sceneChange.value.includes(detail));
-    assert.match(api.sceneChange.value, /创意重拍.*不会使用原片画面/);
-    assert.equal(calls.length, 0);
-  }
+  task.value.phase = 'REVIEW';
   await Promise.all([api.startLegacyPreview(), api.startLegacyPreview()]);
   assert.deepEqual(calls, [['same', 1680, true]]);
   task.value.plan = {};
@@ -324,13 +323,13 @@ test('复刻提交直接生成，选段和旧表单数据不会开启预算确�
   assert.equal(input.preview, false);
   assert.equal(input.mode, 'reference');
   assert.equal(input.end - input.start, input.seconds);
-  for (const [preserve, adapt, expected] of [[true, true, 'edit'], [false, false, 'edit'], [false, true, 'auto']]) {
+  for (const preserve of [true, false]) {
     const payload = runInNewContext('(' + options + ')', {
       rights: { value: true }, capability: { value: { platformOverlaySupported: true } }, sourceSound: ref({}),
-      preserve, adaptEdit: { value: adapt }, remake: { value: { mode: 'edit', audio: 'auto' } },
+      preserve, remake: { value: { mode: 'edit', audio: 'auto' } },
     });
     assert.equal(payload.processPlatformOverlay, undefined);
-    assert.equal(payload.mode, expected);
+    assert.equal(payload.mode, 'edit');
     assert.equal(payload.preview, false);
   }
 });
