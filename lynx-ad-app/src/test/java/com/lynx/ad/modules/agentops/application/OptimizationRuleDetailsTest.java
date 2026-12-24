@@ -27,9 +27,12 @@ class OptimizationRuleDetailsTest {
         when(monitor.rulesView(tenant,id)).thenReturn(view);
         when(journal.ruleSummary("tenant","plan",true)).thenThrow(new org.springframework.dao.DataRetrievalFailureException("unavailable"));
         when(metrics.seconds("tenant","plan",true)).thenReturn(60L);
+        when(metrics.breakdown("tenant","plan",true)).thenReturn(java.util.List.of(
+            new OptimizationRuleMetricsStore.Day("2026-12-23",60,null,8726)));
         var snapshot=new OptimizationRuleDetailsService(monitor,journal,metrics,accounts).details(tenant,id,true,"ALL",7,1,20);
         assertNull(snapshot.summary());
         assertEquals(60L,snapshot.effectiveSeconds());
+        assertEquals(8726L,snapshot.monitoredSeconds());
         assertEquals(java.util.List.of("成效统计"),snapshot.unreadable());
         assertFalse(snapshot.operations().configure());
         assertFalse(snapshot.operations().decide());

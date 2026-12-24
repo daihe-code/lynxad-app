@@ -647,8 +647,11 @@ class MysqlSchemaSmokeIT {
     private static String latestAvailableVersion() throws java.io.IOException {
         var resources = new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
                 .getResources("classpath:db/migration-mysql/V*__*.sql");
-        return java.util.Arrays.stream(resources)
+        var shared = new org.springframework.core.io.support.PathMatchingResourcePatternResolver()
+                .getResources("classpath:db/shared/V*__*.class");
+        return java.util.stream.Stream.concat(java.util.Arrays.stream(resources), java.util.Arrays.stream(shared))
                 .map(resource -> resource.getFilename())
+                .filter(name -> !name.contains("$"))
                 .map(name -> name.substring(1, name.indexOf("__")))
                 .map(org.flywaydb.core.api.MigrationVersion::fromVersion)
                 .max(org.flywaydb.core.api.MigrationVersion::compareTo)

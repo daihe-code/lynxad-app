@@ -18,7 +18,13 @@ public class OptimizationRuleDetailsService {
     public record Details(OptimizationMonitoringService.View view,Long effectiveSeconds,OptimizationAutomationStore.RuleSummary summary,List<OptimizationAutomationStore.Event> pending,OptimizationAutomationStore.Page history,String accountStatus,String accountName,List<OptimizationAutomationStore.Event> actions,List<OptimizationReviewStore.Review> reviews,OptimizationAutomationStore.PausedRules pause,Instant firstEnabledAt,OptimizationRuleMetricsStore.RecentChecks recentChecks,List<OptimizationAutomationStore.Event> verifiedActions,
                           Instant generatedAt,List<OptimizationPatrol.Check> coverage,OptimizationAutomationStore.TransferReview transferReview,Operations operations,
                           String planId,java.time.LocalDate statDay,OptimizationAutomationStore.Revisions revisions,
-                          List<OptimizationRuleMetricsStore.Day> durationDays,List<String> limitations,String tenantId,String zone,String snapshotRevision,List<String> unreadable){}
+                          List<OptimizationRuleMetricsStore.Day> durationDays,List<String> limitations,String tenantId,String zone,String snapshotRevision,List<String> unreadable){
+        @com.fasterxml.jackson.annotation.JsonProperty("monitoredSeconds")
+        public Long monitoredSeconds(){
+            if(durationDays.isEmpty())return effectiveSeconds;
+            return durationDays.stream().mapToLong(OptimizationRuleMetricsStore.Day::monitoredSeconds).sum();
+        }
+    }
     public record Operations(boolean manage,boolean pause,boolean configure,boolean decide,String disabledReason) {}
     // Never turn access denial, a missing plan or a validation error into an empty result.
     private static <T> T segment(List<String> errors,String name,java.util.function.Supplier<T> read,T fallback) {

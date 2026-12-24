@@ -47,9 +47,12 @@
             <small>最近检查 {{ time(data.view.lastCheck) }} · 最近成功 {{ time(data.view.lastSuccess) }}</small>
           </section>
           <section v-else-if="detail === 'duration'">
-            <p>仅累计连续有效检查间的时长，暂停、受限、检查中断和超过 90 秒的空档不计。</p>
+            <p>投放中，连续核实当日消耗就计时，无需等 ROI 数据齐全。暂停、检查中断或间隔超过 90 秒不计时。</p>
+            <p>完整评估只统计消耗、成交和增长判断所需数据都齐全的时段，已包含在盯盘时长内。</p>
             <div v-for="day in data.durationDays" :key="day.day" class="state-row">
-              <strong>{{ day.day }}</strong><span>{{ monitoringDuration(day.seconds) }} · 最后观测 {{ checkTime(day.lastObservedAt) }}</span>
+              <strong>{{ day.day }}</strong>
+              <span>盯盘 {{ monitoringDuration(day.monitoredSeconds ?? day.seconds) }} · 其中完整评估 {{ monitoringDuration(day.seconds) }}</span>
+              <span v-if="day.lastObservedAt">最后观测 {{ checkTime(day.lastObservedAt) }}</span>
             </div>
             <p v-if="!data.durationDays?.length">暂无已核实的时长记录。</p>
           </section>
@@ -63,7 +66,7 @@
           <small v-else>{{ today ? '今日' : '自开启以来' }} · 截至 {{ time(data.generatedAt) }}</small>
         </template>
         <div v-if="!detail && tab !== 'overview'" class="stats-strip">
-          <span><el-icon><Clock /></el-icon>有效盯盘 <b>{{ monitoringDuration(data.effectiveSeconds) }}</b></span>
+          <span><el-icon><Clock /></el-icon>盯盘时长 <b>{{ monitoringDuration(data.monitoredSeconds ?? data.effectiveSeconds) }}</b></span>
           <span><el-icon><Document /></el-icon>优化点 <b>{{ data.summary?.found ?? '—' }} 项</b></span>
           <span><el-icon><CircleCheck /></el-icon>已完成 <b>{{ data.summary?.completed ?? '—' }} 项</b></span>
           <button type="button" @click="tab = 'overview'">查看成效 ›</button>
@@ -77,8 +80,8 @@
             <h3>{{ paused ? (data.pause?.snapshot ? '暂停前累计成效' : '累计盯盘成效') : '盯盘工作与成效' }}</h3>
             <div class="range"><button :class="{ active: !today }" @click="today = false">自开启以来</button><button :class="{ active: today }" @click="today = true">今日</button></div>
           </div>
-          <div class="metrics"><article><el-icon><Clock /></el-icon><small>{{ today ? '今日' : '累计' }}有效盯盘</small><strong>{{ monitoringDuration(data.effectiveSeconds) }}</strong><button class="text-link" @click="openDetail('duration')">查看时长 ›</button></article><article><el-icon><Document /></el-icon><small>发现优化点</small><strong>{{ data.summary?.found ?? '—' }}<em>项</em></strong><button v-if="data.summary?.found" type="button" class="text-link" @click="openDetail('FOUND')">查看事件 ›</button></article><article><el-icon><CircleCheck /></el-icon><small>已完成处理</small><strong>{{ data.summary?.completed ?? '—' }}<em>项</em></strong><button v-if="data.summary?.completed" type="button" class="text-link" @click="openDetail('COMPLETED')">查看已核实 ›</button></article></div>
-          <small>{{ today ? '今日' : '历史累计' }}时长<template v-if="focus.frozenDuration">；当前{{ state.label === '盯盘中' ? '部分检查受限' : state.label }}，暂不增加</template>。巡检不计入优化成果。统计截至 {{ checkTime(data.generatedAt) }}。</small>
+          <div class="metrics"><article><el-icon><Clock /></el-icon><small>{{ today ? '今日' : '累计' }}盯盘时长</small><strong>{{ monitoringDuration(data.monitoredSeconds ?? data.effectiveSeconds) }}</strong><button class="text-link" @click="openDetail('duration')">查看时长 ›</button></article><article><el-icon><Document /></el-icon><small>发现优化点</small><strong>{{ data.summary?.found ?? '—' }}<em>项</em></strong><button v-if="data.summary?.found" type="button" class="text-link" @click="openDetail('FOUND')">查看事件 ›</button></article><article><el-icon><CircleCheck /></el-icon><small>已完成处理</small><strong>{{ data.summary?.completed ?? '—' }}<em>项</em></strong><button v-if="data.summary?.completed" type="button" class="text-link" @click="openDetail('COMPLETED')">查看已核实 ›</button></article></div>
+          <small>{{ today ? '今日' : '历史累计' }}时长<template v-if="focus.frozenDuration">；{{ focus.paused ? '广告已暂停，时长保留，恢复投放后继续累计' : `当前${state.label === '盯盘中' ? '部分检查受限' : state.label}，暂不增加` }}</template>。巡检不计入优化成果。统计截至 {{ checkTime(data.generatedAt) }}。</small>
           <section class="work-evidence">
             <div class="section-heading">
               <h3>{{ focus.active ? '小灵当前在盯什么' : '分项检查状态' }}</h3>
@@ -175,7 +178,7 @@
             </section>
             <div class="status-notice restart-usage">
               <strong>消耗与额度继续累计</strong>
-              <small>暂停期间不计入有效盯盘时长，当天已发生的消耗和已用追加额度继续累计。</small>
+              <small>暂停期间不计入盯盘时长，当天已发生的消耗和已用追加额度继续累计。</small>
             </div>
             <section><h3>旧建议已失效，不补执行</h3><small>根据恢复后的数据重新生成建议。</small></section>
             <section>
@@ -272,7 +275,7 @@
             </div>
           </div>
           <el-empty v-if="!data.unreadable?.includes('工作记录') && !data.history.records.length" description="所选时段暂无记录" :image-size="50" /><el-pagination v-if="data.history.total > 20" small layout="prev, pager, next" :total="data.history.total" :page-size="20" v-model:current-page="visiblePage" />
-          <small v-if="data.history.records.length" class="work-footnote">暂停、恢复和修改规则不计入已完成任务。暂停时段不计入有效盯盘时长。</small>
+          <small v-if="data.history.records.length" class="work-footnote">暂停、恢复和修改规则不计入已完成任务。暂停时段不计入盯盘时长。</small>
         </template>
         <template v-if="!detail && data.view.policy.rules">
           <PlanMonitoringRuleSummary :rules="data.view.policy.rules"
@@ -402,7 +405,7 @@ const state = computed(() => {
   return optimizationDetailState(data.value, status, accountStatus.value, runningTasks.value.length);
 });
 const failedAt = ref<string>();
-const detailTitles = { limits: '当前限制', duration: '有效盯盘时长', checks: '检查详情', FOUND: '发现优化点', COMPLETED: '已核实处理', PROTECTION: '消耗保护记录' };
+const detailTitles = { limits: '当前限制', duration: '盯盘时长', checks: '检查详情', FOUND: '发现优化点', COMPLETED: '已核实处理', PROTECTION: '消耗保护记录' };
 type Detail = keyof typeof detailTitles;
 const detail = ref<Detail>();
 const metric = computed(() => detail.value && ['FOUND','COMPLETED','PROTECTION'].includes(detail.value) ? detail.value : undefined);

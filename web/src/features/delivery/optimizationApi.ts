@@ -49,6 +49,7 @@ export interface MonitoringReport {
   saved_at?: string;
   first_daily_spend?: string;
   effective_monitoring?: boolean;
+  monitoring_active?: boolean;
   source_mode?: string | null;
   target_mode?: string | null;
   basic_only?: boolean;
@@ -190,7 +191,7 @@ export interface OptimizationDetails {
   statDay?: string;
   limitations?: string[];
   revisions?: { active?: RuleRevision | null; pending?: RuleRevision | null };
-  durationDays?: { day: string; seconds: number; lastObservedAt?: string }[];
+  durationDays?: { day: string; seconds: number; monitoredSeconds?: number; lastObservedAt?: string }[];
   actions?: OptimizationEvent[];
   reviews?: OptimizationReview[];
   view: OptimizationView;
@@ -202,6 +203,7 @@ export interface OptimizationDetails {
   operations?: { manage: boolean; pause?: boolean; configure?: boolean; decide?: boolean; disabledReason?: string };
   transferReview?: { changedAt: string; sourceMode?: string | null; targetMode?: string | null; version: number } | null;
   effectiveSeconds: number | null;
+  monitoredSeconds?: number | null;
   summary: { found: number; completed: number; protectedCount: number } | null;
   pending: OptimizationEvent[];
   history: HistoryPage;

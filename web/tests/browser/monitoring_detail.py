@@ -17,7 +17,7 @@ def check(browser):
     rules = dict(roiFloor=5.08, spendReminder=17.5, spendProtection=17.5, protectionAction="AUTO_PAUSE",
                  runawayMinutes=10, runawaySpend=1, maxAddition=30, dailyAddition=50)
     report = dict(state="WAITING_DATA", plan_status="DELIVERING", platform_status="DELIVERY_OK", complete=True,
-                  daily_spend="17.18", daily_net_revenue="0", effective_monitoring=False, recommendations=[])
+                  daily_spend="17.18", daily_net_revenue="0", effective_monitoring=False, monitoring_active=True, recommendations=[])
     view = dict(accountId="shop", version=4, bidType="CONSERVATIVE", policy=dict(enabled=True, rules=rules), result=report)
     reason = "连续记录还没满 10 分钟，暂不判断跑飞。当日消耗仍按设定金额检查。"
     roi = "有效投放还没满 4 小时，先看是否有曝光和消耗，暂不判断 ROI。"
@@ -54,7 +54,12 @@ def check(browser):
                 rules.update(saves[-1]["rules"])
             data = dict(view, available=True)
         elif path.endswith("/optimization/details"):
+            today = "today=true" in url.query
+            days = [dict(day="2026-12-24", monitoredSeconds=0, seconds=0)]
+            if not today:
+                days.append(dict(day="2026-12-23", monitoredSeconds=8726, seconds=0))
             data = dict(planId="demo", view=view, accountStatus="ACTIVE", revisions=dict(active=dict(number=4)),
+                        effectiveSeconds=0, monitoredSeconds=0 if today else 8726, durationDays=days,
                         pending=[], history=dict(records=[], total=0), coverage=coverage, limitations=limitations, operations=dict(configure=True))
         elif path == PLAN:
             data = plan
@@ -95,6 +100,16 @@ def check(browser):
     expect(drawer.locator(".focus-title")).to_have_css("font-size", "14px")
     expect(drawer.locator(".focus p")).to_have_css("font-size", "13px")
     expect(drawer.locator(".focus .limit")).to_have_count(0)
+    duration = drawer.locator(".metrics article").first
+    expect(duration).to_contain_text("累计盯盘时长")
+    expect(duration).to_contain_text("2小时25分")
+    drawer.locator(".range").get_by_text("今日", exact=True).click()
+    expect(duration).to_contain_text("0分钟")
+    drawer.locator(".range").get_by_text("自开启以来", exact=True).click()
+    expect(duration).to_contain_text("2小时25分")
+    duration.get_by_text("查看时长 ›").click()
+    expect(drawer.locator(".state-row").filter(has_text="2026-12-23")).to_contain_text("2小时25分")
+    drawer.get_by_text("‹ 返回", exact=True).click()
     checks = drawer.locator(".checks")
     delivery = checks.locator(":scope > div").filter(has_text="投放条件")
     expect(delivery).to_contain_text("计划已暂停。本项不单独检查店铺和抖音号。")

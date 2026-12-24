@@ -48,10 +48,16 @@ public final class OptimizationRulesEvaluator {
                 catch(RuntimeException ignored){}
             }
             OptimizationDiagnostics.enrich(result,policy.rules(),parameters);
-            // A real spend check may still run when ROI/growth data or the short window is restricted.
+            // An independently verified spend check counts as monitoring, not permission to act.
+            var dailySpend=decimal(result,"daily_spend");
+            boolean checkedSpend=result.path("effective_monitoring").asBoolean()
+                && result.path("complete").asBoolean() && dailySpend!=null && dailySpend.signum()>=0
+                && result.hasNonNull("plan_checked_at") && result.hasNonNull("fetched_at")
+                && result.hasNonNull("daily_spend_date") && !result.path("write_review_required").asBoolean();
             result.put("effective_monitoring",result.path("effective_monitoring").asBoolean()
                 && (result.path("business_ready").asBoolean() || result.path("sample_observation").asBoolean())
                 && result.path("short_window_ready").asBoolean());
+            result.put("monitoring_active",checkedSpend || result.path("effective_monitoring").asBoolean());
             return result;
         }catch(java.io.IOException e){throw new IllegalArgumentException("Invalid rule observation",e);}
     }

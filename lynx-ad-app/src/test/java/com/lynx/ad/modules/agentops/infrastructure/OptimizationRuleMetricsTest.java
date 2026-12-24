@@ -3,6 +3,7 @@ package com.lynx.ad.modules.agentops.infrastructure;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.lynx.ad.modules.agentops.application.*;
 import java.math.BigDecimal;
@@ -84,6 +85,36 @@ class OptimizationRuleMetricsTest {
         verify(jdbc,never()).update(anyString(),any(Object[].class));
     }
 
+    @Test void dailySpendCountsWhileGrowthAndRunawayAreUnavailableAndFreezesOnPause(){
+        var ds=new org.springframework.jdbc.datasource.DriverManagerDataSource(
+            "jdbc:h2:mem:duration_"+UUID.randomUUID()+";MODE=PostgreSQL;DB_CLOSE_DELAY=-1","sa","");
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+            new org.springframework.core.io.ClassPathResource("db/migration/V50__optimization_rule_details.sql"),
+            new org.springframework.core.io.ClassPathResource("db/migration/V103__monitoring_duration.sql")).execute(ds);
+        var store=new OptimizationRuleMetricsStore(new JdbcTemplate(ds));
+        var state=state();
+        JsonNode previous=null;
+        for(int offset:new int[]{0,68,136,205,265,325,385,480,540}){
+            var at=now.plusSeconds(offset).toString();
+            var data=observation().put("observed_at",at).put("plan_checked_at",at).put("fetched_at",at)
+                .put("complete",true).put("daily_spend","17.18").put("daily_spend_date","2026-11-05")
+                .put("execution_pending",offset==325);
+            data.putArray("observations");
+            if(offset==136 || offset==205)data.put("plan_status","PAUSED");
+            previous=OptimizationRulesEvaluator.evaluate(data.toString(),previous,state.policy(),MonitoringStrategy.Parameters.shadow());
+            assertFalse(previous.path("effective_monitoring").asBoolean());
+            assertFalse(previous.path("growth_ready").asBoolean());
+            store.observed(state,previous);
+            long expected=offset==0?0:offset==540?128:68;
+            assertEquals(expected,store.breakdown("tenant","plan",false).getFirst().monitoredSeconds());
+        }
+        assertEquals(0,store.seconds("tenant","plan",false));
+        store.reset("tenant","plan");
+        var next=observation().put("observed_at",now.plusSeconds(600).toString()).put("monitoring_active",true);
+        store.observed(state,next);
+        assertEquals(128,store.breakdown("tenant","plan",false).getFirst().monitoredSeconds());
+    }
+
     private ObjectNode observation(){
         return new ObjectMapper().createObjectNode().put("observed_at",now.toString()).put("plan_status","DELIVERING");
     }
@@ -99,7 +130,7 @@ class OptimizationRuleMetricsTest {
     }
 
     private void verifyCount(long seconds, boolean eligible){
-        verify(jdbc).update(startsWith("UPDATE optimization_rule_day SET effective_seconds"),eq(seconds),
-            eq(Timestamp.from(now)),eq(eligible),eq("tenant"),eq("plan"),eq("2026-11-05"));
+        verify(jdbc).update(startsWith("UPDATE optimization_rule_day SET effective_seconds"),eq(seconds),eq(seconds),
+            eq(Timestamp.from(now)),eq(eligible),eq(eligible),eq("tenant"),eq("plan"),eq("2026-11-05"));
     }
 }

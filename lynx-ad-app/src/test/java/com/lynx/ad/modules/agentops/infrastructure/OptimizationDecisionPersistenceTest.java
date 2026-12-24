@@ -49,7 +49,7 @@ class OptimizationDecisionPersistenceTest {
 
     @BeforeEach void setup()throws Exception{
         var ds=database();jdbc=new JdbcTemplate(ds);var tx=new DataSourceTransactionManager(ds);
-        try(var c=ds.getConnection()){for(String migration:List.of("V22__plan_transfer.sql","V28__optimization_monitor.sql","V29__optimization_execution.sql","V50__optimization_rule_details.sql","V51__optimization_decision_reviews.sql","V55__optimization_rule_lifecycle.sql"))ScriptUtils.executeSqlScript(c,new ClassPathResource("db/migration-mysql/"+migration));}
+        try(var c=ds.getConnection()){for(String migration:List.of("V22__plan_transfer.sql","V28__optimization_monitor.sql","V29__optimization_execution.sql","V50__optimization_rule_details.sql","V51__optimization_decision_reviews.sql","V55__optimization_rule_lifecycle.sql","V103__monitoring_duration.sql"))ScriptUtils.executeSqlScript(c,new ClassPathResource("db/migration-mysql/"+migration));}
         jdbc.execute("CREATE TABLE sys_tenant(id VARCHAR(64) PRIMARY KEY)");jdbc.update("INSERT INTO sys_tenant VALUES('tenant')");jdbc.execute("CREATE TABLE notification(id VARCHAR(36) PRIMARY KEY,tenant_id VARCHAR(64),channel VARCHAR(20),title VARCHAR(255),body TEXT,biz_type VARCHAR(64),biz_id VARCHAR(64),sent_at TIMESTAMP)");
         jdbc.execute("CREATE TABLE agent_action(id VARCHAR(36),tenant_id VARCHAR(64),ad_plan_id VARCHAR(64),action_type VARCHAR(32),result VARCHAR(16),snapshot_ts TIMESTAMP(3))");
         var p=mock(AdPlan.class);plan=p;when(p.tenantId()).thenReturn(new TenantId("tenant"));when(p.id()).thenReturn(new PlanId("plan"));when(p.accountId()).thenReturn(new AccountId("account"));when(p.awemeId()).thenReturn(new AwemeId("aweme"));when(p.name()).thenReturn(new PlanName("测试计划"));when(p.qcPlanId()).thenReturn(Optional.of(new QcPlanId("123")));when(p.status()).thenReturn(PlanStatus.DELIVERING);
@@ -761,7 +761,7 @@ class OptimizationDecisionPersistenceTest {
         store.automationStore(journal);
         store.ruleMetrics(new OptimizationRuleMetricsStore(jdbc));
         var observed=Instant.now();
-        jdbc.update("INSERT INTO optimization_rule_day VALUES(?,?,?,?,?,?)","tenant","plan","2026-11-06",5400,Timestamp.from(observed),true);
+        jdbc.update("INSERT INTO optimization_rule_day(tenant_id,plan_id,day_key,effective_seconds,last_observed_at,last_eligible) VALUES(?,?,?,?,?,?)","tenant","plan","2026-11-06",5400,Timestamp.from(observed),true);
         jdbc.update("UPDATE optimization_policy SET result_json=?",
             json.createObjectNode().put("daily_spend","320.00").put("observed_at",observed.toString()).toString());
         var event=create("one");

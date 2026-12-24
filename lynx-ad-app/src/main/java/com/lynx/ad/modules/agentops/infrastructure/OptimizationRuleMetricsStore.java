@@ -19,25 +19,38 @@ public class OptimizationRuleMetricsStore {
         if(state.policy().rules()==null)return;
         var at=OffsetDateTime.parse(report.path("observed_at").asText()).toInstant();
         var day=at.atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString();
-        boolean eligible=report.path("effective_monitoring").asBoolean() && state.holdReason()==null;
-        var rows=jdbc.queryForList("SELECT last_observed_at,last_eligible FROM optimization_rule_day WHERE tenant_id=? AND plan_id=? AND day_key=? FOR UPDATE",state.tenant(),state.plan(),day);
-        if(rows.isEmpty()){jdbc.update("INSERT INTO optimization_rule_day(tenant_id,plan_id,day_key,effective_seconds,last_observed_at,last_eligible) VALUES(?,?,?,0,?,?)",state.tenant(),state.plan(),day,Timestamp.from(at),eligible);return;}
+        boolean enabled=state.enabled() && !state.basicOnly() && state.holdReason()==null;
+        boolean eligible=enabled && report.path("effective_monitoring").asBoolean();
+        boolean monitored=eligible || enabled && report.path("monitoring_active").asBoolean();
+        var rows=jdbc.queryForList("SELECT last_observed_at,last_eligible,last_monitored FROM optimization_rule_day WHERE tenant_id=? AND plan_id=? AND day_key=? FOR UPDATE",state.tenant(),state.plan(),day);
+        if(rows.isEmpty()){
+            jdbc.update("""
+                INSERT INTO optimization_rule_day(tenant_id,plan_id,day_key,last_observed_at,last_eligible,last_monitored)
+                VALUES(?,?,?,?,?,?)
+                """,state.tenant(),state.plan(),day,Timestamp.from(at),eligible,monitored);
+            return;
+        }
         var row=rows.getFirst();var old=row.get("last_observed_at");var last=old instanceof Timestamp t?t.toInstant():null;
         if(last!=null && !at.isAfter(last))return;
-        boolean prior=Boolean.TRUE.equals(row.get("last_eligible")) || row.get("last_eligible") instanceof Number n && n.intValue()==1;
-        long seconds=last==null?0:Duration.between(last,at).getSeconds();
-        long counted=eligible && prior && !report.path("observation_interrupted").asBoolean()
-            && seconds>0 && seconds<=90?seconds:0;
-        jdbc.update("UPDATE optimization_rule_day SET effective_seconds=effective_seconds+?,last_observed_at=?,last_eligible=? WHERE tenant_id=? AND plan_id=? AND day_key=?",counted,Timestamp.from(at),eligible,state.tenant(),state.plan(),day);
+        long seconds=last==null || at.isAfter(last.plusSeconds(90)) || report.path("observation_interrupted").asBoolean()
+            ?0:Duration.between(last,at).getSeconds();
+        boolean prior=flag(row.get("last_eligible"));
+        long counted=eligible && prior?seconds:0;
+        long watched=monitored && (prior || flag(row.get("last_monitored")))?seconds:0;
+        jdbc.update("""
+            UPDATE optimization_rule_day SET effective_seconds=effective_seconds+?,monitored_seconds=monitored_seconds+?,
+            last_observed_at=?,last_eligible=?,last_monitored=? WHERE tenant_id=? AND plan_id=? AND day_key=?
+            """,counted,watched,Timestamp.from(at),eligible,monitored,state.tenant(),state.plan(),day);
     }
-    public void reset(String tenant,String plan){jdbc.update("UPDATE optimization_rule_day SET last_eligible=FALSE WHERE tenant_id=? AND plan_id=?",tenant,plan);}
+    private static boolean flag(Object value){return Boolean.TRUE.equals(value) || value instanceof Number n && n.intValue()==1;}
+    public void reset(String tenant,String plan){jdbc.update("UPDATE optimization_rule_day SET last_eligible=FALSE,last_monitored=FALSE WHERE tenant_id=? AND plan_id=?",tenant,plan);}
     public long seconds(String tenant,String plan,boolean today){String sql="SELECT COALESCE(SUM(effective_seconds),0) FROM optimization_rule_day WHERE tenant_id=? AND plan_id=?";return today?jdbc.queryForObject(sql+" AND day_key=?",Long.class,tenant,plan,LocalDate.now(ZoneId.of("Asia/Shanghai")).toString()):jdbc.queryForObject(sql,Long.class,tenant,plan);}
-    public record Day(String day,long seconds,Instant lastObservedAt) {}
+    public record Day(String day,long seconds,Instant lastObservedAt,long monitoredSeconds) {}
     public java.util.List<Day> breakdown(String tenant,String plan,boolean today) {
         return jdbc.query("""
-            SELECT day_key,effective_seconds,last_observed_at FROM optimization_rule_day
+            SELECT day_key,effective_seconds,last_observed_at,GREATEST(monitored_seconds,effective_seconds) FROM optimization_rule_day
             WHERE tenant_id=? AND plan_id=? AND day_key>=? ORDER BY day_key DESC
-            """,(r,i)->new Day(r.getString(1),r.getLong(2),r.getTimestamp(3)==null?null:r.getTimestamp(3).toInstant()),
+            """,(r,i)->new Day(r.getString(1),r.getLong(2),r.getTimestamp(3)==null?null:r.getTimestamp(3).toInstant(),r.getLong(4)),
             tenant,plan,today?LocalDate.now(ZONE).toString():"0001-01-01");
     }
 

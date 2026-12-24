@@ -21,7 +21,7 @@ public class DbVendorFlywayConfig {
         String location = "mysql".equals(requireVendor(vendor))
                 ? "classpath:db/migration-mysql"
                 : "classpath:db/migration";
-        return configuration -> configuration.locations(location);
+        return configuration -> configuration.locations(location, "classpath:db/shared");
     }
 
     @Bean

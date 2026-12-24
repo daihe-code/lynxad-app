@@ -61,6 +61,9 @@ test('正在盯盘不等于经营数据已齐，也不放宽有效时长条件',
   assert.equal(focus.monitoring, true);
   assert.equal(focus.frozenDuration, true);
   assert.equal(focus.description, collecting.reason);
+  data.view.result.monitoring_active = true;
+  assert.equal(monitoringFocus(data, plan, collecting, true).frozenDuration, false);
+  assert.equal(monitoringFocus(data, manual, state, true).frozenDuration, true);
   assert.equal(monitoringFocus(data, plan, collecting, false).monitoring, false);
   assert.equal(monitoringFocus(data, manual, state, true).monitoring, false);
   for (const change of [{stale:true}, {error:'读取失败'}, {holdReason:'TRANSFER_REVIEW'}, {policy:{enabled:false}}, {pendingRules:{}}]) {

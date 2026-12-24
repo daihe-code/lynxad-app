@@ -106,7 +106,7 @@ export function monitoringFocus(data: OptimizationDetails, plan: PlanStatusDispl
   return {
     active, monitoring, waiting, paused, manual, headline, description, conditions, follow,
     warning: minutesMissing ? spend.result : '',
-    frozenDuration: waiting || !active || view.result?.effective_monitoring === false,
+    frozenDuration: waiting || !active || (view.result?.monitoring_active ?? view.result?.effective_monitoring) === false,
     ruleNote: active ? [waiting ? '投放后按以下规则检查' : '', minutesMissing ? '本轮只检查当日消耗，不判断跑飞' : '',
       '新增投入和恢复广告均需确认'].filter(Boolean).join('；') + '。' : '',
   };
