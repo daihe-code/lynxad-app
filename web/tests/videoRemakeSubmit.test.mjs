@@ -134,7 +134,7 @@ test('复核在原任务内完成，未交付显示具体原因且不再挂起',
     source_visual_uncertain: '复核后仍无法确认',
     source_brand_position: '稳定跟踪', output_brand_unconfirmed: '成片未通过标识检查',
     output_safety_unconfirmed: '未能确认成片内容',
-    pitch_legacy: '旁白没通过检查', pitch_timing: '说话时段', pitch_evidence: '商品资料或图片',
+    pitch_legacy: '旁白没通过检查', pitch_timing: '说话时段', pitch_evidence: '核对所选商品',
     pitch_benefit: '为什么值得买', output_lip_timing: '口型和配音', output_cast_mismatch: '出镜人物不匹配',
     output_pitch_unconfirmed: '购买理由', output_dialogue_unconfirmed: '逐句一致',
   })) {
@@ -142,6 +142,7 @@ test('复核在原任务内完成，未交付显示具体原因且不再挂起',
     assert.ok(state.sourceIssue[code].includes(text));
     assert.equal(state.needsAdjustment('GENERATING', code), false);
   }
+  assert.doesNotMatch(state.sourceIssue.pitch_evidence, /图片|换图/);
   assert.equal(state.needsAdjustment('FAILED', 'toString'), false);
   assert.equal(state.needsAdjustment('FAILED', 'submit_declined'), false);
   assert.equal(state.needsAdjustment('GENERATING', 'source_face'), false);

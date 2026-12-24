@@ -1005,7 +1005,7 @@ const legacyPreviewQuote = computed(() => task.value?.phase === 'REVIEW' && (tas
 const sourceIssue: Record<string, string> = {
   pitch_legacy: '旁白没通过检查：卖点依据不足，或台词与说话时长不匹配。请选用商品细节清楚、说话连贯的片段。',
   pitch_timing: '旁白已自动重写两次，台词仍对不上原片的说话时段。请换一段说话更连贯的原片。',
-  pitch_evidence: '旁白已自动重写两次，仍有说法无法从商品资料或图片中确认。请换用能清楚展示商品特点的同款图片。',
+  pitch_evidence: '旁白已自动重写两次，仍有商品描述没通过检查。请核对所选商品，也可以换一段更贴合商品用途的参考视频。',
   pitch_benefit: '旁白已自动重写两次，仍没说清商品适合谁、为什么值得买。请选一段能展示实际用途的视频。',
   output_lip_timing: '无法确认人物口型和配音逐句对齐。请换用嘴部清晰、没有遮挡的片段。',
   output_cast_mismatch: '成片声音与出镜人物不匹配。请换用声音清晰的单人口播片段。',
