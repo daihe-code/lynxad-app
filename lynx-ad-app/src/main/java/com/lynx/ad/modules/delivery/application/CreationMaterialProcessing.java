@@ -7,6 +7,8 @@ import com.lynx.ad.modules.creative.application.CarouselService;
 import com.lynx.ad.modules.creative.application.CarouselPlatformService;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
 import com.lynx.ad.modules.delivery.domain.model.MaterialProcessing;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 
 /** Reads durable asset/review/account-specific receipts. Never generates or uploads media. */
@@ -28,8 +30,24 @@ public class CreationMaterialProcessing {
                         ||asset.storageMetadata()!=null&&"AI_GENERATED".equals(asset.storageMetadata().origin()));
             });
             material.source=generated||material.engineMaterialId!=null&&!material.engineMaterialId.isBlank()?"LYNX":"UPLOAD";
+            material.assetCreatedAt=mediaCreatedAt(media,cache);
         }
         return cache;
+    }
+    // Files selected from the library or an old draft can lack an engine receipt.
+    // The visual set is complete at the last image, never at a later cover/title edit.
+    private static String mediaCreatedAt(List<String> media,Map<String,AssetUploadService.Detail> cache) {
+        Instant latest=null;
+        for(String id:media) {
+            var asset=cache.get(id);
+            if(asset==null||asset.createdAt()==null)return null;
+            try {
+                var created=Instant.parse(asset.createdAt());
+                if(!created.isAfter(Instant.EPOCH))return null;
+                if(latest==null||created.isAfter(latest))latest=created;
+            }catch(DateTimeParseException invalid){return null;}
+        }
+        return latest==null?null:latest.toString();
     }
     public Inspection inspect(CreationState state,CreationState.Material material) {return inspect(new TenantId(state.tenantId),state,material,new HashMap<>());}
     private Inspection inspect(TenantId tenant,CreationState state,CreationState.Material material,Map<String,AssetUploadService.Detail> cache) {

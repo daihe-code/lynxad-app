@@ -127,6 +127,35 @@ class CreationMaterialProcessingTest {
         verify(assets,times(1)).detail(tenant,"video");verify(assets,times(1)).detail(tenant,"cover");verify(assets,times(1)).detail(tenant,"text");
         verify(assets,never()).retry(any(),any(),any(),anyBoolean());
     }
+    @Test void engineTimeSurvivesReloadAndMediaTimeIgnoresTitleAndCover() throws Exception {
+        var json=new ObjectMapper();
+        material.generatedAt="2026-12-25T10:00:00Z";
+        var video=spy(asset("video","VIDEO","APPROVED","UPLOADED"));
+        when(video.createdAt()).thenReturn("2026-12-25T10:00:15Z");
+        when(assets.detail(tenant,"video")).thenReturn(video);
+        progress.hydrate(tenant,state);
+        var saved=json.readValue(json.writeValueAsString(state),CreationState.class);
+        assertNull(saved.materials.getFirst().assetCreatedAt);
+        progress.hydrate(tenant,saved);
+        var view=CreationView.of(saved).materials().getFirst();
+        assertEquals("2026-12-25T10:00:00Z",view.generatedAt());
+        assertEquals("2026-12-25T10:00:15Z",view.assetCreatedAt());
+    }
+    @Test void reusedCarouselUsesLastVisualFileAndNeverInventsMissingTimes() {
+        storedCarousel();
+        material.imageAssetIds=List.of("later","earlier");
+        var later=spy(asset("later","IMAGE","APPROVED","UPLOADED"));
+        var earlier=spy(asset("earlier","IMAGE","APPROVED","UPLOADED"));
+        when(later.createdAt()).thenReturn("2026-12-25T10:03:00Z");
+        when(earlier.createdAt()).thenReturn("2026-12-25T18:00:00+08:00");
+        when(assets.detail(tenant,"later")).thenReturn(later);
+        when(assets.detail(tenant,"earlier")).thenReturn(earlier);
+        progress.hydrate(tenant,state);
+        assertEquals("2026-12-25T10:03:00Z",CreationView.of(state).materials().getFirst().assetCreatedAt());
+        when(earlier.createdAt()).thenReturn("unknown");
+        progress.hydrate(tenant,state);
+        assertNull(material.assetCreatedAt);
+    }
     private void storedCarousel() {
         material.type="CAROUSEL";material.status="READY";material.carouselId="bundle";
         material.videoAssetId=null;material.coverAssetId=null;material.imageAssetIds=List.of("photo");

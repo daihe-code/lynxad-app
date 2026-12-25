@@ -52,10 +52,23 @@ class CreationPreviewRefreshTest {
         service(store,importer,assets).get(new TenantId("tenant"),"plan");
         assertEquals(version+1,state.packageVersion);
     }
+    @Test void legacyReadyDraftShowsCachedOutputTimeWithoutChangingTheDraft() {
+        var store=mock(CreationStore.class);var importer=mock(CreationAssetImporter.class);var assets=mock(AssetUploadService.class);
+        var tenant=new TenantId("tenant");
+        var state=new CreationState();state.planId="plan";state.userId="user";state.generationStatus="SUCCEEDED";
+        var image=material("image","IMAGE");image.status="READY";image.imageAssetIds.add("photo");state.materials.add(image);
+        when(store.get("tenant","plan")).thenReturn(state);
+        when(importer.reference(eq(tenant),any(),anyString(),eq("job"),eq("image"),eq("IMAGE_0"),eq("IMAGE"),isNull(),eq(false))).thenReturn("photo");
+        when(importer.cachedGeneratedAt(tenant,"job","image")).thenReturn("2026-12-25T08:01:02Z");
+        when(assets.detail(tenant,"photo")).thenReturn(CreationPayloadTest.asset("photo","IMAGE","APPROVED",null,null,null));
+        var view=service(store,importer,assets).get(tenant,"plan");
+        assertEquals("2026-12-25T08:01:02Z",view.materials.getFirst().generatedAt);
+        verify(store,never()).mutate(any(),any(),any(),any());
+    }
     @Test void publishedPlansKeepTheExactFilesThatWerePublished() {
         var store=mock(CreationStore.class);var importer=mock(CreationAssetImporter.class);
         var state=new CreationState();state.planId="plan";state.publishStatus="CREATED";state.generationStatus="SUCCEEDED";
-        var image=material("image","IMAGE");image.imageAssetIds.add("published-image");state.materials.add(image);
+        var image=material("image","IMAGE");image.status="READY";image.imageAssetIds.add("published-image");state.materials.add(image);
         when(store.get("tenant","plan")).thenReturn(state);
         var assets=mock(AssetUploadService.class);
         when(assets.detail(any(),anyString())).thenReturn(CreationPayloadTest.asset("published-image","IMAGE","APPROVED",null,null,null));

@@ -23,6 +23,10 @@ public class CreationAssetImporter {
     private static final int PROBE_VIDEO_LIMIT=200*1024*1024;
     public CreationAssetImporter(AssetUploadService assets,EngineAssetStorage engine){this.assets=assets;this.engine=engine;}
 
+    public String cachedGeneratedAt(TenantId tenant,String job,String material) {
+        return engine.cachedGeneratedAt(tenant,job,material);
+    }
+
     /** Register engine-owned OSS files and text without downloading, copying or reviewing them. */
     public String reference(TenantId tenant,UserId user,String key,String job,String material,String component,String kind,String account,boolean composite) {
         String request=UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString();

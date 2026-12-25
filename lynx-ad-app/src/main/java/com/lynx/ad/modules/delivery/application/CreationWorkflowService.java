@@ -271,7 +271,10 @@ public class CreationWorkflowService {
         }
         var repaired=reconcileDuplicateSelections(tenant,s,assetDetails);
         if(repaired!=s){s=repaired;assetDetails=materialProcessing.hydrate(tenant,s);}
+        boolean refreshedFiles=canRefreshGeneratedFiles(s);
         for(var m:s.materials) {
+            if(refreshedFiles&&"READY".equals(m.status)&&m.generatedAt==null&&m.engineJobId!=null&&m.engineMaterialId!=null)
+                m.generatedAt=importer.cachedGeneratedAt(tenant,m.engineJobId,m.engineMaterialId);
             m.previewUrl=previewUrl(tenant,m.videoAssetId!=null?m.videoAssetId:m.audioAssetId,assetDetails);
             if("VIDEO".equals(m.type)) {
                 var video=m.videoAssetId==null?null:assetDetails.get(m.videoAssetId);
@@ -497,9 +500,12 @@ public class CreationWorkflowService {
         return List.of(material.videoAssetId,material.coverAssetId).stream().anyMatch(id->assets.detail(tenant,id).syncs().stream()
                 .anyMatch(sync->Objects.equals(state.accountId,sync.accountId())&&Set.of("QUEUED","RUNNING").contains(sync.status())));
     }
+    private boolean canRefreshGeneratedFiles(CreationState snapshot) {
+        return importer!=null&&Set.of("NONE","FAILED").contains(snapshot.publishStatus)
+                &&Set.of("SUCCEEDED","FAILED").contains(snapshot.generationStatus);
+    }
     private CreationState refreshGeneratedFiles(TenantId tenant,CreationState snapshot) {
-        if(importer==null||!Set.of("NONE","FAILED").contains(snapshot.publishStatus)
-                ||!Set.of("SUCCEEDED","FAILED").contains(snapshot.generationStatus))return snapshot;
+        if(!canRefreshGeneratedFiles(snapshot))return snapshot;
         var replacements=new LinkedHashMap<String,CreationState.Material>();
         for(var old:snapshot.materials) {
             if(old.engineJobId==null||old.engineMaterialId==null)continue;
@@ -1099,6 +1105,7 @@ public class CreationWorkflowService {
             next.sourceUrls.put("COVER",artwork);
             if(next.videoAssetId!=null)next.importedAssets.put("VIDEO",next.videoAssetId);
         }else {
+            next.generatedAt=CreationEngineClient.materialGeneratedAt(receipt);
             next.imageAssetIds=new ArrayList<>();next.sourceUrls.put("IMAGE_0",artwork);
         }
         return store.mutate(tenant.value(),id,v.revision,state->{
@@ -1564,6 +1571,7 @@ public class CreationWorkflowService {
                     m.type=switch(item.path("material_type").asText()){case "video"->"VIDEO";case "image_text"->"CAROUSEL";case "product_card"->"IMAGE";default->"";};if(m.type.isEmpty())continue;
                     m.enginePreviewAvailable=GenerationIssueMapper.syncingPreview(item);
                     m.separateBatchTitles=current.generationRequestedCounts!=null&&current.regeneration==null;
+                    m.generatedAt=CreationEngineClient.materialGeneratedAt(item);
                     MaterialPointUsage.readVideoDuration(m, item);
                     if(plannedBatch(current)) {
                         if(current.generationBudgetId==null||current.generationBudgetDeniedReason!=null)
@@ -1807,6 +1815,7 @@ public class CreationWorkflowService {
         m.id=id;m.engineMaterialId=id;m.engineJobId=t.engineJobId();m.enginePlanId=t.enginePlanId();m.groupId=t.groupId();
         m.productId=t.productId();m.type=t.type();m.separateBatchTitles=s.generationRequestedCounts!=null;
         m.enginePreviewAvailable=GenerationIssueMapper.syncingPreview(item);
+        m.generatedAt=CreationEngineClient.materialGeneratedAt(item);
         MaterialPointUsage.readVideoDuration(m,item);
         m.title=item.path("content").path("title").asText();m.text=item.path("content").path("text").asText();
         m.deliverySource=item.path("detail").path("delivery_source").asText(null);
@@ -2029,6 +2038,7 @@ public class CreationWorkflowService {
             if(!request.productId.equals(product)){failAddition(tenant,id,rid,"新增素材关联了其他商品");return;}
             String mid=item.path("material_id").asText();if(mid.isBlank())continue;
             var m=new CreationState.Material();m.id=mid;m.engineMaterialId=mid;m.engineJobId=request.engineJobId;m.enginePlanId=snapshot.enginePlanId;m.groupId=group.path("group_id").asText();m.productId=request.productId;m.type=request.type;
+            m.generatedAt=CreationEngineClient.materialGeneratedAt(item);
             MaterialPointUsage.readVideoDuration(m, item);
             m.deliverySource=item.path("detail").path("delivery_source").asText(null);
             m.deliveryMode=item.path("detail").path("delivery_mode").asText(null);

@@ -7,6 +7,8 @@ import java.net.*;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -29,6 +31,19 @@ public class CreationEngineClient {
         return exchange(path,payload);
     }
     public JsonNode get(String path){return exchange(path,null);}
+
+    public static String materialGeneratedAt(JsonNode item) {
+        var detail=item.path("detail");
+        if(!"succeeded".equals(item.path("status").asText()) || detail.path("preview_only").asBoolean()
+                || "product_reference".equals(detail.path("delivery_source").asText()))return null;
+        // A revision is created on submission and updated on completion. A regular
+        // material is created when saved; later metadata changes are not a new generation.
+        String field=detail.path("revision_id").asText("").isBlank()?"created_at":"updated_at";
+        try {
+            Instant time=Instant.parse(detail.path(field).asText(""));
+            return time.isAfter(Instant.EPOCH)?time.toString():null;
+        } catch(DateTimeParseException invalid) {return null;}
+    }
     private static final String RECONCILE="/api/v1/capabilities/generation/jobs/plan-first/reconcile";
     public JsonNode reconcileSubmission(java.util.Map<String,Object> payload) {
         return exchange(RECONCILE,payload,false,Duration.ofSeconds(7));

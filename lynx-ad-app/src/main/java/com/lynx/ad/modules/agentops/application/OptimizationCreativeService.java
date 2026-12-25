@@ -286,6 +286,7 @@ public class OptimizationCreativeService {
         var found=new ArrayList<JsonNode>();for(var g:result.path("groups"))if("group-1".equals(g.path("group_id").asText()))for(var m:g.path("materials"))if("v1".equals(m.path("version").asText())&&"succeeded".equals(m.path("status").asText()))found.add(m);
         if(found.size()!=1||!target.equals(found.getFirst().path("material_type").asText()))return null;
         var item=found.getFirst();var m=new CreationState.Material();m.id=item.path("material_id").asText();if(m.id.isBlank())return null;
+        m.generatedAt=CreationEngineClient.materialGeneratedAt(item);
         m.engineMaterialId=m.id;m.engineJobId=engineId;m.groupId="group-1";m.productId=product;m.type=switch(target){case "video"->"VIDEO";case "image_text"->"CAROUSEL";case "product_card"->"IMAGE";default->"";};
         MaterialPointUsage.readVideoDuration(m, item);
         m.deliverySource = item.path("detail").path("delivery_source").asText(null);

@@ -33,6 +33,27 @@ class EngineAssetReferenceTest {
         doAnswer(call->{when(repository.require("tenant",((Asset)call.getArgument(0)).id())).thenReturn(call.getArgument(0));return null;}).when(repository).registerEngine(any(),any(),any());
     }
     @AfterEach void stop(){storage.close();server.stop(0);}
+    @Test void generationTimeUsesTheExactOutputAndNeverFetchesForAnOldDraft() throws Exception {
+        var job=new ObjectMapper().readTree("""
+            {"job_id":"job","groups":[{"materials":[
+              {"material_id":"first","status":"succeeded","content":{"title":"同款"},"detail":{
+                "created_at":"2026-12-25T16:01:02+08:00","updated_at":"2026-12-25T17:05:00+08:00"}},
+              {"material_id":"new","status":"succeeded","detail":{"revision_id":"r",
+                "created_at":"2026-12-25T16:02:00+08:00","updated_at":"2026-12-25T16:05:33+08:00"}},
+              {"material_id":"broken","status":"succeeded","detail":{"created_at":"bad"}},
+              {"material_id":"unrelated","store_id":"other","status":"succeeded","detail":{"created_at":"2026-12-25T16:07:00Z"}}
+            ]}]}
+            """);
+        when(engine.get(any())).thenReturn(job);
+        assertNull(storage.cachedGeneratedAt(tenant,"job","first"));
+        storage.register(tenant,new UserId("user"),"request","job","first","TEXT","TEXT",false);
+        assertEquals("2026-12-25T08:01:02Z",storage.cachedGeneratedAt(tenant,"job","first"));
+        assertEquals("2026-12-25T08:05:33Z",storage.cachedGeneratedAt(tenant,"job","new"));
+        assertNull(storage.cachedGeneratedAt(tenant,"job","broken"));
+        assertNull(storage.cachedGeneratedAt(tenant,"job","unrelated"));
+        assertNull(storage.cachedGeneratedAt(new TenantId("other"),"job","first"));
+        verify(engine,times(1)).get(any());
+    }
     @Test void registrationOnlyReadsMetadataAndCreatesNoFileOrReviewTask() {
         var a=storage.register(tenant,new UserId("user"),"request","job","mat","IMAGE_0","IMAGE",false);
         assertEquals("engine_oss",a.storageMode());assertEquals(1080,a.width());assertEquals(4,a.sizeBytes());assertTrue(a.filename().endsWith(".png"));

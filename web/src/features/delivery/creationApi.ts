@@ -24,6 +24,7 @@ export interface CreationMaterial {
   titles: string[]; imageUrls?: string[];
     width?: number | null; height?: number | null; durationSec?: number | null;
   generationRequestId?: string; generationDescription?: string;
+  generatedAt?: string | null; assetCreatedAt?: string | null;
   creativeProfile?: Record<string, unknown>; creativeProfileStatus?: string;
   deliverySource?: 'product_reference' | 'ai_generated';
   deliveryMode?: 'full' | 'simplified' | 'image_only'; deliveryFamilyId?: string;

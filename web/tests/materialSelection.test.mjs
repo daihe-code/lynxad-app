@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { materialSourceLabel, isGeneratedMaterial, materialSelectionAccepted } from '../src/features/delivery/materialSelection.ts';
+import { materialSourceLabel, materialTimeLabel, isGeneratedMaterial, materialSelectionAccepted } from '../src/features/delivery/materialSelection.ts';
+
+test('按每条素材的北京时间标注生成、入库和上传，缺失时间不猜测', () => {
+  const m = { source: 'LYNX', generatedAt: '2026-12-25T16:05:09Z', assetCreatedAt: '2026-12-26T01:02:03+08:00' };
+  assert.equal(materialTimeLabel(m), '生成时间：2026-12-26 00:05:09');
+  assert.equal(materialTimeLabel({ ...m, generatedAt: null, addedVia: 'LIBRARY' }), '入库时间：2026-12-26 01:02:03');
+  assert.equal(materialTimeLabel({ ...m, deliverySource: 'product_reference' }), '入库时间：2026-12-26 01:02:03');
+  assert.equal(materialTimeLabel({ ...m, source: 'UPLOAD' }), '上传时间：2026-12-26 01:02:03');
+  assert.equal(materialTimeLabel({ source: 'LYNX', generatedAt: 'invalid' }), '');
+  assert.equal(materialTimeLabel({ source: 'UPLOAD' }), '');
+});
 
 test('素材库复用的生成视频沿用文件来源，无需伪造引擎任务绑定', () => {
   const m = { source: 'LYNX', engineMaterialId: undefined };

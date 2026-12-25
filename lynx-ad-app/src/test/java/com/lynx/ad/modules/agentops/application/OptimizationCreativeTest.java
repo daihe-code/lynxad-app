@@ -28,7 +28,10 @@ class OptimizationCreativeTest {
     }
     @Test void parseOnlyOneCurrentProductAndAuthorizedFormat()throws Exception{
         var result=json.readTree("{\"groups\":[{\"group_id\":\"group-1\",\"materials\":[{\"version\":\"v1\",\"status\":\"succeeded\",\"material_id\":\"m1\",\"material_type\":\"product_card\",\"content\":{\"title\":\"真实商品标题\"},\"urls\":{\"image_urls\":[\"https://example.invalid/a.png\"]}}]}]}");
+        ((com.fasterxml.jackson.databind.node.ObjectNode)result.at("/groups/0/materials/0"))
+                .putObject("detail").put("created_at","2026-12-25T16:01:02+08:00");
         var material=OptimizationCreativeService.parse(result,"111","product_card","job");assertNotNull(material);assertEquals("111",material.productId);assertEquals("job",material.engineJobId);assertEquals("IMAGE",material.type);assertNull(OptimizationCreativeService.parse(result,"111","video","job"));
+        assertEquals("2026-12-25T08:01:02Z",material.generatedAt);
         ((com.fasterxml.jackson.databind.node.ArrayNode)result.path("groups").get(0).path("materials")).add(result.path("groups").get(0).path("materials").get(0).deepCopy());assertNull(OptimizationCreativeService.parse(result,"111","product_card","job"));
     }
     @Test void missingTrialFieldsNeverBecomeZeroAndReservedFeeIsDeducted()throws Exception{

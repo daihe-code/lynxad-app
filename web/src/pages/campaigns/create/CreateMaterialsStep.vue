@@ -49,7 +49,10 @@
                   <span class="matrow__thumb"><img v-if="thumbnail(m) && !brokenThumbnails[m.id]" :src="thumbnail(m)" alt="" @load="imageMetadata(m.id, $event)" @error="brokenThumbnails[m.id] = true" /><ReferenceIcon v-else :name="m.type === 'VIDEO' ? 'video' : m.type === 'IMAGE' ? 'image' : 'article'" /></span>
                   <span class="matrow__body">
                     <span class="matrow__title" :title="m.displayName || m.title">{{ m.displayName || m.title }}</span>
-                    <span class="matrow__meta">{{ metadataLabel(m) }}</span>
+                    <span class="matrow__meta">
+                      <span>{{ metadataLabel(m) }}</span>
+                      <span v-if="timeLabels.get(m.id)" class="material-time">{{ timeLabels.get(m.id) }}</span>
+                    </span>
                     <span class="matrow__tag">
                       <span class="srctag" :class="isGeneratedMaterial(m) ? 'srctag--ai' : 'srctag--manual'"><ReferenceIcon v-if="isGeneratedMaterial(m)" name="sparkle" />{{ materialSourceLabel(m) }}</span>
                       <span v-if="isGeneratedMaterial(m) && m.deliverySource !== 'product_reference' && materialDisplayIsReady(m)" class="generation-done">生成完成</span>
@@ -183,7 +186,7 @@ import MaterialVersionDialog from './MaterialVersionDialog.vue';
 import '../reference/creative-workspace.css';
 import { creationGenerationPreview, type GenerationPreview } from '@/features/delivery/creationApi';
 import type { BatchGenerationCounts, CreationState, CreationMaterial, CreationAdditionBody, GenerationIssue, creationAdd } from '@/features/delivery/creationApi';
-import { isGeneratedMaterial, materialSourceLabel } from '@/features/delivery/materialSelection';
+import { isGeneratedMaterial, materialSourceLabel, materialTimeLabel } from '@/features/delivery/materialSelection';
 import { regenerationWait } from '@/features/delivery/regenerationPolicy';
 import { canPreviewWhileSyncing, publishBlocker, materialDisplayIsReady, displayMedia, materialHasPreview, materialProcessingLabel, productMedia } from '@/features/delivery/materialProcessing';
 import { activeGenerationIssues, generationFailureRows, materialFailed, materialFailureReason, productHasFailure, systemSyncIssue } from '@/features/delivery/materialFailures';
@@ -282,6 +285,7 @@ function retryRevision() {
 const media = computed(() => productMedia(props.state, productId.value));
 const materials = computed(() => media.value.rows);
 const visible = computed(() => materials.value.filter(m => m.type === tab.value));
+const timeLabels = computed(() => new Map(visible.value.filter(materialDisplayIsReady).map(m => [m.id, materialTimeLabel(m)])));
 const failureRows = computed(() => generationFailureRows(props.state, productId.value, tab.value));
 const sourcePreview = ref<{ message?: string } | null>(null), audioPreview = ref<GenerationPreview | null>(null), audioPreviewError = ref('');
 let audioPreviewRequest: AbortController | null = null;
@@ -634,6 +638,8 @@ watch(productId, () => { selectedId.value = ''; const first = materials.value[0]
 .live-materials.creative-workspace .work__side { width: 100%; }
 @media (min-width:1024px) { .live-materials.creative-workspace .work__side { width: 312px; } }
 .matrow__thumb { overflow: hidden; }
+.creative-workspace .matrow__meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; line-height: 1.35; }
+.material-time { font-variant-numeric: tabular-nums; }
 .matrow__thumb img { width: 100%; height: 100%; object-fit: cover; }
 .matrow__thumb svg { width: 23px; height: 23px; color: #8588a5; }
 .material-outcome { margin: 12px 0 20px; color: #8588a5; font-size: 13px; line-height: 1.7; }

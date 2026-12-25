@@ -52,11 +52,24 @@ public class EngineAssetStorage implements StoragePort {
             cache.entrySet().removeIf(e->e.getValue().until().isBefore(Instant.now()));
             cache.put(key,new Cached(Instant.now().plusSeconds(30),result));
         }
+        var found=completedMaterial(result,mid);
+        if(found!=null)return found;
+        if(!fresh&&cached!=null)return material(tenant,job,mid,true);
+        throw new BizException(1521,"引擎素材尚未生成成功或已不可用");
+    }
+    private static JsonNode completedMaterial(JsonNode result,String mid) {
         for(var group:result.path("groups"))for(var item:group.path("materials"))
             if(mid.equals(item.path("material_id").asText())&&"succeeded".equals(item.path("status").asText())
                     &&!item.path("detail").path("preview_only").asBoolean(false))return item;
-        if(!fresh&&cached!=null)return material(tenant,job,mid,true);
-        throw new BizException(1521,"引擎素材尚未生成成功或已不可用");
+        return null;
+    }
+    /** Older drafts: reuse the job already read for file refresh, never fetch just for a timestamp. */
+    public String cachedGeneratedAt(TenantId tenant,String job,String mid) {
+        var cached=cache.get(tenant.value()+":"+job);
+        if(cached==null||!cached.until().isAfter(Instant.now()))return null;
+        var item=completedMaterial(cached.job(),mid);
+        if(item==null||!tenant.value().equals(item.path("store_id").asText(tenant.value())))return null;
+        return CreationEngineClient.materialGeneratedAt(item);
     }
     private static String value(JsonNode item,String component) {
         return switch(component) {

@@ -234,6 +234,9 @@ public class CreationState {
         public String id, productId, groupId, type, title, text, engineMaterialId, engineJobId, enginePlanId;
         public boolean separateBatchTitles;
         public String generationRequestId,generationDescription;
+        /** Timestamp of this engine output, independent of draft edits and sync retries. */
+        public String generatedAt;
+        @com.fasterxml.jackson.annotation.JsonIgnore public String assetCreatedAt;
         public JsonNode creativeProfile;
         public String creativeProfileStatus;
         public String deliverySource, deliveryMode, deliveryFamilyId, typographyStatus;
