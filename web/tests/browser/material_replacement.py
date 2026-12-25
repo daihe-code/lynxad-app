@@ -108,7 +108,8 @@ with sync_playwright() as engine:
     draft.update(materialVersions=[], materials=[
         video("original", 26), video("added", 21),
         dict(video("card", 0), type="IMAGE", imageUrls=["/clip/card.svg"]),
-        dict(video("carousel", 0), type="CAROUSEL", imageUrls=[f"/clip/{i}.svg" for i in range(6)],
+        dict(video("carousel", 0), type="CAROUSEL", previewUrl=None, posterUrl="/clip/0.svg?Signature=a",
+             imageUrls=[f"/clip/{i}.svg?Signature=a" for i in range(6)],
              processing=progress)])
     page = browser.new_page(viewport=dict(width=1366, height=768), service_workers="block")
     page.context.route("**/*", serve)
@@ -123,11 +124,43 @@ with sync_playwright() as engine:
     page.get_by_role("button", name="定位素材").click()
     expect(page.get_by_role("tab", name="图文")).to_have_attribute("aria-selected", "true")
     expect(page.locator(".material-select")).to_be_focused()
+    page.get_by_role("button", name="查看第 6 张图片").click()
+    frame = page.locator(".feed-visual img")
+    expect(frame).to_have_attribute("src", "/clip/5.svg?Signature=a")
+    frame.evaluate("img => window.lastFrame = img")
+    carousel = draft["materials"][-1]
+    carousel.update(posterUrl="/clip/0.svg?Signature=b",
+                    imageUrls=[f"/clip/{i}.svg?Signature=b" for i in range(6)])
     progress.update(stage="READY", storageStatus="SUCCEEDED", components=[
         dict(component=key, storageStatus="SUCCEEDED", reviewStatus="NOT_REQUIRED", syncStatus="SUCCEEDED")
         for key in ["TEXT"] + [f"IMAGE_{i}" for i in range(6)]])
     expect(publish).to_be_enabled(timeout=10000)
     expect(page.locator(".creation-footer__hint")).to_have_count(0)
+    expect(page.locator(".feed-format")).to_have_text("6 / 6")
+    assert frame.evaluate("img => img === window.lastFrame && img.getAttribute('src') === '/clip/5.svg?Signature=a'"), \
+        "Signing the same image again must not replace or reload the displayed frame"
+    # An expired URL can fail after the refresh; recover with the new signature.
+    frame.dispatch_event("error")
+    expect(frame).to_have_attribute("src", "/clip/5.svg?Signature=b")
+    expect(page.locator(".preview-error")).to_have_count(0)
+    page.get_by_role("button", name="上一张图片").click()
+    expect(frame).to_have_attribute("src", "/clip/4.svg?Signature=b")
+    page.get_by_role("button", name="下一张图片").click()
+    carousel["imageUrls"][5] = "/clip/replaced.svg?Signature=c"
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(frame).to_have_attribute("src", "/clip/replaced.svg?Signature=c")
+    page.get_by_role("tab", name="头条", exact=True).click()
+    page.get_by_role("button", name="下一张图片").click()
+    other = page.locator(".placement-media img")
+    expect(other).to_have_attribute("src", "/clip/1.svg?Signature=b")
+    other.evaluate("img => window.lastFrame = img")
+    carousel["imageUrls"] = [f"/clip/{i}.svg?Signature=d" for i in range(7)]
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(page.locator(".placement-gallery span")).to_have_text("2/7")
+    assert other.evaluate("img => img === window.lastFrame && img.getAttribute('src') === '/clip/1.svg?Signature=b'")
+    carousel["imageUrls"][1] = "/clip/1.svg?version=2&Signature=e"
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(other).to_have_attribute("src", "/clip/1.svg?version=2&Signature=e")
     page.reload()
     expect(publish).to_be_enabled()
     assert not writes and not errors, (writes, errors)

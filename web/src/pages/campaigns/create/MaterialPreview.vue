@@ -13,8 +13,8 @@
         <div class="feed-top" aria-hidden="true"><FeedPreviewIcon name="plus-circle" /><span>商城</span><span>关注</span><b>推荐</b><FeedPreviewIcon name="search" /></div>
         <div class="feed-stage" @touchstart="touchStart" @touchend="touchEnd">
           <div class="feed-visual">
-            <video controlslist="nodownload" @contextmenu.prevent v-if="material?.type === 'VIDEO' && playbackUrl" ref="videoElement" :key="videoSource" :src="playbackUrl" :poster="material.posterUrl" :muted="muted" playsinline preload="metadata" aria-label="投放视频" @click="toggleVideo" @loadedmetadata="videoMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="videoError" />
-            <img @contextmenu.prevent v-else-if="imageUrl" :key="imageUrl" :src="imageUrl" :alt="material?.type === 'IMAGE' ? '商品卡图片预览' : `图文第 ${imageIndex + 1} 张图片`" @load="imageMetadata" @error="error = '图片暂时无法加载，请刷新后重试'" />
+            <video controlslist="nodownload" @contextmenu.prevent v-if="material?.type === 'VIDEO' && playbackUrl" ref="videoElement" :key="videoSource" :src="playbackUrl" :poster="posterUrl" :muted="muted" playsinline preload="metadata" aria-label="投放视频" @click="toggleVideo" @loadedmetadata="videoMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="videoError" />
+            <img @contextmenu.prevent v-else-if="imageUrl" :key="selection()" :src="imageUrl" :alt="material?.type === 'IMAGE' ? '商品卡图片预览' : `图文第 ${imageIndex + 1} 张图片`" @load="imageMetadata" @error="imageError" />
             <p v-else class="preview-empty"><b v-if="!material && product" class="preview-empty__product">当前商品：{{ product.name }}</b>{{ material ? material.status === 'PROCESSING' ? '素材正在登记，完成后自动显示预览' : '该素材尚无可预览的文件，请重新检查素材' : product ? '当前商品在此分类下暂无素材。可切换商品或素材类型查看已有结果，也可通过“新增素材”补齐。' : '选择素材或标题查看预览' }}</p>
             <button v-if="material?.type === 'VIDEO' && material.previewUrl && !playing" type="button" class="feed-play" :disabled="playPending" aria-label="播放视频" @click="toggleVideo"><FeedPreviewIcon name="play" solid /><span v-if="playPending">加载中…</span></button>
             <button v-if="landscape && material?.type === 'VIDEO' && material.previewUrl" class="feed-fullscreen" type="button" @click="fullscreen"><FeedPreviewIcon name="fullscreen" />全屏观看</button>
@@ -36,16 +36,16 @@
             <p class="feed-author"><b>@ {{ accountName }}</b><span>广告</span><button v-if="landscape && material.type === 'VIDEO' && product && !title" class="feed-product-entry" type="button" aria-label="查看商品预览" @click="panel = 'product'"><FeedPreviewIcon name="bag" /></button></p>
             <button class="feed-copy" :class="{ expanded: captionExpanded }" type="button" :aria-expanded="captionExpanded" aria-label="展开或收起广告文案" @click="captionExpanded = !captionExpanded"><span>{{ displayTitle }}</span></button>
             <div v-if="product" class="feed-product">
-              <button class="feed-product-info" type="button" aria-label="查看商品预览" @click="panel = 'product'"><img v-if="productImage && !productImageBroken" :src="productImage" alt="商品缩略图" @error="productImageBroken = true" /><FeedPreviewIcon v-else name="bag" /><span><b>{{ product.name }}</b><em v-if="product.price != null">¥{{ product.price }}</em><em v-else>查看商品</em></span></button>
+              <button class="feed-product-info" type="button" aria-label="查看商品预览" @click="panel = 'product'"><img v-if="productImage && !productImageBroken" :src="productImage" alt="商品缩略图" @error="productImageBroken = !retryProduct()" /><FeedPreviewIcon v-else name="bag" /><span><b>{{ product.name }}</b><em v-if="product.price != null">¥{{ product.price }}</em><em v-else>查看商品</em></span></button>
               <button class="feed-buy" type="button" aria-label="立即购买效果预览" @click="panel = 'product'">立即购买</button>
             </div>
           </div>
-          <audio controlslist="nodownload" @contextmenu.prevent v-if="material?.type === 'CAROUSEL' && playbackUrl" ref="audioElement" :key="videoSource" :src="playbackUrl" :muted="muted" preload="metadata" @loadedmetadata="audioMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="error = '音频暂时无法播放，请刷新后重试'" />
+          <audio controlslist="nodownload" @contextmenu.prevent v-if="material?.type === 'CAROUSEL' && playbackUrl" ref="audioElement" :key="videoSource" :src="playbackUrl" :muted="muted" preload="metadata" @loadedmetadata="audioMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="audioError" />
         </div>
         <div class="feed-bottom" :aria-hidden="material?.type !== 'CAROUSEL' || (material.imageUrls?.length || 0) <= 1"><div v-if="material?.type === 'CAROUSEL' && (material.imageUrls?.length || 0) > 1" class="feed-dots" aria-label="图文分页"><button v-for="(_, i) in material.imageUrls" :key="i" type="button" :class="{ active: i === imageIndex }" :aria-label="`查看第 ${i + 1} 张图片`" :aria-current="i === imageIndex ? 'true' : undefined" @click="imageIndex = i" /></div><b>首页</b><span>朋友</span><span class="feed-create">+</span><span>消息</span><span>我</span></div>
         <div v-if="panel" class="feed-sheet-mask" @click.self="panel = null">
           <section class="feed-sheet" :aria-label="panel === 'product' ? '商品详情预览' : panel === 'comments' ? '评论预览' : '分享预览'"><div class="feed-sheet-header"><b>{{ panel === 'product' ? '商品详情' : panel === 'comments' ? '评论' : '分享' }}</b><button type="button" aria-label="关闭预览浮层" @click="panel = null"><FeedPreviewIcon name="close" /></button></div>
-            <template v-if="panel === 'product' && product"><img v-if="productImage && !productImageBroken" :src="productImage" alt="商品详情图片" @error="productImageBroken = true" /><p>{{ product.name }}</p><strong v-if="product.price != null">¥{{ product.price }}</strong></template>
+            <template v-if="panel === 'product' && product"><img v-if="productImage && !productImageBroken" :src="productImage" alt="商品详情图片" @error="productImageBroken = !retryProduct()" /><p>{{ product.name }}</p><strong v-if="product.price != null">¥{{ product.price }}</strong></template>
             <p v-else>{{ panel === 'comments' ? '暂无评论' : '分享入口展示示意' }}</p><small>当前为投放效果预览</small>
           </section>
         </div>
@@ -67,6 +67,7 @@ import FeedPreviewIcon from './FeedPreviewIcon.vue';
 import PlatformPlacementPreview from './PlatformPlacementPreview.vue';
 import type { CreationMaterial, CreationProduct } from '@/features/delivery/creationApi';
 import { materialPreviewCopy } from '@/features/delivery/materialPreviewCopy';
+import { usePreviewUrl } from '@/features/delivery/usePreviewUrl';
 const props = defineProps<{ material?: CreationMaterial; product?: CreationProduct; title?: string; account?: { awemeName: string; avatar?: string } }>();
 const emit = defineEmits<{ metadata: [id: string, data: { width: number; height: number; duration: number }] }>();
 const platforms = [{ id: 'douyin', name: '抖音' }, { id: 'toutiao', name: '头条' }, { id: 'xigua', name: '西瓜' }, { id: 'huoshan', name: '抖音火山版' }, { id: 'pangolin', name: '穿山甲' }];
@@ -77,24 +78,25 @@ const videoElement = ref<HTMLVideoElement | null>(null), audioElement = ref<HTML
 const muted = ref(false), currentTime = ref(0), duration = ref(0), landscape = ref(false), imageLandscape = ref(false);
 const liked = ref(false), saved = ref(false), avatarBroken = ref(false), productImageBroken = ref(false), captionExpanded = ref(false);
 const panel = ref<'product' | 'comments' | 'share' | null>(null);
-const imageUrl = computed(() => props.material?.imageUrls?.[imageIndex.value] || props.material?.posterUrl);
-const productImage = computed(() => props.product?.imageUrl || props.material?.posterUrl || props.material?.imageUrls?.[0]);
+const selection = () => `${props.material?.type}:${props.material?.id}`;
+const scope = () => `${platform.value}:${selection()}`;
+const { url: imageUrl, retryWithLatest: retryImage } = usePreviewUrl(
+  () => `${scope()}:${imageIndex.value}`, () => props.material?.imageUrls?.[imageIndex.value] || props.material?.posterUrl);
+const { url: productImage, retryWithLatest: retryProduct } = usePreviewUrl(
+  () => `${scope()}:${props.product?.qcProductId}`, () => props.product?.imageUrl || props.material?.posterUrl || props.material?.imageUrls?.[0]);
+const { url: posterUrl } = usePreviewUrl(scope, () => props.material?.posterUrl);
+const { url: playbackUrl, retryWithLatest: retryPlayback } = usePreviewUrl(scope, () => props.material?.previewUrl);
 const accountName = computed(() => props.account?.awemeName || '商品推广');
 const activeMedia = computed(() => props.material?.type === 'VIDEO' ? videoElement.value : props.material?.type === 'CAROUSEL' ? audioElement.value : null);
 const hasMedia = computed(() => !!props.material?.previewUrl && (props.material.type === 'VIDEO' || props.material.type === 'CAROUSEL'));
-// Renewing an OSS signature does not mean the underlying material changed.
-const objectPath = (url?: string) => url?.split('?')[0] || '';
-const videoSource = computed(() => `${props.material?.id || ''}:${objectPath(props.material?.previewUrl)}:${objectPath(props.material?.posterUrl)}`);
-// A stable key alone does not stop the browser reloading when src changes.
-// Keep the loaded URL until the selected material or its underlying file changes.
-const playbackUrl = ref('');
+const videoSource = computed(() => `${selection()}:${playbackUrl.value}`);
 const displayTitle = computed(() => materialPreviewCopy(props.material, props.product, props.title));
+watch(selection, () => { imageIndex.value = 0; imageLandscape.value = false; });
 watch(videoSource, () => {
-  videoElement.value?.pause(); audioElement.value?.pause(); imageIndex.value = 0; error.value = ''; playing.value = false; playPending.value = false;
-  playbackUrl.value = props.material?.previewUrl || '';
+  videoElement.value?.pause(); audioElement.value?.pause(); error.value = ''; playing.value = false; playPending.value = false;
   currentTime.value = 0; duration.value = 0; landscape.value = false; captionExpanded.value = false; panel.value = null; liked.value = false; saved.value = false;
 }, { immediate: true });
-watch(imageUrl, () => { error.value = ''; imageLandscape.value = false; });
+watch(imageUrl, () => { error.value = ''; });
 watch(productImage, () => { productImageBroken.value = false; });
 watch(() => props.account?.avatar, () => { avatarBroken.value = false; });
 watch(() => props.material?.imageUrls?.length, length => { if (imageIndex.value >= (length || 0)) imageIndex.value = 0; });
@@ -119,7 +121,9 @@ async function toggleVideo() {
   catch (cause) { if (media === activeMedia.value && !(cause instanceof DOMException && cause.name === 'AbortError')) error.value = '素材暂时无法播放，请刷新后重试'; }
   finally { if (media === activeMedia.value) playPending.value = false; }
 }
-function videoError() { playing.value = false; playPending.value = false; error.value = '视频暂时无法播放，请刷新后重试'; }
+function imageError() { if (!retryImage()) error.value = '图片暂时无法加载，请刷新后重试'; }
+function audioError() { if (!retryPlayback()) error.value = '音频暂时无法播放，请刷新后重试'; }
+function videoError() { playing.value = false; playPending.value = false; if (!retryPlayback()) error.value = '视频暂时无法播放，请刷新后重试'; }
 async function fullscreen() {
   try { await videoElement.value?.requestFullscreen(); }
   catch { error.value = '浏览器暂不支持全屏，可在预览中直接播放'; }
