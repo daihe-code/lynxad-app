@@ -287,17 +287,16 @@
                       </select>
                     </label>
                     <p id="remake-mode-effect" class="remake-muted" aria-live="polite">{{ preserveSourcePeople
-                      ? '为保留原片模特，已锁定原片换品、画幅和时长。仍可选片段和声音，配乐与音色需另行授权。'
+                      ? '为保留原片模特，已锁定原片换品、画幅和时长。仍可选片段，配乐与音色需另行授权。'
                       : selectedMode.effect }}</p>
                   </div>
                   <div class="remake-choice">
                     <label>声音
-                      <select v-model="remake.audio" :disabled="busy" aria-describedby="remake-audio-effect">
-                        <option v-for="(option, key) in sounds" :key="key" :value="key"
-                          :disabled="key === 'native' && remake.mode === 'montage'">{{ option.label }}</option>
+                      <select disabled aria-describedby="remake-audio-effect">
+                        <option value="auto">跟随原片</option>
                       </select>
                     </label>
-                    <p id="remake-audio-effect" class="remake-muted" aria-live="polite">{{ sounds[remake.audio].effect }}</p>
+                    <p id="remake-audio-effect" class="remake-muted">旁白仍用旁白，对话仍用对话。原片只有音乐时，不加人声讲解。</p>
                   </div>
                   <div class="remake-wide source-sound" role="group" aria-label="原片声音授权">
                     <div class="remake-sound-title"><AssetIcon name="audio" />原片声音<span role="status">{{ soundPlan }}</span></div>
@@ -520,7 +519,7 @@
                   {{ referenceRepairAvailable(task.stage) ? '修复参考图并继续' : '从审核断点继续' }}
                 </el-button>
                 <el-button v-else-if="needsAdjustment(task.phase, task.stage)" type="primary" :disabled="busy"
-                  @click="adjustSource">{{ lastDraft?.id === task.id ? '调整复刻设置' : task.stage === 'output_lip_timing' ? '新建复刻' : '重新选择素材' }}</el-button>
+                  @click="adjustSource">{{ lastDraft?.id === task.id ? '调整复刻设置' : ['output_lip_timing', 'output_sound_form'].includes(task.stage || '') ? '新建复刻' : '重新选择素材' }}</el-button>
                 <el-button v-else :disabled="busy" @click="newTask">新建复刻</el-button>
               </div>
             </div>
@@ -686,10 +685,10 @@ const defaultSound = { reuseMusic: true, reuseVoice: true, reuseSinging: true };
 const remake = ref({ mode: 'auto', audio: 'auto', orientation: 'source', instruction: '', ...defaultSound,
   start: '' as number | '', end: '' as number | '', seconds: '' as number | '' });
 const followsSource = computed(() => !['idea', 'montage'].includes(remake.value.mode));
-const canReuseSound = computed(() => rights.value && followsSource.value && remake.value.audio !== 'silent');
-// Keep user choices when temporarily muted, but only display and submit applicable options.
+const canReuseSound = computed(() => rights.value && followsSource.value);
+// A previous draft may contain a manual audio mode. New submissions always follow the selected clip.
 const sourceSound = computed(() => ({
-  audio: remake.value.audio,
+  audio: 'auto',
   reuseMusic: canReuseSound.value && remake.value.reuseMusic,
   reuseSinging: canReuseSound.value && remake.value.reuseMusic && remake.value.reuseSinging,
   reuseVoice: canReuseSound.value && remake.value.reuseVoice,
@@ -710,7 +709,6 @@ watch([referenceLinkUrl, referenceSource, reference, libraryVideo, bindingId], (
 watch(remake, () => {
   if (!remake.value.reuseMusic) remake.value.reuseSinging = false;
   requestId = crypto.randomUUID();
-  if (remake.value.mode === 'montage' && remake.value.audio === 'native') remake.value.audio = 'auto';
   if (setupIssue.value?.field === 'options') setupIssue.value = undefined;
 }, { deep: true });
 const rangeError = computed(() => {
@@ -809,7 +807,7 @@ watch(() => {
   const spec = expectedOutput.value;
   if (!capability.value?.ready || !spec) return;
   return { seconds: spec.duration_seconds, resolution: Math.min(spec.width, spec.height),
-    mode: remake.value.mode, audio: remake.value.audio };
+    mode: remake.value.mode, audio: 'auto' };
 }, (params, _, cleanup) => {
   estimate.value = undefined;
   estimating.value = !!params;
@@ -881,16 +879,6 @@ const modes: Record<string, RemakeOption & { borrow: string; redo: string }> = {
   },
 };
 const selectedMode = computed(() => modes[remake.value.mode]);
-const sounds = computed<Record<string, RemakeOption>>(() => ({
-  auto: followsSource.value
-    ? { label: '自动（参考节奏）', effect: '有口播时根据你的商品重写台词，人物说话时按新配音同步口型。' }
-    : { label: '自动（按剧情）', effect: remake.value.mode === 'montage'
-      ? '根据商品图切换的节奏安排声音，通常以配乐为主。'
-      : '根据新剧情和人物表现安排对白、旁白、配乐或静音。' },
-  native: { label: '现场声（音画同步）', effect: '人物口播按新台词和配音同步口型，无法对齐时优先切换为商品特写。' },
-  narration: { label: '独立旁白', effect: '单独生成画外音讲解商品，画面中的人物无需开口。适合介绍卖点和用法。' },
-  silent: { label: '静音', effect: '成片只保留画面，不含人声、环境音和配乐。适合后期自行配音。' },
-}));
 const method = computed(() => '参考' + (referenceSource.value === 'link' ? '抖音视频' : '所选视频') + '的' + selectedMode.value.borrow + '。');
 function deliveredSoundLabel(summary: string) {
   return summary.replace(/^新同期声/, '新生成的现场声').replace(/^同期声·已参考原音色/, '现场声 · 已参考原音色');
@@ -898,16 +886,15 @@ function deliveredSoundLabel(summary: string) {
 function describeSound(choice: RemakeSound) {
   if (choice.audio === 'silent') return '静音';
   const music = choice.reuseMusic ? (choice.reuseSinging ? '优先保留原配乐及演唱' : '优先保留原配乐') : '按需选用曲库配乐';
-  const mode = choice.audio === 'auto' ? '自动' : sounds.value[choice.audio]?.label;
+  const mode = choice.audio === 'native' ? '现场声（音画同步）' : choice.audio === 'narration' ? '独立旁白' : '跟随原片';
   return [mode, music, choice.reuseVoice && '优先原片音色'].filter(Boolean).join(' · ');
 }
 const soundPlan = computed(() => isHappyWan.value ? describeSound(sourceSound.value) : '按画面节奏重新配音');
 const soundHint = computed(() => {
-  if (remake.value.audio === 'silent') return '如需使用原片声音，请先切换到非静音模式。';
-  if (!followsSource.value) return selectedMode.value.label + '不支持原片声音。可切换到跟随原片、原片换品或只学拍法。';
+  if (!followsSource.value) return '保留原片的声音形式，不直接沿用原录音。';
   if (sourceSound.value.reuseMusic) return '点击「确认生成」表示已取得所选声音的授权。若无法提取原配乐，可能改用曲库配乐。';
   if (sourceSound.value.reuseVoice) return '点击「确认生成」表示已取得原片音色授权。未勾选原配乐时，将按需选用曲库配乐。';
-  return '跟随原片节奏不会自动保留背景音乐。需要沿用时，请勾选「保留原配乐」。';
+  return '原片有配乐时，将从曲库选用。如需沿用原配乐，请勾选「保留原配乐」。';
 });
 const actionLabel = computed(() => {
   if (canContinue.value && setupIssue.value && ['gallery', 'portrait', 'reference'].includes(setupIssue.value.field)) return '重试';
@@ -1007,6 +994,9 @@ const sourceIssue: Record<string, string> = {
   pitch_timing: '旁白已自动重写两次，台词仍对不上原片的说话时段。请换一段说话更连贯的原片。',
   pitch_evidence: '旁白已自动重写两次，仍有商品描述没通过检查。请核对所选商品，也可以换一段更贴合商品用途的参考视频。',
   pitch_benefit: '旁白已自动重写两次，仍没说清商品适合谁、为什么值得买。请选一段能展示实际用途的视频。',
+  source_sound_uncertain: '没能分清选段中的旁白、人物说话或配乐。请选声音更清楚的片段。',
+  source_sound_conflict: '原片有人物说话，请选择允许人物出镜的复刻方式。',
+  output_sound_form: '成片未通过原片声音形式检查。',
   output_lip_timing: '生成的视频未通过口型和配音同步检查。',
   output_cast_mismatch: '成片声音与出镜人物不匹配。请换用声音清晰的单人口播片段。',
   output_pitch_unconfirmed: '成片旁白没有清楚说明有依据的购买理由。请选用能展示实际用途的片段。',
@@ -1037,7 +1027,7 @@ const sourceIssue: Record<string, string> = {
 function adjustmentMessage(item: RemakeTask) {
   const issue = item.sourceIssue;
   const fallback = sourceIssue[item.stage ?? ''] ?? '';
-  if (item.stage === 'output_lip_timing') return fallback;
+  if (item.stage === 'output_lip_timing' || item.stage === 'output_sound_form') return fallback;
   const source = !issue || issue.subject === 'source';
   const position = source
     ? item.issueSecond != null ? `原片约第 ${item.issueSecond} 秒：` : issue ? '原片：' : ''

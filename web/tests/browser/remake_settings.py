@@ -89,7 +89,7 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
     return []
 
 
-def check(browser, width, height, selected_audio="auto", preserve=False, card=False,
+def check(browser, width, height, preserve=False, card=False,
           fallback_supported=True, opt_out=False, empty_photo=False):
     page = browser.new_page(viewport=dict(width=width, height=height), service_workers="block")
     page.set_default_timeout(5000)
@@ -290,7 +290,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             expect(orientation).to_be_disabled()
             expect(controls.get_by_label("成片时长")).to_be_disabled()
             expect(audio).to_have_value("auto")
-            expect(audio).to_be_enabled()
+            expect(audio).to_be_disabled()
             page.screenshot(path=OUT / f"source-confirm-{width}.png", animations="disabled")
             advance.click()
             expect(page.locator(".remake-sound-result")).to_be_visible()
@@ -318,7 +318,7 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             print("Verified source model", width)
             return
         expect(mode_tip).to_contain_text("用完整选段作参考")
-        expect(audio_tip).to_contain_text("根据你的商品重写台词")
+        expect(audio_tip).to_contain_text("旁白仍用旁白，对话仍用对话")
         for field, tip in ((mode, mode_tip), (audio, audio_tip)):
             expect(tip).to_be_visible()
             expect(field).to_have_attribute("aria-describedby", tip.get_attribute("id"))
@@ -329,12 +329,12 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
             mode.select_option(value)
             expect(mode_tip).to_contain_text(effect)
             if value == "idea":
-                expect(audio_tip).to_contain_text("新剧情")
+                expect(audio_tip).to_contain_text("原片只有音乐时，不加人声讲解")
                 expect(page.locator(".remake-summary")).to_contain_text("预估 762 积分")
                 assert not submissions
-            if value == "montage":
-                expect(audio_tip).to_contain_text("商品图切换")
-                expect(audio.locator('[value="native"]')).to_have_js_property("disabled", True)
+            expect(audio).to_be_disabled()
+            expect(audio).to_have_value("auto")
+            expect(audio.locator("option")).to_have_count(1)
 
         mode.select_option("edit")
         adapt = page.get_by_role("checkbox", name=re.compile("无法直接换品时"))
@@ -342,28 +342,15 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
         mode.select_option("reference")
         mode.select_option("edit")
         expect(adapt).to_have_count(0)
-        for value, effect in (("native", "按新台词和配音同步口型"), ("narration", "画外音讲解"),
-                              ("silent", "不含人声"), ("auto", "根据你的商品重写台词")):
-            audio.select_option(value)
-            expect(audio_tip).to_contain_text(effect)
-            expect(mode_tip).to_contain_text("尽量保留原场景")
-            if value == "narration":
-                page.screenshot(path=OUT / f"edit-narration-{width}.png", animations="disabled")
-        audio.select_option(label="现场声（音画同步）")
-        expect(audio).to_have_value("native")
-        expect(page.locator(".remake-summary")).to_contain_text("现场声（音画同步）")
-        page.screenshot(path=OUT / f"live-sound-{width}.png", animations="disabled")
-        mode.select_option("montage")
-        expect(audio).to_have_value("auto")
-        expect(audio_tip).to_contain_text("商品图切换")
+        expect(page.locator(".remake-summary")).to_contain_text("跟随原片")
         mode.select_option("auto")
         expect(mode_tip).to_contain_text("用完整选段作参考")
-        expect(audio_tip).to_contain_text("根据你的商品重写台词")
+        expect(audio_tip).to_contain_text("旁白仍用旁白")
         voice.uncheck()
         page.locator(".remake-actions").get_by_role("button", name="上一步").click()
         advance.click()
         expect(voice).not_to_be_checked()
-        for field, value in ((audio, "silent"), (mode, "idea"), (mode, "montage")):
+        for field, value in ((mode, "idea"), (mode, "montage")):
             field.select_option(value)
             for option in (music, singing, voice):
                 expect(option).to_be_visible()
@@ -381,7 +368,6 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
         expect(singing).to_be_enabled()
         expect(controls).to_contain_text("优先保留原配乐")
         page.screenshot(path=OUT / f"music-{width}.png", animations="disabled")
-        audio.select_option(selected_audio)
         orientation.select_option("portrait")
         controls.get_by_label("原片起点").fill("2")
         controls.get_by_label("原片终点").fill("14")
@@ -389,14 +375,10 @@ def check(browser, width, height, selected_audio="auto", preserve=False, card=Fa
         controls.get_by_label("补充要求").fill("保留开场节奏")
         advance.click()
         result = page.locator(".remake-sound-result")
-        if selected_audio == "native":
-            expect(result).to_contain_text("现场声（音画同步） · 优先保留原配乐")
-            expect(result).to_contain_text("新生成的现场声 · 曲库配乐")
-        else:
-            expect(result).to_contain_text("自动 · 优先保留原配乐")
-            expect(result).to_contain_text("新音色配音 · 曲库配乐")
+        expect(result).to_contain_text("跟随原片 · 优先保留原配乐")
+        expect(result).to_contain_text("新音色配音 · 曲库配乐")
         assert len(submissions) == 1
-        assert submissions[0]["remake"] == dict(mode="auto", audio=selected_audio, reuseMusic=True,
+        assert submissions[0]["remake"] == dict(mode="auto", audio="auto", reuseMusic=True,
                                                reuseVoice=False, reuseSinging=False, start=2, end=14,
                                                orientation="portrait", seconds=10, preview=False,
                                                instruction="保留开场节奏")
@@ -417,7 +399,7 @@ with sync_playwright() as pw:
     check(browser, 414, 896, card=True, opt_out=True, empty_photo=True)
     check(browser, 1366, 768, card=True, fallback_supported=False)
     check(browser, 1440, 900)
-    check(browser, 1280, 720, selected_audio="native")
+    check(browser, 1280, 720)
     check(browser, 390, 844)
     check(browser, 1280, 720, preserve=True)
     check(browser, 390, 844, preserve=True)

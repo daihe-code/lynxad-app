@@ -178,7 +178,11 @@ test('原片声音默认全选，手动取消后切换模式不重选，换片�
     form.reuseVoice = false;
     check(true, false, false);
   }
-  for (const [key, value] of [['audio', 'silent'], ['mode', 'idea'], ['mode', 'montage']]) {
+  for (const legacy of ['silent', 'native', 'narration']) {
+    form.audio = legacy;
+    assert.equal(payload().audio, 'auto');
+  }
+  for (const [key, value] of [['mode', 'idea'], ['mode', 'montage']]) {
     form[key] = value;
     check(false, false, false);
     form[key] = 'auto';

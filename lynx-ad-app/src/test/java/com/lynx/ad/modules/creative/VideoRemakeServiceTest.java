@@ -1433,7 +1433,7 @@ class VideoRemakeServiceTest {
 
     @ParameterizedTest
     @CsvSource({"output_brand_unconfirmed", "output_safety_unconfirmed", "output_lip_timing", "output_cast_mismatch",
-            "output_pitch_unconfirmed", "output_dialogue_unconfirmed"})
+            "output_pitch_unconfirmed", "output_dialogue_unconfirmed", "output_sound_form"})
     void outputCheckFailureAfterRenderNeverResubmitsOrChargesTwice(String stage) {
         String request = "{\"model_profile\":\"happywan_remake_v1\"}";
         var task = row("GENERATING", request);
@@ -1468,7 +1468,8 @@ class VideoRemakeServiceTest {
     @ParameterizedTest
     @CsvSource({"source_logo", "source_watermark", "source_interference", "source_motion", "source_visual_uncertain",
             "source_brand_position", "source_card_image", "source_card_model", "source_face", "source_face_uncertain",
-            "source_safety", "source_safety_uncertain", "pitch_timing", "pitch_evidence", "pitch_benefit", "pitch_legacy"})
+            "source_safety", "source_safety_uncertain", "source_sound_uncertain", "source_sound_conflict",
+            "pitch_timing", "pitch_evidence", "pitch_benefit", "pitch_legacy"})
     void blockedPreflightHasOnlySafeAdjustmentDataAndReleasesAdmissionOnce(String stage) {
         String req = """
                 {"model_profile":"happywan_remake_v1","_delivery_admitted":true}
