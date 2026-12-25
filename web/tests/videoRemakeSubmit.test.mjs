@@ -120,10 +120,13 @@ test('复核在原任务内完成，未交付显示具体原因且不再挂起',
   assert.equal(state.needsAdjustment('FAILED', 'source_safety_uncertain'), true);
   const issue = { stage: 'source_safety', issueSecond: 0 };
   assert.match(state.adjustmentMessage(issue), /^原片约第 0 秒/);
-  for (const [subject, prefix] of [['gallery', '商品参考图第 2 张'], ['upload', '补充图片第 2 张'], ['portrait', '指定人物图']]) {
+  for (const subject of ['gallery', 'upload', 'portrait']) {
     const message = state.adjustmentMessage({ ...issue, sourceIssue: { subject, image: 2, reason: 'rights' } });
-    assert.ok(message.startsWith(prefix) && message.includes('授权冲突'));
-    assert.doesNotMatch(message, /原片|0 秒/);
+    assert.match(message, /重新选择/);
+    assert.doesNotMatch(message, /原片|0 秒|第|授权冲突|rights/);
+    const card = state.adjustmentMessage({ stage: 'source_card_model', sourceIssue: { subject, image: 1, reason: 'fixed_logo' } });
+    assert.match(card, /调整出镜方式/);
+    assert.doesNotMatch(card, /第|标识|fixed_logo|正脸/);
   }
   assert.doesNotMatch(state.adjustmentMessage({ ...issue, sourceIssue: { subject: 'gallery', reason: 'secret' } }), /secret/);
   task.value = { phase: 'FAILED', stage: 'source_logo' };

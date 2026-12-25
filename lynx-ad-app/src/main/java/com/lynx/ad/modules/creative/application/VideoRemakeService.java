@@ -1358,18 +1358,12 @@ public class VideoRemakeService {
         if (!HAPPYWAN.equals(request.path("model_profile").asText()) || task.confirmation() != null) return null;
         if ("portrait".equals(subject) && !request.hasNonNull("remake_portrait") && !request.hasNonNull("kling_portrait"))
             return null;
+        // Image-level findings stay on the engine receipt, even for older web clients.
+        if (!"source".equals(subject)) return new SourceIssue(subject, null, null);
         var reason = node.path("reason").asText("");
         if (!Set.of("restricted_face", "content", "rights", "watermark", "fixed_logo", "uncertain").contains(reason))
             reason = null;
-        int count = switch (subject) {
-            case "gallery" -> productImageUrls(task).size();
-            case "upload" -> request.path("product").path("image_asset_ids").size();
-            default -> 0;
-        };
-        var image = node.path("image");
-        Integer index = image.isIntegralNumber() && image.canConvertToInt() && image.asInt() >= 1
-                && image.asInt() <= Math.min(count, 48) ? image.asInt() : null;
-        return new SourceIssue(subject, reason, index);
+        return new SourceIssue(subject, reason, null);
     }
 
     // Recovery actions remain available without exposing the underlying failure details.

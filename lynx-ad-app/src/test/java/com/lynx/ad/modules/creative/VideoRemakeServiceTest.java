@@ -1499,7 +1499,7 @@ class VideoRemakeServiceTest {
     }
 
     @Test
-    void sourceIssueExposesOnlyVerifiedPositionsAndReasons() {
+    void onlyVideoIssuesExposeTimingAndReasonsNotImageDetails() {
         var req = """
                 {"model_profile":"happywan_remake_v1","product":{"image_urls":["https://example.com/model.jpg"]}}
                 """;
@@ -1511,8 +1511,15 @@ class VideoRemakeServiceTest {
         when(engine.remake("GET", TASK_PATH + "?store_id=tenant", null)).thenReturn(data);
         var result = service.get("tenant", "actor", ID);
         assertNull(result.issueSecond());
-        assertEquals(new VideoRemakeService.SourceIssue("gallery", "rights", 1), result.sourceIssue());
+        assertEquals(new VideoRemakeService.SourceIssue("gallery", null, null), result.sourceIssue());
         assertFalse(result.toString().contains("private-provider-id"));
+        issue.put("subject", "upload").put("reason", "watermark");
+        assertEquals(new VideoRemakeService.SourceIssue("upload", null, null),
+                service.get("tenant", "actor", ID).sourceIssue());
+        issue.put("subject", "source").put("reason", "rights");
+        assertEquals(new VideoRemakeService.SourceIssue("source", "rights", null),
+                service.get("tenant", "actor", ID).sourceIssue());
+        issue.put("subject", "gallery");
         issue.put("image", 2).put("reason", "private model description");
         assertEquals(new VideoRemakeService.SourceIssue("gallery", null, null),
                 service.get("tenant", "actor", ID).sourceIssue());

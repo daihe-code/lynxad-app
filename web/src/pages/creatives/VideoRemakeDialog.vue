@@ -245,7 +245,7 @@
                 </label>
                 <label v-if="cardFallbackSupported && cardPhotos.length" class="remake-check">
                   <input v-model="generateIfEmpty" type="checkbox" :disabled="busy">
-                  {{ allowAlternateCard ? '找不到合适模特且有同款无人图时，自动生成 AI 新模特' : '所选图无人时，自动生成 AI 新模特' }}
+                  {{ allowAlternateCard ? '无合适模特时，允许用同款无人图搭配 AI 模特' : '所选图无人时，允许使用 AI 模特' }}
                 </label>
               </template>
               <template v-if="!productPeopleMode && !preserveSourcePeople && !useCardModel">
@@ -461,7 +461,7 @@
               </p>
               <p v-if="task.plan?.card_model" class="remake-muted">出镜设置：使用商品卡模特 · 不沿用原片人物身份</p>
               <p v-if="task.plan?.follow_scene" class="remake-muted">已使用完整选段作视频参考，跟随原片场景、运镜和动作。</p>
-              <p v-if="task.plan?.generated_actor" class="remake-muted">已使用同款无人商品图，已按设置使用 AI 新模特。</p>
+              <p v-if="task.plan?.generated_actor" class="remake-muted">已按设置使用 AI 模特。</p>
               <div v-if="task.plan?.sound_summary" class="remake-sound-result">
                 <p v-if="task.requestedSound"><span>提交设置</span>{{ describeSound(task.requestedSound) }}</p>
                 <p><span>成片声音</span>{{ deliveredSoundLabel(task.plan.sound_summary) }}</p>
@@ -659,8 +659,8 @@ const portraitId = ref(''), portraitName = ref('');
 const portraitMode = ref<'auto' | 'card' | 'source' | 'replace' | 'none'>('auto');
 const cardModelUrl = ref('');
 const generateIfEmpty = ref(true);
-const alternateCard = ref(false);
-const lastDraft = ref<{ id: string; portrait: typeof portraitMode.value; cardUrl: string; generateIfEmpty: boolean }>();
+const alternateCard = ref(true);
+const lastDraft = ref<{ id: string; portrait: typeof portraitMode.value; cardUrl: string; generateIfEmpty: boolean; alternateCard: boolean }>();
 const useCustomPortrait = computed({
   get: () => portraitMode.value === 'replace',
   set: (value: boolean) => { portraitMode.value = value ? 'replace' : 'auto'; },
@@ -732,11 +732,10 @@ const cardFallbackSupported = computed(() => cardModelSupported.value && capabil
 const allowGeneratedActor = computed(() => useCardModel.value && cardFallbackSupported.value && generateIfEmpty.value);
 const allowAlternateCard = computed(() => useCardModel.value && capability.value?.alternateCardSupported === true
   && cardPhotos.value.length > 1 && alternateCard.value);
-const cardCastingHint = computed(() => allowAlternateCard.value
-  ? '优先使用首选图，必要时从已授权的同款商品卡图中另选一位成年模特。' + (allowGeneratedActor.value ? '无合适人选时可用同款无人图生成新模特。' : '')
-  : allowGeneratedActor.value
-  ? '优先用所选图中的已授权成年模特，确认图中无人时由 AI 生成新模特。原片无人时补拍展示镜头，不沿用原片人脸。'
-  : '只用所选图中已授权的成年模特。请选择单人、正脸清晰的同款商品图。原片无人时补拍展示镜头，不沿用原片人脸。');
+const cardCastingHint = computed(() => (allowAlternateCard.value
+  ? '优先使用首选图，必要时从其他已授权的同款商品图中选择成年模特。'
+  : '只在首选图中选择已授权的成年模特。')
+  + (allowGeneratedActor.value ? '使用 AI 模特时，优先从形象库匹配，未匹配到再生成新模特。' : ''));
 const productPeopleMode = computed(() => productPeopleSupported.value && portraitMode.value !== 'replace' && portraitMode.value !== 'source'
   ? (isHappyWan.value && (portraitMode.value === 'none' || portraitMode.value === 'card') ? portraitMode.value : 'auto') : undefined);
 const portraitTermsRequired = computed(() => productPeopleMode.value !== 'none');
@@ -832,8 +831,8 @@ const appearance = computed(() => {
   if (isHappyWan.value && remake.value.mode === 'montage') return '商品图展示（不额外生成演员）';
   if (preserveSourcePeople.value) return '保留原片模特';
   if (useCardModel.value) return !selectedCard.value ? '商品卡模特（待选择）'
-    : allowAlternateCard.value ? '商品卡模特（可换同款图' + (allowGeneratedActor.value ? '或生成 AI 新模特）' : '）')
-    : allowGeneratedActor.value ? '商品卡模特优先（无人则用 AI 新模特）' : '仅使用商品卡模特';
+    : allowAlternateCard.value ? '商品卡模特（可换同款图' + (allowGeneratedActor.value ? '或用 AI 模特）' : '）')
+    : allowGeneratedActor.value ? '商品卡模特优先（无人则用 AI 模特）' : '仅使用商品卡模特';
   if (productPeopleMode.value === 'none') return '仅商品展示（不出镜）';
   if (productPeopleMode.value === 'auto') return isHappyWan.value ? '商品展示（自动选角）' : '商品展示（默认）';
   if (!usePhotoPortrait.value) return portraitName.value || '预置人像（待选择）';
@@ -1003,8 +1002,8 @@ const sourceIssue: Record<string, string> = {
   output_dialogue_unconfirmed: '未能确认成片的声音和画面与定稿逐句一致。请选用声音清晰、画面连续的片段。',
   source_face: '原片人物不适合当前复刻方式，请检查选段有无受限或无关人脸，或改用可重拍的片段。',
   source_face_uncertain: '复核后仍无法确认人物画面是否适合当前出镜方式。请换用清晰、没有无关人脸的选段。',
-  source_card_image: '所选商品卡模特图无法读取，请刷新商品或重新选图。',
-  source_card_model: '无法确认所选商品卡模特，请选择正脸清晰、仅有一位成年模特的同款商品图。',
+  source_card_image: '请重新选择商品图，或切换为自动选角。',
+  source_card_model: '请调整出镜方式，或重新选择已授权的同款商品图。',
   source_logo: '存在无法排除的第三方标识，请调整选段或更换参考视频。',
   source_brand_position: '无法稳定跟踪第三方标识，或打码可能遮挡主体。请选择标识较少的片段。',
   output_brand_unconfirmed: '成片未通过标识检查。请调整选段或换用背景更干净的参考视频。',
@@ -1030,21 +1029,18 @@ function adjustmentMessage(item: RemakeTask) {
   const issue = item.sourceIssue;
   const fallback = sourceIssue[item.stage ?? ''] ?? '';
   if (item.stage === 'output_lip_timing' || item.stage === 'output_sound_form') return fallback;
-  const source = !issue || issue.subject === 'source';
-  const position = source
-    ? item.issueSecond != null ? `原片约第 ${item.issueSecond} 秒：` : issue ? '原片：' : ''
-    : issue.subject === 'portrait' ? '指定人物图：'
-    : (issue.subject === 'gallery' ? '商品参考图' : '补充图片') + (issue.image ? `第 ${issue.image} 张` : '') + '：';
+  if (item.stage === 'source_card_image' || item.stage === 'source_card_model') return fallback;
+  if (issue && issue.subject !== 'source') return issue.subject === 'portrait'
+    ? '请调整出镜方式或重新选择已授权的人物图。' : '请重新选择已授权的同款商品图。';
+  const position = item.issueSecond != null ? `原片约第 ${item.issueSecond} 秒：` : issue ? '原片：' : '';
   if (!issue) return position + fallback;
   const reasons = {
     restricted_face: '人物不符合当前出镜要求', content: '未通过内容检查', rights: '存在授权冲突',
     watermark: '检测到第三方或平台水印', fixed_logo: '存在无法排除的第三方标识', uncertain: '复核后仍无法确认素材是否可用',
   };
   const reason = issue.reason && Object.hasOwn(reasons, issue.reason) ? reasons[issue.reason] : null;
-  if (source && (!reason || issue.reason === 'watermark')) return position + fallback;
-  const action = source ? '请调整选段或更换已授权的原片。'
-    : issue.subject === 'portrait' ? '请更换清晰、已获授权的成年人物图。' : '请更换已获授权的同款商品图。';
-  return position + (reason ?? '未能确认图片是否可用') + '，' + action;
+  if (!reason || issue.reason === 'watermark') return position + fallback;
+  return position + reason + '，请调整选段或更换已授权的原片。';
 }
 const taskProgress = computed(() => {
   if (!task.value) return '';
@@ -1183,7 +1179,6 @@ watch(useCardModel, (enabled) => {
   else if (['edit', 'montage'].includes(remake.value.mode)) remake.value.mode = 'auto';
 });
 watch(() => selectedProduct.value?.qcProductId, () => { cardModelUrl.value = ''; });
-watch([photos, cardModelUrl, portraitMode], () => { alternateCard.value = false; });
 watch([portraitMode, productPeopleMode, usePhotoPortrait, portraitId, portraitName, photos, cardModelUrl, () => selectedProduct.value?.qcProductId,
   reference, libraryVideo, referenceLinkUrl, referenceSource, rights, allowGeneratedActor, allowAlternateCard], () => {
   portraitTerms.value = false;
@@ -1491,7 +1486,9 @@ async function continueSetup() {
     if (!result) return;
     requestId = crypto.randomUUID();
     lastDraft.value = { id: result.id, portrait: portraitMode.value, cardUrl: cardModelUrl.value,
-      generateIfEmpty: useCardModel.value ? allowGeneratedActor.value : generateIfEmpty.value };
+      generateIfEmpty: useCardModel.value ? allowGeneratedActor.value : generateIfEmpty.value,
+      alternateCard: alternateCard.value };
+    alternateCard.value = true;
     generateIfEmpty.value = true;
     portraitMode.value = 'auto';
     portraitTerms.value = false;
@@ -1543,6 +1540,7 @@ async function adjustSource() {
   portraitMode.value = draft.portrait;
   cardModelUrl.value = draft.cardUrl;
   generateIfEmpty.value = draft.generateIfEmpty;
+  alternateCard.value = draft.alternateCard;
   portraitTerms.value = false;
   configuring.value = true;
   setupStep.value = furthestStep.value = 1;

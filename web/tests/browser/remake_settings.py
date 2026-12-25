@@ -76,6 +76,7 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
         generated = empty_photo and submissions[0].get("gallery", {}).get("allowGeneratedActor") is True
         if empty_photo and not generated:
             return dict(id="task", phase="FAILED", stage="source_card_model",
+                        sourceIssue=dict(subject="gallery", image=2, reason="fixed_logo"),
                         product="示例运动上衣", createdAt="2026-12-20T12:00:00Z")
         return dict(id="task", phase="SUCCEEDED", product="示例运动上衣", createdAt="2026-12-20T12:00:00Z",
                     requestedSound={k: settings[k] for k in ("audio", "reuseMusic", "reuseSinging", "reuseVoice")},
@@ -166,10 +167,13 @@ def check(browser, width, height, preserve=False, card=False,
             page.get_by_role("radio", name=option, exact=True).check()
             expect(grant).not_to_be_checked()
             expect(advance).to_be_disabled()
-            fallback = page.get_by_role("checkbox", name=re.compile("所选图无人时"))
+            other = page.get_by_role("checkbox", name=re.compile("首选图不可用时"))
+            expect(other).to_be_checked()
+            expect(page.locator(".remake-rights-row")).to_contain_text("所有商品卡图中模特均为成年人")
+            fallback = page.get_by_role("checkbox", name=re.compile("AI 模特"))
             if fallback_supported:
                 expect(fallback).to_be_checked()
-                expect(page.locator(".remake-person-hint")).to_contain_text("确认图中无人时由 AI 生成新模特")
+                expect(page.locator(".remake-person-hint")).to_contain_text("优先从形象库匹配")
             else:
                 expect(fallback).to_have_count(0)
             page.get_by_role("radio", name="商品卡模特图 1").check()
@@ -196,11 +200,12 @@ def check(browser, width, height, preserve=False, card=False,
             if fallback_supported:
                 expect(fallback).to_be_checked(checked=not opt_out)
             grant.check()
-            other = page.get_by_role("checkbox", name=re.compile("首选图不可用时"))
-            other.check()
+            expect(other).to_be_checked()
+            other.uncheck()
             expect(grant).not_to_be_checked()
             expect(advance).to_be_disabled()
-            other.uncheck()
+            if not opt_out:
+                other.check()
             grant.check()
             page.screenshot(path=OUT / f"card-{width}.png", animations="disabled")
         elif preserve:
@@ -250,17 +255,19 @@ def check(browser, width, height, preserve=False, card=False,
             expect(mode_tip).to_contain_text("用完整选段作参考")
             expect(mode_tip).not_to_contain_text("确认")
             expect(page.locator(".remake-summary")).to_contain_text(
-                "无人则用 AI 新模特" if enabled else "仅使用商品卡模特")
+                "仅使用商品卡模特" if opt_out else "可换同款图")
             advance.click()
             if empty_photo and not enabled:
                 expect(page.get_by_text("未发起视频生成，未扣积分", exact=False)).to_be_visible()
+                expect(page.locator("body")).not_to_contain_text(re.compile("第 2 张|第三方标识|fixed_logo"))
                 page.get_by_role("button", name="调整复刻设置").click()
                 expect(selected).to_be_checked()
+                expect(other).not_to_be_checked()
                 expect(fallback).not_to_be_checked()
                 expect(grant).not_to_be_checked()
                 expect(advance).to_be_disabled()
             elif empty_photo:
-                expect(page.get_by_text("已按设置使用 AI 新模特", exact=False)).to_be_visible()
+                expect(page.get_by_text("已按设置使用 AI 模特", exact=False)).to_be_visible()
                 expect(page.get_by_text("成片已就绪", exact=True)).to_be_visible()
                 expect(page.locator(".remake-result-info")).not_to_contain_text(re.compile("重拍|未使用原片画面"))
                 expect(page.get_by_role("button", name=re.compile("重拍|开始生成"))).to_have_count(0)
@@ -276,7 +283,7 @@ def check(browser, width, height, preserve=False, card=False,
             assert data["productPeopleMode"] == "card" and data["portraitTermsConfirmed"]
             assert data["gallery"]["cardModelUrl"] == "https://local.test/product.svg?card=2"
             assert data["gallery"].get("allowGeneratedActor") == (True if enabled else None)
-            assert "allowAlternateCard" not in data["gallery"]
+            assert data["gallery"].get("allowAlternateCard") == (None if opt_out else True)
             assert all(data["remake"][k] for k in ("reuseMusic", "reuseSinging", "reuseVoice"))
             assert not set(data).intersection({"preserveSourcePeople", "portraitImageId", "portraitId", "portraitName"})
             assert not errors, errors
