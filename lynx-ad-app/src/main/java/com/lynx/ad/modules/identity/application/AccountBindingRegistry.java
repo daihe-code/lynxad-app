@@ -104,7 +104,7 @@ public class AccountBindingRegistry {
                 throw new BizException(1206,"该广告账户存在其他工作空间的绑定记录，请联系支持人员核对");
             boolean additional=!renewingCurrentClaim;
             int count=occupied(tenant);
-            if(additional&&count>=entitlements.adAccountLimit(account.tenantId())) throw new BizException(1206,"当前工作空间的广告账户容量不足");
+            if(additional&&count>=entitlements.requireAuthorization(account.tenantId())) throw new BizException(1206,"当前工作空间的广告账户容量不足");
         } else if(existing.isPresent()&&TenantContext.tenantId().isPresent()&&!Objects.equals(responsible,TenantContext.userId().value())) {
             throw new BizException(403,"仅账户绑定责任人可操作");
         }

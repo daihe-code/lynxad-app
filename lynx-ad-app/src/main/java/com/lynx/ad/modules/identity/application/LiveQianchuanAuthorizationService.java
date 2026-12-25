@@ -65,7 +65,7 @@ public class LiveQianchuanAuthorizationService {
     }
     public OauthUrlResponse start(TenantId tenant,UserId user,String returnPath) {
         requireOwner(tenant,user);
-        entitlements.requirePaid(tenant);
+        entitlements.requireAuthorization(tenant);
         Application app=currentApplication(); String state=signer.sign(tenant,user);
         String destination="/accounts?tab=oauth".equals(returnPath)?returnPath:"/campaigns";
         store.createSession(tenant.value(),user.value(),app.id(),OauthAuthCodeAudit.sha256Hex(state),destination);
@@ -85,7 +85,7 @@ public class LiveQianchuanAuthorizationService {
                 throw new BizException(1206,"授权状态无效");
             if(session.handoffBindingId()!=null) throw new BizException(1211,"原授权请求已停用，请重新授权本人账户");
             requireOwner(verified.tenantId(),verified.userId());
-            entitlements.requirePaid(verified.tenantId());
+            entitlements.requireAuthorization(verified.tenantId());
             if(code==null || code.isBlank()) throw new BizException(1206,"未收到授权码，请重新授权");
             if(!session.expiresAt().isAfter(Instant.now())) throw new BizException(1206,"授权已超时，请重新发起");
             if(!store.claim(session,OauthAuthCodeAudit.sha256Hex(code))) {
@@ -115,6 +115,7 @@ public class LiveQianchuanAuthorizationService {
     }
     private void discover(Session session) {
         if(session.handoffBindingId()!=null) throw new BizException(1211,"原授权请求已停用，请重新授权本人账户");
+        entitlements.requireAuthorization(new TenantId(session.tenantId()));
         Grant grant=usableGrant(session.grantId(),session.tenantId());
         List<AuthorizedAdvertiser> catalog=api().discover(encryptor.decrypt(grant.accessEnc()));
         if(catalog.isEmpty()) throw new BizException(1205,"未找到已授权的千川广告账户，请确认应用权限和账户授权范围");
@@ -126,7 +127,7 @@ public class LiveQianchuanAuthorizationService {
     }
     public SessionView view(String id,TenantId tenant,UserId user) {
         Session s=owned(id,tenant,user);
-        return new SessionView(s.id(),"QIANCHUAN",s.status(),catalog(s),selected(s),entitlements.adAccountLimit(tenant),s.returnPath(),s.error());
+        return new SessionView(s.id(),"QIANCHUAN",s.status(),catalog(s),selected(s),entitlements.authorization(tenant).accountLimit(),s.returnPath(),s.error());
     }
     public SessionView retry(String id,TenantId tenant,UserId user) {
         Session s=owned(id,tenant,user);
@@ -144,12 +145,13 @@ public class LiveQianchuanAuthorizationService {
     public List<AccountVo> bind(String id,TenantId tenant,UserId user,List<String> selected) {
         Session s=owned(id,tenant,user);
         if("COMPLETED".equals(s.status())) return bound(tenant,selected(s));
-        entitlements.requirePaid(tenant);
+        int limit=entitlements.requireAuthorization(tenant);
         if(!"SELECTING".equals(s.status())) throw new BizException(1206,"授权账户尚未同步完成");
         List<String> ids=selected==null?List.of():selected.stream().distinct().toList();
         if(ids.isEmpty()) throw new BizException(1001,"请选择需要绑定的千川广告账户");
         Map<String,AuthorizedAdvertiser> candidates=new LinkedHashMap<>(); catalog(s).forEach(a->candidates.put(a.advertiserId(),a));
         if(!candidates.keySet().containsAll(ids)) throw new BizException(403,"所选账户不在本次授权范围内");
+        if(ids.size()>limit) throw new BizException(1206,"当前最多绑定 "+limit+" 个广告账户");
         Grant grant=usableGrant(s.grantId(),tenant.value()); String access=encryptor.decrypt(grant.accessEnc());
         Map<String,CatalogResult> awemes=new LinkedHashMap<>();
         for(String adv:ids) awemes.put(adv,readAwemes(access,adv));
@@ -158,7 +160,7 @@ public class LiveQianchuanAuthorizationService {
             if("COMPLETED".equals(locked.status())) return selected(locked);
             if(!"SELECTING".equals(locked.status())) throw new BizException(1206,"授权会话状态已变化");
             store.lockTenant(tenant.value());
-            entitlements.requirePaid(tenant);
+            entitlements.requireAuthorization(tenant);
             if(locked.handoffBindingId()!=null) throw new BizException(1211,"原授权请求已停用，请重新授权本人账户");
             Grant latestGrant=store.grant(grant.id(),tenant.value());
             if(!"ACTIVE".equals(latestGrant.status())) throw new BizException(1211,"授权已失效，请重新授权");
@@ -187,6 +189,7 @@ public class LiveQianchuanAuthorizationService {
         return g;
     }
     public void refresh(TenantId tenant,AccountId id,boolean force,boolean syncAwemes) {
+        entitlements.requireAuthorization(tenant);
         if (bindings.find(tenant.value(),id.value()).filter(b -> !"ACTIVE".equals(b.status())).isPresent())
             throw new BizException(1211,"请由广告账户责任人重新发起授权");
         OauthAccount account=accounts.findById(tenant,id).orElseThrow(()->new BizException(1201,"授权账户不存在"));

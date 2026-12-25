@@ -4,6 +4,7 @@ import static org.mockito.Mockito.*;
 import com.lynx.ad.common.crypto.Encryptor;
 import com.lynx.ad.common.domain.Ids.*;
 import com.lynx.ad.common.exception.BizException;
+import com.lynx.ad.modules.billing.application.EntitlementQueryService;
 import com.lynx.ad.modules.identity.application.QianchuanCredentialFacade;
 import com.lynx.ad.modules.identity.domain.model.*;
 import com.lynx.ad.modules.identity.domain.port.OauthAccountRepository;
@@ -14,7 +15,16 @@ class QianchuanCredentialBoundaryTest {
     private final TenantId tenant=new TenantId("tenant-a");private final AccountId id=new AccountId("account-a");
     private final OauthAccountRepository repository=mock(OauthAccountRepository.class);
     private final Encryptor encryptor=mock(Encryptor.class);
-    private final QianchuanCredentialFacade facade=new QianchuanCredentialFacade(repository,encryptor);
+    private final EntitlementQueryService access=mock(EntitlementQueryService.class);
+    private final QianchuanCredentialFacade facade=new QianchuanCredentialFacade(repository,encryptor,access);
+    @org.junit.jupiter.api.BeforeEach void trial() {
+        when(access.authorization(tenant)).thenReturn(new EntitlementQueryService.Authorization("ACTIVE",Instant.now().plusSeconds(60),1));
+    }
+    @Test void expiredAccessStopsBeforeReadingOrRefreshingStoredCredentials() {
+        when(access.authorization(tenant)).thenReturn(new EntitlementQueryService.Authorization("EXPIRED",Instant.now(),0));
+        assertEquals(1904,assertThrows(BizException.class,()->facade.getUsableCredential(tenant,id)).code());
+        verifyNoInteractions(repository,encryptor);
+    }
     private OauthAccount account(Instant expires,String status) { return new OauthAccount(id,tenant,Platform.QIANCHUAN,new AdvertiserId("123"),"授权账户",new EncryptedToken("encrypted"),null,expires,null,status,List.of()); }
     @Test void tenantMismatchNeverDecryptsOrFallsBackToUnscopedLookup() {
         when(repository.findById(tenant,id)).thenReturn(Optional.empty());

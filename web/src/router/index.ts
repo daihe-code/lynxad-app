@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { useUserStore } from "@/stores/user";
+import { ElMessage } from 'element-plus';
 import { hasUsableAweme, listAccounts } from "@/features/identity/oauthApi";
 import { hasAdminToken, loadAdminMe, clearAdminSession } from '@/features/admin/adminApi';
 
@@ -145,6 +146,12 @@ router.beforeEach(async (to) => {
     if (user.me?.memberRole === 'VIEWER') {
       if (to.meta.requireAweme || /\/(?:edit|transfer)$/.test(to.path)) return '/campaigns';
       if (!to.path.startsWith('/campaigns') && !['/accounts','/welcome'].includes(to.path)) return '/campaigns';
+    }
+    if (!user.paidAccess && to.path.startsWith('/campaigns') &&
+        (to.meta.requireAweme || /\/(?:edit|transfer)\/?$/.test(to.path) ||
+         to.query.tab === 'controls' || String(to.query.tab || '').startsWith('optimization'))) {
+      ElMessage.warning('请先购买或续订套餐后使用此功能。');
+      return '/campaigns';
     }
     if (to.meta.requireAweme) {
       const accounts = await listAccounts();

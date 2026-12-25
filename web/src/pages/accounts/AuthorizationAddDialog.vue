@@ -2,7 +2,8 @@
   <AccountModal class="authorization-add-modal" :class="{ 'authorization-add-modal--guide': guideOpen }" :title="guideOpen ? '查看授权页面操作示例' : '绑定我的广告账户 · 1/3'" expanded :busy="busy" @close="emit('close')">
     <form v-if="!guideOpen" :id="formId" class="add-authorization" @submit.prevent="emit('authorize', false)">
       <p class="add-intro">{{ accountServiceName(user.me?.tenantName,user.me?.nickname) }} · {{ user.me?.nickname || '本人' }} 自行绑定</p>
-      <p class="add-intro">授权后，我就能为你的账户生成投放素材、持续盯盘并提供优化建议，发现投放异常时及时提醒你。</p>
+      <p v-if="!user.paidAccess" class="add-intro">{{ user.authorizationHint }}</p>
+      <p v-else class="add-intro">授权后，我就能为你的账户生成投放素材、持续盯盘并提供优化建议，发现投放异常时及时提醒你。</p>
 
       <div v-if="overview && overview.accountLimit>0" class="av4-callout" :class="{'av4-callout--warn':overview.accountsUsed>=overview.accountLimit}">
         <div><strong>{{ overview.accountsUsed>=overview.accountLimit?'广告账户名额已满':'广告账户名额' }} · {{ overview.accountsUsed }} / {{ overview.accountLimit }} 个</strong>

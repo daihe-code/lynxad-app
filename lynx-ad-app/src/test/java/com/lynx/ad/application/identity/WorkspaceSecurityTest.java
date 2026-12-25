@@ -126,7 +126,7 @@ class WorkspaceSecurityTest {
         assertThrows(BizException.class,()->f.tx().executeWithoutResult(s->service.assign("account","b")));
     }
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
-    void workspaceWithoutPaidPlanCanReadHistoryButCannotBindOrSendAdWrites(String mode) throws Exception {
+    void freeAuthorizationDoesNotUnlockPaidActions(String mode) throws Exception {
         var f=new AccountSystemPersistenceTest().fixture(mode);
         var subscriptions=org.mockito.Mockito.mock(com.lynx.ad.modules.billing.application.SubscriptionSupport.class);
         var plans=org.mockito.Mockito.mock(com.lynx.ad.modules.billing.domain.port.PlanRepository.class);
@@ -137,16 +137,25 @@ class WorkspaceSecurityTest {
         principal("a","OWNER");
         var response=new MockHttpServletResponse();
         for (String path:List.of("/api/v1/delivery/plans", "/api/v1/delivery/plans/old",
-                "/api/v1/delivery/plans/old/optimization/details","/api/v1/delivery/plans/old/insights/data",
+                "/api/v1/delivery/plans/old/insights/data",
                 "/api/v1/creative/assets/asset/preview","/api/v1/identity/oauth/accounts","/api/v1/billing/subscription"))
             assertTrue(guard.preHandle(new MockHttpServletRequest("GET",path),response,new Object()));
         assertTrue(guard.preHandle(new MockHttpServletRequest("POST","/api/v1/delivery/creation/old/reconcile"),response,new Object()));
         assertTrue(guard.preHandle(new MockHttpServletRequest("POST","/api/v1/delivery/plans/old/optimization/rules/pause"),response,new Object()));
         assertTrue(guard.preHandle(new MockHttpServletRequest("POST","/api/v1/delivery/plans/old/optimization/rules/pause/intent"),response,new Object()));
-        assertEquals(1904,assertThrows(BizException.class,() -> guard.preHandle(
-                new MockHttpServletRequest("GET","/api/v1/identity/oauth/url"),response,new Object())).code());
+        f.jdbc().execute("CREATE TABLE billing_contract(tenant_id VARCHAR(36))");
+        org.springframework.test.util.ReflectionTestUtils.setField(entitlements,"jdbc",f.jdbc());
+        assertTrue(guard.preHandle(new MockHttpServletRequest("GET","/api/v1/identity/oauth/url"),response,new Object()));
         assertEquals(0,entitlements.adAccountLimit(tenant));
+        assertEquals(1,entitlements.requireAuthorization(tenant));
+        for(String path:List.of("/api/v1/delivery/plans/old/optimization/details","/api/v1/optimization/statuses",
+                "/api/v1/delivery/plans/old/control-tasks","/api/v1/delivery/plans/old/control-tasks/id/report"))
+            assertEquals(1904,assertThrows(BizException.class,()->guard.preHandle(
+                    new MockHttpServletRequest("GET",path),response,new Object())).code());
         for (String path:List.of("/api/v1/identity/oauth/sessions/session/bind","/api/v1/identity/oauth/accounts/mock-bind",
+                "/api/v1/identity/oauth/sessions/session/retry","/api/v1/identity/accounts/account/refresh"))
+            assertTrue(guard.preHandle(new MockHttpServletRequest("POST",path),response,new Object()));
+        for (String path:List.of("/api/v1/creative/video-remakes/uploads","/api/v1/creative/video-remakes/task/confirm",
                 "/api/v1/delivery/plans","/plans","/api/v1/delivery/creation/draft/materials",
                 "/api/v1/delivery/creation/draft/publish","/api/v1/delivery/plans/old/actions",
                 "/api/v1/delivery/plans/old/control-tasks","/api/v1/delivery/plans/old/optimization/rules/resume",

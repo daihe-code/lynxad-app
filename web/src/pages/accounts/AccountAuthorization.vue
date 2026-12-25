@@ -2,17 +2,17 @@
   <details class="av4-card">
     <summary class="authorization-summary">授权管理与绑定规则</summary>
   <section :aria-busy="loading">
-    <div class="acct-card__hd"><div class="authstat"><span class="authstat__i"><i class="authstat__d authstat__d--ok" />已授权 <b>{{ activeCount }}</b> 个账户</span><span class="authstat__i"><i class="authstat__d authstat__d--off" />已失效 <b>{{ expiredCount }}</b> 个</span><span class="authstat__i"><i class="authstat__d authstat__d--off" />已取消 <b>{{ cancelledCount }}</b> 个</span></div><button class="btn-modal-primary account-add-auth" :disabled="!user.paidAccess" @click="open({ modal: 'add' })"><AccountIcon name="plus" /> 添加新授权</button></div>
+    <div class="acct-card__hd"><div class="authstat"><span class="authstat__i"><i class="authstat__d authstat__d--ok" />已授权 <b>{{ activeCount }}</b> 个账户</span><span class="authstat__i"><i class="authstat__d authstat__d--off" />已失效 <b>{{ expiredCount }}</b> 个</span><span class="authstat__i"><i class="authstat__d authstat__d--off" />已取消 <b>{{ cancelledCount }}</b> 个</span></div><button class="btn-modal-primary account-add-auth" :disabled="!user.authorizationAccess" @click="open({ modal: 'add' })"><AccountIcon name="plus" /> 添加新授权</button></div>
     <div v-if="loading" class="nodata" role="status">正在加载授权账户…</div>
     <div v-else-if="loadError" class="nodata"><p>{{ loadError }}</p><button class="obtn mt-[18px]" @click="load">重新加载</button></div>
-    <div v-else-if="!accounts.length" class="nodata"><span class="nodata__ic"><AccountIcon name="douyin" /></span><p class="nodata__t">暂无广告账户授权</p><p class="nodata__d">添加授权后即可管理账户与投放计划</p></div>
+    <div v-else-if="!accounts.length" class="nodata"><span class="nodata__ic"><AccountIcon name="douyin" /></span><p class="nodata__t">暂无广告账户授权</p><p class="nodata__d">绑定后即可查看广告账户和投放数据</p></div>
     <div v-else class="mt-[4px]">
       <div v-for="(account, index) in accounts" :key="account.accountId" class="authrow">
         <span class="authrow__ic" :class="!active(account) ? 'authrow__ic--pink' : index % 2 ? 'authrow__ic--teal' : 'authrow__ic--orange'"><AccountIcon name="douyin" /></span>
         <div class="min-w-0"><div class="authrow__hd"><p class="authrow__n">{{ account.accountName }}</p><span class="authbadge" :class="active(account) ? 'authbadge--valid' : 'authbadge--expired'">{{ status(account) }}</span></div><p class="authrow__m">账号ID：{{ account.advertiserId }} · {{ scope(account) }}</p></div>
         <div class="account-auth-meta"><div class="authrow__d"><p class="authrow__dv">{{ time(account.authorizedAt) }}</p><p class="authrow__dk">授权时间</p></div><div class="authrow__ops">
           <button class="obtn" @click="open({ detail: account.accountId })">详情</button>
-          <button v-if="active(account)" class="obtn" :disabled="!user.paidAccess || !!busyId" @click="refresh(account)">{{ busyId === account.accountId ? '刷新中' : '刷新' }}</button><button v-else class="obtn obtn--primary" :disabled="!user.paidAccess" @click="open({ modal: 'add' })">重新授权</button>
+          <button v-if="active(account)" class="obtn" :disabled="!user.authorizationAccess || !!busyId" @click="refresh(account)">{{ busyId === account.accountId ? '刷新中' : '刷新' }}</button><button v-else class="obtn obtn--primary" :disabled="!user.authorizationAccess" @click="open({ modal: 'add' })">重新授权</button>
           <button class="obtn obtn--danger" :disabled="!!busyId" @click="open(active(account) ? { cancel: account.accountId } : { del: account.accountId })">{{ active(account) ? '取消' : '删除' }}</button>
         </div></div>
       </div>
@@ -30,7 +30,7 @@
     <p class="authorization-boundaries__note"><AccountIcon name="info-line" /><span>你可以随时取消授权。取消后，拾个向将停止该账户的投放管理；平台上的广告仍可能继续运行并产生费用，需要你自行查看和管理。</span></p>
   </section>
   </details>
-  <AuthorizationAddDialog v-if="route.query.modal === 'add' && user.paidAccess" :busy="authorizing" :overview="overview" :protected-count="bindings.filter(a=>a.status==='RELEASING').length" :error="error" :can-demo="user.me?.mockQianchuan && user.paidAccess" @close="close" @authorize="authorize" />
+  <AuthorizationAddDialog v-if="route.query.modal === 'add' && user.authorizationAccess" :busy="authorizing" :overview="overview" :protected-count="bindings.filter(a=>a.status==='RELEASING').length" :error="error" :can-demo="user.me?.mockQianchuan && user.authorizationAccess" @close="close" @authorize="authorize" />
   <AccountModal v-else-if="detail" title="授权详情" expanded :busy="!!busyId" @close="close">
     <div class="authdet__hd"><span class="authrow__ic authrow__ic--orange"><AccountIcon name="douyin" /></span><div class="min-w-0"><p class="authrow__n">{{ detail.accountName }}</p><p class="authrow__m">{{ scope(detail) }}</p></div><span class="authbadge ml-auto" :class="active(detail) ? 'authbadge--valid' : 'authbadge--expired'">{{ status(detail) }}</span></div>
     <p v-if="detailLoading" class="authorization-detail-loading" role="status">正在读取授权身份信息…</p>
@@ -47,7 +47,7 @@
     <section v-if="detailInfo" class="authorization-credentials" aria-label="授权凭证获取情况"><h3>授权凭证获取情况</h3><p><i :class="{ received: detailInfo.accessTokenStored }" />访问凭证：{{ detailInfo.accessTokenStored ? '已获取并加密保存' : '未获取真实凭证' }}</p><p><i :class="{ received: detailInfo.refreshTokenStored }" />刷新凭证：{{ detailInfo.refreshTokenStored ? '已获取并加密保存' : '未获取真实凭证' }}</p></section>
     <p v-if="error" class="account-error" role="alert">{{ error }}</p>
     <p class="modal__desc">权限由平台授权结果决定，刷新不会扩大权限。已取消的账户需要重新完成平台授权。</p>
-    <template #footer><button class="btn-modal-ghost" :disabled="!!busyId" @click="close">关闭</button><button v-if="active(detail)" class="btn-modal-primary" :disabled="!user.paidAccess || !!busyId" @click="refresh(detail)">{{ busyId ? '刷新中…' : '刷新授权状态' }}</button><button v-else class="btn-modal-primary" :disabled="!user.paidAccess" @click="open({ modal: 'add' })">重新授权</button></template>
+    <template #footer><button class="btn-modal-ghost" :disabled="!!busyId" @click="close">关闭</button><button v-if="active(detail)" class="btn-modal-primary" :disabled="!user.authorizationAccess || !!busyId" @click="refresh(detail)">{{ busyId ? '刷新中…' : '刷新授权状态' }}</button><button v-else class="btn-modal-primary" :disabled="!user.authorizationAccess" @click="open({ modal: 'add' })">重新授权</button></template>
   </AccountModal>
   <AuthorizationCancelDialog v-else-if="target && route.query.cancel" :key="target.accountId" :account-name="target.accountName" :busy="!!busyId" :error="error" @close="close" @confirm="confirm" />
   <AccountModal v-else-if="route.query.cancel && !loading" title="暂时无法解除绑定" :description="loadError || '未找到本人可操作的账户，请核对当前服务和绑定状态。'" @close="close">
@@ -86,7 +86,7 @@ const loading = ref(true), loadError = ref(''), error = ref(''), busyId = ref(''
 const detailInfo = ref<AccountAuthorizationDetail | null>(null), detailLoading = ref(false), detailError = ref('');
 let detailRequest = 0;
 function active(account: AccountVo) { return account.credentialSource !== 'MOCK' && account.status === 'ACTIVE' && (!account.refreshExpiresAt || new Date(account.refreshExpiresAt).getTime() > Date.now()); }
-function status(account: AccountVo) { return account.status === 'MEMBER_SUSPENDED' ? '待本人重新授权' : account.credentialSource === 'MOCK' ? '演示账户' : account.status === 'UNBOUND' ? '已取消' : active(account) ? '授权有效' : account.status === 'ACTIVE' ? '已过期' : '已失效'; }
+function status(account: AccountVo) { return account.status === 'MEMBER_SUSPENDED' ? '待本人重新授权' : account.credentialSource === 'MOCK' ? '演示账户' : account.status === 'UNBOUND' ? '已取消' : active(account) ? (user.authorizationAccess ? '授权有效' : '服务已到期') : account.status === 'ACTIVE' ? '已过期' : '已失效'; }
 function scope(account: AccountVo) { return account.platform === 'LOCAL' ? '本地推' : '全域投放'; }
 const activeCount = computed(() => accounts.value.filter(active).length);
 const cancelledCount = computed(() => accounts.value.filter(a => a.credentialSource !== 'MOCK' && a.status === 'UNBOUND').length);
@@ -123,7 +123,7 @@ const scopes = [
   { icon: 'wallet', title: '资金与预算边界', emphasis: '不进行充值或转账。', description: '广告投放仍会产生费用，由媒体平台收取；我会按你确认的预算和托管规则执行。' },
 ];
 watch(() => route.fullPath, () => { error.value = ''; });
-function open(query: Record<string, string>) { if (query.modal === 'add' && !user.paidAccess) return; void router.push({ path: '/accounts', query: { tab: 'oauth', ...query } }); }
+function open(query: Record<string, string>) { if (query.modal === 'add' && !user.authorizationAccess) return; void router.push({ path: '/accounts', query: { tab: 'oauth', ...query } }); }
 function close() { if (!busyId.value && !authorizing.value)
     void router.push({ path: '/accounts', query: { tab: 'oauth' } }); }
 let loadingInitial = true;
@@ -139,7 +139,7 @@ catch {
 finally {
     loading.value = false;
 } }
-async function refresh(account: AccountVo) { if (!user.paidAccess || busyId.value || !active(account))
+async function refresh(account: AccountVo) { if (!user.authorizationAccess || busyId.value || !active(account))
     return; busyId.value = account.accountId; try {
     await refreshAccount(account.accountId);
     await load();
@@ -152,10 +152,11 @@ catch (e) {
 finally {
     busyId.value = '';
 } }
-async function authorize(demo: boolean) { if (!user.paidAccess || authorizing.value)
+async function authorize(demo: boolean) { if (!user.authorizationAccess || authorizing.value)
     return; authorizing.value = true; error.value = ''; try {
     if (demo) {
         await mockBind();
+        await user.loadMe();
         await load();
         authorizing.value = false;
         close();

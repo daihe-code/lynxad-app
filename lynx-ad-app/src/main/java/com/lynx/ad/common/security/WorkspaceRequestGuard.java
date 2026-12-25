@@ -30,16 +30,27 @@ public class WorkspaceRequestGuard implements HandlerInterceptor,WebMvcConfigure
         var member=access.current();
         access.requirePersonal(member);
         TenantContext.set(principal.withMemberRole(member.role()));
-        if (entitlements!=null && requiresPaid(request.getMethod(),path)) entitlements.requirePaid(TenantContext.requireTenantId());
+        if (entitlements!=null) {
+            String method=request.getMethod();
+            if (requiresAuthorization(method,path)) entitlements.requireAuthorization(TenantContext.requireTenantId());
+            else if (requiresPaid(method,path)) entitlements.requirePaid(TenantContext.requireTenantId());
+        }
         return true;
     }
 
+    static boolean requiresAuthorization(String method,String path) {
+        if ("GET".equals(method)) return path.equals("/api/v1/identity/oauth/url");
+        return "POST".equals(method) && (path.matches("/api/v1/identity/oauth/sessions/[^/]+/(bind|retry)")
+                || path.equals("/api/v1/identity/oauth/accounts/mock-bind")
+                || path.matches("/api/v1/identity/accounts/[^/]+/refresh"));
+    }
+
     static boolean requiresPaid(String method,String path) {
-        if ("GET".equals(method)) return path.equals("/api/v1/identity/oauth/url")
-                || path.equals("/api/v1/delivery/creation/products/suggestions");
+        if ("GET".equals(method)) return path.equals("/api/v1/delivery/creation/products/suggestions")
+                || path.matches("/api/v1/delivery/plans/[^/]+/(optimization|control-tasks)(/.*)?")
+                || path.equals("/api/v1/optimization/statuses");
         if ("HEAD".equals(method) || "OPTIONS".equals(method)) return false;
         if (path.startsWith("/api/v1/identity/oauth/")) return !path.equals("/api/v1/identity/oauth/callback");
-        if (path.matches("/api/v1/identity/accounts/[^/]+/refresh")) return true;
         if (path.startsWith("/api/v1/catalog/") || path.equals("/products/select")) return true;
         if (path.equals("/plans") || path.startsWith("/plans/") || path.startsWith("/api/v1/delivery/")
                 || path.startsWith("/api/v1/creative/") || path.startsWith("/creatives/")

@@ -20,6 +20,8 @@ public class TokenRefreshJob {
     private final InboxCommandService inboxCommandService;
     private final OauthCommandService commandService;
     private final TokenRefreshPolicy policy = new TokenRefreshPolicy();
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lynx.ad.modules.billing.application.EntitlementQueryService entitlements;
 
     public TokenRefreshJob(
             OauthAccountRepository repository,
@@ -36,7 +38,7 @@ public class TokenRefreshJob {
         Instant deadline = now.plus(OauthAccount.REFRESH_LEAD);
         for (OauthAccount account : repository.findDueRefresh(deadline)) {
             if (commandService.liveAuthorizationEnabled() && account.grantId() == null) continue;
-            if (!policy.due(account, now)) {
+            if (!policy.due(account, now) || !entitlements.authorization(account.tenantId()).usable()) {
                 continue;
             }
             try {

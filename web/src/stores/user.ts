@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, onScopeDispose, ref } from "vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
 import { initializeAccount, fetchMe, logoutApi, passwordLogin, smsLogin, welcomeStatus, acknowledgeWelcome, type CurrentUser } from "@/features/tenant/authApi";
 import { loginLandingPath } from "@/features/identity/oauthApi";
 import { workspaceUseAllowed } from "@/features/billing/workspaceAccess";
@@ -28,7 +28,40 @@ export const useUserStore = defineStore("user", () => {
   const isLoggedIn = computed(() => Boolean(token.value));
   const demoMode = computed(() => Boolean(me.value?.demoMode));
   const trialActive = computed(() => !!me.value?.trialActive);
-  const paidAccess = computed(() => workspaceUseAllowed(me.value));
+  // Invalidate cached permissions at the boundary, including tabs left open overnight.
+  const clock = ref(Date.now());
+  const refreshClock = () => { clock.value = Date.now(); };
+  watch(me, (current, _, cleanup) => {
+    let timer: number;
+    function schedule() {
+      refreshClock();
+      const ends = [current?.periodStart, current?.periodEnd, current?.qianchuanAccess?.expiresAt]
+        .map(value => Date.parse(value || '')).filter(t => t > clock.value);
+      if (ends.length) timer = window.setTimeout(schedule, Math.min(Math.min(...ends) - clock.value, 2_000_000_000));
+    }
+    schedule();
+    cleanup(() => window.clearTimeout(timer));
+  }, { flush: 'sync' });
+  window.addEventListener('focus', refreshClock);
+  onScopeDispose(() => window.removeEventListener('focus', refreshClock));
+  const paidAccess = computed(() => workspaceUseAllowed(me.value, clock.value));
+  const authorizationAccess = computed(() => {
+    const auth = me.value?.qianchuanAccess;
+    return paidAccess.value || auth?.status === 'ELIGIBLE' ||
+      (auth?.status === 'ACTIVE' && Date.parse(auth.expiresAt || '') > clock.value);
+  });
+  const authorizationHint = computed(() => {
+    if (paidAccess.value) return '';
+    const auth = me.value?.qianchuanAccess;
+    if (auth?.status === 'ELIGIBLE') return '首次绑定千川账户后可免费查看 3 天，购买套餐后可投放和制作素材。';
+    if (auth?.status === 'ACTIVE' && authorizationAccess.value) {
+      const end = new Date(auth.expiresAt!).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+      return '千川免费查看至 ' + end + '（北京时间），购买套餐后可投放和制作素材。';
+    }
+    return auth?.status === 'EXPIRED' || auth?.status === 'ACTIVE'
+      ? '3 天免费授权已到期，购买套餐后可继续使用千川授权。'
+      : '请购买或续订套餐后使用千川授权。';
+  });
 
   function persist(next: string) {
     token.value = next;
@@ -107,6 +140,8 @@ export const useUserStore = defineStore("user", () => {
     demoMode,
     trialActive,
     paidAccess,
+    authorizationAccess,
+    authorizationHint,
     loginBySms,
     loginByPassword,
     loadMe,

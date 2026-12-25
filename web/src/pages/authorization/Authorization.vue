@@ -35,7 +35,7 @@
                   stroke-linejoin="round"
                 />
               </svg>
-              授权后，拾个向即可为你管理广告投放。
+              {{ user.paidAccess ? '授权后，拾个向即可为你管理广告投放。' : user.authorizationHint }}
             </p>
             <p class="hero__check">
               <svg
@@ -388,7 +388,7 @@
                   stroke-linejoin="round"
                 />
               </svg>
-              授权后，拾个向即可为你管理广告投放。
+              {{ user.paidAccess ? '授权后，拾个向即可为你管理广告投放。' : user.authorizationHint }}
             </p>
             <p class="hero__check">
               <svg
@@ -746,7 +746,7 @@
                   stroke-linejoin="round"
                 />
               </svg>
-              授权后，拾个向即可为你管理广告投放。
+              {{ user.paidAccess ? '授权后，拾个向即可为你管理广告投放。' : user.authorizationHint }}
             </p>
             <p class="hero__check">
               <svg
@@ -1092,7 +1092,7 @@
                   stroke-linejoin="round"
                 />
               </svg>
-              授权后，拾个向即可为你管理广告投放。
+              {{ user.paidAccess ? '授权后，拾个向即可为你管理广告投放。' : user.authorizationHint }}
             </p>
             <p class="hero__check">
               <svg
@@ -1509,6 +1509,7 @@ async function verify() {
     verified.value = accounts.value.some((a) => hasQianchuanAuthorization([a])
       && (!bindingSession.value || bindingSession.value.boundAccountIds.includes(a.accountId)));
     if (verified.value && bindingSession.value) {
+      await user.loadMe();
       const destination = bindingSession.value.returnPath === '/accounts?tab=oauth' ? '/accounts?tab=oauth' : '/campaigns';
       await router.replace(destination);
     }
@@ -1520,6 +1521,7 @@ async function verify() {
 }
 async function begin() {
   if (busy.value) return;
+  if (!user.authorizationAccess) { await router.replace("/subscription"); return; }
   busy.value = true;
   try {
     const result = await oauthUrl("QIANCHUAN");

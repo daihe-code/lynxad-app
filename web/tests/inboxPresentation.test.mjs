@@ -218,6 +218,18 @@ test('filter categories preserve business labels and destinations', () => {
   assert.equal(presentation.inboxPresentation(message('c', 'CREATIVE_READY')).category, '素材');
 });
 
+test('免费授权提醒去购买套餐，低余额提醒去充值，不误报千川凭证失效', () => {
+  const auth=message('trial','QIANCHUAN_TRIAL_EXPIRING');
+  const low=message('balance','POINTS_LOW_BALANCE');
+  assert.equal(presentation.inboxPresentation(auth,'owner').action,'购买套餐');
+  assert.deepEqual(presentation.billingReminderRoute(auth,'owner'),{path:'/subscription'});
+  assert.equal(presentation.billingReminderRoute(auth,null),null);
+  assert.equal(presentation.inboxReminder(auth).kind,'notice');
+  assert.equal(presentation.filterCategory(low),'points');
+  assert.equal(presentation.inboxPresentation(low,'owner').destination,'pointRecharge');
+  assert.equal(presentation.inboxPresentation(low,null).destination,null);
+});
+
 test('套餐提醒只给所有者手动续订入口，积分提醒打开对应批次', () => {
   const renewal=message('plan','BILLING_PLAN_EXPIRING');
   const batch={...message('batch','POINTS_BATCH_EXPIRING'),bizId:'374fa7a2-5878-4a10-8b01-2826b0b25369'};

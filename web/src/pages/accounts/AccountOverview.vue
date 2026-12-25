@@ -6,8 +6,9 @@
         <div class="av4-inline av4-between">
           <h2>先选一份适合你的套餐</h2><span class="av4-badge av4-badge--neutral">尚未开通套餐</span>
         </div>
-        <p class="av4-muted">选择套餐后即可绑定广告账户。</p>
+        <p class="av4-muted">{{ user.authorizationHint }}</p>
         <div class="av4-inline">
+          <router-link v-if="user.authorizationAccess" class="av4-button" to="/accounts?tab=oauth&modal=add">绑定我的账户</router-link>
           <router-link class="av4-button av4-button--primary" to="/subscription">选择套餐</router-link>
           <router-link class="av4-button" :to="accountSecurityPath">个人信息与安全</router-link>
         </div>
@@ -21,7 +22,7 @@
               <p class="av4-muted">个人服务</p>
             </div>
           </div>
-          <span class="av4-badge" :class="{'av4-badge--ok':user.paidAccess}">{{ user.paidAccess?'订阅有效':'订阅已到期或暂停' }}</span>
+          <span class="av4-badge" :class="{'av4-badge--ok':user.paidAccess}">{{ user.paidAccess?'订阅有效':user.authorizationAccess?'千川免费查看':user.me?.qianchuanAccess?.status==='EXPIRED'?'免费授权已到期':'订阅已到期或暂停' }}</span>
         </div>
         <div class="overview-metrics overview-metrics--personal">
           <div v-for="metric in metrics" :key="metric.label">
@@ -40,7 +41,7 @@
       </section>
       <div v-if="!unopened" class="av4-grid">
         <section class="av4-card">
-          <div class="av4-card-head"><h2>{{ firstBinding ? '添加第一个广告账户' : '我的广告账户' }}</h2><router-link v-if="user.paidAccess" class="av4-button" :to="{path:'/accounts',query:{tab:'oauth',modal:'add'}}">{{ firstBinding?'绑定我的账户':'自行绑定' }}</router-link></div>
+          <div class="av4-card-head"><h2>{{ firstBinding ? '添加第一个广告账户' : '我的广告账户' }}</h2><router-link v-if="user.authorizationAccess" class="av4-button" :to="{path:'/accounts',query:{tab:'oauth',modal:'add'}}">{{ firstBinding?'绑定我的账户':'自行绑定' }}</router-link></div>
           <p v-if="bindError" class="av4-error" role="status">{{ bindError }}</p>
           <p v-else-if="firstBinding" class="av4-muted">绑定后可在“广告投放”中创建计划。广告媒体费用由平台另行收取。</p>
           <p v-else-if="!ownAccounts.length" class="av4-muted">暂无本人绑定的广告账户</p>
@@ -60,7 +61,7 @@
           <div v-if="periodEnd" class="av4-callout overview-note">
             <AccountIcon name="sparkle" />
             <span v-if="user.paidAccess">订阅有效期至 {{ periodEnd }}，周期积分到期不结转。</span>
-            <span v-else>订阅截止时间：{{ periodEnd }}。积分有效期以实际发放批次为准。</span>
+            <span v-else>{{ user.authorizationHint }}</span>
           </div>
         </section>
       </div>
@@ -91,7 +92,7 @@ const periodEnd=computed(()=>subscriptionEndLabel(user.me?.periodEnd));
 const person=computed(()=>user.me?.nickname||maskedPhone(user.me?.phone));
 const ownAccounts=computed(()=>accounts.value.filter(a=>a.bound_user_id===user.me?.userId&&a.status!=='RELEASED'));
 const unopened=computed(()=>!user.paidAccess&&!user.me?.subscriptionPlanCode&&!bindError.value&&!accounts.value.length&&!overview.value?.accountsUsed);
-const firstBinding=computed(()=>!loading.value&&!bindError.value&&!ownAccounts.value.length&&user.paidAccess);
+const firstBinding=computed(()=>!loading.value&&!bindError.value&&!ownAccounts.value.length&&user.authorizationAccess);
 const n=(v?:number)=>v==null?'—':Number(v).toLocaleString('zh-CN',{maximumFractionDigits:4});
 interface Metric {label:string;value:string;suffix?:string;to?:string;detail?:string;cta?:string;accent?:boolean}
 const metrics=computed<Metric[]>(()=>{

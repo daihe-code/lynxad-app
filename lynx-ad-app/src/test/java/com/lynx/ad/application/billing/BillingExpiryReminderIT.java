@@ -41,10 +41,10 @@ class BillingExpiryReminderIT extends AbstractContainerIT {
     @Autowired BillingExpiryReminders reminders;
 
     @Test void paidPlanAndAvailableExpiringLotsGetOneNoticeWithReadAndAccountIsolation() throws Exception {
-        var now=Instant.now().truncatedTo(ChronoUnit.SECONDS);var account=tenant();var other=tenant();
+        var now=Instant.now().atZone(ZoneId.of("Asia/Shanghai")).withHour(13).truncatedTo(ChronoUnit.HOURS).toInstant();var account=tenant();var other=tenant();
         var owner=member(account,"13901009501",MemberRole.OWNER);
         var outsider=member(other,"13901009504",MemberRole.OWNER);
-        var end=now.plus(7,ChronoUnit.DAYS);legacy(account,now,end,false,5500);
+        var end=now.plus(3,ChronoUnit.DAYS);legacy(account,now,end,false,5500);
         var monthEnd=now.plus(3,ChronoUnit.DAYS);String monthly=batch(account,"SUBSCRIPTION",monthEnd,"42.5000");
         String recharge=batch(account,"RECHARGE",now.plus(2,ChronoUnit.DAYS),"12.25");
         batch(account,"LEGACY",null,"100");batch(account,"RECHARGE",monthEnd,"0");
@@ -82,7 +82,7 @@ class BillingExpiryReminderIT extends AbstractContainerIT {
     }
 
     @Test void annualExpiryUsesContractEndAndPaidNextPeriodNeverPromptsAnotherPayment() throws Exception {
-        var now=Instant.now().truncatedTo(ChronoUnit.SECONDS);var ending=now.plus(5,ChronoUnit.DAYS);
+        var now=Instant.now().atZone(ZoneId.of("Asia/Shanghai")).withHour(13).truncatedTo(ChronoUnit.HOURS).toInstant();var ending=now.plus(2,ChronoUnit.DAYS);
         var a=tenant();var queued=tenant();var manualReview=tenant();var unpaid=tenant();var legacyAuto=tenant();
         var endingOwner=member(a,"13901009505",MemberRole.OWNER);var queuedOwner=member(queued,"13901009506",MemberRole.OWNER);
         var reviewOwner=member(manualReview,"13901009507",MemberRole.OWNER);var unpaidOwner=member(unpaid,"13901009508",MemberRole.OWNER);
@@ -102,7 +102,7 @@ class BillingExpiryReminderIT extends AbstractContainerIT {
     }
 
     private String tenant(){String t=id();jdbc.update("INSERT INTO sys_tenant(id,name) VALUES(?,'隔离到期提醒团队')",t);
-        jdbc.update("INSERT INTO point_wallet(tenant_id) VALUES(?)",t);return t;}
+        jdbc.update("INSERT INTO point_wallet(tenant_id,available) VALUES(?,1000)",t);return t;}
     private String member(String tenant,String phone,MemberRole role){String user=id();
         jdbc.update("INSERT INTO sys_user(id,phone) VALUES(?,?)",user,phone);
         jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,membership_id,member_role) VALUES(?,?,?,?)",tenant,user,id(),role.name());

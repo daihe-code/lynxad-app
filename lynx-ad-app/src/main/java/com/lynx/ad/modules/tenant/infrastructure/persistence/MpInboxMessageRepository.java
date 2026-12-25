@@ -75,7 +75,7 @@ public class MpInboxMessageRepository implements InboxMessageRepository {
 
     @Override
     public int markAllRead(TenantId tenantId, Instant before) {
-        return markAllRead(tenantId,before,Set.of(PLAN_NOTICE,POINT_NOTICE));
+        return markAllRead(tenantId,before,Set.of(PLAN_NOTICE,POINT_NOTICE,LOW_NOTICE,AUTH_NOTICE));
     }
 
     @Override

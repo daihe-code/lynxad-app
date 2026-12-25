@@ -33,7 +33,7 @@ public class InboxCommandService {
     @org.springframework.beans.factory.annotation.Autowired public void deliveryJob(InboxDeliveryJob value){deliveries=value;}
     private WorkspaceAccess workspace;
     @org.springframework.beans.factory.annotation.Autowired public void workspaceAccess(WorkspaceAccess value){workspace=value;}
-    private static final Set<String> BILLING_NOTICES=Set.of(PLAN_NOTICE,POINT_NOTICE);
+    private static final Set<String> BILLING_NOTICES=Set.of(PLAN_NOTICE,POINT_NOTICE,LOW_NOTICE,AUTH_NOTICE);
 
     public InboxCommandService(InboxMessageRepository repository, AuditRecorder auditRecorder) {
         this.repository = repository;
@@ -87,7 +87,7 @@ public class InboxCommandService {
         try {
             var member=workspace.current();
             if(member.role()==MemberRole.OWNER)return Set.of();
-            if(member.roles().contains(MemberRole.FINANCE))return Set.of(PLAN_NOTICE);
+            if(member.roles().contains(MemberRole.FINANCE))return Set.of(PLAN_NOTICE,AUTH_NOTICE);
         } catch(BizException revoked){/* Expired or revoked membership cannot see billing reminders. */}
         return BILLING_NOTICES;
     }

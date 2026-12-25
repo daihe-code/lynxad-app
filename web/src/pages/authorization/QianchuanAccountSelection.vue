@@ -1,7 +1,7 @@
 <template>
   <section class="qc-binding" :aria-busy="busy">
     <div class="qc-binding__head"><span class="qc-binding__badge">巨量千川</span><h1>{{ review?'确认绑定 · 3/3':'选择要绑定的广告账户 · 2/3' }}</h1><p v-if="review">请确认本人、服务归属及积分来源后启用。</p><p v-else>授权凭证已安全保存。请选择本拾个向账户需要管理的千川广告账户。</p></div>
-    <p class="qc-binding__hint">当前套餐最多绑定 {{ data.accountLimit }} 个广告账户。重新授权会更新原绑定，保留历史投放计划。</p>
+    <p class="qc-binding__hint">当前最多绑定 {{ data.accountLimit }} 个广告账户。重新授权会更新原绑定，保留历史投放计划。</p>
     <p v-if="error || data.message" class="qc-binding__error" role="alert">{{ error || data.message }}</p>
     <div v-if="data.status === 'DISCOVERY_FAILED'" class="qc-binding__empty"><p>账户信息暂未同步完成，点击重试即可继续，无需重复授权。</p><button class="qc-primary" :disabled="busy" @click="retry">{{ busy ? '同步中…' : '重新同步账户' }}</button></div>
     <div v-else-if="review" class="qc-review">
@@ -24,7 +24,7 @@
         <input v-model.trim="search" type="search" placeholder="搜索账户名称 / ID" aria-label="搜索账户名称或 ID">
       </div>
       <p v-if="!visible.length" role="status">{{ data.accounts.length?'未找到匹配的广告账户':'当前身份下没有可绑定账户' }}</p>
-      <label v-for="account in visible" :key="account.advertiserId" class="qc-binding__account" :class="{ selected: selected.includes(account.advertiserId) }"><input v-model="selected" type="checkbox" :value="account.advertiserId" :disabled="busy" /><span><strong>{{ account.accountName }}</strong><small>{{ pathOf(account) }} · 广告账户 ID：{{ account.advertiserId }}</small></span></label>
+      <label v-for="account in visible" :key="account.advertiserId" class="qc-binding__account" :class="{ selected: selected.includes(account.advertiserId) }"><input v-model="selected" type="checkbox" :value="account.advertiserId" :disabled="busy || (selected.length >= data.accountLimit && !selected.includes(account.advertiserId))" /><span><strong>{{ account.accountName }}</strong><small>{{ pathOf(account) }} · 广告账户 ID：{{ account.advertiserId }}</small></span></label>
     </div>
     <div v-if="review" class="qc-binding__footer">
       <button class="qc-secondary" :disabled="busy" @click="review=false;confirmed=false;error=''">上一步</button>

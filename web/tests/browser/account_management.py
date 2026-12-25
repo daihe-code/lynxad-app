@@ -1,6 +1,7 @@
 """Account v4 against a local production build. No external requests or real credentials."""
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -16,7 +17,7 @@ def edge_checks(browser):
     visit(page, 'workspace', '账户概览')
     expect(page.locator('.overview')).to_contain_text('订阅已到期或暂停')
     visit(page, 'oauth', '广告账户')
-    expect(page.get_by_text('＋ 绑定我的账户')).to_be_disabled()
+    expect(page.get_by_text('＋ 绑定我的账户')).to_have_count(0)
     expect(page.locator('.accounts-list')).to_contain_text('店铺0')
     assert not errors and not writes
     page.close()
@@ -79,7 +80,52 @@ def binding_checks(browser):
     page.close()
 
 
-def setup(browser, paid=True, full=False, expired=False):
+def trial_checks(browser):
+    page, errors, writes = setup(browser, paid=False, trial='ACTIVE')
+    page.clock.install(time=datetime(2098, 12, 31, 23, 59, 30, tzinfo=timezone.utc))
+    visit(page, 'oauth', '广告账户与授权')
+    expect(page.get_by_text('＋ 绑定我的账户')).to_be_enabled()
+    page.clock.fast_forward(31000)
+    expect(page.get_by_text('＋ 绑定我的账户')).to_have_count(0)
+    expect(page.locator('.acct-head')).to_contain_text('3 天免费授权已到期')
+    assert not errors and not writes, (errors,writes)
+    page.close()
+    page, errors, writes = setup(browser)
+    page.clock.install(time=datetime(2098, 12, 31, 23, 59, 30, tzinfo=timezone.utc))
+    page.goto('https://local.test/campaigns')
+    expect(page.get_by_text('继续编辑', exact=True)).to_be_visible()
+    page.clock.fast_forward(31000)
+    expect(page.get_by_text('继续编辑', exact=True)).to_have_count(0)
+    expect(page.get_by_text('计划操作', exact=True)).to_be_visible()
+    page.close()
+    page, errors, writes = setup(browser, paid=False)
+    visit(page, 'oauth', '广告账户与授权')
+    page.get_by_text('＋ 绑定我的账户').click()
+    expect(page.locator('.authorization-add-modal')).to_contain_text('免费查看 3 天')
+    expect(page.get_by_text('前往千川授权')).to_be_enabled()
+    assert not errors and not writes, (errors, writes)
+    page.close()
+    for state in ('ACTIVE','EXPIRED','SUBSCRIPTION_ENDED'):
+        page, errors, writes = setup(browser, paid=state=='SUBSCRIPTION_ENDED', expired=True, trial=state)
+        visit(page, 'oauth', '广告账户与授权')
+        expect(page.get_by_text('＋ 绑定我的账户')).to_have_count(int(state=='ACTIVE'))
+        page.goto('https://local.test/campaigns')
+        def check(label):
+            page.get_by_role('button', name=label, exact=True).first.click()
+            expect(page.locator('.el-message-box')).to_contain_text('购买或续订套餐')
+            page.get_by_text('暂不购买', exact=True).click()
+            expect(page.locator('.el-message-box')).to_be_hidden()
+        for button in ('创建投放计划','盯盘优化','调控工具','计划操作'):
+            check(button)
+        page.goto('https://local.test/campaigns/create')
+        expect(page).to_have_url('https://local.test/campaigns')
+        page.goto('https://local.test/creatives')
+        check('上传素材')
+        check('爆款复刻')
+        assert not errors and all(path.endswith('/plans/sync') and state=='ACTIVE' for _,path in writes), (errors,writes)
+        page.close()
+
+def setup(browser, paid=True, full=False, expired=False, trial=None):
     role='OWNER'
     page = browser.new_page(reduced_motion="reduce", viewport={"width": 1280, "height": 900})
     page.set_default_timeout(3900)
@@ -88,6 +134,8 @@ def setup(browser, paid=True, full=False, expired=False):
     page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
     me = dict(userId=role, memberRole=role, tenantId="sample",
               nickname='测试用户', tenantName='测试服务', phone='13800000000', hasPassword=True)
+    if trial or not paid:
+        me.update(qianchuanAccess=dict(status=trial or 'ELIGIBLE',accountLimit=1,expiresAt=END if trial=='ACTIVE' else START))
     if paid:
         me.update(subscriptionPlanCode="P2", displayPlanName="专业版",
                   subscriptionStatus="EXPIRED" if expired else "ACTIVE", periodStart=START,
@@ -95,7 +143,7 @@ def setup(browser, paid=True, full=False, expired=False):
     bindings = [dict(id=f"account-{i}", account_name=f'店铺{i}', advertiser_id=str(9007199254740993+i),
                      bound_user_id=r, account_role='ADVERTISER', status='ACTIVE', authorization_status='ACTIVE',
                      authorized_at=START, binding_version=1)
-                for i, r in enumerate([role,role])] if paid else []
+                for i, r in enumerate([role,role] if paid else [role])] if paid or trial else []
     summary = dict(name='测试服务', accountsUsed=len(bindings), accountLimit=2 if full else 10, availablePoints=32620)
     oauth = [dict(accountId=a['id'], accountName=a['account_name'], platform='QIANCHUAN', status='ACTIVE',
                   advertiserId=a['advertiser_id'], authorizedByUserId=a['bound_user_id'], awemes=[]) for a in bindings]
@@ -140,9 +188,16 @@ def setup(browser, paid=True, full=False, expired=False):
                          createdAt='2026-11-27T07:12:00Z', result='SUCCESS')
                     for i in range((num-1)*10, min(11, num*10))]
             value = dict(list=rows, total=11, pageNum=num, pageSize=10)
+        elif path.endswith('/notifications'):
+            value = []
+        elif path.endswith('/creative/library'):
+            value = dict(items=[],tabCounts=dict(video=0,image=0,carousel=0),statusCounts=dict(all=0),
+                         pageInfo=dict(page=1,total=0),qianchuanBound=True)
+        elif path.endswith('/plans/sync'):
+            value = dict(accounts=[])
         elif path.endswith('/plans'):
             value = dict(records=[dict(planId='plan', name='只读测试计划', budget=250, todayCost=12.34,
-                                       status='DRAFT', createdAt=START)], total=1, fetchedAt=START)
+                                       status='DRAFT',smartBidType='SMART_BID_CUSTOM',createdAt=START)], total=1, fetchedAt=START)
         elif path.endswith('/oauth/sessions/fixture'):
             value = dict(sessionId='fixture', status='SELECTING', accountLimit=10, accounts=[
                 dict(advertiserId=a['advertiser_id'], accountName=a['account_name'],
@@ -224,6 +279,7 @@ if __name__ == '__main__':
         browser = p.chromium.launch(executable_path=os.getenv('BROWSER_EXECUTABLE'))
         responsive_checks(browser)
         binding_checks(browser)
+        trial_checks(browser)
         personal_checks(browser)
         edge_checks(browser)
         owner_checks(browser)

@@ -19,7 +19,7 @@
               <div class="lsearch"><AssetIcon class="lsearch__ic h-[16px] w-[16px]" name="search" /><input v-model="q" class="lsearch__input" type="search" placeholder="搜索素材名称 / ID" aria-label="搜索素材名称或 ID" @input="searchChanged" @keydown.enter="resetAndReload" /></div>
               <div class="ac-chips" role="group" aria-label="按使用状态筛选"><button v-for="chip in statuses" :key="chip.key" class="ac-chip" type="button" :aria-pressed="status === chip.key" :aria-busy="loading && status === chip.key" @click="pickStatus(chip.key)">{{ chip.label }}<span class="ac-chip__n"><AssetIcon v-if="loading && status === chip.key" name="refresh" class="asset-control-spinner" /><template v-else>{{ data.statusCounts[chip.count] ?? '—' }}</template></span></button></div>
               <div class="ac-bar__r asset-create-actions">
-                <button v-if="type === 'VIDEO'" class="btn-create" type="button" @click="remakeOpen = true">爆款复刻</button>
+                <button v-if="type === 'VIDEO'" class="btn-create" type="button" @click="openRemake">爆款复刻</button>
                 <button class="btn-create" type="button" @click="openModal('upload')"><AssetIcon name="upload" />上传素材</button>
               </div>
             </div>
@@ -52,6 +52,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { storeToRefs } from 'pinia';
+import { useUserStore } from '@/stores/user';
+import { promptPurchase } from '@/features/billing/purchasePrompt';
 import { useRoute, useRouter } from 'vue-router';
 import { useAdvertisingAccountsStore } from '@/stores/advertisingAccounts';
 import { ElMessage } from "element-plus";
@@ -83,7 +85,12 @@ const remakeTask = computed(() => {
   const id = route.query.remakeTask;
   return typeof id === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) ? id : undefined;
 });
-watch(remakeTask, id => { remakeOpen.value = !!id; }, { immediate: true });
+const user = useUserStore();
+function openRemake() {
+  if (!user.paidAccess) return promptPurchase(router, '爆款复刻');
+  remakeOpen.value = true;
+}
+watch(remakeTask, id => { if (id) void openRemake(); else remakeOpen.value = false; }, { immediate: true });
 let refreshOnRemakeClose = false;
 const type = ref<AssetType>("VIDEO"), status = ref<Status>("ALL"), q = ref("");
 const data = shallowRef<LibraryResponse>({ qianchuanBound: true, tabCounts: { video: 0, image: 0, carousel: 0, audio: 0, text: 0 }, statusCounts: { all: 0, used: 0, unused: 0, reviewing: 0, rejected: 0 }, pageInfo: { page: 1, pageSize: 8, total: 0 }, items: [] });
@@ -169,8 +176,18 @@ async function tabKey(event: KeyboardEvent, key: AssetType) {
   if (event.key === "ArrowRight") next = (index + 1) % tabs.length; else if (event.key === "ArrowLeft") next = (index + tabs.length - 1) % tabs.length; else if (event.key === "Home") next = 0; else if (event.key === "End") next = tabs.length - 1; else return;
   event.preventDefault(); pickTab(tabs[next]!.key); await nextTick(); document.getElementById(`asset-tab-${tabs[next]!.key}`)?.focus();
 }
-function openModal(kind: Modal, item?: LibraryItemVo) { previousFocus = document.activeElement as HTMLElement; current.value = item || null; modal.value = kind; }
-function switchModal(kind: Modal) { modal.value = kind; }
+watch(() => user.paidAccess, paid => {
+  if (paid) return;
+  if (remakeOpen.value) closeRemake();
+  if (modal.value === 'upload') void closeModal();
+});
+function openModal(kind: Modal, item?: LibraryItemVo) {
+  if (kind === 'upload' && !user.paidAccess) return promptPurchase(router, '上传素材');
+  previousFocus = document.activeElement as HTMLElement; current.value = item || null; modal.value = kind; }
+function switchModal(kind: Modal) {
+  if (kind === 'upload' && !user.paidAccess) return promptPurchase(router, '上传素材');
+  modal.value = kind;
+}
 async function closeModal() { modal.value = null; current.value = null; await nextTick(); if (previousFocus?.isConnected) previousFocus.focus(); }
 function openDelete() {
   if (loading.value || deleting.value) return;

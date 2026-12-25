@@ -1,9 +1,7 @@
 <template>
   <div class="av4-stack">
-    <section v-if="!loading && !error && !accounts.length && !user.paidAccess && !user.me?.subscriptionPlanCode" class="av4-card av4-stack">
+    <section v-if="!loading && !error && !accounts.length && !user.authorizationAccess" class="av4-card av4-stack">
       <h2>开通后添加广告账户</h2>
-      <p>尚无可用广告账户名额</p>
-      <p class="av4-muted">套餐决定可接入账户数。支付并开通后，你可以自行授权和绑定。</p>
       <div><router-link v-if="user.me?.memberRole==='OWNER'" class="av4-button av4-button--primary" to="/subscription">查看套餐</router-link>
       </div>
     </section>
@@ -36,14 +34,14 @@
               </div></td>
               <td>{{ holder(row) }}</td>
               <td>
-                <span class="av4-badge" :class="serviceState(row)==='服务中'?'av4-badge--ok':'av4-badge--neutral'">{{ serviceState(row) }}</span>
+                <span class="av4-badge" :class="user.authorizationAccess && serviceState(row)==='服务中'?'av4-badge--ok':'av4-badge--neutral'">{{ serviceState(row)==='服务中' && !user.authorizationAccess ? '服务已到期' : serviceState(row) }}</span>
                 <small v-if="row.reusable_at">保护至 {{ time(row.reusable_at) }}</small>
                 <small v-else-if="row.authorized_at">授权于 {{ time(row.authorized_at) }}</small>
               </td>
               <td><span class="av4-badge">本人绑定</span>
-                <small v-if="!user.paidAccess">套餐权益暂不可用</small>
+                <small v-if="!user.authorizationAccess">购买套餐后恢复使用</small>
                 <small v-else-if="serviceState(row)==='待重新授权'">需本人重新授权</small>
-                <small v-else-if="serviceState(row)==='服务中'">素材、创建及投放确认</small>
+                <small v-else-if="serviceState(row)==='服务中'">{{ user.paidAccess ? '素材、创建及投放确认' : '仅可查看' }}</small>
               </td>
               <td><div class="av4-inline">
                 <button type="button" class="av4-link" @click="detail=row">详情</button>
@@ -65,7 +63,7 @@
       <div class="av4-callout"><AccountIcon name="sparkle"/>每个广告账户同时只能绑定一名用户。停止服务或解绑不会暂停平台广告。</div>
     </section>
     <div class="av4-inline"><router-link class="av4-link" to="/accounts?tab=logs">操作记录</router-link>
-      <router-link v-if="!user.paidAccess && user.me?.memberRole==='OWNER'" class="av4-link" to="/subscription">开通套餐后即可绑定广告账户</router-link>
+      <router-link v-if="!user.paidAccess && accounts.length && user.me?.memberRole==='OWNER'" class="av4-link" to="/subscription">查看套餐</router-link>
     </div>
     <AccountModal v-if="rules" title="绑定与查看规则" description="按实际广告账户 ID 识别唯一资源。" @close="rules=false">
       <div class="av4-stack">

@@ -9,7 +9,7 @@
         <el-button class="square-button" :loading="syncing || (readOnlyRole && loading)" aria-label="刷新数据" @click="readOnlyRole ? load() : syncRemote()"><el-icon><Refresh /></el-icon></el-button>
       </div>
     </div>
-    <el-alert v-if="!user.paidAccess" class="trial-alert" type="warning" show-icon :closable="false" title="请开通或续订套餐。历史计划和报表仍可查看。" />
+    <el-alert v-if="!user.paidAccess" class="trial-alert" type="warning" show-icon :closable="false" :title="user.authorizationHint" />
     <el-alert v-if="loadFailed && records.length" type="warning" :closable="false" title="列表加载失败，当前保留上次加载的数据，请重试" /><el-alert v-if="syncWarning" type="warning" show-icon :closable="false" :title="syncWarning" />
     <section class="panel overview" aria-labelledby="overview-title" v-loading="summaryLoading">
       <div class="section-heading"><h2 id="overview-title">广告投放数据概览</h2>
@@ -26,7 +26,7 @@
       <div class="section-heading"><h2 id="plans-title">投放计划列表</h2></div>
       <div class="toolbar" :class="{ expanded: filtersExpanded }">
         <div class="toolbar-left">
-          <el-button v-if="!readOnlyRole" type="primary" :disabled="!user.paidAccess" @click="startCreate"><el-icon><Plus /></el-icon>创建投放计划</el-button>
+          <el-button v-if="!readOnlyRole" type="primary" @click="startCreate"><el-icon><Plus /></el-icon>创建投放计划</el-button>
           <el-input v-model="keyword" class="search-input" clearable placeholder="搜索计划名称 / 商品名称 / 计划ID" aria-label="搜索计划名称或 ID"><template #prefix><el-icon><Search /></el-icon></template></el-input>
           <el-cascader ref="statusPicker" v-model="status" class="status-select" :options="planStatusOptions" :props="{ emitPath: false, checkStrictly: true, expandTrigger: 'click' }" :show-all-levels="false" clearable placeholder="全部状态" aria-label="计划状态" popper-class="campaign-status-menu" @change="closeStatusFilter">
             <template #default="{ data }"><span class="status-option-label" @click="selectStatusLabel(data, $event)">{{ data.label }}</span></template>
@@ -69,7 +69,7 @@
                   <span v-if="isDeleted(row)" class="plan-name" :title="row.name">{{ row.name }}</span>
                   <router-link v-else class="plan-name" :to="insightsLink(row.planId)" :title="row.name">{{ row.name }}</router-link>
                 <div class="plan-id" :title="row.qcPlanId || row.planId">ID：{{ row.qcPlanId || row.planId }}</div>
-                <PlanContentSummary :plan="row" :account="accounts.find(account => account.accountId === row.accountId)" :disabled="isDeleted(row)" :products-link="isDraft(row) && !readOnlyRole ? `/campaigns/${row.planId}/edit?step=1` : `/campaigns/${row.planId}?step=1`" :materials-link="`/campaigns/${row.planId}?step=3`" />
+                <PlanContentSummary :plan="row" :account="accounts.find(account => account.accountId === row.accountId)" :disabled="isDeleted(row)" :products-link="isDraft(row) && !readOnlyRole && user.paidAccess ? `/campaigns/${row.planId}/edit?step=1` : `/campaigns/${row.planId}?step=1`" :materials-link="`/campaigns/${row.planId}?step=3`" />
                 <router-link v-if="!isDeleted(row) && alertsOf(row.planId).length" :to="`/campaigns/${row.planId}`" class="alert-link">{{ alertsOf(row.planId).map(ruleLabel).join(' · ') }}</router-link>
               </td>
               <td><span class="status-pill" :class="planStatusDisplay(row.status,row.qcStatus).group.toLowerCase()" :title="planStatusLabel(row.status, row.qcStatus)"><i></i><span class="status-pill__label">{{ planStatusLabel(row.status, row.qcStatus) }}</span></span><router-link v-if="row.status === 'PENDING_AUDIT' && row.review && row.review.state !== 'WAITING'" class="review-delay-link" :title="row.review.message" :to="`/campaigns/${row.planId}/result`">{{ row.review.state === 'DELAYED' ? '审核等待较久' : '最新结果待查询' }}</router-link></td>
@@ -87,11 +87,15 @@
               </td>
               <td class="schedule-cell"><template v-if="row.startDate"><span class="schedule-range" :title="`${row.startDate} ~ ${row.endDate || '不限'}`">{{ fullDate(row.startDate) }} ~ {{ row.endDate ? fullDate(row.endDate) : '不限' }}</span><small>{{ row.status === 'FINISHED' ? '已结束' : row.endDate ? remainingDays(row.endDate) : '持续投放' }}</small></template><span v-else class="muted">—</span></td>
               <td v-if="!readOnlyRole" class="optimization-cell">
+                <button v-if="!user.paidAccess" class="plan-locked" type="button" @click="promptPurchase(router, '盯盘优化')">盯盘优化</button>
+                <template v-else>
                 <span class="optimization-status" :class="optimizationPresentation(row).tone">{{ optimizationPresentation(row).label }}</span>
                 <button v-if="optimizationPresentation(row).action" type="button" class="optimization-link" @click="openOptimization(row)">{{ optimizationPresentation(row).action }}</button>
+                </template>
               </td>
               <td v-if="toolsColumnVisible" class="tools-cell">
-                <template v-if="hasControlTools(row)">
+                <button v-if="!user.paidAccess" class="plan-locked" type="button" @click="promptPurchase(router, '调控工具')">调控工具</button>
+                <template v-else-if="hasControlTools(row)">
                   <div v-for="tool in tools" :key="tool" class="tool-shortcuts">
                     <button class="tool-name" :disabled="!canManage(row) || !row.canControl" @click="openOperation(tool, row)">{{ tool }}</button>
                     <button class="tool-add" :disabled="!canManage(row) || !row.canControl" :aria-label="`创建${tool}任务 ${row.qcPlanId || row.planId}`" @click="openOperation(tool, row)">+</button>
@@ -100,6 +104,8 @@
                 </template>
               </td>
               <td class="actions-cell">
+                <button v-if="!user.paidAccess" class="plan-locked" type="button" @click="promptPurchase(router, '计划操作')">计划操作</button>
+                <template v-else>
                 <router-link v-if="isDraft(row) && !readOnlyRole" :to="`/campaigns/${row.planId}/edit`">继续编辑</router-link>
                 <span v-else-if="isDeleted(row)" class="muted">已删除</span>
                 <template v-else>
@@ -108,6 +114,7 @@
                   <button v-if="!readOnlyRole && (row.status === 'DELIVERING' || row.status === 'PAUSED')" :class="row.status === 'DELIVERING' ? 'pause-action' : 'enable-action'" :disabled="!canAct(row) || actingId === row.planId" @click="onAct(row)">{{ actingId === row.planId ? '处理中' : row.status === 'DELIVERING' ? '暂停' : '恢复' }}</button>
                 </template>
                 <button type="button" v-if="!readOnlyRole && !isDeleted(row)" class="delete-action" :disabled="!canDelete(row) || !!deletingId || !!actingId || !!transferringId" :aria-label="`删除 ${row.name}`" @click="onDelete(row)">{{ deletingId === row.planId ? '删除中…' : '删除' }}</button>
+                </template>
               </td>
               <td v-for="column in metricColumns" :key="column.field" class="number-cell"><strong :class="{ 'roi-good': column.kind === 'roi' && (row[column.field] ?? 0) > 0 }">{{ column.field === 'costYuan' && row.qcPlanId && row.costYuan == null ? '未同步' : metricText(row[column.field], column.kind, true) }}</strong><small v-if="column.field === 'costYuan' && row.historicalMetrics && row.statisticsDate" class="statistics-date">{{ row.statisticsDate }} 数据</small><small v-else-if="column.field === 'costYuan' && row.costYuan != null && usageStatus(row) === '仅已同步部分'" class="statistics-date">仅已同步部分</small><div v-if="(row[column.field] != null || row.comparison) && !row.historicalMetrics" class="metric-change-line"><MetricDelta v-bind="metricDelta(row, column)" :label="column.label" /></div></td>
             </tr>
@@ -141,6 +148,7 @@ import { getOptimizationStatuses, type PlanOptimizationStatus } from '@/features
 import { hasPlanOptimization, planOptimizationEntryTab, planOptimizationPresentation } from '@/features/delivery/planOptimizationStatus';
 import PlanOptimization from './components/PlanOptimization.vue';
 import { useRoute, useRouter } from 'vue-router';
+import { promptPurchase } from '@/features/billing/purchasePrompt';
 import { ElMessage, type CascaderInstance } from 'element-plus';
 import { ArrowDown, Calendar, Check, DataAnalysis, Download, EditPen, Filter, Operation, Plus, Refresh, Search, Sort, Switch } from '@element-plus/icons-vue';
 import PlanContentSummary from './components/PlanContentSummary.vue';
@@ -179,16 +187,19 @@ const startInOptimizationReview = computed(() => route.query.tab === 'optimizati
 const startInOptimizationSetup = computed(() => route.query.tab === 'optimization-setup');
 const showOptimization = computed(() => route.query.tab === 'optimization' || !!startInOptimizationHistory.value || startInOptimizationCurrent.value || startInOptimizationReview.value || startInOptimizationSetup.value);
 const insightsPlanId = computed(() => !showOptimization.value && typeof route.query.plan === 'string' ? route.query.plan : '');
-const optimizationPlanId = computed(() => showOptimization.value && typeof route.query.plan === 'string' ? route.query.plan : '');
+const optimizationPlanId = computed(() => user.paidAccess && showOptimization.value && typeof route.query.plan === 'string' ? route.query.plan : '');
 const optimizationPlan = computed(() => records.value.find(row => row.planId === optimizationPlanId.value));
 const insightsTab = computed(() => typeof route.query.tab === 'string' ? route.query.tab : 'data');
 const insightsRange = computed<StatisticsRange>(() => typeof route.query.planStart === 'string' && typeof route.query.planEnd === 'string' ? [route.query.planStart, route.query.planEnd] : [...displayedRange.value]);
 function insightsLink(id: string, tab = 'data') { return { path: '/campaigns', query: { ...route.query, plan: id, tab, planStart: displayedRange.value[0], planEnd: displayedRange.value[1] } }; }
 function closeInsights() { const { plan, tab, planStart, planEnd, historyDays: _historyDays, ...query } = route.query; void router.replace({ path: '/campaigns', query }); }
-function setInsightsTab(tab: string) { void router.replace({ query: { ...route.query, tab } }); }
+function setInsightsTab(tab: string) {
+  if (!user.paidAccess && tab === 'controls') return promptPurchase(router, '调控工具');
+  void router.replace({ query: { ...route.query, tab } });
+}
 function setInsightsRange(range: StatisticsRange) { void router.replace({ query: { ...route.query, planStart: range[0], planEnd: range[1] } }); }
 function startCreate() {
-  if (!user.paidAccess) return;
+  if (!user.paidAccess) return promptPurchase(router, '创建投放计划');
   wizard.reset();
   void router.push('/campaigns/create');
 }
@@ -387,6 +398,11 @@ async function refreshInBackground() {
 }
 watch([keyword, status, deliveryPlatform, bidType, createdWithin, pageSize, accountId, sortField, sortDescending, statisticsRange, metricTemplate], () => { pageNum.value = 1; scheduleLoad(); });
 watch(pageNum, scheduleLoad);
+watch(() => user.paidAccess, paid => {
+  if (paid) return;
+  operationOpen.value = confirmOpen.value = deleteOpen.value = quickReportOpen.value = false;
+  if (showOptimization.value || insightsTab.value === 'controls') closeInsights();
+});
 onUnmounted(() => {
   unmounted = true;
   clearTimeout(loadTimer); clearTimeout(autoRefreshTimer); autoRefreshController?.abort();
@@ -422,7 +438,7 @@ async function load(refreshStatistics = false, signal?: AbortSignal) {
       displayedMetricTemplate.value = requestedTemplate;
       try { if (templateStorageKey.value) localStorage.setItem(templateStorageKey.value, requestedTemplate); } catch { /* Storage is optional. */ }
       if (result.statisticsRange) displayedRange.value = [result.statisticsRange.startDate, result.statisticsRange.endDate];
-      if (!readOnlyRole.value) {
+      if (!readOnlyRole.value && user.paidAccess) {
         const statusesTask = loadOptimizationStatuses(result.records, signal);
         if (signal) await statusesTask;
       }
@@ -430,7 +446,7 @@ async function load(refreshStatistics = false, signal?: AbortSignal) {
     finally { if (isCurrent() && !signal) { loading.value = false; summaryLoading.value = false; } }
   })();
   const alertsTask = (async () => {
-    if (readOnlyRole.value) return;
+    if (readOnlyRole.value || !user.paidAccess) return;
     const actions = await listActions(signal).catch(() => signal ? undefined : []);
     if (!isCurrent() || !actions) return;
     const grouped: Record<string, string[]> = {};
@@ -443,6 +459,7 @@ async function load(refreshStatistics = false, signal?: AbortSignal) {
 function queryFilters() { return { keyword: keyword.value, status: status.value, platform: deliveryPlatform.value, bidType: bidType.value, createdWithin: createdWithin.value, accountId: accountId.value, sortField: sortField.value, descending: sortDescending.value, startDate: statisticsRange.value[0], endDate: statisticsRange.value[1], metricTemplate: metricTemplate.value }; }
 async function syncRemote(notify = true) {
   if (syncing.value) return;
+  if (!user.authorizationAccess) return load();
   syncing.value = true;
   try {
     const result = await syncPlans(accountId.value || undefined);
@@ -713,6 +730,8 @@ td { font-size: 13px; line-height: 22px; padding-top: 14px; padding-bottom: 14px
 .number-cell { color: #1a1b2e; }.number-cell small { color: #7c7f99; font-size: 12px; }.number-cell.roi-good { color: #0ba05f; }
 .tools-cell button, .actions-cell button, .actions-cell a { font-size: 13px; line-height: 22px; }.tools-cell button { color: #4e5069; }.tools-cell button span { color: #575cf6; }.actions-cell a, .actions-cell button { color: #4348db; }.actions-cell button.pause-action, .actions-cell button.delete-action { color: #e5484d; }.actions-cell button.enable-action { color: #0ba05f; }.tools-cell button:disabled, .tools-cell button:disabled span, .actions-cell button:disabled { color: #a3a6bb; }
 .tool-shortcuts{display:flex;align-items:center;gap:4px;min-height:26px}.tools-cell .tool-name{width:auto;white-space:nowrap}.tools-cell .tool-report{width:22px;height:24px;justify-content:center;color:#575cf6;border-radius:4px}.tools-cell .tool-report:hover{background:#eeedff}.tool-report .el-icon{font-size:16px}.tools-cell .tool-add{width:18px;justify-content:center;font-size:16px;color:#575cf6}.tools-cell button:focus-visible{outline:2px solid #575cf6;outline-offset:2px}
+.plan-table .plan-locked { color:var(--el-text-color-secondary);background:none;border:none;padding:6px 0;cursor:pointer;font:inherit;font-size:13px; }
+.plan-table .plan-locked:hover,.plan-table .plan-locked:focus-visible { color:var(--el-color-primary); }
 .optimization-cell{vertical-align:top}.optimization-status{display:table;border-radius:5px;padding:1px 8px;font-size:12px;line-height:22px;white-space:nowrap;background:#f0eff7;color:#7c7f99}.optimization-status.success{background:#eaf8ef;color:#26976a}.optimization-status.warning{background:#fff4e4;color:#b27b27}.optimization-status.muted{color:#7c7f99}.optimization-link{display:block;margin-top:7px;padding:0;border:0;background:none;color:#575cf6;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}.optimization-link:hover{color:#4338db}.optimization-link:focus-visible{outline:2px solid #575cf6;outline-offset:3px}
 .muted { color: #7c7f99; }.pager { color: #7c7f99; font-size: 12px; }.pager :deep(.el-pagination__jump) { font-size: 12px; color: #7c7f99; }.column-setting { padding: 14px 0; border-bottom: 1px solid #eeeff4; }.column-setting small { display: block; font-size: 11px; color: #7c7f99; margin-top: 5px; }
 .toolbar.expanded { margin-bottom: 16px; }

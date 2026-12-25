@@ -4,8 +4,8 @@
     <template v-else-if="tab==='logs'" #head-actions>
       <router-link class="av4-button" to="/accounts?tab=workspace">返回概览</router-link>
     </template>
-    <template v-else-if="tab==='oauth' && (user.paidAccess || user.me?.subscriptionPlanCode)" #head-actions>
-      <button class="av4-button av4-button--primary" type="button" :disabled="!user.paidAccess" @click="router.push('/accounts?tab=oauth&modal=add')">＋ 绑定我的账户</button>
+    <template v-else-if="tab==='oauth' && user.authorizationAccess" #head-actions>
+      <button class="av4-button av4-button--primary" type="button" @click="router.push('/accounts?tab=oauth&modal=add')">＋ 绑定我的账户</button>
     </template>
     <AccountOverview v-if="tab==='workspace'" />
     <WorkspaceSettings v-else-if="tab==='workspace-tools'" />

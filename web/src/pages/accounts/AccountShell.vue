@@ -50,7 +50,7 @@ const sideItems = computed(() => menus.value.filter(item => item.sidebar));
 const current = computed(() => menus.value.find(item => item.key === props.active));
 const subtitle = computed(() => {
   if (unopened.value && props.active==='workspace') return '查看服务开通状态，选择适合的套餐。';
-  if (unopened.value && props.active==='oauth') return '当前服务尚未开通，暂无已绑定广告账户。';
+  if (!user.paidAccess && props.active==='oauth') return user.authorizationHint;
   if (unopened.value && props.active==='logs') return '仅展示当前服务真实发生的操作。';
   return current.value?.description;
 });

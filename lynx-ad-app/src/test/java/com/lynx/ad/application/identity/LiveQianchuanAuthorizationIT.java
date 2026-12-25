@@ -48,6 +48,8 @@ class LiveQianchuanAuthorizationIT extends AbstractContainerIT {
         jdbc.update("INSERT INTO sys_user(id,phone,status) VALUES(?,?,'ACTIVE')",user.value(),UUID.randomUUID().toString().substring(0,20));
         jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role) VALUES(?,?,'OWNER')",tenant.value(),user.value());
         when(entitlements.adAccountLimit(any())).thenReturn(2);
+        when(entitlements.requireAuthorization(any())).thenAnswer(i->entitlements.adAccountLimit(i.getArgument(0)));
+        when(entitlements.authorization(any())).thenAnswer(i->new EntitlementQueryService.Authorization("PAID",null,entitlements.adAccountLimit(i.getArgument(0))));
         when(remote.exchangeToken(anyString(),anyString(),anyString())).thenReturn(new TokenBundle("fixture-access","fixture-refresh",Instant.now().plusSeconds(3600),Instant.now().plusSeconds(86400)));
         when(remote.discover(anyString())).thenReturn(List.of(new AuthorizedAdvertiser(advertiser,"Real fixture account","ADVERTISER",null)));
         when(remote.loadAwemes(anyString(),anyString())).thenReturn(List.of());

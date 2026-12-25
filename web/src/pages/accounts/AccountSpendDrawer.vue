@@ -8,7 +8,7 @@
         <div><dt>所属服务</dt><dd>{{ workspaceName || '当前服务' }}</dd></div>
         <div><dt>绑定人</dt><dd>{{ bindingName || '本人' }}</dd></div>
         <div><dt>当前权限</dt><dd><span class="av4-badge" :class="{ 'av4-badge--neutral': !mine }">{{ mine ? '本人绑定' : '只读查看' }}</span></dd></div>
-        <div><dt>服务状态</dt><dd><span class="av4-badge" :class="account.status === 'ACTIVE' ? 'av4-badge--ok' : 'av4-badge--neutral'">{{ state }}</span></dd></div>
+        <div><dt>服务状态</dt><dd><span class="av4-badge" :class="user.authorizationAccess && account.status === 'ACTIVE' ? 'av4-badge--ok' : 'av4-badge--neutral'">{{ state==='服务中' && !user.authorizationAccess ? '服务已到期' : state }}</span></dd></div>
       </dl>
       <section>
         <div class="drawer-row drawer-between"><h3>消耗概况</h3><small class="drawer-muted">广告费用与拾个向积分分别计量</small></div>
@@ -51,7 +51,7 @@
     <template #footer>
       <div class="av4-actions">
         <router-link v-if="mine && state==='服务中'" class="av4-button av4-button--danger" :to="{path:'/accounts',query:{tab:'oauth',cancel:account.id}}" @click="emit('close')">解除本人绑定</router-link>
-        <router-link v-else-if="mine && user.paidAccess && (state==='待重新授权'||account.status==='MEMBER_SUSPENDED')" class="av4-button" to="/accounts?tab=oauth&modal=add" @click="emit('close')">重新授权</router-link>
+        <router-link v-else-if="mine && user.authorizationAccess && (state==='待重新授权'||account.status==='MEMBER_SUSPENDED')" class="av4-button" to="/accounts?tab=oauth&modal=add" @click="emit('close')">重新授权</router-link>
         <el-button class="drawer-close" @click="emit('close')">关闭</el-button>
       </div>
     </template>

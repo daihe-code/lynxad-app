@@ -27,23 +27,21 @@ class BillingGuardTrialIT extends AbstractContainerIT {
     private ObjectMapper mapper;
 
     @Test
-    void activeTrialDoesNotAllowBindingOrPlanCreationUntilSubscribed() throws Exception {
+    void activeTrialAllowsBindingButNotPlanCreationUntilSubscribed() throws Exception {
         String token = BillingItSupport.onboard(mvc, mapper, "13904000005");
-        var deniedBind=BillingItSupport.json(mapper,mvc,MockMvcRequestBuilders.post("/api/v1/identity/oauth/accounts/mock-bind")
+        var freeBind=BillingItSupport.json(mapper,mvc,MockMvcRequestBuilders.post("/api/v1/identity/oauth/accounts/mock-bind")
                 .header("Authorization","Bearer "+token));
-        assertEquals(1904,deniedBind.path("code").asInt());
+        assertEquals(0,freeBind.path("code").asInt(),freeBind.toString());
         var deniedPlan=BillingItSupport.json(mapper,mvc,MockMvcRequestBuilders.post("/api/v1/delivery/plans")
                 .contentType(MediaType.APPLICATION_JSON).content("{}").header("Authorization","Bearer "+token));
         assertEquals(1904,deniedPlan.path("code").asInt());
         BillingFlowHelper.subscribeAndPay(mvc,mapper,token,"PROFESSIONAL");
-        mvc.perform(MockMvcRequestBuilders.post("/api/v1/identity/oauth/accounts/mock-bind")
-                        .header("Authorization", "Bearer " + token))
-                .andReturn();
         JsonNode accounts = BillingItSupport.json(
                 mapper,
                 mvc,
                 MockMvcRequestBuilders.get("/api/v1/identity/oauth/accounts").header("Authorization", "Bearer " + token));
         String accountId = accounts.path("data").get(0).path("accountId").asText();
+        assertEquals(freeBind.path("data").path("accountId").asText(),accountId);
         String awemeId = accounts.path("data").get(0).path("awemes").get(0).path("awemeId").asText();
         JsonNode draft = BillingItSupport.json(
                 mapper,

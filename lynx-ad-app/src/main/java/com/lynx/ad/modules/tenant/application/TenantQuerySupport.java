@@ -28,6 +28,8 @@ public class TenantQuerySupport {
     private final BillingTrialService billingTrialService;
     private final SubscriptionQueryService subscriptionQueryService;
     private final LynxAdProperties properties;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lynx.ad.modules.billing.application.EntitlementQueryService entitlements;
 
     public TenantQuerySupport(
             UserRepository userRepository,
@@ -99,6 +101,7 @@ public class TenantQuerySupport {
                 sub == null ? null : sub.autoRenew(),
                 sub == null ? null : sub.payMethod(),
                 sub == null ? null : sub.status().name(),
-                profile.map(UserProfile::avatarUrl).orElse(null));
+                profile.map(UserProfile::avatarUrl).orElse(null),
+                tenant == null || entitlements == null ? null : entitlements.authorization(tenant.id()));
     }
 }

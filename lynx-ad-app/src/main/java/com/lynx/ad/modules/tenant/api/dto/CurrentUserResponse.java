@@ -32,4 +32,5 @@ public record CurrentUserResponse(
         Boolean autoRenew,
         String payMethod,
         String subscriptionStatus,
-        String avatarUrl) {}
+        String avatarUrl,
+        com.lynx.ad.modules.billing.application.EntitlementQueryService.Authorization qianchuanAccess) {}

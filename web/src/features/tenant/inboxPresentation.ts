@@ -6,7 +6,7 @@ export type InboxFilterCategory = 'system' | 'warning' | 'approval' | 'optimizat
 const isRemake = (type?: string) => type === 'VIDEO_REMAKE_COMPLETED' || type === 'VIDEO_REMAKE_FAILED';
 const isAccountAuthorizationIssue = (type?: string) => type === 'TOKEN_EXPIRED' || type === 'OPTIMIZATION_ACCOUNT_HOLD';
 type PointsAccess = 'owner' | null;
-const pointNotices = new Set(['POINTS_INSUFFICIENT', 'POINTS_CONSUMED', 'POINTS_RECHARGED', 'POINTS_BATCH_EXPIRING']);
+const pointNotices = new Set(['POINTS_INSUFFICIENT', 'POINTS_LOW_BALANCE', 'POINTS_CONSUMED', 'POINTS_RECHARGED', 'POINTS_BATCH_EXPIRING']);
 export const isPointBatchId = (id: unknown): id is string =>
   typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
 
@@ -27,12 +27,14 @@ export function filterInbox(items: InboxMessage[], tab: 'all' | 'unread', catego
 
 export function inboxPresentation(item: InboxMessage, pointsAccess: PointsAccess = null) {
   const type = item.bizType || '';
+  if (type === 'QIANCHUAN_TRIAL_EXPIRING') return { category: '授权', tone: 'warning', action: pointsAccess === 'owner' ? '购买套餐' : '',
+    destination: pointsAccess === 'owner' ? 'subscriptionRenewal' as const : null };
   if (type === 'BILLING_PLAN_EXPIRING') return { category: '订阅', tone: 'warning', action: pointsAccess === 'owner' ? '去手动续订' : '',
     destination: pointsAccess === 'owner' ? 'subscriptionRenewal' as const : null };
   if (type === 'POINTS_BATCH_EXPIRING') return { category: '积分', tone: 'warning', action: pointsAccess === 'owner' ? '查看积分批次' : '',
     destination: pointsAccess === 'owner' ? 'pointBatch' as const : null };
   if (pointNotices.has(type)) {
-    const insufficient = type === 'POINTS_INSUFFICIENT';
+    const insufficient = type === 'POINTS_INSUFFICIENT' || type === 'POINTS_LOW_BALANCE';
     const recharge = pointsAccess === 'owner' && (insufficient || type === 'POINTS_RECHARGED');
     return {
       category: '积分',
@@ -168,7 +170,7 @@ export function inboxDigest(count: number, todos: string[], login: boolean): Inb
 }
 
 export function billingReminderRoute(item: InboxMessage, access: PointsAccess) {
-  if (item.bizType === 'BILLING_PLAN_EXPIRING' && access === 'owner') return { path: '/subscription' };
+  if ((item.bizType === 'BILLING_PLAN_EXPIRING' || item.bizType === 'QIANCHUAN_TRIAL_EXPIRING') && access === 'owner') return { path: '/subscription' };
   if (item.bizType === 'POINTS_BATCH_EXPIRING' && access === 'owner') return { path: '/accounts',
     query: { tab: 'workspace', ...(isPointBatchId(item.bizId) ? { pointBatch: item.bizId } : {}) } };
   return null;

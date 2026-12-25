@@ -43,6 +43,11 @@ export interface CurrentUser {
   autoRenew?: boolean | null;
   payMethod?: string | null;
   subscriptionStatus?: string | null;
+  qianchuanAccess?: {
+    status: 'ELIGIBLE' | 'ACTIVE' | 'EXPIRED' | 'SUBSCRIPTION_ENDED' | 'PAID' | 'UNAVAILABLE';
+    expiresAt?: string | null;
+    accountLimit: number;
+  } | null;
 }
 
 export interface SendSmsResult {

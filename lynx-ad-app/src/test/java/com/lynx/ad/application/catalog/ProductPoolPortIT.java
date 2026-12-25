@@ -69,7 +69,10 @@ class ProductPoolPortIT extends AbstractContainerIT {
             org.mockito.Mockito.when(accounts.findByIdOnly(org.mockito.ArgumentMatchers.any())).thenReturn(java.util.Optional.of(account));
             var encryptor = org.mockito.Mockito.mock(com.lynx.ad.common.crypto.Encryptor.class);
             org.mockito.Mockito.when(encryptor.decrypt(org.mockito.ArgumentMatchers.any())).thenReturn("tok");
-            var facade = new com.lynx.ad.modules.identity.application.QianchuanCredentialFacade(accounts, encryptor);
+            var access=org.mockito.Mockito.mock(com.lynx.ad.modules.billing.application.EntitlementQueryService.class);
+            org.mockito.Mockito.when(access.authorization(account.tenantId())).thenReturn(
+                    new com.lynx.ad.modules.billing.application.EntitlementQueryService.Authorization("PAID",null,5));
+            var facade = new com.lynx.ad.modules.identity.application.QianchuanCredentialFacade(accounts, encryptor, access);
             var live = new com.lynx.ad.modules.catalog.infrastructure.adapter.LiveProductPoolAdapter(rest, props, ocean, facade);
             var items = live.list(account.id(), "aweme");
             assertTrue(items.stream().noneMatch(p -> p.id().value().startsWith("qp0")));
