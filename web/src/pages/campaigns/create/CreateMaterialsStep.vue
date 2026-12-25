@@ -87,7 +87,14 @@
       </div>
       </template>
     </div></section><section v-if="!embedded && !batchRunning" class="panel plan"><div class="plan__pad"><div class="plan__row"><p class="plan__label"><label for="material-plan-name">投放计划名称</label></p><div class="plan__body"><input id="material-plan-name" v-model="planName" class="plan__input" maxlength="30" :disabled="readOnly || contentEditing || busy || running" /><p class="plan__hint">{{ contentEditing ? '本次调整商品与素材，沿用原计划名称和投放目标；保存修改后更新原计划。' : '自动生成，用于后续跟踪查看，可修改。发布前会核对当前商品、标题与素材版本。' }}</p></div></div></div></section></div></main>
-    <CreationFooter :show-draft-save="contentEditing" :plan-status="planStatus" :save-label="contentEditing ? '暂存修改' : '保存草稿'" v-if="!embedded && !readOnly" :plan-name="planName" :busy="busy" :save-disabled="draftSaveDisabled" @back="emit('cancel')" @save="emit('saveDraft')"><template #previous><button v-if="!batchRunning" class="btn-prev" :disabled="busy" @click="emit('prev')">上一步</button></template><button v-if="!batchRunning" class="btn-next-primary" :disabled="busy || (running && !state.batchPreviewReady) || !ready" @click="saveComposition">{{ contentEditing ? '保存修改' : '发布投放' }}</button></CreationFooter>
+    <CreationFooter :show-draft-save="contentEditing" :plan-status="planStatus" :save-label="contentEditing ? '暂存修改' : '保存草稿'" v-if="!embedded && !readOnly" :plan-name="planName" :busy="busy" :save-disabled="draftSaveDisabled" @back="emit('cancel')" @save="emit('saveDraft')">
+      <template v-if="!contentEditing && !busy && !batchRunning && publishHint" #hint>
+        <span role="status">{{ publishHint.message }}</span>
+        <button v-if="publishHint.material" type="button" class="publish-locate" @click="viewAddition(publishHint.material)">定位素材</button>
+      </template>
+      <template #previous><button v-if="!batchRunning" class="btn-prev" :disabled="busy" @click="emit('prev')">上一步</button></template>
+      <button v-if="!batchRunning" class="btn-next-primary" :disabled="busy || (running && !state.batchPreviewReady) || !ready" @click="saveComposition">{{ contentEditing ? '保存修改' : '发布投放' }}</button>
+    </CreationFooter>
     <ReferenceModal v-if="!readOnly && canGenerate && generationOpen" class="generation-dialog" title="选择需要生成素材的商品" :width="1104" :busy="busy || generationSubmitting" @close="deferGeneration">
       <p class="generation-intro">我会为勾选的商品生成投放素材。不需智能生成的商品，可取消勾选后从素材库选择或本地上传。</p>
       <div class="generation-products" role="group" aria-label="选择需要智能生成素材的商品">
@@ -168,7 +175,7 @@ import { creationGenerationPreview, type GenerationPreview } from '@/features/de
 import type { BatchGenerationCounts, CreationState, CreationMaterial, CreationAdditionBody, GenerationIssue, creationAdd } from '@/features/delivery/creationApi';
 import { isGeneratedMaterial, materialSourceLabel } from '@/features/delivery/materialSelection';
 import { regenerationWait } from '@/features/delivery/regenerationPolicy';
-import { canPreviewWhileSyncing, canRequestPublish, materialDisplayIsReady, displayMedia, materialHasPreview, materialProcessingLabel, productMedia } from '@/features/delivery/materialProcessing';
+import { canPreviewWhileSyncing, publishBlocker, materialDisplayIsReady, displayMedia, materialHasPreview, materialProcessingLabel, productMedia } from '@/features/delivery/materialProcessing';
 import { activeGenerationIssues, generationFailureRows, materialFailed, materialFailureReason, productHasFailure, systemSyncIssue } from '@/features/delivery/materialFailures';
 import { hasVideoMetadata, videoMetadataLabel, readVideoMetadata } from '@/features/delivery/videoMetadata';
 import { activeGenerationAddition, batchGenerationRunning, generationPromptProductIds, hasGenerationDecision, materialRevisionProgress, shouldPromptGeneration, selectedGenerationProducts } from '@/features/delivery/generationSelection';
@@ -328,7 +335,8 @@ function metadataLabel(m: CreationMaterial) {
   if (m.type === 'IMAGE') return data ? `${data.width} × ${data.height} · 商品卡图片` : '商品卡图片';
   return videoMetadataLabel(m,data,metadataUnavailable.value[m.id]===m.previewUrl || !m.previewUrl);
 }
-const ready = computed(() => !titlePending.value && canRequestPublish(props.state));
+const blocker = computed(() => publishBlocker(props.state));
+const ready = computed(() => !titlePending.value && !blocker.value);
 const titleEditor=ref<InstanceType<typeof MaterialTitleList>>();
 async function saveComposition() {
   if(titleEditor.value?.blocksPlanSave())return;
@@ -340,6 +348,11 @@ async function saveComposition() {
 }
 const running = computed(() => !!activeAddition.value || ['QUEUED','SUBMITTING','RUNNING','IMPORTING','REVISING','UNCERTAIN'].includes(props.state.generationStatus));
 const batchRunning = computed(() => batchGenerationRunning(props.state, !!pendingAddition.value || !!additionDialog.value));
+const publishHint = computed<ReturnType<typeof publishBlocker>>(() => {
+  if (titlePending.value) return {message:'标题正在生成'};
+  if (running.value && !props.state.batchPreviewReady) return {message:'素材正在生成'};
+  return blocker.value;
+});
 const showStatusNotice=computed(()=>props.reconnecting || typographyPendingCount.value>0 || props.state.publishStatus === 'FAILED');
 const statusMessage = computed(() => props.state.publishStatus === 'FAILED' ? props.state.publishError || '发布未完成，请核查投放结果。' : props.reconnecting ? '暂时无法更新进度，正在重新连接。已有结果已保留。' : running.value ? '素材准备中，任务会在后台继续，完成后可返回草稿查看。' : previewableCount.value ? '素材已准备，请预览并确认本次投放内容。后续处理问题会显示在对应素材下。' : props.state.materials.length ? '素材记录已保留，预览暂不可用，请核查处理状态。' : '请选择需要生成素材的商品，或从素材库补齐素材。');
 const visibilityValue = computed(() => props.visibilityValue ?? props.state.hideInAweme);
@@ -536,6 +549,7 @@ watch(displayed, (next, previous) => {
 watch(productId, () => { selectedId.value = ''; const first = materials.value[0]; if (first && tab.value !== 'TITLE' && !visible.value.length && !failureRows.value.length) tab.value = currentAddition.value?.job.type || first.type; });
 </script>
 <style scoped>
+.publish-locate { margin-left: 8px; color: var(--primary, #575cf6); font: inherit; cursor: pointer; }
 .addition-row { display: flex; align-items: center; gap: 10px; padding: 14px 16px; width: 100%; margin-bottom: 10px; background: #f5f4ff; color: #453bc8; font-size: 14px; border: 1px solid #dfdcff; border-radius: 10px; }
 .addition-row b { margin-left: auto; font-weight: 600; }
 .addition-done { margin-left: 6px; font-size: 12px; color: #13743c; background: #dff8e7; border-radius: 10px; padding: 2px 7px; }

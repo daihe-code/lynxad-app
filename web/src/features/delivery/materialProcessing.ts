@@ -47,19 +47,42 @@ function pendingMedia(state: Pick<CreationState,'materials'|'heldMaterials'>) {
 export function displayMedia(state: Pick<CreationState,'materials'|'heldMaterials'>) {
   return [...state.materials,...pendingMedia(state)];
 }
+function canQueueMaterial(m:CreationMaterial) {
+  if (materialIsReady(m)) return true;
+  const p=m.processing;
+  return p?.stage==='SYNC' && p.storageStatus==='SUCCEEDED' && p.reviewStatus==='SUCCEEDED'
+    && ['SUCCEEDED','NOT_REQUIRED'].includes(p.generationStatus)
+    && p.syncStatus!=='REJECTED' && !p.components?.some(c=>c.syncStatus==='REJECTED');
+}
+function blockingReason(m:CreationMaterial) {
+  const p=m.processing;
+  if (p?.stage==='REGISTRATION') {
+    const part=p.components?.find(c=>c.storageStatus===p.storageStatus);
+    const label=part ? componentLabel(part.component) : '素材';
+    if (p.storageStatus==='FAILED') return label+'保存失败';
+    if (p.storageStatus==='UNKNOWN') return label+'保存状态待确认';
+    return '正在保存'+label;
+  }
+  if (p?.stage==='REVIEW') return ['REJECTED','FAILED','MANUAL_REVIEW'].includes(p.reviewStatus) ? '质检未通过' : '正在质检';
+  if (p?.syncStatus==='REJECTED' || p?.components?.some(c=>c.syncStatus==='REJECTED')) return '平台审核未通过';
+  if (m.status==='FAILED') return '处理失败，请检查素材';
+  return p?.stage==='VALIDATION' ? '正在检查素材和标题' : '尚未就绪';
+}
 /** Enqueue a new plan only. This is not permission to send it, or to edit a live plan. */
-export function canRequestPublish(state: CreationState): boolean {
-  if (state.contentEdit) return compositionMediaIsReady(state);
+export function publishBlocker(state:CreationState): {message:string; material?:CreationMaterial} | undefined {
+  if (state.contentEdit) return compositionMediaIsReady(state) ? undefined : {message:'调整的素材尚未就绪'};
   const items=displayMedia(state);
-  return items.length>0 && items.length<=100 && state.products.length>0
-    && state.products.every(p=>items.some(m=>m.productId===p.qcProductId))
-    && items.every(m=>{
-      if (materialIsReady(m)) return true;
-      const p=m.processing;
-      return p?.stage==='SYNC' && p.storageStatus==='SUCCEEDED' && p.reviewStatus==='SUCCEEDED'
-        && ['SUCCEEDED','NOT_REQUIRED'].includes(p.generationStatus)
-        && p.syncStatus!=='REJECTED' && !p.components?.some(c=>c.syncStatus==='REJECTED');
-    });
+  if (!state.products.length) return {message:'请先选择商品'};
+  if (items.length>100) return {message:'素材超过 100 条，请减少素材'};
+  const missing=state.products.findIndex(p=>!items.some(m=>m.productId===p.qcProductId));
+  if (missing>=0) return {message:state.products.length===1 ? '请添加投放素材' : `第 ${missing+1} 个商品还没有素材`};
+  const material=items.find(m=>!canQueueMaterial(m));
+  if (!material) return;
+  const label={VIDEO:'视频',IMAGE:'图片',CAROUSEL:'图文'}[material.type];
+  return {message:`${label}：${blockingReason(material)}`, material};
+}
+export function canRequestPublish(state:CreationState):boolean {
+  return !publishBlocker(state);
 }
 export function productMedia(state: Pick<CreationState,'materials'|'heldMaterials'>, productId: string) {
   const active = state.materials.filter(m => m.productId === productId);

@@ -1,4 +1,4 @@
-import { canRequestPublish, productMedia } from '../src/features/delivery/materialProcessing.ts';
+import { canRequestPublish, productMedia, publishBlocker } from '../src/features/delivery/materialProcessing.ts';
 import { confirmedReplacement, revisionFor } from '../src/features/delivery/materialRevision.ts';
 test('只在同一计划确认替换后跟随新版，保留两者、待核对和其他选中项不跳转',()=>{
   for (const type of ['VIDEO','IMAGE','CAROUSEL']) {
@@ -60,6 +60,30 @@ test('只允许已入库且质检通过的素材排队发布，不能替代已�
   for(const fields of [{stage:'GENERATION'},{reviewStatus:'REJECTED'},{storageStatus:'PENDING'},{syncStatus:'REJECTED'}]){
     assert.equal(canRequestPublish({...s,materials:[{...m,processing:{...m.processing,...fields}}]}),false);
   }
+});
+test('发布提示定位阻塞的图文，六图无声组合就绪后恢复发布，不放行拒审素材',()=>{
+  const items=['VIDEO','VIDEO','IMAGE','CAROUSEL'].map((type,id)=>({
+    ...material('SUCCEEDED','READY'),status:'READY',id:String(id),productId:'p',type
+  }));
+  const state={products:[{qcProductId:'p'}],materials:items};
+  const carousel=items[3];
+  const p=carousel.processing;
+  p.components=['TEXT',...Array.from({length:6},(_,i)=>'IMAGE_'+i)].map(component=>({
+    component,storageStatus:'SUCCEEDED',reviewStatus:'NOT_REQUIRED',syncStatus:'SUCCEEDED'
+  }));
+  const pending={component:'AUDIO',storageStatus:'PENDING'};
+  p.components.push(pending);
+  Object.assign(p,{stage:'REGISTRATION',storageStatus:'PENDING'});
+  assert.equal(canRequestPublish(state),false);
+  assert.deepEqual(publishBlocker(state),{message:'图文：正在保存音频',material:carousel});
+  p.components.pop();
+  Object.assign(p,{stage:'READY',storageStatus:'SUCCEEDED'});
+  assert.equal(publishBlocker(state),undefined);
+  assert.equal(canRequestPublish(state),true);
+  p.stage='SYNC';
+  p.components[5].syncStatus='REJECTED';
+  assert.equal(canRequestPublish(state),false);
+  assert.equal(publishBlocker(state).message,'图文：平台审核未通过');
 });
 test('后台同步不展示独立状态或刷新按钮，不能将预览当作可发布回执',()=>{
   for(const sync of ['FAILED','UNCERTAIN','WAITING_AUTH','RUNNING','PENDING','PAUSED','SUCCEEDED']){

@@ -10,6 +10,7 @@ import com.lynx.ad.modules.creative.application.*;
 import com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient;
 import com.lynx.ad.modules.delivery.application.*;
 import com.lynx.ad.modules.delivery.domain.model.*;
+import com.lynx.ad.modules.delivery.domain.service.CreationSyncRecovery;
 import com.lynx.ad.modules.delivery.api.dto.CreationView;
 import com.lynx.ad.modules.delivery.infrastructure.persistence.CreationStore;
 import java.util.*;
@@ -125,6 +126,62 @@ class CreationMaterialProcessingTest {
         progress.hydrate(tenant,state);
         verify(assets,times(1)).detail(tenant,"video");verify(assets,times(1)).detail(tenant,"cover");verify(assets,times(1)).detail(tenant,"text");
         verify(assets,never()).retry(any(),any(),any(),anyBoolean());
+    }
+    private void storedCarousel() {
+        material.type="CAROUSEL";material.status="READY";material.carouselId="bundle";
+        material.videoAssetId=null;material.coverAssetId=null;material.imageAssetIds=List.of("photo");
+        when(assets.detail(tenant,"photo")).thenReturn(asset("photo","IMAGE","APPROVED","UPLOADED"));
+        var platform=mock(CarouselPlatformService.class);
+        when(platform.receipt(tenant,"bundle","account")).thenReturn(new CarouselPlatformService.Receipt("SUCCEEDED","receipt"));
+        progress.carouselPlatform(platform);
+    }
+    @Test void silentGeneratedCarouselStaysReadyAfterDraftReload() {
+        storedCarousel();
+        material.museOptionalCarouselAudio=true;
+        state.generationStatus="SUCCEEDED";
+        material.imageAssetIds=new ArrayList<>();
+        for(int i=0;i<6;i++) {
+            String id="photo"+i;
+            material.imageAssetIds.add(id);
+            when(assets.detail(tenant,id)).thenReturn(asset(id,"IMAGE","APPROVED","UPLOADED"));
+        }
+        progress.hydrate(tenant,state);
+        assertEquals("READY",material.processing.stage());
+        assertTrue(CreationSyncRecovery.storedAndReviewed(material));
+        assertTrue(material.processing.components().stream().noneMatch(c->"AUDIO".equals(c.component())));
+        assertEquals(1,CreationView.of(state).materialOutcome().ready());
+        when(assets.detail(tenant,"photo5")).thenReturn(asset("photo5","IMAGE","REJECTED","UPLOADED"));
+        progress.hydrate(tenant,state);
+        assertEquals("REVIEW",material.processing.stage());
+        assertFalse(CreationSyncRecovery.storedAndReviewed(material));
+        material.imageAssetIds.set(5,null);
+        progress.hydrate(tenant,state);
+        assertEquals("REGISTRATION",material.processing.stage());
+    }
+    @Test void librarySelectionUsesActualComponentsOfTheStoredSilentBundle() {
+        storedCarousel();
+        material.engineMaterialId=null;
+        var carousels=mock(CarouselService.class);
+        var image=asset("photo","IMAGE","NOT_REQUIRED","UPLOADED");
+        var stored=new AssetUploadService.Detail(image.id(),image.kind(),image.filename(),image.sizeBytes(),"STORED","engine_oss",
+                true,image.md5(),image.width(),image.height(),null,null,null,image.createdAt(),image.syncs(),image.aiReview());
+        var parts=List.of(new CarouselService.Part("IMAGE",0,stored));
+        when(carousels.detail(tenant,"bundle")).thenReturn(new CarouselService.Detail("bundle","示例图文","",parts,stored.aiReview(),List.of("account")));
+        progress=new CreationMaterialProcessing(assets,carousels);
+        assertEquals("READY",progress.inspect(state,material).progress().stage());
+        material.sourceUrls.put("AUDIO","source");
+        assertEquals("REGISTRATION",progress.inspect(state,material).progress().stage());
+    }
+    @Test void requiredDeclaredOrSuppliedAudioMustStillBeChecked() {
+        storedCarousel();
+        assertEquals("REGISTRATION",progress.inspect(state,material).progress().stage());
+        material.museOptionalCarouselAudio=true;
+        material.sourceUrls.put("AUDIO","source");
+        assertEquals("REGISTRATION",progress.inspect(state,material).progress().stage());
+        material.sourceUrls.clear();
+        material.audioAssetId="audio";
+        when(assets.detail(tenant,"audio")).thenReturn(asset("audio","AUDIO","REJECTED","UPLOADED"));
+        assertEquals("REJECTED",progress.inspect(state,material).progress().reviewStatus());
     }
     @Test void carouselAssemblyUncertaintyIsVisibleWithoutReissuingCreation() {
         material.type="CAROUSEL";material.videoAssetId=null;material.coverAssetId=null;material.audioAssetId="audio";material.imageAssetIds=List.of("cover");material.carouselId="bundle";

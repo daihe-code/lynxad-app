@@ -99,4 +99,37 @@ with sync_playwright() as engine:
                           dict(revision=5, decision="REPLACE", sourceId="original"))], calls
         assert not errors, errors
         page.close()
+    # A previously saved draft can have READY rows and a pending component in another tab.
+    # A fresh inspection must unlock publishing even when the draft revision is unchanged.
+    draft = fixture(0)
+    progress = dict(stage="REGISTRATION", generationStatus="SUCCEEDED", storageStatus="PENDING",
+                    reviewStatus="SUCCEEDED", syncStatus="SUCCEEDED",
+                    components=[dict(component="IMAGE_5", storageStatus="PENDING")])
+    draft.update(materialVersions=[], materials=[
+        video("original", 26), video("added", 21),
+        dict(video("card", 0), type="IMAGE", imageUrls=["/clip/card.svg"]),
+        dict(video("carousel", 0), type="CAROUSEL", imageUrls=[f"/clip/{i}.svg" for i in range(6)],
+             processing=progress)])
+    page = browser.new_page(viewport=dict(width=1366, height=768), service_workers="block")
+    page.context.route("**/*", serve)
+    page.add_init_script("localStorage.setItem('lynx.token','fixture')")
+    writes, errors = [], []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.on("request", lambda req: writes.append(req.url) if PLAN in req.url and req.method != "GET" else None)
+    page.goto("https://local.test/campaigns/create?draftId=draft")
+    publish = page.get_by_role("button", name="发布投放", exact=True)
+    expect(publish).to_be_disabled()
+    expect(page.locator(".creation-footer__hint")).to_contain_text("图文：正在保存图片 6")
+    page.get_by_role("button", name="定位素材").click()
+    expect(page.get_by_role("tab", name="图文")).to_have_attribute("aria-selected", "true")
+    expect(page.locator(".material-select")).to_be_focused()
+    progress.update(stage="READY", storageStatus="SUCCEEDED", components=[
+        dict(component=key, storageStatus="SUCCEEDED", reviewStatus="NOT_REQUIRED", syncStatus="SUCCEEDED")
+        for key in ["TEXT"] + [f"IMAGE_{i}" for i in range(6)]])
+    expect(publish).to_be_enabled(timeout=10000)
+    expect(page.locator(".creation-footer__hint")).to_have_count(0)
+    page.reload()
+    expect(publish).to_be_enabled()
+    assert not writes and not errors, (writes, errors)
+    page.close()
     browser.close()

@@ -38,15 +38,21 @@ public class CreationMaterialProcessing {
         material.sourceUrls.keySet().forEach(key->refs.put(key,null));refs.putAll(material.importedAssets);
         refs.put("TEXT",CreationPayloadBuilder.effectiveTitleAssetId(state,material));
         if("VIDEO".equals(material.type)){put(refs,"VIDEO",material.videoAssetId);put(refs,"COVER",material.coverAssetId);}
-        if("CAROUSEL".equals(material.type))put(refs,"AUDIO",material.audioAssetId);
+        boolean carousel="CAROUSEL".equals(material.type);
+        boolean audioOptional=material.museOptionalCarouselAudio;
+        if(carousel&&material.audioAssetId!=null)refs.put("AUDIO",material.audioAssetId);
         for(int i=0;i<material.imageAssetIds.size();i++)put(refs,"IMAGE_"+i,material.imageAssetIds.get(i));
         if(!"VIDEO".equals(material.type)&&refs.keySet().stream().noneMatch(key->key.startsWith("IMAGE_")))refs.put("IMAGE_0",null);
         String bundleReview=null;
-        if("CAROUSEL".equals(material.type)&&material.carouselId!=null&&carousels!=null) {
+        if(carousel&&material.carouselId!=null&&carousels!=null) {
             try {
                 var bundle=carousels.detail(tenant,material.carouselId);
                 if(bundle!=null) {
                     bundleReview=bundle.aiReview()==null?"PENDING":bundle.aiReview().status();
+                    // Library selections can lack the original generation policy. A verified
+                    // engine bundle is authoritative about which components it contains.
+                    if(material.engineMaterialId==null&&"NOT_REQUIRED".equals(bundleReview)
+                            &&bundle.parts().stream().anyMatch(part->"IMAGE".equals(part.role())))audioOptional=true;
                     for(var part:bundle.parts()) {
                         var key="IMAGE".equals(part.role())?"IMAGE_"+part.position():part.role();
                         put(refs,key,part.asset().id());cache.put(part.asset().id(),part.asset());
@@ -54,6 +60,9 @@ public class CreationMaterialProcessing {
                 }
             }catch(BizException unavailable){bundleReview="UNKNOWN";}
         }
+        // Never invent an upload for a silent carousel. A declared source, imported file or
+        // bundle part still participates in the normal storage, review and receipt checks.
+        if(carousel&&!audioOptional)refs.putIfAbsent("AUDIO",null);
         var components=new ArrayList<MaterialProcessing.Component>();var retry=new LinkedHashSet<String>();
         for(var entry:refs.entrySet()) {
             String key=entry.getKey(),ref=entry.getValue();
@@ -82,7 +91,7 @@ public class CreationMaterialProcessing {
         String review=aggregate(components.stream().map(MaterialProcessing.Component::reviewStatus).toList(),List.of("REJECTED","FAILED","UNKNOWN","RUNNING","PENDING"));
         if(bundleReview!=null&&!Set.of("APPROVED","NOT_REQUIRED").contains(bundleReview))review=review(bundleReview,false);
         String sync=aggregate(components.stream().map(MaterialProcessing.Component::syncStatus).toList(),List.of("UNCERTAIN","REJECTED","WAITING_AUTH","FAILED","PAUSED","UNKNOWN","RUNNING","PENDING"));
-        if("CAROUSEL".equals(material.type)&&material.carouselId!=null) {
+        if(carousel&&material.carouselId!=null) {
             String packageSync="PENDING";
             if(carouselPlatform!=null) {
                 try {
