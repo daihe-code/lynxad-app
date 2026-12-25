@@ -62,7 +62,7 @@ def page_pay(order, mode, scene):
 
 def fixture(p, req, scene, mode):
     active = scene not in (5,6,7,8,9,66,68,75,79,80,81,82,83)
-    code = 'P0' if scene==23 else 'P2'
+    code = {23:'P0',30:'P1',31:'P3',39:'P3'}.get(scene,'P2')
     plan = next(x for x in plans if x['code']==code)
     tenant = '示例用户的个人服务'
     me=dict(tenantId='sample',userId='owner',nickname='示例用户',tenantName=tenant,
@@ -113,7 +113,7 @@ def fixture(p, req, scene, mode):
             return dict(original,status='PAID' if scene==47 else 'CLOSED')
     if scene==67:summary['wallet']['available']=0
     if scene==68 and p.endswith('/subscription'):
-        return dict(hasPaidSubscription=False,planCode='P2',periodEnd='2020-01-01T00:00:00Z',status='EXPIRED')
+        return dict(hasPaidSubscription=False,planCode='P3',periodEnd='2020-01-01T00:00:00Z',status='EXPIRED')
     if scene==69 and p.endswith('/contracts'):
         return dict(workspaceSeries='PERSONAL',
             current=dict(sku=plan,term='MONTH',startsAt=NOW,endsAt=END,status='ACTIVE',id='c'),
@@ -255,33 +255,20 @@ def check_plan_quotes(page,card,selected,n,calls):
         assert page.locator('.cashier-order-id').inner_text()=='原订单号：original'
         assert not any(p.endswith(('/checkout','/prepare','/close')) for p in calls)
 
-def check_current_plan(page, code):
-    page.locator('.subscription-plan').first.wait_for()
-    badge=page.locator('.subscription-plan__ribbon--current')
-    if not code:
-        assert badge.count()==0, 'unexpected current plan'
-        return
-    card=page.locator('[data-plan='+code+']')
-    assert badge.count()==1 and card.get_by_text('当前套餐',exact=True).is_visible(), code
-    box, tag=card.bounding_box(), badge.bounding_box()
-    assert tag['y'] < box['y'] < tag['y']+tag['height']
-    assert 0 < box['x']+box['width']-tag['x']-tag['width'] <= 20
-    recommended=card.get_by_text('推荐·',exact=False)
-    if recommended.count():
-        left=recommended.bounding_box()
-        assert left['x']+left['width']+4 <= tag['x'], (left,tag)
+def check_selected_plan(page,code):
+    item=page.locator('[data-plan='+code+']')
+    item.locator('.subscription-plan__choice:checked').wait_for(state='attached')
+    assert page.locator('.subscription-catalog').get_by_text('当前套餐',exact=True).count()==0
+    assert page.locator('.subscription-plan--selected').count()==1
+    assert 'subscription-plan--selected' in item.get_attribute('class')
+    assert page.locator('thead .subscription-table__current').inner_text()==item.locator('h3').inner_text().strip()
+    assert item.locator('button.subscription-button--primary').count()==1
 
 def check_selection(page,n,calls):
     def card(code):return page.locator('[data-plan='+code+']')
-    def selected(code):
-        item=card(code)
-        item.locator('.subscription-plan__choice:checked').wait_for(state='attached')
-        assert page.locator('.subscription-plan--selected').count()==1
-        assert 'subscription-plan--selected' in item.get_attribute('class')
-        assert page.locator('thead .subscription-table__current').inner_text()==item.locator('h3').inner_text().strip()
-        assert item.locator('button.subscription-button--primary').count()==1
+    def selected(code):check_selected_plan(page,code)
     def switch(text):page.locator('.subscription-selectors').get_by_text(text,exact=True).click()
-    selected('P2')
+    selected('P3' if n==39 else 'P2')
     card('P0').locator('h3').click()
     selected('P0')
     assert page.locator('.subscription-plan__action').all_inner_texts()==['购买7天体验','选择入门版','选择专业版','选择高阶版']
@@ -291,12 +278,11 @@ def check_selection(page,n,calls):
     card('P1').locator('.subscription-plan__points').click()
     selected('P1')
     assert card('P2').get_by_text('推荐·持续经营投放',exact=True).is_visible()
-    check_current_plan(page,'P2')
     switch('包年')
     selected('P1')
     assert page.locator('[data-plan]').count()==4
-    check_current_plan(page,'P2')
     switch('包月')
+    selected('P1')
     assert not any(p.endswith(('/quotes','/check-payment','/checkout','/prepare')) for p in calls)
     if n in (39,41):
         card('P1').locator('input').press('ArrowRight')
@@ -400,8 +386,8 @@ def run(browser,n,cancel_after_issue=False):
         page.goto('https://local.test/subscription'+params+'&term='+('YEAR' if n in (2,4,7,29,31) else 'MONTH'))
         page.locator('.billing-tabs').wait_for()
         page.wait_for_timeout(270)
-        current_plans={23:'P0',28:'P2',29:'P2',30:'P2',31:'P2',66:None,68:None,69:'P2',70:'P2'}
-        if n in current_plans:check_current_plan(page,current_plans[n])
+        defaults={23:'P0',28:'P2',29:'P2',30:'P1',31:'P3',66:'P2',68:'P2',69:'P2',70:'P2'}
+        if n in defaults:check_selected_plan(page,defaults[n])
         if n in product and n not in (36,37,49):
             page.locator('[data-plan='+product[n]+'] button').click()
         if n==23:page.locator('#subscription-recharge').get_by_role('button',name='增购积分',exact=True).click()
@@ -506,7 +492,7 @@ def run(browser,n,cancel_after_issue=False):
                 page.locator('.subscription-selectors').get_by_text(cycle,exact=True).click()
                 for width in (1920,1600,1440,1366,1280,1152,1024,768,390,360):
                     page.set_viewport_size(dict(width=width,height=900))
-                    check_current_plan(page,'P2')
+                    check_selected_plan(page,'P2')
                     assert page.locator('body').evaluate('el=>el.scrollWidth<=innerWidth+1'),width
                     if width>=1280:
                         ys=page.locator('.subscription-plan__action').evaluate_all('(els)=>els.map(e=>e.getBoundingClientRect().top)')

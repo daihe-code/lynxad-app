@@ -139,7 +139,6 @@
         <article v-for="{ sku, price, copy, selected } in cards" :key="sku.code" :data-plan="sku.code"
           class="subscription-plan" :class="{ 'subscription-plan--selected': selected }" @click="selectCard(sku)">
           <span v-if="sku.code===recommendedCode" class="subscription-plan__ribbon">推荐·持续经营投放</span>
-          <span v-if="sku.code===currentPlanCode" class="subscription-plan__ribbon subscription-plan__ribbon--current">当前套餐</span>
           <header>
             <div class="subscription-plan__head">
               <h3>
@@ -457,6 +456,7 @@ const selectedCode=ref<string>();
 const chosenCode=computed(() => {
   const visible=visiblePlans.value;
   return visible.find(p=>p.code===selectedCode.value)?.code
+    ?? visible.find(p=>p.code===currentPlanCode.value)?.code
     ?? visible.find(p=>p.code===recommendedCode)?.code ?? visible[0]?.code;
 });
 function selectCard(sku:ContractSku) {
@@ -852,7 +852,6 @@ onBeforeUnmount(()=>{retentionQuoteRequest?.abort();usageRequest?.abort();});
   position:absolute; top:-14px; left:17px; background:#8a60e6; color:var(--el-color-white);
   border-radius:5px; padding:4px 11px; font-size:11px; font-weight:600; line-height:1.5;
 }
-.subscription-plan__ribbon--current { left:auto; right:17px; }
 @container (max-width: 1020px) {
   .subscription-plan__ribbon { padding-inline: 6px; }
 }
