@@ -34,16 +34,14 @@ public class AccountClosureService {
     private final SmsGateway sms;
     private final PasswordHasher hashes;
     private final LynxAdProperties properties;
-    private final AccountClosureInbox inbox;
     private final TransactionTemplate tx;
 
     public AccountClosureService(JdbcTemplate jdbc, SmsGateway sms, PasswordHasher hashes,
-                                 LynxAdProperties properties, AccountClosureInbox inbox, PlatformTransactionManager manager) {
+                                 LynxAdProperties properties, PlatformTransactionManager manager) {
         this.jdbc = jdbc;
         this.sms = sms;
         this.hashes = hashes;
         this.properties = properties;
-        this.inbox = inbox;
         tx = new TransactionTemplate(manager);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
@@ -56,13 +54,11 @@ public class AccountClosureService {
                             String status, boolean recordedTeam) {
         boolean open() { return !List.of("TERMINATED", "DELETED").contains(tenantStatus); }
         boolean ownedTeam() { return open() && "OWNER".equals(role) && recordedTeam; }
-        boolean notifyTeam() { return "ACTIVE".equals(tenantStatus) && !"OWNER".equals(role); }
     }
     public record Progress(String id, String status, int approved, int required, Instant updatedAt) {}
     public record Receipt(Progress progress, String receipt, Instant codeExpiresAt, boolean recentSmsLoginBound) {
         @Override public String toString() { return "AccountClosureReceipt[" + progress + "]"; }
     }
-    public record Approval(String requestId, String maskedPhone, Instant submittedAt) {}
 
     public Receipt current() {
         String user = user();
@@ -133,8 +129,6 @@ public class AccountClosureService {
                     VALUES(?,?,?,?,'STARTED',?,?)
                     """, id,subject.user,confirmedRevision,subject.version,ts(now),ts(now));
         }
-        for (Relation relation : relations) if (relation.notifyTeam())
-            inbox.record(id,relation.tenant,subject.user,AuthCommandService.maskPhone(subject.phone),"STARTED",now);
         return load(id);
     }
 
@@ -184,18 +178,6 @@ public class AccountClosureService {
         return progress(request);
     }
 
-    public List<Approval> approvals() {
-        String reviewer = user();
-        String tenant = TenantContext.requireTenantId().value();
-        manager(tenant, reviewer);
-        return List.of();
-    }
-
-    // Compatibility endpoint: a manager can no longer authorize deletion of another user.
-    public void decide(String id, boolean approve) {
-        throw forbidden();
-    }
-
     private void complete(Case request, Subject subject, List<Relation> relations, Instant now) {
         // Only the applicant's identity and local authority change. Do not release advertiser slots,
         // transfer OAuth credentials, touch delivery plans, or call the advertising platform.
@@ -219,8 +201,6 @@ public class AccountClosureService {
                 WHERE bound_user_id=? AND status='ACTIVE'
                 """, ts(now), ts(now), subject.user);
         setState(request.id, "COMPLETED", now);
-        for (Relation r : relations) if (r.notifyTeam())
-            inbox.record(request.id, r.tenant, subject.user, AuthCommandService.maskPhone(subject.phone), "COMPLETED", now);
     }
 
     static String scopeRevision(JdbcTemplate jdbc, String user) { return digest(scope(jdbc, user)); }
@@ -236,7 +216,7 @@ public class AccountClosureService {
                   %s
                 FROM tenant_member m JOIN sys_tenant t ON t.id=m.tenant_id
                 WHERE m.user_id=? AND m.status IN ('ACTIVE','DISABLED') ORDER BY m.tenant_id
-                """.formatted(WorkspaceTeamIdentity.TEAM), (r,i) -> new Relation(r.getString(1),r.getString(2),r.getString(3),r.getLong(4),r.getString(5),r.getString(6),r.getBoolean(7)), user);
+                """.formatted(PersonalAccountScope.SHARED), (r,i) -> new Relation(r.getString(1),r.getString(2),r.getString(3),r.getLong(4),r.getString(5),r.getString(6),r.getBoolean(7)), user);
     }
 
     private static String digest(List<Relation> relations) {
@@ -256,14 +236,6 @@ public class AccountClosureService {
             return HexFormat.of().formatHex(mac.doFinal(("lynxad:account-closure-progress:v1:" + request.id + ":" + request.user)
                     .getBytes(StandardCharsets.UTF_8)));
         } catch (java.security.GeneralSecurityException e) { throw new IllegalStateException(e); }
-    }
-
-    private String manager(String tenant, String user) {
-        return jdbc.query("""
-                SELECT m.member_role FROM tenant_member m JOIN sys_user u ON u.id=m.user_id AND u.status='ACTIVE'
-                JOIN sys_tenant t ON t.id=m.tenant_id AND t.status='ACTIVE'
-                WHERE m.tenant_id=? AND m.user_id=? AND m.status='ACTIVE' AND m.member_role IN ('OWNER','ADMIN')
-                """, (r,i) -> r.getString(1), tenant,user).stream().findFirst().orElseThrow(AccountClosureService::forbidden);
     }
 
     private int sendCount(String user, Instant after) {
@@ -342,5 +314,5 @@ public class AccountClosureService {
     private static BizException invalidCode() { return new BizException(400,"注销验证码无效、已过期或错误次数过多"); }
     private static BizException invalidReceipt() { return new BizException(403,"注销进度凭证无效或已过期"); }
     private static BizException forbidden() { return new BizException(403,"无权操作此注销申请"); }
-    private static BizException ownerBlocked() { return new BizException(409,"请先完成自有团队的所有权转让或团队终止"); }
+    private static BizException ownerBlocked() { return new BizException(409,"仍有名下的历史服务，请联系支持人员处理后再注销"); }
 }

@@ -28,8 +28,6 @@ public class TenantQuerySupport {
     private final BillingTrialService billingTrialService;
     private final SubscriptionQueryService subscriptionQueryService;
     private final LynxAdProperties properties;
-    @org.springframework.beans.factory.annotation.Autowired private WorkspaceAccess workspaceAccess;
-    @org.springframework.beans.factory.annotation.Autowired private WorkspaceTeamIdentity workspaceTeamIdentity;
 
     public TenantQuerySupport(
             UserRepository userRepository,
@@ -101,9 +99,6 @@ public class TenantQuerySupport {
                 sub == null ? null : sub.autoRenew(),
                 sub == null ? null : sub.payMethod(),
                 sub == null ? null : sub.status().name(),
-                tenant == null || workspaceAccess == null ? List.of()
-                    : workspaceAccess.member(tenant.id().value(), userId.value()).roles().stream().map(Enum::name).toList(),
-                profile.map(UserProfile::avatarUrl).orElse(null),
-                tenant != null && workspaceTeamIdentity != null && workspaceTeamIdentity.isTeam(tenant.id().value()));
+                profile.map(UserProfile::avatarUrl).orElse(null));
     }
 }

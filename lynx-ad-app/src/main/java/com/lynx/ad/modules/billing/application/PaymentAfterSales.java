@@ -94,10 +94,11 @@ public class PaymentAfterSales {
         boolean canonical=original==null&&!historical;
         boolean stopped=workspace.isStopping(tenant);
         boolean late=order.status()==OrderStatus.CLOSED;
+        boolean retired=canonical&&retiredPurchase(order);
         String kind=canonical?(late?"LATE_CLOSED":"UNFULFILLED"):
                 (original!=null||legacyOriginal?"DUPLICATE":"HISTORICAL_REVIEW");
         Instant paid=reportedAt!=null&&!reportedAt.isAfter(received)?reportedAt:received;
-        String status=stopped||"HISTORICAL_REVIEW".equals(kind)||late&&canonical?"REVIEW":
+        String status=retired||stopped||"HISTORICAL_REVIEW".equals(kind)||late&&canonical?"REVIEW":
                 canonical?"RECORDED":"REFUND_QUEUED";
         String refund="REFUND_QUEUED".equals(status)?newRefundId():null;
         jdbc.update("""
@@ -119,9 +120,9 @@ public class PaymentAfterSales {
             return;
         }
         if(contract(order)) {
-            if(!contracts.recordReceipt(order,late))setState(payment.id(),"REVIEW");
+            if(!contracts.recordReceipt(order,late||retired))setState(payment.id(),"REVIEW");
         }
-        else if(!late) events.publishEvent(new Accepted(order.tenantId(),order.id()));
+        else if(!late&&!retired) events.publishEvent(new Accepted(order.tenantId(),order.id()));
     }
 
     /** Only a positively identified, still-unfulfilled historical quote can enter recovery on explicit recheck. */
@@ -185,6 +186,12 @@ public class PaymentAfterSales {
         return view(tenant,id);
     }
 
+    // Do not resume delivery for old point orders, even on reconciliation or an explicit retry.
+    private boolean retiredPurchase(BillingOrder order) {
+        return order.planCode()!=null && order.planCode().teamPlan() ||
+                com.lynx.ad.modules.tenant.application.PersonalAccountScope.isShared(jdbc,order.tenantId().value());
+    }
+
     private void deliver(TenantId tenant,String id,boolean manual) {
         boolean runContract=Boolean.TRUE.equals(tx.execute(s->{
             if(workspace.lockForSettlement(tenant.value())) return false;
@@ -193,7 +200,7 @@ public class PaymentAfterSales {
             if(receipt==null||receipt.refund!=null) return false;
             String state=state(tenant,order,receipt);
             if(!List.of("RECORDED","REVIEW").contains(state)||("REVIEW".equals(state)&&!manual))return false;
-            if(hasSuccessor(order)) {
+            if(retiredPurchase(order)||hasSuccessor(order)) {
                 setState(receipt.payment,"REVIEW");
                 if(contract(order))contracts.holdRecovery(tenant,id);
                 return false;

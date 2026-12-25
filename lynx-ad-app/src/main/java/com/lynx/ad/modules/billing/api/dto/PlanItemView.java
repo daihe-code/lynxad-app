@@ -8,7 +8,6 @@ public record PlanItemView(
         int listPriceFen,
         double listPriceYuan,
         int adAccountLimit,
-        int childAccountLimit,
         long periodPoints,
         String suitableFor,
         List<String> benefits,

@@ -5,7 +5,9 @@ server:
 
 spring:
   config:
-    import: optional:classpath:billing/subscription-terms-v4.1.yml
+    import:
+      - optional:classpath:billing/subscription-terms-v4.1.yml
+      - optional:classpath:billing/subscription-terms-personal.yml
   servlet:
     multipart:
       max-file-size: 1000MB
@@ -50,6 +52,7 @@ lynx:
   ad:
     billing:
       # Reviewed version and three verbatim bodies. Missing or modified terms must block new checkout.
+      personal-rules-digest: "558d2699383dcb01adf9d54552f7dee114bcbcb1a7bdcdc84745733c5f8f7132"
       v41-rules-digest: "3f2c8b753249ba74c53eac7d75a7a153822841124ba10f6b80605f643be974a7"
       approved-refund-wechat-mch-id: ${LYNXAD_APPROVED_REFUND_WECHAT_MCH_ID:}
       approved-refund-alipay-seller-id: ${LYNXAD_APPROVED_REFUND_ALIPAY_SELLER_ID:}

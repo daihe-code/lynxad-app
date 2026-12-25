@@ -80,7 +80,7 @@ const source = ref<AccountVo[]>([]);
 const accounts=computed(()=>source.value.filter(a=>{
   const binding=props.bindings.find(b=>b.id===a.accountId);
   return binding ? binding.bound_user_id===user.me?.userId
-    : a.authorizedByUserId===user.me?.userId || (!a.authorizedByUserId && !user.me?.teamWorkspace);
+    : a.authorizedByUserId===user.me?.userId || !a.authorizedByUserId;
 }));
 const loading = ref(true), loadError = ref(''), error = ref(''), busyId = ref(''), authorizing = ref(false);
 const detailInfo = ref<AccountAuthorizationDetail | null>(null), detailLoading = ref(false), detailError = ref('');

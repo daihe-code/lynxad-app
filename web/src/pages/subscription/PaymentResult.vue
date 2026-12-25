@@ -6,7 +6,6 @@
     <p v-if="state === 'pending'" role="status">{{ order?.cancellationRequested ? '系统将自动核对，已付款订单不会取消。请勿继续付款。' : '支付结果待确认，可稍后查询此订单。' }}</p>
     <p v-if="contractMessage" role="status">{{ contractMessage }}</p>
     <p v-if="cancellation" role="status">{{ cancellationLabels[cancellation.status] }}</p>
-    <p v-if="contract?.fulfilledTeamId">团队「{{ contract.newTeamName }}」已开通，套餐和积分已归入新团队。</p>
     <ul v-if="afterSales?.cases.length" class="case-list" aria-label="售后进度">
       <li v-for="item in afterSales.cases" :key="item.paymentId">
         <span>{{ caseKind(item.kind) }} · {{ yen(item.amountFen) }} · {{ caseStatus(item.status) }}</span>
@@ -29,7 +28,6 @@
     <p v-if="actionError" role="alert">{{ actionError }}</p>
     <p v-if="state === 'error'" role="alert">暂时无法核对支付结果，请重试。</p>
     <div class="payment-actions">
-      <el-button v-if="contract?.fulfilledTeamId" type="primary" :loading="working" @click="enterTeam">进入新团队</el-button>
       <el-button v-if="state !== 'invalid'" type="primary"
         :loading="state === 'checking' || working" @click="checkOriginal">核对原订单</el-button>
       <router-link v-if="!embeddedOrderId" :to="returnPath">
@@ -50,7 +48,6 @@ import { getBillOrder, getOrderReconciliation, type ReconciliationTicket } from 
 import { getContractOrder,getScheduledCancellation,refreshContracts,type ContractQuote,type ScheduledCancellation } from '@/features/billing/contractApi';
 import { date } from '@/pages/accounts/accountFormat';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
-import { switchWorkspace } from '@/features/tenant/workspaceApi';
 import { useUserStore } from '@/stores/user';
 import OrderSupportPanel from './OrderSupportPanel.vue';
 
@@ -112,20 +109,6 @@ const caseStatuses: Record<string, string> = { RECORDED: '已收款，正在补�
 };
 const caseKind = (kind: string) => caseKinds[kind] || '支付售后';
 const caseStatus = (status: string) => caseStatuses[status] || '处理中';
-
-async function enterTeam() {
-  const team=contract.value?.fulfilledTeamId;
-  if(!team||working.value)return;
-  working.value=true;actionError.value='';
-  try {
-    const session=await switchWorkspace(team);
-    localStorage.setItem('lynx.token',session.token);
-    window.location.assign('/subscription');
-  } catch(error) {
-    actionError.value=requestFailure(error).message;
-    working.value=false;
-  }
-}
 
 async function checkOriginal() {
   const id = orderId.value;
@@ -209,7 +192,7 @@ watch([orderId, detailView, retryToken], ([id, detail], previous, onCleanup) => 
           return;
         }
         if(!recharge.value&&/^(?:P[0-3]|E[1-3])$/.test(result.planCode)
-            && (!contract.value||contract.value.newTeamName||contract.value.status!=='FULFILLED')){state.value='paid';return;}
+            && (!contract.value||contract.value.status!=='FULFILLED')){state.value='paid';return;}
         const failure = await router.replace(returnPath.value);
         if (!failure || signal.aborted) return;
         state.value = 'paid';

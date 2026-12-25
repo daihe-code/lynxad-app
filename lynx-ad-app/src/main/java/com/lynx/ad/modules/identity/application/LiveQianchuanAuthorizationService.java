@@ -19,7 +19,6 @@ import com.lynx.ad.modules.identity.infrastructure.adapter.LiveOauthTokenAdapter
 import com.lynx.ad.modules.identity.infrastructure.adapter.LiveOauthTokenAdapter.AuthorizedAdvertiser;
 import com.lynx.ad.modules.identity.infrastructure.persistence.OauthAuthorizationStore;
 import com.lynx.ad.modules.identity.infrastructure.persistence.OauthAuthorizationStore.*;
-import com.lynx.ad.modules.tenant.application.TenantQuerySupport;
 import jakarta.annotation.PostConstruct;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -37,23 +36,21 @@ public class LiveQianchuanAuthorizationService {
     private final Encryptor encryptor;
     private final ObjectProvider<LiveOauthTokenAdapter> remote;
     private final OauthAccountRepository accounts;
-    private final TenantQuerySupport tenants;
     private final EntitlementQueryService entitlements;
     private final AuditRecorder audit;
     private final ObjectMapper json;
     private final TransactionTemplate transaction;
     private final OauthStateSigner signer;
-    private AccountBindingRegistry bindings;
-    @org.springframework.beans.factory.annotation.Autowired public void bindings(AccountBindingRegistry value) { bindings=value; }
+    private final AccountBindingRegistry bindings;
     public record CallbackOutcome(boolean ok,String sessionId,String error) {}
     public record SessionView(String sessionId,String platform,String status,List<AuthorizedAdvertiser> accounts,
             List<String> boundAccountIds,int accountLimit,String returnPath,String message) {}
     private record CatalogResult(List<Aweme> awemes,String error) {}
     public LiveQianchuanAuthorizationService(OauthAuthorizationStore store,LynxAdProperties properties,Encryptor encryptor,
-            ObjectProvider<LiveOauthTokenAdapter> remote,OauthAccountRepository accounts,TenantQuerySupport tenants,
+            ObjectProvider<LiveOauthTokenAdapter> remote,OauthAccountRepository accounts,AccountBindingRegistry bindings,
             EntitlementQueryService entitlements,AuditRecorder audit,ObjectMapper json,PlatformTransactionManager tx) {
         this.store=store; this.properties=properties; this.encryptor=encryptor; this.remote=remote; this.accounts=accounts;
-        this.tenants=tenants; this.entitlements=entitlements; this.audit=audit; this.json=json;
+        this.bindings=bindings; this.entitlements=entitlements; this.audit=audit; this.json=json;
         transaction=new TransactionTemplate(tx); signer=new OauthStateSigner(properties.getCrypto().getAesKey());
     }
     public boolean enabled() { return properties.getOauth().getQianchuan().isLive(); }
@@ -67,26 +64,17 @@ public class LiveQianchuanAuthorizationService {
         var adapter=remote.getIfAvailable(); if(adapter==null) throw new BizException(1205,"真实千川授权未启用"); return adapter;
     }
     public OauthUrlResponse start(TenantId tenant,UserId user,String returnPath) {
-        return start(tenant,user,returnPath,null);
-    }
-    public OauthUrlResponse start(TenantId tenant,UserId user,String returnPath,String handoff) {
-        requireMember(tenant,user);
+        requireOwner(tenant,user);
         entitlements.requirePaid(tenant);
-        if (handoff!=null) {
-            if (bindings==null) throw new BizException(1211,"交接授权未启用");
-            bindings.handoffAdvertiser(tenant.value(),handoff,user.value());
-        }
         Application app=currentApplication(); String state=signer.sign(tenant,user);
         String destination="/accounts?tab=oauth".equals(returnPath)?returnPath:"/campaigns";
-        if (handoff==null) store.createSession(tenant.value(),user.value(),app.id(),OauthAuthCodeAudit.sha256Hex(state),destination);
-        else store.createSession(tenant.value(),user.value(),app.id(),OauthAuthCodeAudit.sha256Hex(state),destination,handoff);
+        store.createSession(tenant.value(),user.value(),app.id(),OauthAuthCodeAudit.sha256Hex(state),destination);
         String url=properties.getOauth().getQianchuan().getAuthorizeUrl()+"?app_id="+enc(app.appId())
             +"&redirect_uri="+enc(app.redirectUri())+"&state="+enc(state)+"&material_auth=1";
         return new OauthUrlResponse(url);
     }
-    private void requireMember(TenantId tenant,UserId user) {
-        var company=tenants.findById(tenant).orElseThrow(()->new BizException(403,"拾个向账户不存在"));
-        if(company.memberOf(user).isEmpty()) throw new BizException(403,"当前用户不是该拾个向账户成员");
+    private void requireOwner(TenantId tenant,UserId user) {
+        bindings.requireOwner(tenant.value(),user.value());
     }
     public CallbackOutcome callback(String code,String state) {
         Session session=null;
@@ -95,7 +83,8 @@ public class LiveQianchuanAuthorizationService {
             session=store.byState(OauthAuthCodeAudit.sha256Hex(state));
             if(!session.tenantId().equals(verified.tenantId().value()) || !session.userId().equals(verified.userId().value()))
                 throw new BizException(1206,"授权状态无效");
-            requireMember(verified.tenantId(),verified.userId());
+            if(session.handoffBindingId()!=null) throw new BizException(1211,"原授权请求已停用，请重新授权本人账户");
+            requireOwner(verified.tenantId(),verified.userId());
             entitlements.requirePaid(verified.tenantId());
             if(code==null || code.isBlank()) throw new BizException(1206,"未收到授权码，请重新授权");
             if(!session.expiresAt().isAfter(Instant.now())) throw new BizException(1206,"授权已超时，请重新发起");
@@ -125,12 +114,9 @@ public class LiveQianchuanAuthorizationService {
         }
     }
     private void discover(Session session) {
+        if(session.handoffBindingId()!=null) throw new BizException(1211,"原授权请求已停用，请重新授权本人账户");
         Grant grant=usableGrant(session.grantId(),session.tenantId());
         List<AuthorizedAdvertiser> catalog=api().discover(encryptor.decrypt(grant.accessEnc()));
-        if (session.handoffBindingId()!=null) {
-            String advertiser=bindings.handoffAdvertiser(session.tenantId(),session.handoffBindingId(),session.userId());
-            catalog=catalog.stream().filter(a->advertiser.equals(a.advertiserId())).toList();
-        }
         if(catalog.isEmpty()) throw new BizException(1205,"未找到已授权的千川广告账户，请确认应用权限和账户授权范围");
         store.catalog(session.id(),serialize(catalog));
         if(catalog.size()==1) {
@@ -150,7 +136,7 @@ public class LiveQianchuanAuthorizationService {
         return view(id,tenant,user);
     }
     private Session owned(String id,TenantId tenant,UserId user) {
-        requireMember(tenant,user);
+        requireOwner(tenant,user);
         Session s=store.session(id,tenant.value(),user.value(),false);
         if(!"COMPLETED".equals(s.status()) && !s.expiresAt().isAfter(Instant.now())) throw new BizException(1206,"授权会话已超时，请重新发起授权");
         return s;
@@ -173,26 +159,14 @@ public class LiveQianchuanAuthorizationService {
             if(!"SELECTING".equals(locked.status())) throw new BizException(1206,"授权会话状态已变化");
             store.lockTenant(tenant.value());
             entitlements.requirePaid(tenant);
-            if (locked.handoffBindingId()!=null && !ids.equals(List.of(bindings.handoffAdvertiser(tenant.value(),locked.handoffBindingId(),user.value()))))
-                throw new BizException(403,"只可绑定本次交接的广告账户");
+            if(locked.handoffBindingId()!=null) throw new BizException(1211,"原授权请求已停用，请重新授权本人账户");
             Grant latestGrant=store.grant(grant.id(),tenant.value());
             if(!"ACTIVE".equals(latestGrant.status())) throw new BizException(1211,"授权已失效，请重新授权");
-            List<OauthAccount> existing=accounts.findByTenant(tenant);
-            long active=existing.stream().filter(a->!List.of("UNBOUND","DELETED").contains(a.status())).count();
-            long additional=ids.stream().filter(adv->existing.stream().noneMatch(a->a.platform()==Platform.QIANCHUAN && a.advertiserId().value().equals(adv) && !List.of("UNBOUND","DELETED").contains(a.status()))).count();
-            int limit=entitlements.adAccountLimit(tenant);
-            if(bindings==null && active+additional>limit) throw new BizException(1206,"当前套餐最多绑定 "+limit+" 个广告账户，请减少选择或取消其他绑定");
-            if(bindings!=null) bindings.releaseAndCount(tenant.value());
+            bindings.releaseAndCount(tenant.value());
             List<String> bound=new ArrayList<>();
             for(String adv:ids.stream().sorted().toList()) {
-                AccountId accountId;
-                if (bindings==null) {
-                    accountId=existing.stream().filter(a->a.platform()==Platform.QIANCHUAN && a.advertiserId().value().equals(adv))
-                        .map(OauthAccount::id).findFirst().orElse(null);
-                } else {
-                    String previous=bindings.prepareLiveBinding(tenant.value(),adv,user.value(),latestGrant.id(),id);
-                    accountId=previous==null?null:new AccountId(previous);
-                }
+                String previous=bindings.prepareLiveBinding(tenant.value(),adv,user.value(),latestGrant.id(),id);
+                AccountId accountId=previous==null?null:new AccountId(previous);
                 AuthorizedAdvertiser candidate=candidates.get(adv); CatalogResult list=awemes.get(adv);
                 OauthAccount account=new OauthAccount(accountId==null?new AccountId(UUID.randomUUID().toString()):accountId,tenant,Platform.QIANCHUAN,new AdvertiserId(adv),candidate.accountName(),
                     new EncryptedToken(latestGrant.accessEnc()),new EncryptedToken(latestGrant.refreshEnc()),latestGrant.accessExpiresAt(),latestGrant.refreshExpiresAt(),"ACTIVE",list.awemes(),user.value())
@@ -213,7 +187,7 @@ public class LiveQianchuanAuthorizationService {
         return g;
     }
     public void refresh(TenantId tenant,AccountId id,boolean force,boolean syncAwemes) {
-        if (bindings != null && bindings.find(tenant.value(),id.value()).filter(b -> !"ACTIVE".equals(b.status())).isPresent())
+        if (bindings.find(tenant.value(),id.value()).filter(b -> !"ACTIVE".equals(b.status())).isPresent())
             throw new BizException(1211,"请由广告账户责任人重新发起授权");
         OauthAccount account=accounts.findById(tenant,id).orElseThrow(()->new BizException(1201,"授权账户不存在"));
         if(!"ACTIVE".equals(account.status()) || account.grantId()==null) throw new BizException(1211,"请先完成真实千川授权");
@@ -224,7 +198,7 @@ public class LiveQianchuanAuthorizationService {
                 store.lockTenant(tenant.value());
                 OauthAccount current=accounts.findById(tenant,id).orElseThrow(()->new BizException(1201,"授权账户不存在"));
             if(!"ACTIVE".equals(current.status()) || !g.id().equals(current.grantId()) ||
-                    bindings!=null && bindings.find(tenant.value(),id.value()).filter(b->!"ACTIVE".equals(b.status())).isPresent()) return;
+                    bindings.find(tenant.value(),id.value()).filter(b->!"ACTIVE".equals(b.status())).isPresent()) return;
                 Grant latestGrant=store.grant(g.id(),tenant.value());
                 if(!"ACTIVE".equals(latestGrant.status())) return;
                 OauthAccount refreshed=new OauthAccount(current.id(),tenant,current.platform(),current.advertiserId(),current.accountName(),new EncryptedToken(latestGrant.accessEnc()),new EncryptedToken(latestGrant.refreshEnc()),latestGrant.accessExpiresAt(),latestGrant.refreshExpiresAt(),current.status(),list.awemes(),current.authorizedByUserId().orElse(null))
@@ -255,11 +229,9 @@ public class LiveQianchuanAuthorizationService {
         transaction.executeWithoutResult(tx->{
             store.lockTenant(tenant.value());
             OauthAccount account=accounts.findById(tenant,id).orElseThrow(()->new BizException(1201,"授权账户不存在"));
-            if(bindings!=null) {
-                String actor=TenantContext.tenantId().isPresent()?TenantContext.userId().value():account.authorizedByUserId().orElse(null);
-                bindings.requireRuleOperator(tenant.value(),id.value(),actor);
-                bindings.release(tenant.value(),id.value());
-            }
+            String actor=TenantContext.tenantId().isPresent()?TenantContext.userId().value():account.authorizedByUserId().orElse(null);
+            bindings.requireRuleOperator(tenant.value(),id.value(),actor);
+            bindings.release(tenant.value(),id.value());
             if(remove) {
                 if(!account.canRemove(Instant.now())) throw new BizException(1211,"请先取消有效授权再删除记录");
                 store.accountStatus(tenant.value(),id.value(),"DELETED");

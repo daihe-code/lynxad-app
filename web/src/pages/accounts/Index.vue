@@ -1,6 +1,5 @@
 <template>
-  <WorkspaceTeam v-if="tab==='team'" />
-  <AccountShell v-else :active="tab">
+  <AccountShell :active="tab">
     <template v-if="tab==='workspace'" #head-actions><router-link class="av4-link" :to="accountLogsPath">操作记录</router-link></template>
     <template v-else-if="tab==='logs'" #head-actions>
       <router-link class="av4-button" to="/accounts?tab=workspace">返回概览</router-link>
@@ -23,14 +22,13 @@
 import { computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useUserStore } from '@/stores/user';
-import { accountLogsPath,accountSecurityPath,canSuperviseTeam } from '@/features/tenant/accountNavigation';
+import { accountLogsPath,accountSecurityPath } from '@/features/tenant/accountNavigation';
 import AccountShell from './AccountShell.vue';
 import AccountOverview from './AccountOverview.vue';
 import AccountBenefits from './AccountBenefits.vue';
 import AccountClosureFlow from './AccountClosureFlow.vue';
 import AccountInfo from './AccountInfo.vue';
 import WorkspaceSettings from './WorkspaceSettings.vue';
-import WorkspaceTeam from './WorkspaceTeam.vue';
 import WorkspaceRecharge from './WorkspaceRecharge.vue';
 import AccountAdvertising from './AccountAdvertising.vue';
 import AccountLogs from './AccountLogs.vue';
@@ -38,15 +36,13 @@ import PersonalSecurity from './PersonalSecurity.vue';
 const route = useRoute(), router = useRouter();
 const user = useUserStore();
 const isOwner = computed(() => user.me?.memberRole === 'OWNER');
-const canManageTeam = computed(() => user.me?.teamWorkspace===true && canSuperviseTeam(user.me?.memberRole));
 const tab = computed(() => {
   const requested = String(route.query.tab);
-  if ((requested === 'team' && canManageTeam.value) || (requested === 'recharge' && isOwner.value)) return requested;
-  if (requested==='oauth' && ['VIEWER','FINANCE'].includes(user.me?.memberRole ?? '')) return 'workspace';
+  if (requested === 'recharge' && isOwner.value) return requested;
   return ['workspace','workspace-tools','oauth','logs','benefits','info','security','closure'].includes(requested) ? requested : 'workspace';
 });
-watch([() => route.query.tab, isOwner, canManageTeam], ([value, owner, manager]) => {
+watch([() => route.query.tab, tab], ([value, active]) => {
   if (value === 'billing') void router.replace({ path: '/subscription', query: { ...route.query, tab: undefined } });
-  if ((value === 'team' && !manager) || (value === 'recharge' && !owner)) void router.replace({ query: { ...route.query, tab: undefined } });
+  else if (value && value !== active) void router.replace({ query: { tab: 'workspace' } });
 }, { immediate: true });
 </script>

@@ -5,7 +5,7 @@ import { generationNotice } from './inboxGeneration';
 export type InboxFilterCategory = 'system' | 'warning' | 'approval' | 'optimization' | 'points' | 'material';
 const isRemake = (type?: string) => type === 'VIDEO_REMAKE_COMPLETED' || type === 'VIDEO_REMAKE_FAILED';
 const isAccountAuthorizationIssue = (type?: string) => type === 'TOKEN_EXPIRED' || type === 'OPTIMIZATION_ACCOUNT_HOLD';
-type PointsAccess = 'owner' | 'finance' | null;
+type PointsAccess = 'owner' | null;
 const pointNotices = new Set(['POINTS_INSUFFICIENT', 'POINTS_CONSUMED', 'POINTS_RECHARGED', 'POINTS_BATCH_EXPIRING']);
 export const isPointBatchId = (id: unknown): id is string =>
   typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
@@ -29,16 +29,16 @@ export function inboxPresentation(item: InboxMessage, pointsAccess: PointsAccess
   const type = item.bizType || '';
   if (type === 'BILLING_PLAN_EXPIRING') return { category: '订阅', tone: 'warning', action: pointsAccess === 'owner' ? '去手动续订' : '',
     destination: pointsAccess === 'owner' ? 'subscriptionRenewal' as const : null };
-  if (type === 'POINTS_BATCH_EXPIRING') return { category: '积分', tone: 'warning', action: pointsAccess ? '查看积分批次' : '',
-    destination: pointsAccess ? 'pointBatch' as const : null };
+  if (type === 'POINTS_BATCH_EXPIRING') return { category: '积分', tone: 'warning', action: pointsAccess === 'owner' ? '查看积分批次' : '',
+    destination: pointsAccess === 'owner' ? 'pointBatch' as const : null };
   if (pointNotices.has(type)) {
     const insufficient = type === 'POINTS_INSUFFICIENT';
     const recharge = pointsAccess === 'owner' && (insufficient || type === 'POINTS_RECHARGED');
     return {
       category: '积分',
       tone: insufficient ? 'point-shortfall' : '',
-      action: recharge ? (insufficient ? '去充值' : '查看充值记录') : pointsAccess ? '查看积分' : '',
-      destination: recharge ? 'pointRecharge' as const : pointsAccess ? 'pointWorkspace' as const : null,
+      action: recharge ? (insufficient ? '去充值' : '查看充值记录') : pointsAccess === 'owner' ? '查看积分' : '',
+      destination: recharge ? 'pointRecharge' as const : pointsAccess === 'owner' ? 'pointWorkspace' as const : null,
     };
   }
   if (isRemake(type)) return { category: '爆款复刻', tone: 'material',
@@ -51,7 +51,6 @@ export function inboxPresentation(item: InboxMessage, pointsAccess: PointsAccess
   if (type.startsWith('OPTIMIZATION_')) return { category: '盯盘优化', tone: 'warning', action: item.bizId ? '查看盯盘' : '查看投放计划', destination: 'optimization' as const };
   if (type.startsWith('CREATIVE_')) return { category: '素材', tone: 'material', action: '查看素材', destination: 'creative' as const };
   if (type === 'TOKEN_EXPIRED') return { category: '授权', tone: 'authorization', action: '重新授权', destination: 'authorization' as const };
-  if (type === 'ACCOUNT_CLOSURE') return { category: '团队管理', tone: '', action: '查看绑定广告账户', destination: 'closureAccounts' as const };
   if (type === 'DAILY_REPORT' || type === 'INSIGHT_REPORT' || type === 'PLAN_DAILY_REPORT') return { category: '日报', tone: '', action: '查看日报', destination: 'report' as const };
   if (WATCHER_TYPES.includes(type as (typeof WATCHER_TYPES)[number])) return { category: '盯盘提醒', tone: 'warning', action: '查看计划', destination: 'plan' as const };
   if (['AUDIT_PASS', 'PLAN_PUBLISHED'].includes(type)) return { category: '投放计划', tone: '', action: '查看计划', destination: 'plan' as const };
@@ -170,7 +169,7 @@ export function inboxDigest(count: number, todos: string[], login: boolean): Inb
 
 export function billingReminderRoute(item: InboxMessage, access: PointsAccess) {
   if (item.bizType === 'BILLING_PLAN_EXPIRING' && access === 'owner') return { path: '/subscription' };
-  if (item.bizType === 'POINTS_BATCH_EXPIRING' && access) return { path: '/accounts',
+  if (item.bizType === 'POINTS_BATCH_EXPIRING' && access === 'owner') return { path: '/accounts',
     query: { tab: 'workspace', ...(isPointBatchId(item.bizId) ? { pointBatch: item.bizId } : {}) } };
   return null;
 }

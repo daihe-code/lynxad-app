@@ -93,25 +93,17 @@ class AccountLegalProfileIT extends AbstractContainerIT {
         assertEquals(3,items.get(1).path("adAccountLimit").asInt());
         assertEquals(10,items.get(2).path("adAccountLimit").asInt());
     }
-    @Test void membersCanReadButCannotSubmitOrSaveInvoice() throws Exception {
+    @Test void oldMemberSessionCannotReadPrivateLegalData() throws Exception {
         var a=TenantAuthSupport.onboard(mvc,json,"13900008905","成员权限企业");
         jdbc.update("UPDATE tenant_member SET member_role='MEMBER' WHERE tenant_id=?",a.tenantId());
-        String member=TenantAuthSupport.smsLogin(mvc,json,"13900008905");
-        assertEquals(0,call("GET",ROOT+"/legal-profile",null,member).path("code").asInt());
-        assertEquals(403,call("PUT",ROOT+"/company",company("成员权限企业",CREDIT),member).path("code").asInt());
-        assertEquals(403,call("PUT",ROOT+"/invoice",invoice("成员权限企业",CREDIT),member).path("code").asInt());
+        assertEquals(401,call("GET",ROOT+"/legal-profile",null,a.token()).path("code").asInt());
+        String personal=TenantAuthSupport.smsLogin(mvc,json,"13900008905");
+        assertEquals(0,call("GET",ROOT+"/legal-profile",null,personal).path("code").asInt());
     }
-    @Test void memberReadsTenantContactsAndFullReviewHistorySurvivesResubmission() throws Exception {
+    @Test void personalContactsAndFullReviewHistorySurviveResubmission() throws Exception {
         var owner=TenantAuthSupport.onboard(mvc,json,"13900008906","共享企业资料");
         var pending=call("PUT",ROOT+"/company",company("共享企业资料",CREDIT),owner.token()).path("data");
-        assertEquals(1911,call("POST","/api/v1/tenant/members/invite","{\"phone\":\"13900008907\"}",owner.token()).path("code").asInt());
-        var identity=TenantAuthSupport.onboard(mvc,json,"13900008907","成员个人工作空间");
-        String userId=jdbc.queryForObject("SELECT id FROM sys_user WHERE phone='13900008907'",String.class);
-        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id,status) VALUES(?,?,'MEMBER',?,'ACTIVE')",
-                owner.tenantId(),userId,java.util.UUID.randomUUID().toString());
-        String member=call("POST","/api/v1/tenant/workspaces/"+owner.tenantId()+"/switch",null,identity.token())
-                .path("data").path("token").asText();
-        var shared=call("GET",ROOT+"/legal-profile",null,member).path("data");
+        var shared=call("GET",ROOT+"/legal-profile",null,owner.token()).path("data");
         assertEquals("测试联系人",shared.path("nickname").asText());
         assertEquals("电子商务",shared.path("industry").asText());
         assertEquals("qa@example.invalid",shared.path("email").asText());

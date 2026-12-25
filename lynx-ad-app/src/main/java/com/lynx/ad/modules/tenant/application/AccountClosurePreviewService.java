@@ -53,7 +53,7 @@ public class AccountClosurePreviewService {
                 FROM tenant_member m JOIN sys_tenant t ON t.id=m.tenant_id
                 WHERE m.user_id=? AND m.status IN ('ACTIVE','DISABLED')
                 ORDER BY m.created_at,t.id
-                """.formatted(WorkspaceTeamIdentity.TEAM),(r,i)->{
+                """.formatted(PersonalAccountScope.SHARED),(r,i)->{
             var kind=Kind.valueOf(r.getString("scope_kind"));
             String status=r.getString("tenant_status");
             boolean ownerDisposition=kind==Kind.TEAM_OWNER && !List.of("TERMINATED","DELETED").contains(status);

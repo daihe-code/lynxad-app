@@ -225,8 +225,8 @@ test('套餐提醒只给所有者手动续订入口，积分提醒打开对应�
   assert.deepEqual(presentation.billingReminderRoute(renewal,'owner'),{path:'/subscription'});
   assert.equal(presentation.billingReminderRoute(renewal,'finance'),null);
   assert.equal(presentation.filterCategory(batch),'points');
-  assert.equal(presentation.inboxPresentation(batch,'finance').action,'查看积分批次');
-  assert.deepEqual(presentation.billingReminderRoute(batch,'finance'),{path:'/accounts',query:{tab:'workspace',pointBatch:batch.bizId}});
+  assert.equal(presentation.inboxPresentation(batch,'finance').action,'');
+  assert.deepEqual(presentation.billingReminderRoute(batch,'finance'),null);
   assert.equal(presentation.billingReminderRoute(batch,null),null);
   assert.deepEqual(presentation.billingReminderRoute({...batch,bizId:'<invalid>'},'owner'),{path:'/accounts',query:{tab:'workspace'}});
 });

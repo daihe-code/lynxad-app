@@ -59,15 +59,9 @@ class BillingPayMockIT extends AbstractContainerIT {
         assertTrue(order.path("data").path("discountLabel").asText().contains("9折"));
         String orderId = order.path("data").path("orderId").asText();
 
-        JsonNode pay = BillingItSupport.json(
-                mapper,
-                mvc,
-                MockMvcRequestBuilders.post("/api/v1/billing/payments")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"orderId\":\"" + orderId + "\"}"));
-        String paymentId = pay.path("data").path("paymentId").asText();
-        String nonce = pay.path("data").path("mockNonce").asText();
+        JsonNode pay = BillingFlowHelper.prepare(mvc,mapper,token,orderId);
+        String paymentId = pay.path("paymentId").asText();
+        String nonce = pay.path("mockNonce").asText();
         JsonNode done = BillingItSupport.json(
                 mapper,
                 mvc,

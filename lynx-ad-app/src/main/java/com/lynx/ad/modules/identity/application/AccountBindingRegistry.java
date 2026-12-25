@@ -5,6 +5,7 @@ import com.lynx.ad.common.security.TenantContext;
 import com.lynx.ad.modules.billing.application.EntitlementQueryService;
 import com.lynx.ad.modules.identity.domain.model.OauthAccount;
 import com.lynx.ad.modules.tenant.application.WorkspaceFoundation;
+import com.lynx.ad.modules.tenant.application.PersonalAccountScope;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.Timestamp;
@@ -24,9 +25,9 @@ public class AccountBindingRegistry {
     private final EntitlementQueryService entitlements;
     private final WorkspaceFoundation foundation;
     private final String database;
-    private CrossTeamAccountHandoff crossTeam;
+    private BindingHistory history;
     @org.springframework.beans.factory.annotation.Autowired
-    public void crossTeam(CrossTeamAccountHandoff value){crossTeam=value;}
+    public void history(BindingHistory value){history=value;}
     public AccountBindingRegistry(JdbcTemplate jdbc,EntitlementQueryService entitlements,WorkspaceFoundation foundation) {
         this.jdbc=jdbc;this.entitlements=entitlements;this.foundation=foundation;
         try(var c=Objects.requireNonNull(jdbc.getDataSource()).getConnection()) { database=c.getMetaData().getDatabaseProductName(); }
@@ -61,9 +62,6 @@ public class AccountBindingRegistry {
             return owners.size()==1?owners.getFirst():null;
         }));
         boolean release=List.of("UNBOUND","DELETED").contains(account.status());
-        var cross=crossTeam==null?null:crossTeam.active(real);
-        boolean crossProtected=cross!=null&&cross.status()==CrossTeamAccountHandoff.Status.PROTECTED;
-        boolean takingCross=false;
         if (release && existing.isPresent()) {
             if (TenantContext.tenantId().isPresent() && !Objects.equals(responsible,TenantContext.userId().value()))
                 throw new BizException(403,"仅账户绑定责任人可操作");
@@ -72,21 +70,16 @@ public class AccountBindingRegistry {
         }
         if(!release) {
             if(responsible==null) throw new BizException(1206,"请先核验广告账户责任人");
-            requireMember(tenant,responsible);
+            requireOwner(tenant,responsible);
             if(TenantContext.tenantId().isPresent()) {
                 if(!tenant.equals(TenantContext.requireTenantId().value())||!responsible.equals(TenantContext.userId().value()))
                     throw new BizException(403,"仅账户绑定责任人可操作");
             }
             if(account.authorizedByUserId().isPresent()&&!responsible.equals(account.authorizedByUserId().get()))
                 throw new BizException(403,"重新授权不能变更账户责任人");
-            if(crossProtected) {
-                takingCross=existing.isEmpty()&&cross.target().equals(tenant)
-                        &&crossTeam.matchedGrant(cross,responsible,account.grantId(),null)
-                        &&find(cross.source(),cross.binding()).filter(b->"RELEASED".equals(b.status())).isPresent();
-                if(!takingCross)throw new BizException(1211,"请由指定接手人通过跨团队交接入口重新授权");
-            }
+            requireUnreserved(real);
             var claim=jdbc.queryForList("SELECT binding_id FROM ad_account_claim WHERE real_account_id=?",String.class,real);
-            if(!claim.isEmpty()&&!claim.getFirst().equals(id)) throw new BizException(1206,"该广告账户已有有效绑定，请先完成账户移交");
+            if(!claim.isEmpty()&&!claim.getFirst().equals(id)) throw new BizException(1206,"该广告账户已有有效绑定，请先核对原绑定");
             if (existing.filter(b -> List.of("RELEASING","HANDOFF_PENDING").contains(b.status()) ||
                     "RELEASED".equals(b.status()) && transition(b).reusableAt()!=null).isPresent())
                 throw new BizException(1211,"请通过本人千川重新授权完成新绑定");
@@ -106,12 +99,9 @@ public class AccountBindingRegistry {
             String historicalConflict="SELECT COUNT(*) FROM ad_account_binding WHERE real_account_id=? AND tenant_id<>?";
             if(renewingCurrentClaim) historicalConflict+=" AND status<>'RELEASED'";
             if(jdbc.queryForObject(historicalConflict,Integer.class,real,tenant)>0
-                    && !(takingCross&&jdbc.queryForObject("""
-                        SELECT COUNT(*) FROM ad_account_binding WHERE real_account_id=? AND tenant_id<>? AND status<>'RELEASED'
-                        """,Integer.class,real,tenant)==0)
-                    && !((crossTeam==null||tenant.equals(crossTeam.latestTenant(real)))
+                    && !((history==null||tenant.equals(history.latestTenant(real)))
                          &&releasedForeignBindingVerified(real,tenant,responsible,account.grantId())))
-                throw new BizException(1206,"该广告账户存在其他工作空间的绑定记录，请先完成账户移交核验");
+                throw new BizException(1206,"该广告账户存在其他工作空间的绑定记录，请联系支持人员核对");
             boolean additional=!renewingCurrentClaim;
             int count=occupied(tenant);
             if(additional&&count>=entitlements.adAccountLimit(account.tenantId())) throw new BizException(1206,"当前工作空间的广告账户容量不足");
@@ -127,20 +117,23 @@ public class AccountBindingRegistry {
         if(release) jdbc.update("DELETE FROM ad_account_claim WHERE real_account_id=? AND binding_id=? AND tenant_id=?",real,id,tenant);
         else jdbc.update("INSERT INTO ad_account_claim(real_account_id,binding_id,tenant_id,bound_user_id) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM ad_account_claim WHERE real_account_id=?)",real,id,tenant,responsible,real);
         if(account.grantId()!=null) jdbc.update("INSERT INTO account_grant_path(binding_id,grant_id) SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM account_grant_path WHERE binding_id=? AND grant_id=?)",id,account.grantId(),id,account.grantId());
-        if(takingCross)crossTeam.complete(cross,tenant,responsible,id);
         return responsible;
     }
-    private ExecutionScope requireMember(String tenant,String user) {
-        return jdbc.query("SELECT m.membership_id,m.permission_version,m.member_role FROM tenant_member m JOIN sys_tenant t ON t.id=m.tenant_id JOIN sys_user u ON u.id=m.user_id WHERE m.tenant_id=? AND m.user_id=? AND m.status='ACTIVE' AND t.status='ACTIVE' AND u.status='ACTIVE'",(r,i)-> {
-            if(!List.of("OWNER","ADMIN","MEMBER","OPERATOR").contains(r.getString("member_role"))) throw new BizException(403,"当前成员没有账户执行权限");
-            return new ExecutionScope(tenant,null,0,user,r.getString("membership_id"),r.getLong("permission_version"));
-        },tenant,user).stream().findFirst().orElseThrow(()->new BizException(403,"工作空间成员身份已失效"));
+    ExecutionScope requireOwner(String tenant,String user) {
+        return jdbc.query("""
+                SELECT m.membership_id,m.permission_version FROM tenant_member m
+                JOIN sys_tenant t ON t.id=m.tenant_id JOIN sys_user u ON u.id=m.user_id
+                WHERE m.tenant_id=? AND m.user_id=? AND m.member_role='OWNER'
+                  AND m.status='ACTIVE' AND t.status='ACTIVE' AND u.status='ACTIVE' AND
+                """ + PersonalAccountScope.PERSONAL,
+                (r,i)->new ExecutionScope(tenant,null,0,user,r.getString("membership_id"),r.getLong("permission_version")),
+                tenant,user).stream().findFirst().orElseThrow(()->new BizException(403,"仅限本人操作个人账户"));
     }
     /** Local rule changes may revoke authorization even when the provider cannot be reached. */
     public void requireRuleOperator(String tenant,String account,String actor) {
         var binding=find(tenant,account).orElseThrow(()->new BizException(403,"账户绑定不可用"));
         if(actor==null||!Objects.equals(actor,binding.boundUserId()))throw new BizException(403,"仅账户绑定责任人可操作");
-        requireMember(tenant,actor);
+        requireOwner(tenant,actor);
     }
 
     public ExecutionScope executionScope(String tenant,String account,String actor) {
@@ -148,7 +141,7 @@ public class AccountBindingRegistry {
         if(actor==null)actor=b.boundUserId(); // Scheduled tasks execute under the binding responsibility, never a tenant owner bypass.
         if(!Objects.equals(actor,b.boundUserId())) throw new BizException(403,"仅账户绑定责任人可操作");
         if(jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_claim WHERE real_account_id=? AND binding_id=? AND tenant_id=? AND bound_user_id=?",Integer.class,b.realAccountId(),account,tenant,actor)!=1) throw new BizException(403,"账户绑定已变化");
-        var member=requireMember(tenant,actor);
+        var member=requireOwner(tenant,actor);
         return new ExecutionScope(tenant,account,b.version(),actor,member.membershipId(),member.permissionVersion());
     }
     public void validate(ExecutionScope scope) {
@@ -178,94 +171,28 @@ public class AccountBindingRegistry {
                 """,Timestamp.from(now.plus(PROTECTION)),Timestamp.from(now),Timestamp.from(now),b.id(),b.tenantId());
     }
 
-    @Transactional
-    public Transition requestHandoff(String tenant,String account,String actor,String recipientMembershipId) {
-        foundation.ensure(tenant);
-        var member=requireMember(tenant,actor);
-        var old=find(tenant,account).orElseThrow(()->new BizException(404,"广告账户不存在"));
-        lockReal(old.realAccountId());
-        if(crossTeam!=null&&crossTeam.reservedSource(old.realAccountId(),tenant,account))
-            throw new BizException(409,"该账户正在跨团队交接，请先处理交接申请");
-        boolean isOwner=jdbc.queryForObject("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND user_id=? AND member_role='OWNER' AND status='ACTIVE'",Integer.class,tenant,member.actorUserId())==1;
-        boolean formerInactive=jdbc.queryForObject("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND user_id=? AND status='ACTIVE'",Integer.class,tenant,old.boundUserId())==0;
-        if (!Objects.equals(old.boundUserId(),actor) && !(isOwner && ("MEMBER_SUSPENDED".equals(old.status()) || List.of("RELEASING","HANDOFF_PENDING").contains(old.status()) && formerInactive)))
-            throw new BizException(403,"仅绑定本人可发起交接；团队所有者可交接已停服账户");
-        boolean pending="HANDOFF_PENDING".equals(old.status());
-        if (pending && Objects.equals(transition(old).recipientMembershipId(),recipientMembershipId)) return transition(old);
-        if (!List.of("ACTIVE","MEMBER_SUSPENDED","RELEASING","HANDOFF_PENDING").contains(old.status()) || !"QIANCHUAN".equals(jdbc.queryForObject("SELECT platform FROM real_ad_account WHERE id=?",String.class,old.realAccountId())))
-            throw new BizException(1211,"当前广告账户不可交接");
-        var destination=jdbc.query("SELECT user_id FROM tenant_member WHERE tenant_id=? AND membership_id=? AND status='ACTIVE'",
-                (r,i)->r.getString(1),tenant,recipientMembershipId).stream().findFirst().orElseThrow(()->new BizException(404,"接收人不在当前团队"));
-        if (destination.equals(old.boundUserId())) throw new BizException(1001,"请选择其他团队成员接手");
-        requireMember(tenant,destination);
-        if (!hasClaim(old)) throw new BizException(1211,"广告账户占位需核验");
-        Instant now=Instant.now();
-        jdbc.update("""
-                UPDATE ad_account_binding SET status='HANDOFF_PENDING',handoff_membership_id=?,reusable_at=?,requires_grant_after=?,
-                  usage_ended_at=COALESCE(usage_ended_at,?),
-                  binding_version=binding_version+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?
-                """,recipientMembershipId,Timestamp.from(pending||"RELEASING".equals(old.status())?transition(old).reusableAt():now.plus(PROTECTION)),
-                Timestamp.from(now),Timestamp.from(now),account,tenant);
-        jdbc.update("UPDATE oauth_account SET status='UNBOUND' WHERE tenant_id=? AND id=?",tenant,account);
-        jdbc.update("INSERT INTO workspace_team_event(id,tenant_id,actor_user_id,target_id,event_type) VALUES(?,?,?,?,?)",UUID.randomUUID().toString(),tenant,actor,account,"ACCOUNT_HANDOFF");
-        return transition(old);
-    }
-
-    public String handoffAdvertiser(String tenant,String account,String actor) {
-        var member=requireMember(tenant,actor);
-        var local=find(tenant,account);
-        if(local.isEmpty()&&crossTeam!=null) {
-            var transfer=crossTeam.authorized(tenant,account,actor);
-            var source=find(transfer.source(),transfer.binding()).filter(b->"HANDOFF_PENDING".equals(b.status()))
-                    .orElseThrow(()->new BizException(409,"原绑定已变化，请核对交接"));
-            if(hasUnresolvedWrites(source))throw new BizException(1211,"已有投放请求结果待核对，请核实后再接手");
-            return jdbc.queryForObject("SELECT advertiser_id FROM real_ad_account WHERE id=?",String.class,transfer.real());
-        }
-        var old=local.filter(b->"HANDOFF_PENDING".equals(b.status())).orElseThrow(()->new BizException(404,"没有可接手的账户"));
-        Transition state=transition(old);
-        if (state.recipientMembershipId()==null || !state.recipientMembershipId().equals(member.membershipId())) throw new BizException(403,"仅指定接收人可授权接手");
-        if (state.reusableAt().isAfter(Instant.now())) throw new BizException(1211,"广告账户仍在24小时保护期，请到期后重新授权");
-        if (hasUnresolvedWrites(old)) throw new BizException(1211,"已有投放请求结果待核对，请核实后再接手");
-        return jdbc.queryForObject("SELECT advertiser_id FROM real_ad_account WHERE id=?",String.class,old.realAccountId());
-    }
-
     /** Called only inside the provider bind transaction with a session whose candidate list contains the advertiser. */
     @Transactional
     public String prepareLiveBinding(String tenant,String advertiser,String actor,String grant,String session) {
         foundation.ensure(tenant);
-        var member=requireMember(tenant,actor);
+        requireOwner(tenant,actor);
         var real=realId("QIANCHUAN",advertiser);
         lockReal(real);
         var current=jdbc.queryForList("SELECT id FROM oauth_account WHERE tenant_id=? AND platform='QIANCHUAN' AND advertiser_id=? AND binding_slot='CURRENT'",String.class,tenant,advertiser);
-        var cross=crossTeam==null?null:crossTeam.active(real);
-        if(cross!=null&&cross.status()==CrossTeamAccountHandoff.Status.PROTECTED) {
-            if(!cross.target().equals(tenant)||!crossTeam.matchedGrant(cross,actor,grant,session))
-                throw new BizException(1211,"请由指定接手人通过跨团队交接入口重新授权");
-            var old=find(cross.source(),cross.binding()).filter(b->"HANDOFF_PENDING".equals(b.status()))
-                    .orElseThrow(()->new BizException(409,"原绑定已变化，请核对交接"));
-            if(hasUnresolvedWrites(old))throw new BizException(1211,"已有投放请求结果待核对，请核实后再接手");
-            if(!current.isEmpty()) {
-                var prior=find(tenant,current.getFirst()).filter(b->"RELEASED".equals(b.status()))
-                        .orElseThrow(()->new BizException(409,"接收团队已有未释放的绑定，请先核对"));
-                archiveOauthSlot(prior);
-            }
-            finishRelease(old);
-            archiveOauthSlot(old);
-            return null;
-        }
-        if(crossTeam!=null) {
+        requireUnreserved(real);
+        if(history!=null) {
             // A session opened for a foreign handoff must never fall back to a normal bind after revocation.
             var requested=jdbc.queryForList("SELECT handoff_binding_id FROM oauth_authorization_session WHERE id=? AND tenant_id=? AND user_id=? AND handoff_binding_id IS NOT NULL",
                     String.class,session,tenant,actor).stream().findFirst().orElse(null);
-            if(requested!=null&&find(tenant,requested).isEmpty())throw new BizException(1211,"交接已撤回或已失效，请重新核对");
+            if(requested!=null)throw new BizException(1211,"原授权请求已停用，请重新授权本人账户");
         }
         if (current.isEmpty()) {
             // Reclaim only a matured, explicitly released foreign claim. An assigned handoff cannot
-            // be taken by another team, and outstanding platform writes retain the old claim.
-            if(crossTeam!=null) {
+            // be taken by another account, and outstanding platform writes retain the old claim.
+            if(history!=null) {
                 if(jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE real_account_id=? AND tenant_id<>?",
-                        Integer.class,real,tenant)>0 && !tenant.equals(crossTeam.latestTenant(real)))
-                    throw new BizException(1211,"该账户属于其他团队的绑定历史，请先完成跨团队交接");
+                        Integer.class,real,tenant)>0 && !tenant.equals(history.latestTenant(real)))
+                    throw new BizException(1211,"该账户已有其他绑定记录，请联系支持人员核对");
             } else if(grant!=null)
                 jdbc.query("SELECT tenant_id,binding_id FROM ad_account_claim WHERE real_account_id=? AND tenant_id<>? FOR UPDATE",
                         (r,i)->find(r.getString(1),r.getString(2)).orElseThrow(),real,tenant).stream().findFirst()
@@ -277,22 +204,20 @@ public class AccountBindingRegistry {
             return null;
         }
         var old=find(tenant,current.getFirst()).orElseThrow(()->new BizException(1211,"广告账户绑定需核验"));
+        if ("HANDOFF_PENDING".equals(old.status())) throw new BizException(1211,"历史绑定待核对，请联系支持人员");
         Transition state=transition(old);
-        if (!List.of("RELEASING","HANDOFF_PENDING","RELEASED").contains(old.status()) || state.reusableAt()==null) return old.id();
-        if ("HANDOFF_PENDING".equals(old.status()) ? state.recipientMembershipId()==null || !state.recipientMembershipId().equals(member.membershipId()) : !actor.equals(old.boundUserId()))
-            throw new BizException(403,"仅指定接收人或原绑定本人可重新授权");
+        if (!List.of("RELEASING","RELEASED").contains(old.status()) || state.reusableAt()==null) return old.id();
+        if (!actor.equals(old.boundUserId())) throw new BizException(403,"仅原绑定本人可重新授权");
         if (state.reusableAt().isAfter(Instant.now())) throw new BizException(1211,"广告账户仍在24小时保护期，请到期后重新授权");
-        if (hasUnresolvedWrites(old)) throw new BizException(1211,"已有投放请求结果待核对，请核实后再接手");
+        if (hasUnresolvedWrites(old)) throw new BizException(1211,"已有投放请求结果待核对，请核实后再授权");
         if (grant==null || jdbc.queryForObject("""
                 SELECT COUNT(*) FROM oauth_authorization_session s JOIN oauth_grant g ON g.id=s.grant_id
                 WHERE s.id=? AND s.tenant_id=? AND s.user_id=? AND s.grant_id=? AND s.status='SELECTING'
                   AND s.created_at>? AND g.status='ACTIVE' AND g.tenant_id=s.tenant_id AND g.created_at>? AND g.platform='QIANCHUAN'
                 """,Integer.class,session,tenant,actor,grant,Timestamp.from(state.grantAfter()),Timestamp.from(state.grantAfter()))!=1)
-            throw new BizException(1211,"请接收人使用自己的千川账号重新授权");
+            throw new BizException(1211,"请使用本人的千川账号重新授权");
         finishRelease(old);
         jdbc.update("UPDATE oauth_account SET binding_slot=id,status=CASE WHEN status='DELETED' THEN 'DELETED' ELSE 'UNBOUND' END WHERE tenant_id=? AND id=?",tenant,old.id());
-        if ("HANDOFF_PENDING".equals(old.status()))
-            jdbc.update("INSERT INTO workspace_team_event(id,tenant_id,actor_user_id,target_id,event_type) VALUES(?,?,?,?,?)",UUID.randomUUID().toString(),tenant,actor,old.id(),"ACCEPT_HANDOFF");
         return null; // A new row gives the new grant its own binding ID; old plans retain the old ID.
     }
 
@@ -338,6 +263,10 @@ public class AccountBindingRegistry {
     private boolean hasClaim(Binding b) {
         return jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_claim WHERE real_account_id=? AND binding_id=? AND tenant_id=?",Integer.class,b.realAccountId(),b.id(),b.tenantId())==1;
     }
+    private void requireUnreserved(String real) {
+        if(history!=null && history.protectedClaim(real))
+            throw new BizException(1211,"历史绑定待核对，请联系支持人员");
+    }
     private Transition transition(Binding b) {
         return jdbc.queryForObject("SELECT reusable_at,handoff_membership_id,requires_grant_after FROM ad_account_binding WHERE tenant_id=? AND id=?",
                 (r,i)->new Transition(r.getTimestamp(1)==null?null:r.getTimestamp(1).toInstant(),r.getString(2),r.getTimestamp(3)==null?null:r.getTimestamp(3).toInstant()),b.tenantId(),b.id());
@@ -345,12 +274,6 @@ public class AccountBindingRegistry {
     private void finishRelease(Binding b) {
         jdbc.update("DELETE FROM ad_account_claim WHERE real_account_id=? AND binding_id=? AND tenant_id=?",b.realAccountId(),b.id(),b.tenantId());
         jdbc.update("UPDATE ad_account_binding SET status='RELEASED',handoff_membership_id=NULL,binding_version=binding_version+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=? AND status<>'RELEASED'",b.id(),b.tenantId());
-    }
-    private void archiveOauthSlot(Binding b) {
-        jdbc.update("""
-                UPDATE oauth_account SET binding_slot=id,status=CASE WHEN status='DELETED' THEN 'DELETED' ELSE 'UNBOUND' END
-                WHERE tenant_id=? AND id=? AND binding_slot='CURRENT'
-                """,b.tenantId(),b.id());
     }
 
     private boolean hasUnresolvedWrites(Binding b) {

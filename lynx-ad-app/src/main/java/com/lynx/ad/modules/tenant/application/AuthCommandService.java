@@ -15,16 +15,12 @@ import com.lynx.ad.modules.audit.domain.model.AuditActionType;
 import com.lynx.ad.modules.tenant.api.dto.LoginResponse;
 import com.lynx.ad.modules.tenant.api.dto.PeekSmsResponse;
 import com.lynx.ad.modules.tenant.api.dto.SendSmsResponse;
-import com.lynx.ad.modules.tenant.domain.model.MemberInvitation;
 import com.lynx.ad.modules.tenant.domain.model.PasswordHasher;
 import com.lynx.ad.modules.tenant.domain.model.Tenant;
 import com.lynx.ad.modules.tenant.domain.model.User;
-import com.lynx.ad.modules.tenant.domain.port.InvitationStore;
 import com.lynx.ad.modules.tenant.domain.port.OtpStore;
 import com.lynx.ad.modules.tenant.domain.port.SmsGateway;
-import com.lynx.ad.modules.tenant.domain.port.TenantRepository;
 import com.lynx.ad.modules.tenant.domain.port.UserRepository;
-import com.lynx.ad.modules.tenant.domain.service.SingleTenantMembershipPolicy;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -45,7 +41,6 @@ public class AuthCommandService {
     private final OtpStore otpStore;
     private final SmsGateway smsGateway;
     private final UserRepository userRepository;
-    private final TenantRepository tenantRepository;
     private final PasswordHasher passwordHasher;
     private final JwtService jwtService;
     private final LynxAdProperties properties;
@@ -60,8 +55,6 @@ public class AuthCommandService {
             OtpStore otpStore,
             SmsGateway smsGateway,
             UserRepository userRepository,
-            TenantRepository tenantRepository,
-            InvitationStore invitationStore,
             PasswordHasher passwordHasher,
             JwtService jwtService,
             LynxAdProperties properties,
@@ -70,7 +63,6 @@ public class AuthCommandService {
         this.otpStore = otpStore;
         this.smsGateway = smsGateway;
         this.userRepository = userRepository;
-        this.tenantRepository = tenantRepository;
         this.passwordHasher = passwordHasher;
         this.jwtService = jwtService;
         this.properties = properties;
@@ -116,7 +108,7 @@ public class AuthCommandService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public LoginResponse smsLogin(PhoneNumber phone, String code, String invite) {
-        if (invite != null && !invite.isBlank()) throw new BizException(1911,"旧邀请已停用，请联系团队管理员获取加入验证码");
+        if (invite != null && !invite.isBlank()) throw new BizException(1911,"邀请已停用，请直接登录个人账户");
         phoneAccess.requireAllowed(phone);
         if (!otpStore.verifyAndConsume(phone, code)) {
             throw new BizException(1101, "验证码不正确或已过期");
@@ -214,7 +206,7 @@ public class AuthCommandService {
     }
 
     private LoginResponse session(User user, Tenant tenant, Instant smsVerifiedAt) {
-        MemberRole role = tenant.memberOf(user.id()).orElseThrow(() -> new BizException(403, "非本公司成员")).role();
+        MemberRole role = tenant.memberOf(user.id()).orElseThrow(() -> new BizException(403, "个人账户不可用")).role();
         String token = smsVerifiedAt == null ? jwtService.issueForUser(user, Optional.of(tenant.id()), role)
                 : jwtService.issueForSmsLogin(user, Optional.of(tenant.id()), role, smsVerifiedAt);
         return new LoginResponse(token, properties.getJwt().getTtlSec(), false, properties.isDemoMode());

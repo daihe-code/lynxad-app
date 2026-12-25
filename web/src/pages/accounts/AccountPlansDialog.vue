@@ -1,6 +1,6 @@
 <template>
   <AccountModal title="投放计划 · 只读查看" expanded :description="(account.account_name || '广告账户') + ' · ID ' + account.advertiser_id" @close="emit('close')">
-    <p class="av4-muted">绑定成员：{{ bindingName }} · {{ fetchedAt ? '最近同步 '+time(fetchedAt) : '暂无今日同步记录' }}</p>
+    <p class="av4-muted">绑定人：{{ bindingName }} · {{ fetchedAt ? '最近同步 '+time(fetchedAt) : '暂无今日同步记录' }}</p>
     <p class="av4-callout">仅展示已同步的业务信息。发布、调预算、启停和生成付费素材由绑定本人操作。</p>
     <p v-if="error" role="alert" class="av4-error">{{ error }} <button class="av4-link" @click="load">重试</button></p>
     <div v-else class="av4-table-scroll" :aria-busy="loading">

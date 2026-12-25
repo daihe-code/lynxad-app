@@ -1,6 +1,6 @@
 <template>
   <div class="retention-picker">
-    <p>选择下期保留资源。请在生效前在工作空间内完成调整；系统不会自动解绑、停用或删除资料。</p>
+    <p>选择下期保留资源。请在生效前在工作空间内完成调整。系统不会自动解绑、停用或删除资料。</p>
     <fieldset v-for="group in groups" :key="group.key">
       <legend>{{ group.label }}（{{ modelValue[group.key].length }}/{{ options.target[group.key] }}）</legend>
       <span v-if="!options[group.key].length">暂无</span>
@@ -14,7 +14,7 @@
 import type { RetentionChoice, RetentionOptions } from '@/features/billing/contractApi';
 const props=defineProps<{ options: RetentionOptions; modelValue: RetentionChoice; disabled?: boolean }>();
 const emit=defineEmits<{ 'update:modelValue':[RetentionChoice] }>();
-const groups = [{ key:'accounts', label:'广告账户' },{ key:'members', label:'成员' },{ key:'spaces', label:'客户空间' }] as const;
+const groups = [{ key:'accounts', label:'广告账户' },{ key:'spaces', label:'客户空间' }] as const;
 function set(group:keyof RetentionChoice,id:string,checked:boolean) {
   const prior=props.modelValue[group];
   emit('update:modelValue',{ ...props.modelValue, [group]: checked ? Array.from(new Set([...prior,id])) : prior.filter(x=>x!==id) });

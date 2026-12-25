@@ -93,29 +93,13 @@ class WorkspaceTerminationIT extends AbstractContainerIT {
         String binding=uuid(), real=uuid();
         jdbc.update("INSERT INTO real_ad_account(id,platform,id_namespace,advertiser_id) VALUES(?,'QIANCHUAN','advertiser',?)",real,real);
         jdbc.update("INSERT INTO ad_account_binding(id,tenant_id,real_account_id,bound_user_id,status) VALUES(?,?,?,?,'ACTIVE')",binding,id,real,owner.value());
-        String token=sms(owner,tenant), ordinary=jwt.issue(owner,Optional.of(tenant),MemberRole.OWNER,SysRole.USER);
+        String token=sms(owner,tenant);
         String memberJwt=jwt.issue(member,Optional.of(tenant),MemberRole.MEMBER,SysRole.USER);
-        String outsideJwt=jwt.issue(outsider,Optional.empty(),null,SysRole.USER);
-        var impact=ok(call(get(path(id)+"/preview"),token,null));
-        assertEquals(2,impact.path("affectedMembers").asInt());
-        assertEquals(40,impact.at("/equity/frozen").asInt());
-        assertEquals("ACTIVE",status(id));
-        assertEquals(403,call(post(path(id)),memberJwt,confirmation("隔离测试团队",2,true)).path("code").asInt());
-        assertEquals(409,call(post(path(id)),ordinary,confirmation("隔离测试团队",2,true)).path("code").asInt());
-        assertEquals(409,call(post(path(id)),token,confirmation("隔离测试团队",1,true)).path("code").asInt());
-        assertEquals(400,call(post(path(id)),token,confirmation("隔离测试团队",2,false)).path("code").asInt());
+        assertEquals(401,call(get("/api/v1/tenant/workspaces/current"),token,null).path("code").asInt());
         String closure="/api/v1/tenant/account/closure";
-        String memberToken=jwt.issueForSmsLogin(users.findById(member).orElseThrow(),Optional.of(tenant),MemberRole.MEMBER,Instant.now());
-        var pendingScope=ok(call(get(closure+"-preview"),memberToken,null));
-        var pendingClosure=ok(call(post(closure+"/start"),memberToken,Map.of("scopeRevision",pendingScope.path("scopeRevision").asText())));
-        String pendingId=pendingClosure.at("/progress/id").asText();
-        var started=ok(call(post(path(id)),token,confirmation("隔离测试团队",2,true)));
+        var started=legacyReceipt(owner,tenant);
         String caseId=started.at("/progress/id").asText(), key=started.path("receipt").asText();
-        assertEquals(caseId,ok(call(post(path(id)),token,confirmation("隔离测试团队",2,true))).at("/progress/id").asText());
         assertEquals("TERMINATING",status(id));
-        assertEquals("STALE",ok(call(get(closure+"/"+pendingId+"/progress")
-                .header("X-Closure-Receipt",pendingClosure.path("receipt").asText()),null,null)).path("status").asText());
-        assertEquals(403,call(get(path(id)),outsideJwt,null).path("code").asInt());
         assertEquals(401,call(get("/api/v1/tenant/workspaces/current"),memberJwt,null).path("code").asInt());
         assertEquals(401,call(get("/api/v1/tenant/workspaces/current"),token,null).path("code").asInt());
         assertEquals(403,call(get("/api/v1/tenant/team-termination/"+caseId+"/progress")
@@ -141,7 +125,6 @@ class WorkspaceTerminationIT extends AbstractContainerIT {
         verifyNoInteractions(engine,qianchuan);
         var aftercare=aftercare(phone,caseId,key);
         assertEquals(401,call(get("/api/v1/tenant/workspaces/current"),aftercare,null).path("code").asInt());
-        assertEquals(401,call(post(path(id)),aftercare,confirmation("隔离测试团队",2,true)).path("code").asInt());
         var scope=ok(call(get(closure+"-preview"),aftercare,null));
         assertFalse(scope.path("services").get(0).path("requiresOwnerDisposition").asBoolean(true));
         var closing=ok(call(post(closure+"/send"),aftercare,Map.of("scopeRevision",scope.path("scopeRevision").asText())));
@@ -170,7 +153,7 @@ class WorkspaceTerminationIT extends AbstractContainerIT {
                 INSERT INTO creative_video_remake(tenant_id,id,actor_id,binding_id,product_name,phase,request_json,engine_id)
                 VALUES(?,?,?,'isolated-binding','测试商品',?,'{}',?)
                 """,id,task,owner.value(),task.equals(sent)?"GENERATING":"CONFIRMING",task.equals(sent)?external:"rpt_not_dispatched");
-        var start=ok(call(post(path(id)),sms(owner,tenant),confirmation("隔离测试团队",2,true)));
+        var start=legacyReceipt(owner,tenant);
         String caseId=start.at("/progress/id").asText(),key=start.path("receipt").asText();
         assertEquals(2,progress(caseId,key).at("/inFlight/remake").asInt());
         var receipt=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree("""
@@ -219,7 +202,7 @@ class WorkspaceTerminationIT extends AbstractContainerIT {
         wallet.reserve(id,"unknown",null,owner.value(),new BigDecimal("20"));
         jdbc.update("INSERT INTO billing_order(id,tenant_id,plan_code,type,status,list_price_fen,payable_fen) VALUES(?,?,'BASIC','FIRST_SUBSCRIBE','PENDING_PAY',29900,29900)",order,id);
         jdbc.update("INSERT INTO billing_payment(id,tenant_id,order_id,channel,status,amount_fen) VALUES(?,?,?,'ALIPAY','CREATED',29900)",payment,id,order);
-        var start=ok(call(post(path(id)),sms(owner,tenant),confirmation("隔离测试团队",2,true)));
+        var start=legacyReceipt(owner,tenant);
         String caseId=start.at("/progress/id").asText(), key=start.path("receipt").asText();
         assertEquals(1,progress(caseId,key).at("/equity/pendingOrders").asInt());
         when(alipay.notification(anyMap())).thenReturn(new AlipayPaymentAdapter.Trade(payment,AlipayPaymentAdapter.Status.PAID,"test-provider-receipt",29900));
@@ -251,6 +234,19 @@ class WorkspaceTerminationIT extends AbstractContainerIT {
         return ok(call(post("/api/v1/tenant/auth/sms/aftercare"),null,
                 Map.of("phone",phone,"code","399675","caseId",id,"receipt",key))).path("token").asText();
     }
+    // Seed an existing case without reintroducing a public termination endpoint.
+    private JsonNode legacyReceipt(UserId owner,TenantId tenant) {
+        var id=java.util.UUID.randomUUID().toString();
+        jdbc.update("""
+                INSERT INTO workspace_termination(id,tenant_id,owner_user_id,confirmed_name,affected_members,status,requested_at,deadline_at,receipt_until)
+                VALUES(?,?,?,'历史服务',2,'TERMINATING',NOW(),NOW()+interval '48 hours',NOW()+interval '30 days')
+                """,id,tenant.value(),owner.value());
+        jdbc.update("UPDATE sys_tenant SET status='TERMINATING' WHERE id=?",tenant.value());
+        jdbc.update("UPDATE billing_subscription SET auto_renew=FALSE WHERE tenant_id=?",tenant.value());
+        var record=org.springframework.test.util.ReflectionTestUtils.invokeMethod(termination,"byTenant",tenant.value());
+        String receipt=org.springframework.test.util.ReflectionTestUtils.invokeMethod(termination,"key",record);
+        return json.valueToTree(Map.of("progress",Map.of("id",id),"receipt",receipt));
+    }
     private String sms(UserId owner,TenantId tenant) {
         return jwt.issueForSmsLogin(users.findById(owner).orElseThrow(),Optional.of(tenant),MemberRole.OWNER,Instant.now());
     }
@@ -277,8 +273,6 @@ class WorkspaceTerminationIT extends AbstractContainerIT {
     private String status(String tenant){return jdbc.queryForObject("SELECT status FROM sys_tenant WHERE id=?",String.class,tenant);}
     private String reservation(String tenant,String task){return jdbc.queryForObject("SELECT status FROM point_reservation WHERE tenant_id=? AND task_key=?",String.class,tenant,task);}
     private static String uuid(){return UUID.randomUUID().toString();}
-    private static String path(String id){return "/api/v1/tenant/workspaces/"+id+"/termination";}
-    private static Map<String,Object> confirmation(String name,int members,boolean confirmed){return Map.of("teamName",name,"affectedMembers",members,"confirmed",confirmed);}
     private JsonNode call(MockHttpServletRequestBuilder request,String token,Object body)throws Exception {
         if(token!=null)request.header("Authorization","Bearer "+token);
         if(body!=null)request.contentType("application/json").content(json.writeValueAsBytes(body));

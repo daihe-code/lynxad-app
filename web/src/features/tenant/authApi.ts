@@ -17,11 +17,9 @@ export interface CurrentUser {
   phone: string;
   nickname?: string;
   avatarUrl?: string | null;
-  teamWorkspace?: boolean;
   tenantId?: string;
   tenantName?: string;
   memberRole?: string;
-  memberRoles?: string[];
   trialExpiresAt?: string;
   trialActive: boolean;
   needOnboarding: boolean;
@@ -72,8 +70,8 @@ export function verifySms(phone: string, code: string) {
   return apiPost<PeekSmsResult>("/api/v1/tenant/auth/sms/verify", { phone, code });
 }
 
-export function smsLogin(phone: string, code: string, invite?: string) {
-  return apiPost<LoginResult>("/api/v1/tenant/auth/sms/login", { phone, code, invite });
+export function smsLogin(phone: string, code: string) {
+  return apiPost<LoginResult>("/api/v1/tenant/auth/sms/login", { phone, code });
 }
 
 export function passwordLogin(phone: string, password: string) {
@@ -86,12 +84,6 @@ export function resetPassword(phone: string, code: string, password: string) {
 
 export function logoutApi() {
   return apiPost<void>("/api/v1/tenant/auth/logout");
-}
-
-export interface MemberVo {
-  phone: string;
-  role: string;
-  joinedAt?: string;
 }
 
 export function currentUser() {
@@ -117,13 +109,4 @@ export function acknowledgeWelcome() { return apiPut<{ acknowledged: boolean }>(
 
 export function updatePassword(body: { oldPassword?: string; newPassword: string }) {
   return apiPut<void>("/api/v1/tenant/users/me/password", body);
-}
-
-
-export function listMembers() {
-  return apiGet<MemberVo[]>("/api/v1/tenant/members");
-}
-
-export function inviteMember(phone: string) {
-  return apiPost<unknown>("/api/v1/tenant/members/invite", { phone });
 }

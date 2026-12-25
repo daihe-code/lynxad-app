@@ -28,7 +28,8 @@ public class PlanContractController {
     }
     @PostMapping("/quotes") public ApiResponse<PlanContractService.Quote> quote(@RequestBody Choice body){
         var member=access.require(MemberRole.OWNER);
-        return ApiResponse.ok(contracts.quoteForOwner(TenantContext.requireTenantId(),member.userId(),body.planCode(),body.term(),body.newTeamName(),body.retention()));
+        if(body.newTeamName()!=null)throw new com.lynx.ad.common.exception.BizException(400,"仅支持个人套餐");
+        return ApiResponse.ok(contracts.quoteForOwner(TenantContext.requireTenantId(),member.userId(),body.planCode(),body.term(),body.retention()));
     }
     @PostMapping("/quotes/{id}/checkout") public ApiResponse<?> checkout(@PathVariable String id,@RequestBody Confirmation body){
         var member=access.require(MemberRole.OWNER);

@@ -1,7 +1,7 @@
 <template>
   <main class="mx-auto w-full max-w-xl px-5 py-12 text-foreground">
     <section class="rounded-2xl border border-border bg-card p-6">
-      <h1 class="text-xl font-semibold">团队终止进度</h1>
+      <h1 class="text-xl font-semibold">历史服务处理进度</h1>
       <p v-if="error" class="my-4 text-destructive" role="alert">{{ error }}</p>
       <template v-if="progress">
         <p class="my-4" role="status">{{ progress.teamName }} · {{ progress.serviceStatus === 'TERMINATED' ? '已终止' : '终止处理中' }}</p>

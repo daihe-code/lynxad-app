@@ -36,10 +36,10 @@ class PointTaskReportIT extends AbstractContainerIT {
     @Autowired PointWalletService wallet;
     @Autowired GenerationCharges charges;
 
-    @Test void currentFiltersExportEveryTaskAndKeepMembershipAndAccountBoundaries() throws Exception {
+    @Test void currentFiltersExportPersonalTasksAndKeepAccountBoundaries() throws Exception {
         var team=tenant();var another=tenant();
-        var owner=member(team,"13901009701",MemberRole.OWNER);var author=member(team,"13901009702",MemberRole.MEMBER);
-        var admin=member(team,"13901009703",MemberRole.ADMIN);var foreign=member(another,"13901009704",MemberRole.OWNER);
+        var owner=member(team,"13901009701",MemberRole.OWNER);var author=owner;
+        var foreign=member(another,"13901009704",MemberRole.OWNER);
         String account=account(team,"80101"),otherBinding=account(team,"80102"),foreignBinding=account(another,"80103");
         var matching=new ArrayList<String>();
         for(int i=0;i<12;i++) {
@@ -49,7 +49,7 @@ class PointTaskReportIT extends AbstractContainerIT {
         }
         var historical=fixture(author,account,"planned","HELD",MAY1,"{\"image_unit\":4}");
         var unbound=fixture(author,null,"addition","HELD",MAY1,"{\"image\":1}");
-        var ops=fixture(admin,account,"title","HELD",MAY1,"{\"title\":1}");
+        var ops=fixture(owner,account,"title","HELD",MAY1,"{\"title\":1}");
         jdbc.update("INSERT INTO delivery_creation(plan_id,tenant_id,state_json,updated_at) VALUES(?,?,?,?)",ops.key.split(":")[1],team,
                 "{\"titleGeneration\":{\"requestId\":\"1\",\"status\":\"PROCESSING\"}}",Timestamp.from(MAY1));
         var outside=fixture(author,otherBinding,"addition","HELD",MAY1,"{\"video\":1}");
@@ -62,12 +62,8 @@ class PointTaskReportIT extends AbstractContainerIT {
         assertEquals("120",page.at("/totals/held").asText());
         assertEquals(2,data(owner,"?"+filter+"&page=2").path("items").size());
         assertEquals(new HashSet<>(matching),ids(exported));
-        assertEquals(ids(exported),ids(data(author,"/export?"+filter)));
         assertEquals("SUBMITTED",exported.get(0).path("basis").asText());
-        assertEquals(Set.of(ops.id),ids(data(admin,"/export?status=REVIEW&type=TITLE")));
-        assertEquals(ids(exported),ids(data(admin,"/export?"+filter)));
-        assertEquals(0,data(admin,"/export?binding="+foreignBinding).size());
-        assertEquals(403,call(author,"?actor="+owner.user).path("code").asInt());
+        assertEquals(Set.of(ops.id),ids(data(owner,"/export?status=REVIEW&type=TITLE")));
         assertEquals(0,data(author,"/export?binding="+foreignBinding).size());
         assertEquals(Set.of(unbound.id),ids(data(author,"/export?binding=UNBOUND")));
         assertEquals(Set.of(outside.id),ids(data(author,"/export?binding="+otherBinding)));
@@ -77,7 +73,6 @@ class PointTaskReportIT extends AbstractContainerIT {
         assertFalse(unknown.get(0).hasNonNull("reportAt"));
         assertEquals(0,data(author,"/export?type=IMAGE_UNCLASSIFIED&from=2026-05-01").size());
         assertEquals(1,data(author,"").path("actors").size());
-        assertTrue(data(author,"").path("ownOnly").asBoolean());
         jdbc.update("UPDATE tenant_member SET status='REMOVED' WHERE tenant_id=? AND user_id=?",team,author.user);
         assertEquals(401,call(author,"/export").path("code").asInt());
         assertEquals(before,wallet.balance(team));
@@ -109,30 +104,11 @@ class PointTaskReportIT extends AbstractContainerIT {
         assertEquals(ledgerBefore,jdbc.queryForObject("SELECT COUNT(*) FROM point_ledger WHERE tenant_id=?",Integer.class,team));
     }
 
-    @Test void rosterIsReadOnlyMaskedAndLimitedToActualTeamManagers() throws Exception {
-        var team=tenant();var outside=tenant();
-        var owner=member(team,"13901009721",MemberRole.OWNER);
-        var admin=member(team,"13901009722",MemberRole.ADMIN);
-        var collaborator=member(team,"13901009723",MemberRole.MEMBER);
-        var disabled=member(team,"13901009724",MemberRole.MEMBER);
-        member(outside,"13901009725",MemberRole.OWNER);
-        jdbc.update("UPDATE tenant_member SET status='DISABLED' WHERE tenant_id=? AND user_id=?",team,disabled.user);
-        String path="/api/v1/tenant/workspaces/current/team/directory";
-        for(var manager:List.of(owner,admin)) {
-            var response=mvc.perform(get(path).header("Authorization","Bearer "+manager.token)).andReturn().getResponse();
-            var body=json.readTree(response.getContentAsString());
-            assertEquals(0,body.path("code").asInt(),body.toString());
-            assertEquals("no-store",response.getHeader("Cache-Control"));
-            var rows=body.at("/data/members");
-            assertEquals(4,rows.size());
-            assertEquals("OWNER",rows.get(0).path("role").asText());
-            assertEquals("139****9721",rows.get(0).path("phone").asText());
-            assertTrue(rows.toString().contains(disabled.user));
-            assertFalse(rows.toString().contains("139010097"));
-            assertFalse(rows.toString().contains("9725"));
-        }
-        var denied=mvc.perform(get(path).header("Authorization","Bearer "+collaborator.token)).andReturn().getResponse();
-        assertEquals(403,json.readTree(denied.getContentAsString()).path("code").asInt());
+    @Test void oldSharedSessionsCannotReadTaskUsage() throws Exception {
+        var historical=tenant();
+        var owner=member(historical,"13901009721",MemberRole.OWNER);
+        var member=member(historical,"13901009723",MemberRole.MEMBER);
+        for (var person:List.of(owner,member)) assertEquals(401,call(person,"/export").path("code").asInt());
     }
 
     private record User(String tenant,String user,String token) {}

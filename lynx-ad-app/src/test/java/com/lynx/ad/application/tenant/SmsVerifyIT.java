@@ -45,7 +45,6 @@ class SmsVerifyIT extends AbstractContainerIT {
         var ttl = Duration.ofMinutes(5);
         String adminHash = passwords.encode("333333");
         otpStore.save(phone, passwords.encode("111111"), ttl);
-        otpStore.saveChildActivation("fixture-invitation", phone, passwords.encode("222222"), ttl);
         assertTrue(otpStore.reserveAdminSms(phone, ttl));
         assertFalse(otpStore.reserveAdminSms(phone, ttl));
         assertFalse(otpStore.inCooldown(phone));
@@ -61,7 +60,6 @@ class SmsVerifyIT extends AbstractContainerIT {
         assertTrue(otpStore.verifyAndConsumeAdminLogin(phone, "333333"));
         assertFalse(otpStore.verifyAndConsumeAdminLogin(phone, "333333"));
         assertTrue(otpStore.verifyAndConsume(phone, "111111"));
-        assertTrue(otpStore.verifyAndConsumeChildActivation("fixture-invitation", phone, "222222"));
     }
 
     @Test

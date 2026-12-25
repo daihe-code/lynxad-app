@@ -75,7 +75,7 @@ let sequence = 0;
 const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Shanghai' });
 
 function accountLabel(item: PointLedgerAccount) {
-  const role = item.role === 'OWNER' ? '主账户' : item.role ? '子账户' : '历史成员';
+  const role = item.role === 'OWNER' ? '本人' : '历史记录';
   const identity = [item.name, item.phoneSuffix && `尾号 ${item.phoneSuffix}`].filter(Boolean).join(' · ');
   return `${role} · ${identity || item.userId.slice(0, 8)}`;
 }

@@ -8,11 +8,11 @@
       <dl>
         <dt>广告账户</dt>
         <dd><div v-for="a in chosen" :key="a.advertiserId">{{ a.accountName }} · {{ pathOf(a) }} · ID {{ a.advertiserId }}</div></dd>
-        <dt>所属服务</dt><dd>{{ accountServiceName(!!user.me?.teamWorkspace,user.me?.tenantName,user.me?.nickname) }}</dd>
+        <dt>所属服务</dt><dd>{{ accountServiceName(user.me?.tenantName,user.me?.nickname) }}</dd>
         <dt>唯一绑定人</dt><dd>{{ user.me?.nickname || maskedPhone(user.me?.phone) || '本人' }}</dd>
-        <dt>付费任务扣费</dt><dd>{{ user.me?.teamWorkspace?'当前团队共享积分':'本人服务积分' }}</dd>
+        <dt>付费任务扣费</dt><dd>本人服务积分</dd>
       </dl>
-      <p>绑定后由你本人操作。{{ user.me?.teamWorkspace?'团队所有者和管理员可只读查看业务数据，不能代你投放。':'' }}提交时重新核验账户名额和唯一绑定关系。</p>
+      <p>绑定后由你本人操作。提交时重新核验账户名额和唯一绑定关系。</p>
       <label><input v-model="confirmed" type="checkbox" :disabled="busy"> 我确认将所选账户绑定到上述服务，并了解名额与积分归属。</label>
     </div>
     <div v-else class="qc-binding__accounts">

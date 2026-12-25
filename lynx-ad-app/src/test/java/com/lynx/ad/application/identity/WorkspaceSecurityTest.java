@@ -49,17 +49,16 @@ class WorkspaceSecurityTest {
         assertTrue(guard.preHandle(request,new MockHttpServletResponse(),new Object()));
         f.jdbc().update("UPDATE tenant_member SET member_role='VIEWER',permission_version=2 WHERE tenant_id='a'");
         principal("a","OWNER");
-        assertEquals(403,assertThrows(BizException.class,()->guard.preHandle(request,new MockHttpServletResponse(),new Object())).code());
+        assertEquals(401,assertThrows(BizException.class,()->guard.preHandle(request,new MockHttpServletResponse(),new Object())).code());
         var base="/api/v1/delivery/plans/old/";
         var history=List.of("optimization/details","optimization/rules","insights/data");
         for(String path:history) {
             principal("a","OWNER"); // A new tab can still carry the pre-downgrade role.
-            assertTrue(guard.preHandle(new MockHttpServletRequest("GET",base+path),new MockHttpServletResponse(),new Object()));
-            assertEquals(MemberRole.VIEWER,TenantContext.require().memberRole().orElseThrow());
+            assertThrows(BizException.class,()->guard.preHandle(new MockHttpServletRequest("GET",base+path),new MockHttpServletResponse(),new Object()));
         }
         for(String action:List.of("rules/pause","rules/resume","rules/discard/intent","decisions/old/confirm","decisions/old/track")) {
             principal("a","OWNER");
-            assertEquals(403,assertThrows(BizException.class,()->guard.preHandle(
+            assertEquals(401,assertThrows(BizException.class,()->guard.preHandle(
                 new MockHttpServletRequest("POST",base+"optimization/"+action),new MockHttpServletResponse(),new Object())).code());
         }
         f.jdbc().update("UPDATE tenant_member SET status='REMOVED',permission_version=3 WHERE tenant_id='a'");
@@ -73,7 +72,7 @@ class WorkspaceSecurityTest {
         assertEquals(401,assertThrows(BizException.class,()->guard.preHandle(request,new MockHttpServletResponse(),new Object())).code());
     }
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
-    void childOperatorsCanReadSharedGenerationAccessButCannotManageRecharges(String mode) throws Exception {
+    void retiredMemberCannotUseTheSharedBalanceOrRecharge(String mode) throws Exception {
         var f = new AccountSystemPersistenceTest().fixture(mode);
         f.jdbc().update("INSERT INTO sys_user VALUES('child','ACTIVE')");
         f.jdbc().update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id,status) VALUES('a','child','MEMBER','child-member','ACTIVE')");
@@ -82,14 +81,13 @@ class WorkspaceSecurityTest {
                 Optional.of(MemberRole.OWNER), SysRole.USER, Optional.of("old-session")));
         var response = new MockHttpServletResponse();
         var generation = new MockHttpServletRequest("GET", "/api/v1/billing/points/generation-access");
-        assertTrue(guard.preHandle(generation, response, new Object()));
-        assertEquals(MemberRole.MEMBER, TenantContext.require().memberRole().orElseThrow());
+        assertThrows(BizException.class,()->guard.preHandle(generation,response,new Object()));
         for (String path : List.of("/api/v1/billing/points/orders", "/api/v1/billing/points/orders/order/close",
                 "/api/v1/billing/orders/order/check-payment", "/api/v1/billing/payments", "/api/v1/billing/payments/alipay/checkout")) {
-            assertEquals(403, assertThrows(BizException.class, () -> guard.preHandle(
+            assertEquals(401, assertThrows(BizException.class, () -> guard.preHandle(
                     new MockHttpServletRequest("POST", path), response, new Object())).code());
         }
-        assertEquals(403, assertThrows(BizException.class, () -> guard.preHandle(
+        assertEquals(401, assertThrows(BizException.class, () -> guard.preHandle(
                 new MockHttpServletRequest("GET", "/api/v1/billing/points/orders/pending"), response, new Object())).code());
         f.jdbc().update("UPDATE tenant_member SET status='REMOVED' WHERE user_id='child'");
         assertEquals(403, assertThrows(BizException.class, () -> guard.preHandle(generation, response, new Object())).code());
@@ -127,63 +125,6 @@ class WorkspaceSecurityTest {
         principal("b","OWNER");
         assertThrows(BizException.class,()->f.tx().executeWithoutResult(s->service.assign("account","b")));
     }
-    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
-    void teamLifecycleNeverRestoresAnOldGrantOrReleasesTheClaim(String mode) throws Exception {
-        var test = new AccountSystemPersistenceTest();
-        var f = test.fixture(mode);
-        var j = f.jdbc();
-        j.execute("ALTER TABLE sys_user ADD COLUMN phone VARCHAR(32)");
-        for (String id : List.of("manager","collaborator","legacy","other")) {
-            j.update("INSERT INTO sys_user(id,status,phone) VALUES(?,'ACTIVE',?)",id,id);
-        }
-        j.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES('a','manager','ADMIN','manager-id'),('a','collaborator','MEMBER','member-id'),('a','legacy','VIEWER','legacy-id'),('b','collaborator','MEMBER','other-identity'),('b','other','MEMBER','other-id')");
-        test.bind(f,"a","member-account","1042","ACTIVE","collaborator","original");
-        test.bind(f,"a","owner-account","1043","ACTIVE","a","owner");
-        var previousScope=f.bindings().executionScope("a","member-account","collaborator");
-        j.update("INSERT INTO oauth_authorization_session(tenant_id,user_id,grant_id,status,created_at) VALUES('a','collaborator','old','SELECTING',?)",Timestamp.from(Instant.now().minusSeconds(180)));
-        var quotas = org.mockito.Mockito.mock(com.lynx.ad.modules.billing.application.EntitlementQueryService.class);
-        var usage = org.mockito.Mockito.mock(com.lynx.ad.modules.billing.application.PointLedgerService.class);
-        org.mockito.Mockito.when(quotas.childAccountLimit(new TenantId("a"))).thenReturn(4);
-        org.mockito.Mockito.when(usage.netConsumptionByAccount("a")).thenReturn(Map.of("collaborator","100"));
-        var access = new WorkspaceAccess(j);
-        var team = new com.lynx.ad.modules.tenant.application.WorkspaceTeamService(j,access,quotas,null,usage);
-        TenantContext.set(new TenantPrincipal(new UserId("manager"),Optional.of(new TenantId("a")),Optional.of(MemberRole.OWNER),SysRole.USER,Optional.of("old-role")));
-        assertEquals(List.of("member-id"),team.list().members().stream().map(m -> m.id()).toList());
-        assertNull(team.list().members().getFirst().netConsumed());
-        assertThrows(BizException.class,() -> f.tx().executeWithoutResult(s -> team.update("manager-id",null,false)));
-        assertThrows(BizException.class,() -> f.tx().executeWithoutResult(s -> team.update("legacy-id",null,false)));
-        assertThrows(BizException.class,() -> f.tx().executeWithoutResult(s -> team.update("other-id",null,false)));
-        assertThrows(BizException.class,() -> f.tx().executeWithoutResult(s -> team.update("member-id",MemberRole.ADMIN,null)));
-        assertThrows(BizException.class,() -> f.tx().executeWithoutResult(s -> team.remove("member-id")));
-        f.tx().executeWithoutResult(s -> team.update("member-id",null,false));
-        assertEquals("MEMBER_SUSPENDED",f.bindings().find("a","member-account").orElseThrow().status());
-        assertEquals("ACTIVE",f.bindings().find("a","owner-account").orElseThrow().status());
-        assertEquals(1,j.queryForObject("SELECT COUNT(*) FROM ad_account_claim WHERE binding_id='member-account'",Integer.class));
-        assertThrows(BizException.class,() -> access.member("a","collaborator"));
-        assertEquals(MemberRole.MEMBER,access.member("b","collaborator").role());
-        org.mockito.Mockito.when(quotas.childAccountLimit(new TenantId("a"))).thenReturn(2);
-        assertEquals(1910,assertThrows(BizException.class,() -> f.tx().executeWithoutResult(s -> team.update("member-id",null,true))).code());
-        org.mockito.Mockito.when(quotas.childAccountLimit(new TenantId("a"))).thenReturn(4);
-        f.tx().executeWithoutResult(s -> team.update("member-id",null,true));
-        assertThrows(BizException.class,() -> f.bindings().validate(previousScope));
-        TenantContext.set(new TenantPrincipal(new UserId("collaborator"),Optional.of(new TenantId("a")),Optional.of(MemberRole.MEMBER),SysRole.USER,Optional.empty()));
-        assertThrows(BizException.class,() -> test.bind(f,"a","member-account","1042","ACTIVE","collaborator","old"));
-        j.update("INSERT INTO oauth_authorization_session(tenant_id,user_id,grant_id,status,created_at) VALUES('a','a','wrong-owner','SELECTING',?)",Timestamp.from(Instant.now().plusSeconds(2)));
-        assertThrows(BizException.class,() -> test.bind(f,"a","member-account","1042","ACTIVE","collaborator","wrong-owner"));
-        j.update("INSERT INTO oauth_authorization_session(tenant_id,user_id,grant_id,status,created_at) VALUES('a','collaborator','new','SELECTING',?)",Timestamp.from(Instant.now().plusSeconds(2)));
-        test.bind(f,"a","member-account","1042","ACTIVE","collaborator","new");
-        assertNotNull(f.bindings().executionScope("a","member-account","collaborator"));
-        assertThrows(BizException.class,() -> f.bindings().validate(previousScope));
-        principal("a","OWNER");
-        f.tx().executeWithoutResult(s -> team.update("member-id",MemberRole.ADMIN,null));
-        f.tx().executeWithoutResult(s -> team.update("member-id",null,false));
-        assertEquals("ADMIN",team.list().members().stream().filter(m -> m.id().equals("member-id")).findFirst().orElseThrow().role());
-        f.tx().executeWithoutResult(s -> team.remove("member-id"));
-        assertEquals("REMOVED",j.queryForObject("SELECT status FROM tenant_member WHERE membership_id='member-id'",String.class));
-        assertEquals(1,j.queryForObject("SELECT COUNT(*) FROM ad_account_claim WHERE binding_id='member-account'",Integer.class));
-        assertEquals(1,j.queryForObject("SELECT COUNT(*) FROM workspace_team_event WHERE event_type='REMOVE_MEMBER'",Integer.class));
-    }
-
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void workspaceWithoutPaidPlanCanReadHistoryButCannotBindOrSendAdWrites(String mode) throws Exception {
         var f=new AccountSystemPersistenceTest().fixture(mode);
@@ -224,26 +165,24 @@ class WorkspaceSecurityTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
-    void administratorsHaveScopedReadAndCannotActForAnotherBinding(String mode) throws Exception {
+    void oldAdministratorSessionsCannotAccessAnyBusinessEndpoint(String mode) throws Exception {
         var test=new AccountSystemPersistenceTest();
         var f=test.fixture(mode);
         f.jdbc().update("INSERT INTO sys_user VALUES('manager','ACTIVE')");
         f.jdbc().update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES('a','manager','ADMIN','manager-id')");
-        test.bind(f,"a","manager-account","1042","ACTIVE","manager","manager-grant");
-        test.bind(f,"a","owner-account","1043","ACTIVE","a","owner-grant");
+        assertThrows(BizException.class,()->test.bind(f,"a","manager-account","1042","ACTIVE","manager","manager-grant"));
+        assertThrows(BizException.class,()->test.bind(f,"a","owner-account","1043","ACTIVE","a","owner-grant"));
         var access=new WorkspaceAccess(f.jdbc());
         var guard=new WorkspaceRequestGuard(access);
         var response=new MockHttpServletResponse();
         TenantContext.set(new TenantPrincipal(new UserId("manager"),Optional.of(new TenantId("a")),Optional.of(MemberRole.MEMBER),SysRole.USER,Optional.empty()));
-        assertTrue(guard.preHandle(new MockHttpServletRequest("GET","/api/v1/delivery/plans"),response,new Object()));
-        assertTrue(access.canReadBinding("a","owner-account"));
+        assertThrows(BizException.class,()->guard.preHandle(new MockHttpServletRequest("GET","/api/v1/delivery/plans"),response,new Object()));
         assertFalse(access.canReadBinding("b","foreign"));
-        assertTrue(guard.preHandle(new MockHttpServletRequest("GET","/api/v1/identity/oauth/accounts"),response,new Object()));
-        assertFalse(access.canReadBinding("a","owner-account"));
-        assertTrue(guard.preHandle(new MockHttpServletRequest("POST","/api/v1/identity/accounts/manager-account/refresh"),response,new Object()));
+        assertThrows(BizException.class,()->guard.preHandle(new MockHttpServletRequest("GET","/api/v1/identity/oauth/accounts"),response,new Object()));
+        assertThrows(BizException.class,()->guard.preHandle(new MockHttpServletRequest("POST","/api/v1/identity/accounts/manager-account/refresh"),response,new Object()));
         assertThrows(BizException.class,() -> guard.preHandle(new MockHttpServletRequest("POST","/api/v1/identity/accounts/owner-account/refresh"),response,new Object()));
         assertThrows(BizException.class,() -> f.bindings().executionScope("a","owner-account","manager"));
-        assertNotNull(f.bindings().executionScope("a","manager-account","manager"));
+        assertThrows(BizException.class,() -> f.bindings().executionScope("a","manager-account","manager"));
         assertThrows(BizException.class,() -> guard.preHandle(new MockHttpServletRequest("GET","/api/v1/billing/points/orders"),response,new Object()));
     }
 
@@ -284,6 +223,8 @@ class WorkspaceSecurityTest {
         assertThrows(BizException.class,()->store.mutate("a","plan",null,s->s.name="changed"));
         assertThrows(BizException.class,()->store.delete("a","plan"));
         principal("a","OWNER");
+        assertThrows(BizException.class,()->f.bindings().executionScope("a","account","a"));
+        j.update("UPDATE tenant_member SET status='REMOVED' WHERE user_id='other-owner'");
         assertNull(store.get("a","plan").name);
         var attempt=new com.lynx.ad.modules.delivery.infrastructure.persistence.CreationStore.Attempt("attempt","a","plan",1,"request","hash","{}","QUEUED",null,null);
         f.tx().executeWithoutResult(s->store.attempt(attempt));

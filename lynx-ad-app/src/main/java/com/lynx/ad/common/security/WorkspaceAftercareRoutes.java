@@ -7,9 +7,7 @@ import org.springframework.web.util.UrlPathHelper;
 final class WorkspaceAftercareRoutes {
     private WorkspaceAftercareRoutes() {}
     static boolean allows(HttpServletRequest request) {
-        String path=UrlPathHelper.defaultInstance.getPathWithinApplication(request);
-        return selfClosure(request)||("GET".equals(request.getMethod())||"POST".equals(request.getMethod()))
-                &&path.matches("/api/v1/tenant/workspaces/[0-9a-f-]{36}/termination");
+        return selfClosure(request);
     }
     static boolean selfClosure(HttpServletRequest request) {
         String path=UrlPathHelper.defaultInstance.getPathWithinApplication(request),method=request.getMethod();

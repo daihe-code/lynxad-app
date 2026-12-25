@@ -10,7 +10,7 @@ import java.util.HexFormat;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-/** Serialize personal and independent-team purchases on the same authenticated owner.
+/** Serialize purchases on the same authenticated owner.
  * An unconverted quote may be superseded within its workspace, never a payable order. */
 @Component
 public class PurchaseOffers {

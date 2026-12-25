@@ -56,6 +56,8 @@ class PlatformAdminStoreIT {
                 ScriptUtils.executeSqlScript(c, new ClassPathResource("db/migration-mysql/" + script));
             }
         }
+        // This reduced schema omits contract tables; include the tenant discriminator from V81.
+        jdbc.execute("ALTER TABLE sys_tenant ADD COLUMN workspace_kind VARCHAR(16)");
         jdbc.update("INSERT INTO platform_admin_account (id, username, display_name, password_hash, status, created_at, updated_at) VALUES ('legacy-admin', 'legacy-admin', '旧管理员', 'legacy-hash', 'ACTIVE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)");
         jdbc.update("INSERT INTO platform_admin_session (id, admin_id, created_at, expires_at) VALUES ('legacy-session', 'legacy-admin', CURRENT_TIMESTAMP, ?)", ts(Instant.now().plusSeconds(3600)));
         try (var c = ds.getConnection()) {
@@ -86,7 +88,6 @@ class PlatformAdminStoreIT {
         var subscriptions = new SubscriptionSupport(SubscriptionPersistenceFixture.create(dataSource));
         var trials = mock(BillingTrialService.class);
         entitlements = new EntitlementQueryService(subscriptions, trials, mock(PlanRepository.class));
-        entitlements.workspacePricing(pricing);
         var points = new WorkspacePointOrders(pricing, null, foundation, mock(OrderRepository.class),
                 new PointWalletService(jdbc, foundation, mock(PointActivityNotice.class),
                         mock(org.springframework.context.ApplicationEventPublisher.class)), jdbc, subscriptions);
@@ -119,13 +120,13 @@ class PlatformAdminStoreIT {
         assertEquals(79900,jdbc.queryForObject("SELECT paid_fen_this_period FROM billing_subscription WHERE tenant_id='t1'",Integer.class));assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM billing_order",Integer.class));
         assertThrows(BizException.class,()->extend("u1",request("TRIAL",30,end)));
     }
-    @Test void newManualPackageDoesNotFabricatePaidOrderAndIsSharedWithMembers() {
+    @Test void historicalAccountsCannotBeGrantedNewPackages() {
         jdbc.update("INSERT INTO sys_user(id,phone,status,created_at) VALUES('u3','13900001003','ACTIVE',?)",ts(Instant.now()));jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,created_at) VALUES('t1','u3','MEMBER',?)",ts(Instant.now()));
-        var grant=extend("u1",request("SUBSCRIPTION",90,null));var detail=queries.detail("u3");assertEquals(grant.afterEnd(),detail.subscription().expiresAt());assertEquals("ADMIN",detail.subscription().payMethod());assertFalse(detail.subscription().autoRenew());assertEquals(2,detail.memberCount());assertEquals(1,queries.adjustments("u3",1,20).total());assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM billing_order",Integer.class));
+        assertThrows(BizException.class,()->extend("u1",request("SUBSCRIPTION",90,null)));
+        assertThrows(BizException.class,()->change("u1",changeRequest("E1",30,null)));
+        assertNull(queries.detail("u1").subscription());
     }
-    @Test void opensAndSwitchesSharedPackageWithoutPaymentAndCreditsEachPeriodOnlyOnce() {
-        jdbc.update("INSERT INTO sys_user(id,phone,status,created_at) VALUES('u3','13900001003','ACTIVE',?)", ts(Instant.now()));
-        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,created_at) VALUES('t1','u3','VIEWER',?)", ts(Instant.now()));
+    @Test void opensAndSwitchesIndividualPackageWithoutPaymentAndCreditsEachPeriodOnlyOnce() {
         pendingPackageOrder();
         jdbc.update("""
                 INSERT INTO billing_order(id,tenant_id,plan_code,type,status,list_price_fen,payable_fen)
@@ -134,27 +135,25 @@ class PlatformAdminStoreIT {
         var open = changeRequest("BASIC", 30, null);
         var opened = change("u1", open);
         assertEquals(opened, change("u1", open));
-        var basic = queries.detail("u3").subscription();
+        var basic = queries.detail("u1").subscription();
         assertEquals("BASIC", basic.planCode());
         assertEquals("ADMIN", basic.payMethod());
         assertFalse(basic.autoRenew());
         assertEquals(opened.afterEnd(), basic.expiresAt());
         assertEquals("CLOSED", jdbc.queryForObject("SELECT status FROM billing_order WHERE id='pending-order'", String.class));
         assertEquals("PENDING_PAY", jdbc.queryForObject("SELECT status FROM billing_order WHERE id='points-order'", String.class));
-        assertEquals(3000, availablePoints());
-        assertEquals(2, entitlements.childAccountLimit(new TenantId("t1")));
+        assertEquals(2000, availablePoints());
 
-        var updated = change("u3", changeRequest("FLAGSHIP", null, basic.updatedAt()));
+        var updated = change("u1", changeRequest("FLAGSHIP", null, basic.updatedAt()));
         assertEquals("PLAN_CHANGE", updated.type());
         assertEquals(opened.afterEnd(), updated.afterEnd());
         assertEquals("FLAGSHIP", queries.detail("u1").subscription().planCode());
-        assertEquals(30000, availablePoints());
-        assertEquals(10, entitlements.childAccountLimit(new TenantId("t1")));
+        assertEquals(5000, availablePoints());
         assertEquals(409, assertThrows(BizException.class, () -> change("u1", changeRequest("BASIC", null, basic.updatedAt()))).code());
         var flagship = queries.detail("u1").subscription();
         change("u1", changeRequest("BASIC", null, flagship.updatedAt()));
         change("u1", changeRequest("FLAGSHIP", null, queries.detail("u1").subscription().updatedAt()));
-        assertEquals(30000, availablePoints());
+        assertEquals(5000, availablePoints());
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM billing_order WHERE status='PAID'", Integer.class));
         assertEquals(4, queries.adjustments("u1", 1, 20).total());
         assertEquals(4, queries.audit(1, 20).total());
@@ -164,11 +163,11 @@ class PlatformAdminStoreIT {
     @Test void changesOnlyTheSelectedWorkspaceForAUserWithMultipleMemberships() {
         jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role) VALUES('t1','u2','VIEWER')");
         assertEquals("t2", queries.detail("u2").user().tenantId());
-        assertEquals("t1", queries.detail("u2", "t1").user().tenantId());
+        assertThrows(BizException.class,()->queries.detail("u2","t1"));
         assertThrows(BizException.class, () -> queries.detail("u1", "t2"));
         var request = changeRequest("BASIC", 30, null);
-        assertEquals("t1", change("u2", request).tenantId());
-        assertEquals("BASIC", queries.detail("u2", "t1").subscription().planCode());
+        assertThrows(BizException.class,()->change("u2", request));
+        assertThrows(BizException.class,()->change("u1",request));
         assertNull(queries.detail("u2", "t2").subscription());
     }
 
@@ -202,7 +201,7 @@ class PlatformAdminStoreIT {
         assertEquals("EXPIRED", detail.trial().status());
         assertEquals("CLOSED", jdbc.queryForObject("SELECT status FROM billing_order WHERE id='pending-order'", String.class));
         assertEquals("FAILED", jdbc.queryForObject("SELECT status FROM billing_payment WHERE id='mock-checkout'", String.class));
-        assertEquals(30000, availablePoints());
+        assertEquals(5000, availablePoints());
 
         var toTrial = new AdminPackageService.ChangeRequest(UUID.randomUUID().toString(), "t1", null, null,
                 detail.subscription().updatedAt(), "恢复试用", AdminPackageService.PackageMode.TRIAL, detail.trial().expiresAt());
@@ -212,7 +211,7 @@ class PlatformAdminStoreIT {
         assertEquals("TRIAL", updated.user().packageStatus());
         assertEquals("EXPIRED", updated.subscription().status());
         assertEquals(Duration.ofDays(3), Duration.between(updated.trial().startedAt(), updated.trial().expiresAt()));
-        assertEquals(30000, availablePoints());
+        assertEquals(5000, availablePoints());
         verifyNoInteractions(payments);
     }
 

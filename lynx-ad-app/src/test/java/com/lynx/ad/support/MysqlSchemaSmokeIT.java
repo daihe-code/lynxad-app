@@ -21,7 +21,6 @@ import com.lynx.ad.modules.dataops.infrastructure.persistence.MetricSnapshotMapp
 import com.lynx.ad.modules.dataops.infrastructure.persistence.MetricSnapshotPo;
 import com.lynx.ad.modules.tenant.application.AccountClosurePreviewService;
 import com.lynx.ad.modules.tenant.application.AccountClosureService;
-import com.lynx.ad.modules.tenant.application.AccountClosureInbox;
 import com.lynx.ad.modules.tenant.domain.model.PasswordHasher;
 import com.lynx.ad.common.config.LynxAdProperties;
 import com.lynx.ad.starter.LynxAdApplication;
@@ -58,7 +57,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers(disabledWithoutDocker = true)
 class MysqlSchemaSmokeIT {
 
-    private static final String LATEST_VERSION = "93";
+    private static final String LATEST_VERSION = "104";
 
     @SuppressWarnings("resource")
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0")
@@ -145,7 +144,12 @@ class MysqlSchemaSmokeIT {
         jdbc.update("INSERT INTO workspace_point_order(order_id,tenant_id,actor_user_id,sku,points) VALUES(?,?,?,'fen-9900',1630)",order,tenant,actor);
         points.creditRecharge(tenant,"recharge:"+order,BigDecimal.valueOf(1630),actor,Instant.now().plusSeconds(86400));
         points.reserve(tenant,"keep-generation-hold",null,actor,BigDecimal.valueOf(300));
+        var pending=refundQuotes.quote(UUID.fromString(order)).basis();
+        assertEquals(com.lynx.ad.modules.billing.application.RefundQuoteQuery.Eligibility.MANUAL_REVIEW,pending.eligibility());
+        assertEquals(0,pending.estimatedRefundFen());
+        points.settle(tenant,"keep-generation-hold",BigDecimal.valueOf(300));
         var q=refundQuotes.quote(UUID.fromString(order));
+        assertTrue(q.basis().estimatedRefundFen()>0);
         jdbc.update("""
                 INSERT INTO billing_refund_review(id,tenant_id,order_id,payment_id,active_order_id,kind,amount_fen,basis_digest,
                     snapshot_json,status,requested_by,request_note,requested_at)
@@ -155,7 +159,7 @@ class MysqlSchemaSmokeIT {
         assertEquals("1330",refund.refundPoints());
         approvedRefunds.tick();approvedRefunds.tick();
         assertEquals("SUCCEEDED",approvedRefunds.status(approval).status().name());
-        assertEquals(300,points.balance(tenant).frozen().intValueExact());
+        assertEquals(0,points.balance(tenant).frozen().intValueExact());
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM billing_mock_refund_provider WHERE refund_id=?",Integer.class,refund.refundId()));
         assertEquals("FULFILLED",jdbc.queryForObject("SELECT status FROM billing_payment_receipt WHERE payment_id=?",String.class,payment));
     }
@@ -249,26 +253,29 @@ class MysqlSchemaSmokeIT {
                 tenant.value(),owner.value(),UUID.randomUUID().toString());
         TenantContext.set(new TenantPrincipal(owner,Optional.of(tenant),Optional.of(MemberRole.OWNER),SysRole.USER));
         try {
-            var offer=contractService.quote(tenant,"E2",com.lynx.ad.modules.billing.application.ContractCatalog.Term.YEAR);
-            assertEquals(7408860,offer.amountFen());
+            var offer=contractService.quote(tenant,"P2",com.lynx.ad.modules.billing.application.ContractCatalog.Term.YEAR);
+            assertEquals(2038980,offer.amountFen());
             var order=contractService.checkout(tenant,offer.id(),offer.sku().termsVersion());
-            var payment=contractPayments.create(tenant,order.orderId(),null,false);
+            var terms=contractPayments.checkoutRules(tenant,order.orderId());
+            assertEquals(offer.sku().termsVersion(),terms.version());
+            assertTrue(terms.digest()!=null && terms.digest().matches("[0-9a-f]{64}"));
+            var payment=contractPayments.prepareCheckout(tenant,order.orderId(),terms.version()+":"+terms.digest()).payment();
             assertTrue(payment.mockReady());
             contractPayments.mockComplete(tenant,payment.paymentId(),true,payment.mockNonce(),null);
             assertEquals("PAYMENT_RECORDED",contractService.orderStatus(tenant,order.orderId()).status());
             contractService.refresh(tenant);contractService.refresh(tenant);
             assertEquals("FULFILLED",contractService.orderStatus(tenant,order.orderId()).status());
-            assertEquals(450000,points.balance(tenant.value()).available().intValueExact());
+            assertEquals(96000,points.balance(tenant.value()).available().intValueExact());
             var quoted=refundQuotes.quote(UUID.fromString(order.orderId())).basis();
             assertEquals(com.lynx.ad.modules.billing.application.RefundQuoteQuery.Eligibility.AVAILABLE,quoted.eligibility());
-            assertEquals(649900,quoted.contract().lockedMonthFen());
-            assertEquals(7408860-649900,quoted.estimatedRefundFen());
-            assertEquals(450000,points.balance(tenant.value()).available().intValueExact());
+            assertEquals(169915,quoted.contract().lockedMonthFen());
+            assertEquals(2038980-169915,quoted.estimatedRefundFen());
+            assertEquals(96000,points.balance(tenant.value()).available().intValueExact());
         } finally {TenantContext.clear();}
     }
 
     @Test
-    void teamTerminationConfirmsAndFinishesWithoutRewritingTheWalletOnMysql() {
+    void legacyTerminationFinishesWithoutRewritingTheWalletOnMysql() {
         var tenant=new TenantId(UUID.randomUUID().toString());
         var owner=new UserId(UUID.randomUUID().toString());
         var member=new UserId(UUID.randomUUID().toString());
@@ -279,15 +286,17 @@ class MysqlSchemaSmokeIT {
         jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'OWNER',?),(?,?,'MEMBER',?)",
                 tenant.value(),owner.value(),UUID.randomUUID().toString(),tenant.value(),member.value(),UUID.randomUUID().toString());
         points.credit(tenant.value(),"initial-team-test-points",BigDecimal.TEN);
-        var token=closureJwt.issueForSmsLogin(closureUsers.findById(owner).orElseThrow(),Optional.of(tenant),MemberRole.OWNER,Instant.now());
-        TenantContext.set(closureJwt.parse(token));
+        var id=UUID.randomUUID().toString();
+        jdbc.update("""
+                INSERT INTO workspace_termination(id,tenant_id,owner_user_id,confirmed_name,affected_members,status,requested_at,deadline_at,receipt_until)
+                VALUES(?,?,?,'历史服务',2,'TERMINATING',NOW(),DATE_ADD(NOW(),INTERVAL 48 HOUR),DATE_ADD(NOW(),INTERVAL 30 DAY))
+                """,id,tenant.value(),owner.value());
+        jdbc.update("UPDATE sys_tenant SET status='TERMINATING' WHERE id=?",tenant.value());
         try {
-            var preview=workspaceTermination.preview(tenant.value());
-            var result=workspaceTermination.confirm(tenant.value(),preview.teamName(),preview.affectedMembers(),true);
-            assertEquals("TERMINATING",result.progress().serviceStatus());
             workspaceTermination.reconcile();
-            TenantContext.clear();
-            var progress=workspaceTermination.progress(result.progress().id(),result.receipt());
+            var record=org.springframework.test.util.ReflectionTestUtils.invokeMethod(workspaceTermination,"byTenant",tenant.value());
+            String receipt=org.springframework.test.util.ReflectionTestUtils.invokeMethod(workspaceTermination,"key",record);
+            var progress=workspaceTermination.progress(id,receipt);
             assertEquals("TERMINATED",progress.serviceStatus());
             assertEquals("REVIEW_REQUIRED",progress.equityStatus());
             assertEquals(10,points.balance(tenant.value()).available().intValueExact());
@@ -295,7 +304,7 @@ class MysqlSchemaSmokeIT {
     }
 
     @Test
-    void selfClosureVerifiesAndCompletesOnlyAfterTeamApprovalOnMysql() {
+    void selfClosureVerifiesAndCompletesWithoutThirdPartyApprovalOnMysql() {
         var tenant=new TenantId(UUID.randomUUID().toString());
         var applicant=new UserId(UUID.randomUUID().toString());
         var reviewer=new UserId(UUID.randomUUID().toString());
@@ -309,18 +318,15 @@ class MysqlSchemaSmokeIT {
         var service=new AccountClosureService(jdbc,new com.lynx.ad.modules.tenant.domain.port.SmsGateway() {
             public void send(com.lynx.ad.common.domain.PhoneNumber phone,String otp) { throw new AssertionError("login SMS"); }
             public void sendClosure(com.lynx.ad.common.domain.PhoneNumber phone,String otp) { sandboxSms.set(otp); }
-        },closureHashes,properties,
-                new AccountClosureInbox(jdbc),transactionManager);
+        },closureHashes,properties,transactionManager);
         TenantContext.set(new TenantPrincipal(applicant,Optional.of(tenant),Optional.of(MemberRole.MEMBER),SysRole.USER));
         try {
             var receipt=service.send(closurePreview.preview().scopeRevision());
             assertEquals("COMPLETED",service.submit(receipt.progress().id(),sandboxSms.get(),true).status());
-            TenantContext.set(new TenantPrincipal(reviewer,Optional.of(tenant),Optional.of(MemberRole.OWNER),SysRole.USER));
-            assertEquals(0,service.approvals().size());
             TenantContext.clear();
             assertEquals("COMPLETED",service.readReceipt(receipt.progress().id(),receipt.receipt()).status());
             assertEquals("DELETED",jdbc.queryForObject("SELECT status FROM sys_user WHERE id=?",String.class,applicant.value()));
-            assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM account_closure_notice WHERE request_id=?",Integer.class,receipt.progress().id()));
+            assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM account_closure_notice WHERE request_id=?",Integer.class,receipt.progress().id()));
         } finally { TenantContext.clear(); }
     }
 
@@ -396,9 +402,12 @@ class MysqlSchemaSmokeIT {
             assertEquals(1903,rejected.code());
         }
         assertEquals(new BigDecimal("400.0000"),points.balance(tenant).available());
-        points.reserveAdmittedPlanned(tenant,"first","planned",null,"child",new BigDecimal("500"));
+        assertEquals(1903,assertThrows(BizException.class,()->points.reserveAdmittedPlanned(
+                tenant,"first","planned",null,"owner",new BigDecimal("500"))).code());
+        assertEquals(new BigDecimal("400.0000"),points.balance(tenant).available());
+        points.reserveAdmittedPlanned(tenant,"first","planned",null,"owner",new BigDecimal("400"));
         assertEquals(new BigDecimal("0.0000"),points.balance(tenant).available());
-        points.settle(tenant,"planned",new BigDecimal("450"));
+        points.settleActualVideo(tenant,"planned",new BigDecimal("450"));
         assertEquals(new BigDecimal("-50.0000"),points.balance(tenant).available());
         points.credit(tenant,"recharge:after-debt",new BigDecimal("80"));
         assertEquals(new BigDecimal("30.0000"),points.balance(tenant).available());

@@ -27,9 +27,8 @@ class AuditVisibilityIT extends AbstractContainerIT {
     private ObjectMapper mapper;
 
     @Test
-    void memberBSeesMemberA() throws Exception {
+    void personalAuditDoesNotExposeAnotherAccount() throws Exception {
         var a = TenantAuthSupport.onboard(mvc, mapper, "13900002012", "可见店");
-        TenantAuthSupport.post(mvc, "/api/v1/tenant/members/invite", "{\"phone\":\"13900002013\"}", a.token());
         String bToken = TenantAuthSupport.smsLogin(mvc, mapper, "13900002013");
         TenantAuthSupport.put(
                 mvc,
@@ -48,7 +47,7 @@ class AuditVisibilityIT extends AbstractContainerIT {
                 sawLogin = true;
             }
         }
-        assertTrue(sawAccount);
+        assertEquals(false,sawAccount);
         assertTrue(sawLogin);
     }
 }

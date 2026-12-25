@@ -16,7 +16,6 @@
       <div class="um__hd"><span class="um__who"><b :title="name">{{ name }}</b><i>{{ subtitle }}</i></span></div>
       <div class="um__list">
         <router-link :to="accountSecurityPath" class="um__it" role="menuitem" @click="open=false"><AccountIcon name="shield" />个人信息与安全</router-link>
-        <button v-if="canSwitch" type="button" class="um__it um__switch" role="menuitem" @click="open=false;switching=true"><AccountIcon name="users" />切换个人或团队</button>
         <router-link :to="accountLogsPath" class="um__it" role="menuitem" @click="open=false"><AccountIcon name="note" />操作记录</router-link>
       </div>
       <div class="um__ft"><button type="button" class="um__out" role="menuitem" @click="logout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 17 5-5-5-5M20 12H9M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5"/></svg>退出登录</button></div>
@@ -24,17 +23,14 @@
   </el-popover>
     </span>
   </el-tooltip>
-  <AccountWorkspaceSwitch v-if="switching" @close="switching=false" />
 </template>
 
 <script setup lang="ts">
-import { accountLogsPath,accountSecurityPath,teamRoleLabel } from '@/features/tenant/accountNavigation';
-import { useAccountWorkspaces } from '@/features/tenant/useAccountWorkspaces';
+import { accountLogsPath,accountSecurityPath } from '@/features/tenant/accountNavigation';
 import { computed, nextTick, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useUserStore } from '@/stores/user';
 import AccountIcon from '@/pages/accounts/AccountIcon.vue';
-import AccountWorkspaceSwitch from '@/pages/accounts/AccountWorkspaceSwitch.vue';
 
 const props = defineProps<{ appearance?: 'default' | 'home'; fallbackName?: string }>();
 const user = useUserStore(), route = useRoute(), router = useRouter();
@@ -44,8 +40,7 @@ const initial = computed(() => Array.from(name.value)[0]);
 const avatarUrl = computed(() => user.me?.avatarUrl?.trim());
 const avatarError = ref(false);
 watch(avatarUrl, () => { avatarError.value = false; });
-const {canSwitch}=useAccountWorkspaces(),switching=ref(false);
-const subtitle = computed(() => [user.me?.teamWorkspace ? teamRoleLabel(user.me.memberRole) : '个人工作',user.me?.tenantName].filter(Boolean).join(' · '));
+const subtitle = computed(() => user.me?.tenantName || '个人账户');
 watch(() => route.fullPath, () => { open.value = false; });
 function close() { open.value = false; trigger.value?.focus(); }
 async function triggerKey(event: KeyboardEvent) {
@@ -76,7 +71,6 @@ async function logout() { open.value = false; await user.logout(); void router.p
 .user-menu-avatar { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: none; border-radius: 50%; color: #fff; background: linear-gradient(135deg,#575cf6,#a165ef); }
 .user-menu-avatar img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .um-caret { width: 12px; height: 12px; color: var(--color-muted); }
-.um__switch { width: 100%; text-align: left; border: 0; background: transparent; font-family: inherit; cursor: pointer; }
 .user-menu-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user-menu-trigger--home { height: 40px; padding: 0 14px 0 4px; background: rgb(var(--c-primary-soft,238 236 255)); }
 .user-menu-trigger--home:hover, .user-menu-trigger--home.is-open { background: rgb(var(--c-primary-soft,238 236 255)); }

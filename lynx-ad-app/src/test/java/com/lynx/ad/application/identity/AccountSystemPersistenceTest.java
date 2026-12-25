@@ -82,6 +82,8 @@ public class AccountSystemPersistenceTest {
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V72__point_batches.sql"),
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V80__generation_hold_deadlines.sql"),
                 new ClassPathResource("db/"+(mode.equals("MySQL")?"migration-mysql":"migration")+"/V82__generation_measured_usage.sql")).execute(ds);
+        jdbc.execute("ALTER TABLE sys_tenant ADD COLUMN workspace_kind VARCHAR(16)");
+        jdbc.execute("CREATE TABLE billing_subscription(tenant_id VARCHAR(36),plan_code VARCHAR(32))");
         jdbc.execute("ALTER TABLE workspace_point_order ADD COLUMN terms_version VARCHAR(32)");
         jdbc.execute("ALTER TABLE ad_account_binding ADD COLUMN usage_started_at TIMESTAMP");
         jdbc.execute("ALTER TABLE ad_account_binding ADD COLUMN usage_ended_at TIMESTAMP");
@@ -312,10 +314,8 @@ public class AccountSystemPersistenceTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
-    void adminAdjustsSharedAvailablePointsOnceWithoutTouchingReservations(String mode) throws Exception {
+    void adminAdjustsPersonalPointsOnceWithoutTouchingReservations(String mode) throws Exception {
         var f = fixture(mode);
-        f.jdbc.update("INSERT INTO sys_user VALUES('child','ACTIVE')");
-        f.jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,status,membership_id) VALUES('a','child','MEMBER','ACTIVE','m-child')");
         var auth = mock(AdminAuthService.class);
         var admin = new AdminAccountStore.Account("admin", "operator", "测试管理员", "ACTIVE", null, null, false);
         when(auth.require()).thenReturn(admin);
@@ -326,37 +326,39 @@ public class AccountSystemPersistenceTest {
             f.points.credit("a", "init", new BigDecimal("10"));
             f.points.reserve("a", "pending", null, "a", new BigDecimal("4"));
         });
-        var before = f.tx.execute(s -> service.balance("child", "a"));
+        var before = f.tx.execute(s -> service.balance("a", "a"));
         UUID request = UUID.randomUUID();
         var add = new AdminPointService.Change(request, "a", AdminPointService.Direction.ADD, new BigDecimal("5.125"),
                 before.version(), "活动补偿");
-        var added = f.tx.execute(s -> service.adjust("child", add));
+        var added = f.tx.execute(s -> service.adjust("a", add));
         assertEquals(new BigDecimal("11.1250"), added.available());
-        assertEquals(added, f.tx.execute(s -> service.adjust("child", add)));
+        assertEquals(added, f.tx.execute(s -> service.adjust("a", add)));
 
         var conflict = new AdminPointService.Change(request, "a", AdminPointService.Direction.ADD, new BigDecimal("5.125"),
                 before.version(), "另一个原因");
-        assertEquals(409, assertThrows(BizException.class, () -> f.tx.execute(s -> service.adjust("child", conflict))).code());
+        assertEquals(409, assertThrows(BizException.class, () -> f.tx.execute(s -> service.adjust("a", conflict))).code());
         var tooMuch = new AdminPointService.Change(UUID.randomUUID(), "a", AdminPointService.Direction.DEDUCT,
                 new BigDecimal("12"), added.version(), "收回积分");
-        assertEquals(1903, assertThrows(BizException.class, () -> f.tx.execute(s -> service.adjust("child", tooMuch))).code());
+        assertEquals(1903, assertThrows(BizException.class, () -> f.tx.execute(s -> service.adjust("a", tooMuch))).code());
         var stale = new AdminPointService.Change(UUID.randomUUID(), "a", AdminPointService.Direction.DEDUCT,
                 new BigDecimal("1"), before.version(), "收回积分");
-        assertEquals(409, assertThrows(BizException.class, () -> f.tx.execute(s -> service.adjust("child", stale))).code());
+        assertEquals(409, assertThrows(BizException.class, () -> f.tx.execute(s -> service.adjust("a", stale))).code());
         assertThrows(BizException.class, () -> f.tx.execute(s -> service.adjust("b", tooMuch)));
 
         var deduct = new AdminPointService.Change(UUID.randomUUID(), "a", AdminPointService.Direction.DEDUCT,
                 added.available(), added.version(), "收回积分");
-        var after = f.tx.execute(s -> service.adjust("child", deduct));
+        var after = f.tx.execute(s -> service.adjust("a", deduct));
         assertEquals(0, after.available().signum());
         assertEquals(new BigDecimal("4.0000"), after.frozen());
         assertEquals(0, after.consumed().signum());
-        assertEquals(after, f.tx.execute(s -> service.adjust("child", add)));
+        assertEquals(after, f.tx.execute(s -> service.adjust("a", add)));
         assertEquals(0, f.points.balance("b").available().signum());
         assertEquals(List.of("ADMIN_CREDIT", "ADMIN_DEBIT"), f.jdbc.queryForList(
                 "SELECT event_type FROM point_ledger WHERE tenant_id='a' AND event_type LIKE 'ADMIN%' ORDER BY event_type", String.class));
-        verify(audit).audit(admin, "POINT_ADJUST", "SUCCESS", "child", "a", "增加 5.125 积分（6 → 11.125） · 活动补偿");
-        verify(audit).audit(admin, "POINT_ADJUST", "SUCCESS", "child", "a", "扣减 11.125 积分（11.125 → 0） · 收回积分");
+        verify(audit).audit(admin, "POINT_ADJUST", "SUCCESS", "a", "a", "增加 5.125 积分（6 → 11.125） · 活动补偿");
+        verify(audit).audit(admin, "POINT_ADJUST", "SUCCESS", "a", "a", "扣减 11.125 积分（11.125 → 0） · 收回积分");
+        f.jdbc.update("UPDATE sys_tenant SET workspace_kind='TEAM' WHERE id='a'");
+        assertThrows(BizException.class, () -> f.tx.execute(s -> service.adjust("a", add)));
         verifyNoMoreInteractions(audit);
     }
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
@@ -442,42 +444,19 @@ public class AccountSystemPersistenceTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
-    void handoffRequiresDesignatedMemberAndFreshProviderGrantAndCreatesNewBinding(String mode) throws Exception {
+    void historicalHandoffCannotGrantEitherPartyANewBinding(String mode) throws Exception {
         var f=fixture(mode);
         lifecycleTables(f);
         f.jdbc.update("INSERT INTO sys_user VALUES('successor','ACTIVE')");
-        f.jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES('a','successor','MEMBER','new-member')");
         f.jdbc.update("INSERT INTO oauth_account(id,tenant_id,platform,advertiser_id,authorized_by_user_id,grant_id,status) VALUES('x','a','QIANCHUAN','1001','a','old-grant','ACTIVE')");
         bind(f,"a","x","1001","ACTIVE","a","old-grant");
-        var oldScope=f.bindings.executionScope("a","x","a");
-        var handoff=f.tx.execute(s->f.bindings.requestHandoff("a","x","a","new-member"));
-        assertEquals(handoff.reusableAt(),f.tx.execute(s->f.bindings.requestHandoff("a","x","a","new-member")).reusableAt());
-        assertEquals("UNBOUND",f.jdbc.queryForObject("SELECT status FROM oauth_account WHERE id='x'",String.class));
-        assertThrows(BizException.class,()->f.bindings.validate(oldScope));
-        assertThrows(BizException.class,()->f.bindings.handoffAdvertiser("a","x","successor"));
-        assertThrows(BizException.class,()->f.bindings.handoffAdvertiser("a","x","a"));
-        assertThrows(BizException.class,()->bind(f,"a","bypass","1001","ACTIVE","successor","old-grant"));
-        Timestamp protectedUntil=Timestamp.from(Instant.now().minusSeconds(60));
-        Timestamp cutoff=Timestamp.from(Instant.now().minus(Duration.ofHours(25)));
-        f.jdbc.update("UPDATE ad_account_binding SET reusable_at=?,requires_grant_after=? WHERE id='x'",protectedUntil,cutoff);
-        f.jdbc.update("INSERT INTO oauth_grant VALUES('stale','a','QIANCHUAN','ACTIVE',?)",Timestamp.from(cutoff.toInstant().minusSeconds(60)));
-        f.jdbc.update("INSERT INTO oauth_authorization_session(id,tenant_id,user_id,grant_id,status,created_at) VALUES('stale','a','successor','stale','SELECTING',?)",Timestamp.from(cutoff.toInstant().minusSeconds(60)));
-        assertThrows(BizException.class,()->f.tx.execute(s->f.bindings.prepareLiveBinding("a","1001","successor","stale","stale")));
-        Timestamp fresh=Timestamp.from(Instant.now());
-        f.jdbc.update("INSERT INTO oauth_grant VALUES('new-grant','a','QIANCHUAN','ACTIVE',?)",fresh);
-        f.jdbc.update("INSERT INTO oauth_authorization_session(id,tenant_id,user_id,grant_id,status,created_at,handoff_binding_id) VALUES('new-session','a','successor','new-grant','SELECTING',?,'x')",fresh);
-        assertEquals("1001",f.bindings.handoffAdvertiser("a","x","successor"));
-        f.tx.executeWithoutResult(s->{
-            assertNull(f.bindings.prepareLiveBinding("a","1001","successor","new-grant","new-session"));
-            f.bindings.synchronize(account("a","new-binding","1001","ACTIVE","successor","new-grant"));
-            f.jdbc.update("INSERT INTO oauth_account(id,tenant_id,platform,advertiser_id,authorized_by_user_id,grant_id,status) VALUES('new-binding','a','QIANCHUAN','1001','successor','new-grant','ACTIVE')");
-        });
-        assertEquals("RELEASED",f.bindings.find("a","x").orElseThrow().status());
-        assertEquals("successor",f.bindings.executionScope("a","new-binding","successor").actorUserId());
-        assertThrows(BizException.class,()->f.bindings.executionScope("a","new-binding","a"));
-        assertEquals("new-grant",f.jdbc.queryForObject("SELECT grant_id FROM account_grant_path WHERE binding_id='new-binding'",String.class));
-        assertEquals("old-grant",f.jdbc.queryForObject("SELECT grant_id FROM account_grant_path WHERE binding_id='x'",String.class));
-        assertEquals(1,f.jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_claim WHERE tenant_id='a'",Integer.class));
+        f.jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES('a','successor','MEMBER','new-member')");
+        f.jdbc.update("UPDATE ad_account_binding SET status='HANDOFF_PENDING',handoff_membership_id='new-member' WHERE id='x'");
+        for (var actor:List.of("successor","a")) {
+            assertThrows(BizException.class,()->f.tx.execute(s->f.bindings.prepareLiveBinding("a","1001",actor,"grant","session")));
+        }
+        assertEquals("HANDOFF_PENDING",f.bindings.find("a","x").orElseThrow().status());
+        assertEquals(1,f.jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_claim WHERE binding_id='x'",Integer.class));
     }
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void taskSnapshotCannotSurviveMembershipOrBindingVersionChange(String mode) throws Exception {
@@ -1029,15 +1008,22 @@ public class AccountSystemPersistenceTest {
         f.jdbc.execute("CREATE TABLE user_profile(user_id VARCHAR(36) PRIMARY KEY, nickname VARCHAR(64))");
         f.jdbc.update("INSERT INTO sys_user(id,status,phone) VALUES('child','ACTIVE','13900001234')");
         f.jdbc.update("INSERT INTO user_profile VALUES('child','素材运营')");
+        bind(f, "a", "child-ad", "1001", "ACTIVE", "a", null);
         f.jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,status,membership_id) VALUES('a','child','OPERATOR','ACTIVE','child-member')");
-        bind(f, "a", "child-ad", "1001", "ACTIVE", "child", null);
+        // Reconstruct the original ledger context without giving the retired operator a new binding.
+        assertThrows(BizException.class, () -> bind(f, "a", "other-ad", "1002", "ACTIVE", "child", null));
+        f.jdbc.update("UPDATE ad_account_binding SET bound_user_id='child' WHERE id='child-ad'");
+        f.jdbc.update("UPDATE ad_account_claim SET bound_user_id='child' WHERE binding_id='child-ad'");
+        var historicalBindings = mock(AccountBindingRegistry.class);
+        when(historicalBindings.executionScope("a","child-ad","child")).thenReturn(
+                new AccountBindingRegistry.ExecutionScope("a","child-ad",1,"child","child-member",1));
         var pricing = new WorkspacePricing();
         pricing.setEnabled(true);
         var subscriptions = mock(SubscriptionSupport.class);
         var tenant = new TenantId("a");
         when(subscriptions.effective(eq(tenant), any())).thenReturn(Optional.of(activeSubscription(tenant, 9900)));
         var generation = new GenerationCharges(pricing, mock(WorkspacePointOrders.class), new WorkspaceFoundation(f.jdbc),
-                f.points, f.bindings, f.jdbc, new com.fasterxml.jackson.databind.ObjectMapper(), subscriptions);
+                f.points, historicalBindings, f.jdbc, new com.fasterxml.jackson.databind.ObjectMapper(), subscriptions);
         f.tx.executeWithoutResult(s -> {
             f.points.credit("a", "recharge:order-a", new BigDecimal("1000"), "a");
             f.points.credit("a", "subscription:interval:PROFESSIONAL", new BigDecimal("100"));
@@ -1066,9 +1052,9 @@ public class AccountSystemPersistenceTest {
         assertEquals("1001", expense.advertiserId());
         assertEquals(List.of(new GenerationCharges.SettledItem(WorkspacePricing.REMAKE_1080P_SECOND, 3, "60", "180")), expense.items());
         var access = mock(WorkspaceAccess.class);
-        when(access.require(MemberRole.OWNER, MemberRole.FINANCE))
+        when(access.require(MemberRole.OWNER))
                 .thenReturn(new WorkspaceAccess.Membership("m", "a", "a", MemberRole.OWNER, 1));
-        var controller = new WorkspaceController(null, access, null, null, null, null, ledger);
+        var controller = new WorkspaceController(null, access, null, null, ledger);
         var history = controller.pointHistory("child", PointLedgerService.Kind.SETTLE, 1, null, null).data();
         var publicRow = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
                 .valueToTree(history.records().getFirst());
@@ -1109,15 +1095,10 @@ public class AccountSystemPersistenceTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
-    void childGenerationRechargeAndAdminDeductionUseTheSameLockedWallet(String mode) throws Exception {
+    void personalGenerationRechargeAndAdminDeductionUseTheSameLockedWallet(String mode) throws Exception {
         var f = fixture(mode);
-        for (String child : List.of("child-one", "child-two")) {
-            f.jdbc.update("INSERT INTO sys_user VALUES(?,'ACTIVE')", child);
-            f.jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,status,membership_id) VALUES('a',?,'MEMBER','ACTIVE',?)",
-                    child, child + "-membership");
-        }
-        bind(f, "a", "video-one", "1001", "ACTIVE", "child-one", null);
-        bind(f, "a", "video-two", "1002", "ACTIVE", "child-two", null);
+        bind(f, "a", "video-one", "1001", "ACTIVE", "a", null);
+        bind(f, "a", "video-two", "1002", "ACTIVE", "a", null);
         var tenant = new TenantId("a");
         var foundation = new WorkspaceFoundation(f.jdbc);
         var pricing = new WorkspacePricing();
@@ -1142,10 +1123,10 @@ public class AccountSystemPersistenceTest {
         var admin = new AdminPointService(auth, audit, f.jdbc, foundation, recharge, f.points, new PointLedgerService(f.jdbc, new com.fasterxml.jackson.databind.ObjectMapper()), json);
         var charges = new GenerationCharges(pricing, recharge, foundation, f.points, f.bindings, f.jdbc, json, subscriptions);
         f.tx.execute(s -> f.points.credit("a", "initial", new BigDecimal("400")));
-        f.tx.execute(s -> charges.hold("a", "child-video-one", "video-one", "child-one", Map.of("video", 1)));
-        f.tx.execute(s -> charges.hold("a", "child-video-two", "video-two", "child-two", Map.of("video", 1)));
-        f.tx.executeWithoutResult(s -> charges.finish("a","child-video-two",Map.of()));
-        var balance = f.tx.execute(s -> admin.balance("child-two", "a"));
+        f.tx.execute(s -> charges.hold("a", "video-task-one", "video-one", "a", Map.of("video", 1)));
+        f.tx.execute(s -> charges.hold("a", "video-task-two", "video-two", "a", Map.of("video", 1)));
+        f.tx.executeWithoutResult(s -> charges.finish("a","video-task-two",Map.of()));
+        var balance = f.tx.execute(s -> admin.balance("a", "a"));
         var deduct = new AdminPointService.Change(UUID.randomUUID(), "a", AdminPointService.Direction.DEDUCT,
                 new BigDecimal("100"), balance.version(), "测试扣减");
         var latch = new CountDownLatch(1);
@@ -1157,31 +1138,29 @@ public class AccountSystemPersistenceTest {
             });
             var adjustment = pool.submit(() -> {
                 latch.await();
-                try { f.tx.execute(s -> admin.adjust("child-two", deduct)); return true; }
+                try { f.tx.execute(s -> admin.adjust("a", deduct)); return true; }
                 catch (BizException conflict) { assertEquals(409, conflict.code()); return false; }
             });
             latch.countDown();
             assertTrue(credit.get(15, TimeUnit.SECONDS));
             if (!adjustment.get(15, TimeUnit.SECONDS)) {
-                var current = f.tx.execute(s -> admin.balance("child-two", "a"));
-                f.tx.execute(s -> admin.adjust("child-two", new AdminPointService.Change(UUID.randomUUID(), "a", deduct.direction(),
+                var current = f.tx.execute(s -> admin.balance("a", "a"));
+                f.tx.execute(s -> admin.adjust("a", new AdminPointService.Change(UUID.randomUUID(), "a", deduct.direction(),
                         deduct.amount(), current.version(), deduct.reason())));
             }
         }
         f.tx.executeWithoutResult(s -> {
             recharge.settle(order.getValue());
-            charges.finishMeasured("a", "child-video-one",new GenerationCharges.MeasuredUsage(Map.of("video",1),List.of()));
+            charges.finishMeasured("a", "video-task-one",new GenerationCharges.MeasuredUsage(Map.of("video",1),List.of()));
         });
-        var shared = f.tx.execute(s -> admin.balance("child-one", "a"));
-        assertEquals(new BigDecimal("9660.0000"), shared.available());
-        assertEquals(new BigDecimal("240.0000"), shared.consumed());
-        assertEquals(0, shared.frozen().signum());
-        assertEquals(shared, f.tx.execute(s -> admin.balance("a", "a")));
-        assertEquals(shared, f.tx.execute(s -> admin.balance("child-two", "a")));
+        var personal = f.tx.execute(s -> admin.balance("a", "a"));
+        assertEquals(new BigDecimal("9660.0000"), personal.available());
+        assertEquals(new BigDecimal("240.0000"), personal.consumed());
+        assertEquals(0, personal.frozen().signum());
         assertEquals(0, f.points.balance("b").available().signum());
         assertEquals(1, f.jdbc.queryForObject("SELECT COUNT(*) FROM point_ledger WHERE tenant_id='a' AND event_key=?", Integer.class,
                 "recharge:" + order.getValue().id()));
-        verify(audit, times(1)).audit(any(AdminAccountStore.Account.class), eq("POINT_ADJUST"), eq("SUCCESS"), eq("child-two"), eq("a"), anyString());
+        verify(audit, times(1)).audit(any(AdminAccountStore.Account.class), eq("POINT_ADJUST"), eq("SUCCESS"), eq("a"), eq("a"), anyString());
     }
 
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})

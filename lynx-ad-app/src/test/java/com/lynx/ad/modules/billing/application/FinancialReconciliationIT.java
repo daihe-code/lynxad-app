@@ -56,7 +56,7 @@ class FinancialReconciliationIT extends AbstractContainerIT {
         var recharge=checkout(f,recharge(f,"recon-normal"));
         complete(f,recharge);
         var before=snapshot(f);
-        List<Map<String,?>> lines=List.of(capture(plan,19900),capture(recharge,9900));
+        List<Map<String,?>> lines=List.of(capture(plan,79900),capture(recharge,12000));
         var request=new ArrayList<JsonNode>();
         request.add(call(get(ADMIN+"/cases"),null,null));
         request.add(call(get(ADMIN+"/cases"),f.token,null));
@@ -82,7 +82,7 @@ class FinancialReconciliationIT extends AbstractContainerIT {
                 Timestamp.from(Instant.now().minusSeconds(3601)),id(pending));
         var before=snapshot(f);
         var missingPayment=UUID.randomUUID().toString();
-        var lines=List.<Map<String,?>>of(capture(good,9900),capture(pending,9900),
+        var lines=List.<Map<String,?>>of(capture(good,12000),capture(pending,12000),
                 Map.of("kind","CAPTURE","paymentId",missingPayment,"originalTradeNo","test-orphan-"+missingPayment,"amountFen",100));
         var first=scan(token,today(),false,lines);
         assertEquals(3,first.path("issues").asInt());
@@ -104,11 +104,11 @@ class FinancialReconciliationIT extends AbstractContainerIT {
         var f=owner("13900007503"); var token=admin("13900007513");
         activate(f); String order=recharge(f,"recon-refund");
         var original=checkout(f,order);
-        var duplicate=secondAttempt(f,order,9900);
+        var duplicate=secondAttempt(f,order,12000);
         complete(f,original); complete(f,duplicate);
         String refundId=jdbc.queryForObject("SELECT refund_id FROM billing_payment_receipt WHERE payment_id=?",String.class,id(duplicate));
         var refund=Map.<String,Object>of("kind","REFUND","paymentId",id(duplicate),"originalTradeNo","mock_"+id(duplicate),
-                "refundId",refundId,"refundReference",refundId,"amountFen",9900);
+                "refundId",refundId,"refundReference",refundId,"amountFen",12000);
         var before=snapshot(f);
         assertEquals(1,scan(token,today(),false,List.of(refund)).path("newCases").asInt());
         assertEquals("REFUND_NOT_CONFIRMED",readCase(token,refundId).path("issue").asText());
@@ -116,7 +116,7 @@ class FinancialReconciliationIT extends AbstractContainerIT {
         verify(gateway,never()).submit(eq(PayChannel.MOCK),argThat(r->r.paymentId().equals(id(duplicate))));
         refunds.process(id(duplicate)); // Deliberate simulator only; reconciliation never calls this worker.
         before=snapshot(f);
-        assertEquals(0,scan(token,today(),false,List.of(capture(original,9900),refund)).path("issues").asInt());
+        assertEquals(0,scan(token,today(),false,List.of(capture(original,12000),refund)).path("issues").asInt());
         assertEquals(before,snapshot(f));
         verify(gateway,times(1)).submit(eq(PayChannel.MOCK),argThat(r->r.paymentId().equals(id(duplicate))));
     }
@@ -129,16 +129,16 @@ class FinancialReconciliationIT extends AbstractContainerIT {
         jdbc.update("UPDATE billing_payment_receipt SET paid_at=? WHERE payment_id=?",dated,id(plan));
         var before=snapshot(f);
         assertNotEquals(0,call(post(ADMIN+"/scans"),token,statement(today(),true,List.of())).path("code").asInt());
-        var invalidMoney=Map.<String,Object>of("kind","CAPTURE","paymentId",id(plan),"originalTradeNo","mock_"+id(plan),"amountFen",19900.5);
+        var invalidMoney=Map.<String,Object>of("kind","CAPTURE","paymentId",id(plan),"originalTradeNo","mock_"+id(plan),"amountFen",79900.5);
         assertNotEquals(0,call(post(ADMIN+"/scans"),token,statement(yesterday,false,List.of(invalidMoney))).path("code").asInt());
-        assertEquals(0,scan(token,yesterday,false,List.of(capture(plan,19900))).path("issues").asInt());
+        assertEquals(0,scan(token,yesterday,false,List.of(capture(plan,79900))).path("issues").asInt());
         assertEquals(1,scan(token,yesterday,true,List.of()).path("newCases").asInt());
         assertEquals("LOCAL_CAPTURE_NOT_IN_STATEMENT",readCase(token,id(plan)).path("issue").asText());
         assertEquals(before,snapshot(f));
         // Remove only the new-style receipt in the test fixture; the original verified payment still exists.
         jdbc.update("DELETE FROM billing_payment_receipt WHERE payment_id=?",id(plan));
         var legacy=snapshot(f);
-        assertEquals(0,scan(token,yesterday,false,List.of(capture(plan,19900))).path("issues").asInt());
+        assertEquals(0,scan(token,yesterday,false,List.of(capture(plan,79900))).path("issues").asInt());
         assertEquals(legacy,snapshot(f));
     }
 
@@ -146,7 +146,7 @@ class FinancialReconciliationIT extends AbstractContainerIT {
         var f=owner("13900007505"); var token=admin("13900007515");
         var paid=activate(f);
         var before=snapshot(f);
-        scan(token,today(),false,List.of(capture(paid,9900)));
+        scan(token,today(),false,List.of(capture(paid,12000)));
         var item=readCase(token,id(paid));
         var id=item.path("id").asText();
         assertEquals("CAPTURE_AMOUNT_MISMATCH",item.path("issue").asText());
@@ -185,7 +185,7 @@ class FinancialReconciliationIT extends AbstractContainerIT {
         return token;
     }
     private JsonNode activate(Fixture f) throws Exception {
-        var quote=ok(call(post(BILLING+"/contracts/quotes"),f.token,Map.of("planCode","P0","term","MONTH")));
+        var quote=ok(call(post(BILLING+"/contracts/quotes"),f.token,Map.of("planCode","P1","term","MONTH")));
         var order=ok(call(post(BILLING+"/contracts/quotes/"+quote.path("id").asText()+"/checkout"),f.token,
                 Map.of("termsVersion",ContractCatalog.TERMS_VERSION)));
         var pay=checkout(f,order.path("orderId").asText());
@@ -194,10 +194,11 @@ class FinancialReconciliationIT extends AbstractContainerIT {
         return pay;
     }
     private String recharge(Fixture f,String key)throws Exception {
-        return ok(call(post(BILLING+"/points/orders").header("Idempotency-Key",key),f.token,Map.of("code","T300"))).path("orderId").asText();
+        return ok(call(post(BILLING+"/points/orders").header("Idempotency-Key",key),f.token,Map.of("code","TOPUP_120_V41"))).path("orderId").asText();
     }
     private JsonNode checkout(Fixture f,String order)throws Exception {
-        return ok(call(post(BILLING+"/checkout/orders/"+order+"/prepare"),f.token,Map.of("version",PaymentCommandService.CASHIER_AGREEMENT))).path("payment");
+        var rules=ok(call(get(BILLING+"/checkout/rules").param("orderId",order),f.token,null));
+        return ok(call(post(BILLING+"/checkout/orders/"+order+"/prepare"),f.token,Map.of("version",rules.path("version").asText()+":"+rules.path("digest").asText()))).path("payment");
     }
     private void complete(Fixture f,JsonNode payment)throws Exception {
         ok(call(post(BILLING+"/payments/"+id(payment)+"/mock-complete"),f.token,

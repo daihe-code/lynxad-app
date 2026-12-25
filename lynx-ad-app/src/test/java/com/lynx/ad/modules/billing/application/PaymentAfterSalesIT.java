@@ -49,10 +49,10 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
 
     @Test void receiptSurvivesGrantFailureAndReconcileCreditsOnlyTheOriginalRecharge() throws Exception {
         var f=owner("13900009701");
-        activate(f,"P0");
+        activate(f,"P1");
         long before=balance(f);
         var order=recharge(f,"unfulfilled");
-        int originalFen=9900;
+        int originalFen=12000;
         var payment=checkout(f,order);
         doThrow(new IllegalStateException("simulated wallet unavailable")).doCallRealMethod().when(points)
                 .settle(argThat(o->o!=null&&order.equals(o.id())));
@@ -69,7 +69,7 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
         assertEquals("FULFILLED",reconcile(f,order).path("fulfillment").asText());
         assertEquals("FULFILLED",reconcile(f,order).path("fulfillment").asText());
         complete(f,payment);
-        assertEquals(before+3000,balance(f));
+        assertEquals(before+9600,balance(f));
         assertEquals(1,scalar("SELECT COUNT(*) FROM point_ledger WHERE event_key=?","recharge:"+order));
         assertEquals(originalFen,scalar("SELECT payable_fen FROM billing_order WHERE id=?",order));
         assertEquals(1,scalar("SELECT COUNT(*) FROM billing_payment_receipt WHERE order_id=?",order));
@@ -77,10 +77,10 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
 
     @Test void duplicateCapturedPaymentIsRefundedOnceEvenIfSubmitTimesOutAfterSending() throws Exception {
         var f=owner("13900009711");
-        activate(f,"P0");
+        activate(f,"P1");
         var order=recharge(f,"duplicate-case");
         var first=checkout(f,order);
-        var extra=seedIssuedAttempt(f,order,9900);
+        var extra=seedIssuedAttempt(f,order,12000);
         complete(f,first);
         var afterFirst=balance(f);
         complete(f,first);
@@ -103,7 +103,7 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
         complete(f,extra);
         assertEquals("REFUNDED",details(f,order).at("/cases/0/status").asText());
         assertEquals(refund,details(f,order).at("/cases/0/refundId").asText());
-        verify(gateway,times(1)).submit(eq(PayChannel.MOCK),eq(new OriginalRefund.Request(id,"mock_"+id,refund,9900)));
+        verify(gateway,times(1)).submit(eq(PayChannel.MOCK),eq(new OriginalRefund.Request(id,"mock_"+id,refund,12000)));
         assertEquals(afterFirst,balance(f));
         assertEquals(1,scalar("SELECT COUNT(*) FROM point_ledger WHERE event_key=?","recharge:"+order));
         assertEquals(1,scalar("SELECT COUNT(*) FROM billing_payment_receipt WHERE order_id=? AND primary_order_id IS NOT NULL",order));
@@ -112,7 +112,7 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
 
     @Test void latePaymentCanRestoreTheStillValidOriginalQuoteWithoutStartingAnotherPurchase() throws Exception {
         var f=owner("13900009721");
-        var id=planOrder(f,"P0");
+        var id=planOrder(f,"P1");
         var pay=checkout(f,id);
         close(f,id);
         complete(f,pay);
@@ -122,17 +122,17 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
         assertEquals("FULFILLED",reconcile(f,id).path("fulfillment").asText());
         assertEquals("FULFILLED",reconcile(f,id).path("fulfillment").asText());
         complete(f,pay);
-        assertEquals(11000,balance(f));
+        assertEquals(20000,balance(f));
         assertEquals(1,scalar("SELECT COUNT(*) FROM billing_contract WHERE tenant_id=?",f.tenant.value()));
         assertEquals(1,scalar("SELECT COUNT(*) FROM billing_payment WHERE order_id=?",id));
-        assertEquals(19900,scalar("SELECT payable_fen FROM billing_order WHERE id=?",id));
+        assertEquals(79900,scalar("SELECT payable_fen FROM billing_order WHERE id=?",id));
         assertFalse(details(f,id).at("/cases/0/canRequestRefund").asBoolean());
     }
 
     @Test void supersededClosedPaymentRefundDoesNotOverwriteReplacementOrReopenOnCallback() throws Exception {
         var f=owner("13900009731");
         var outside=owner("13900009732");
-        var old=planOrder(f,"P0");
+        var old=planOrder(f,"P1");
         var pay=checkout(f,old);
         close(f,old);
         jdbc.update("UPDATE billing_order SET created_at=? WHERE id=?",PaymentAfterSales.ts(Instant.now().minusSeconds(1)),old);
@@ -155,7 +155,7 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
         assertEquals(ledger,balance(f));
         assertEquals(0,scalar("SELECT COUNT(*) FROM billing_contract WHERE id=?",old));
         assertEquals(1,scalar("SELECT COUNT(*) FROM billing_contract WHERE id=? AND status='ACTIVE'",replacement));
-        assertEquals(89900,scalar("SELECT payable_fen FROM billing_order WHERE id=?",replacement));
+        assertEquals(79900,scalar("SELECT payable_fen FROM billing_order WHERE id=?",replacement));
         var bills=ok(call(get(ROOT+"/bills"),f,null)).path("items");
         var refunded=java.util.stream.StreamSupport.stream(bills.spliterator(),false)
                 .filter(row->old.equals(row.path("id").asText())).findFirst().orElseThrow();
@@ -165,7 +165,7 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
 
     @Test void paidButUnfulfilledCanRequestRefundAfter24HoursAndGrantCannotRacePastTheLock() throws Exception {
         var f=owner("13900009741");
-        var id=planOrder(f,"P0");
+        var id=planOrder(f,"P1");
         var pay=checkout(f,id);
         complete(f,pay);
         var payment=pay.path("paymentId").asText();
@@ -184,7 +184,7 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
 
     @Test void explicitRecheckCanRecoverOneVerifiedHistoricalUndeliveredQuoteWithoutReplayingFulfilledOrders() throws Exception {
         var f=owner("13900009751");
-        var id=planOrder(f,"P0");
+        var id=planOrder(f,"P1");
         var provider=checkout(f,id);
         var paid=PaymentAfterSales.ts(Instant.now());
         jdbc.update("UPDATE billing_order SET status='PAID',paid_at=? WHERE id=?",paid,id);
@@ -193,12 +193,12 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
         assertEquals("RECORDED",details(f,id).path("fulfillment").asText());
         assertEquals(0,scalar("SELECT COUNT(*) FROM billing_payment_receipt WHERE order_id=?",id));
         assertEquals("FULFILLED",reconcile(f,id).path("fulfillment").asText());
-        assertEquals(11000,balance(f));
+        assertEquals(20000,balance(f));
         assertEquals(paid.toInstant().truncatedTo(java.time.temporal.ChronoUnit.MILLIS),
                 jdbc.queryForObject("SELECT paid_at FROM billing_order WHERE id=?",java.sql.Timestamp.class,id).toInstant()
                         .truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
         assertEquals("FULFILLED",reconcile(f,id).path("fulfillment").asText());
-        assertEquals(11000,balance(f));
+        assertEquals(20000,balance(f));
     }
 
     private record Fixture(TenantId tenant,String token) {}
@@ -226,10 +226,12 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
                 Map.of("termsVersion",ContractCatalog.TERMS_VERSION))).path("orderId").asText();
     }
     private String recharge(Fixture f,String key)throws Exception {
-        return ok(call(post(ROOT+"/points/orders").header("Idempotency-Key",key),f,Map.of("code","T300"))).path("orderId").asText();
+        return ok(call(post(ROOT+"/points/orders").header("Idempotency-Key",key),f,Map.of("code","TOPUP_120_V41"))).path("orderId").asText();
     }
     private JsonNode prepare(Fixture f,String id)throws Exception{
-        return call(post(ROOT+"/checkout/orders/"+id+"/prepare"),f,Map.of("version",PaymentCommandService.CASHIER_AGREEMENT));
+        var rules=ok(call(get(ROOT+"/checkout/rules").param("orderId",id),f,null));
+        String agreement=rules.path("version").asText()+(rules.hasNonNull("digest")?":"+rules.path("digest").asText():"");
+        return call(post(ROOT+"/checkout/orders/"+id+"/prepare"),f,Map.of("version",agreement));
     }
     private JsonNode checkout(Fixture f,String id)throws Exception{return ok(prepare(f,id)).path("payment");}
     private void close(Fixture f,String id)throws Exception {

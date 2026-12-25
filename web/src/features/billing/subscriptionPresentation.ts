@@ -9,12 +9,12 @@ export function formatCount(value?: number) {
 
 export const formatPlanPrice = (fen: number) => `¥${prices.format(fen / 100)}`;
 export const termLabel = (term: ContractTerm) => term === 'TRIAL' ? '7天体验' : term === 'YEAR' ? '包年' : '包月';
-export const seriesLabel = (series: ContractSeries) => series === 'TEAM' ? '团队协作' : '个人工作';
-export const shortPlanName = (sku: ContractSku) => sku.name.replace(/^(个人|团队)(?=.+)/, '');
+export const seriesLabel = (series: ContractSeries) => series === 'PERSONAL' ? '个人服务' : '历史套餐';
+export const shortPlanName = (sku: ContractSku) => sku.name.replace(/^个人(?=.+)/, '');
 export const parseTerm = (value: unknown): ContractTerm | undefined => value === 'MONTH' || value === 'YEAR' ? value : undefined;
 
-export function seriesPlans(catalog: readonly ContractSku[], series: ContractSeries) {
-  return catalog.filter(sku => sku.series === series).sort((a, b) => a.rank - b.rank);
+export function seriesPlans(catalog: readonly ContractSku[]) {
+  return catalog.filter(sku => sku.series === 'PERSONAL' && /^P[0-3]$/.test(sku.code)).sort((a, b) => a.rank - b.rank);
 }
 
 export function planPrice(sku: ContractSku, term: ContractTerm) {
@@ -70,24 +70,20 @@ export function planAction(sku: ContractSku) {
   return sku.code === 'P0' ? '购买7天体验' : '选择' + shortPlanName(sku);
 }
 
-export function benefitRows(series: ContractSeries, plans: readonly ContractSku[]) {
+export function benefitRows(plans: readonly ContractSku[]) {
   const rows = [
     { label: '每服务月积分', values: plans.map(sku => formatCount(sku.monthlyPoints)) },
     { label: '可接入广告账户', values: plans.map(sku => `${formatCount(sku.accounts)} 个`) },
-    { label: '成员名额（含所有者）', values: plans.map(sku => `${formatCount(sku.members)} 人`) },
   ];
   if (plans.some(sku => sku.version === 'subscription-v4.1')) {
     return [
       { label: '每服务月积分', values: plans.map(sku => formatCount(sku.monthlyPoints) + (sku.code === 'P0' ? ' / 7天' : '')) },
       { label: '可接入广告账户', values: plans.map(sku => formatCount(sku.accounts) + '个') },
-      { label: '使用人数（含所有者）', values: plans.map(sku => formatCount(sku.members) + '人') },
       { label: '智能生成与爆款复刻', values: plans.map(() => '按积分使用') },
       { label: '持续盯盘与自动优化', values: plans.map(sku => sku.monitoring ? '包含' : '不包含') },
       { label: '积分增购', values: plans.map(sku => sku.code === 'P0' ? '暂不开放' : '有效订阅内支持') },
     ];
   }
-  if (series === 'TEAM') rows.push({ label: '客户空间', values: plans.map(sku => `${formatCount(sku.spaces)} 个`) });
-  else rows.push({ label: '成员权限与账户隔离', values: plans.map(() => '单人独立使用') });
   rows.push(
     { label: '智能生成与爆款复刻', values: plans.map(sku => sku.monthlyPoints > 0 ? '按积分使用' : '—') },
     { label: '广告计划创建与发布', values: plans.map(sku => sku.accounts > 0 ? '可用' : '—') },

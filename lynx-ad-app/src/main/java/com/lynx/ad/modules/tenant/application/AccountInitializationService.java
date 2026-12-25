@@ -35,7 +35,7 @@ public class AccountInitializationService {
                 .orElseThrow(() -> new BizException(401, "未登录"));
         Tenant result=tenants.findByUserId(userId).orElseGet(() -> {
             if (foundation != null && foundation.hasMembership(userId.value()))
-                throw new BizException(403, "工作空间成员身份已停用");
+                throw new BizException(403, "当前个人账户已停用");
             String name = user.profile().map(UserProfile::companyName).filter(value -> !value.isBlank()).orElse("我的工作空间");
             Tenant tenant = Tenant.createForFirstOnboarding(userId, name);
             tenants.save(tenant);

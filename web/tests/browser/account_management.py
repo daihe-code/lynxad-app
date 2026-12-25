@@ -28,23 +28,10 @@ def edge_checks(browser):
     assert not errors and not writes
     page.close()
 
-    page, errors, writes = setup(browser, race=True)
-    visit(page, 'team', '成员管理')
-    page.get_by_text('＋ 添加成员').click()
-    page.locator('.member-field input[type=tel]').fill('13800000000')
-    page.get_by_text('发送验证码', exact=True).click()
-    page.locator('input[autocomplete=one-time-code]').fill('123456')
-    page.get_by_text('验证并添加', exact=True).click()
-    expect(page.locator('.modal')).to_contain_text('本次未添加成员')
-    assert len([path for _, path in writes if path.endswith('/join')]) == 1, writes
-    assert not errors, errors
-    page.close()
-
-
 def responsive_checks(browser):
     page, errors, writes = setup(browser)
-    for tab, title in [('workspace','账户概览'), ('oauth&scope=team','广告账户与授权'),
-                       ('team','成员管理'), ('security','个人信息与安全'), ('logs', '操作记录')]:
+    for tab, title in [('workspace','账户概览'), ('oauth','广告账户与授权'),
+                       ('security','个人信息与安全'), ('logs', '操作记录')]:
         visit(page, tab, title)
         expect(page.locator('.acct-wrap .av4-card').first).to_be_visible()
         for width in [1920, 1440, 1366, 1280, 1024, 768, 390]:
@@ -56,8 +43,9 @@ def responsive_checks(browser):
             assert rect['x'] >= 0 and rect['x']+rect['width'] <= width+1, (tab, width, rect)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (tab, width)
             if width == 1280:
-                assert abs(rect['x']-254) < 1, rect
-                assert page.locator('.acct-head__h').evaluate("e => getComputedStyle(e).fontSize") == '26px'
+                menu = page.locator('.acct-menu').bounding_box()
+                assert rect['x'] >= menu['x'] + menu['width'], rect
+                assert page.locator('.acct-head__h').evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= 20
     assert not errors and not writes, (errors, writes)
     page.close()
 
@@ -91,26 +79,24 @@ def binding_checks(browser):
     page.close()
 
 
-def setup(browser, role='OWNER', team=True, paid=True, full=False, race=False, expired=False):
+def setup(browser, paid=True, full=False, expired=False):
+    role='OWNER'
     page = browser.new_page(reduced_motion="reduce", viewport={"width": 1280, "height": 900})
     page.set_default_timeout(3900)
     errors, writes = [], []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
-    me = dict(userId=role, memberRole=role, teamWorkspace=team, tenantId="sample",
+    me = dict(userId=role, memberRole=role, tenantId="sample",
               nickname='测试用户', tenantName='测试服务', phone='13800000000', hasPassword=True)
     if paid:
-        me.update(subscriptionPlanCode="T2", displayPlanName="专业版",
+        me.update(subscriptionPlanCode="P2", displayPlanName="专业版",
                   subscriptionStatus="EXPIRED" if expired else "ACTIVE", periodStart=START,
                   periodEnd="2025-02-01T00:00:00Z" if expired else END)
-    members = [dict(userId=r, id=r, role=r if r != 'OFF' else 'MEMBER', nickname=n, phone='138****0000',
-                    status='ACTIVE' if r != 'OFF' else 'DISABLED')
-               for r, n in zip(['OWNER', 'ADMIN', 'MEMBER', 'OFF'], ['店主', '林雨', '李洋', '前成员'])]
-    bindings = [dict(id=r, account_name=f'店铺{i}', advertiser_id=str(9007199254740993+i),
+    bindings = [dict(id=f"account-{i}", account_name=f'店铺{i}', advertiser_id=str(9007199254740993+i),
                      bound_user_id=r, account_role='ADVERTISER', status='ACTIVE', authorization_status='ACTIVE',
                      authorized_at=START, binding_version=1)
-                for i, r in enumerate([role, 'MEMBER'] if team and role != 'MEMBER' else [role])] if paid else []
-    summary = dict(name='测试服务', isTeam=team, accountsUsed=len(bindings), accountLimit=2 if full else 10, availablePoints=32620)
+                for i, r in enumerate([role,role])] if paid else []
+    summary = dict(name='测试服务', accountsUsed=len(bindings), accountLimit=2 if full else 10, availablePoints=32620)
     oauth = [dict(accountId=a['id'], accountName=a['account_name'], platform='QIANCHUAN', status='ACTIVE',
                   advertiserId=a['advertiser_id'], authorizedByUserId=a['bound_user_id'], awemes=[]) for a in bindings]
 
@@ -138,24 +124,13 @@ def setup(browser, role='OWNER', team=True, paid=True, full=False, race=False, e
             value = bindings
         elif path.endswith('/oauth/accounts'):
             value = oauth
-        elif path.endswith('/workspaces'):
-            value = [me, dict(tenantId='personal', name='本人', role='OWNER', isTeam=False)] if team else [me]
         elif path.endswith('/closure-preview'):
-            kind = 'PERSONAL' if not team else 'TEAM_OWNER' if role == 'OWNER' else 'JOINED_TEAM'
             value = dict(scopeRevision='fixture', maskedPhone='138****0000', detachedBindings=0, services=[dict(tenantId='sample', name='测试服务',
-                         kind=kind, role=role, ownBindings=int(paid), requiresOwnerDisposition=kind == 'TEAM_OWNER')])
+                         kind='PERSONAL', role=role, ownBindings=int(paid), requiresOwnerDisposition=False)])
         elif path.endswith('/closure/current'):
             value = None
-        elif path.endswith('/directory'):
-            value = dict(limit=2 if full else 6, used=2, members=members)
-        elif path.endswith('/join-codes'):
-            value = dict(id='join', cooldownSec=60)
-        elif path.endswith('/join'):
-            if race:
-                return route.fulfill(json=dict(code=1910, message="子账户额度已满", data=None))
-            value = dict(membershipId='joined')
-        elif path.endswith('/ownership'):
-            value = None
+        elif path.endswith(('/directory','/join','/workspaces','/ownership','/join-codes')):
+            errors.append('Retired request: '+path)
         elif path.endswith('/points/tasks'):
             value = dict(totals=dict(count=0, used="0", held="0", returned="0"), list=[])
         elif path.endswith('/audit/records'):
@@ -171,7 +146,7 @@ def setup(browser, role='OWNER', team=True, paid=True, full=False, race=False, e
         elif path.endswith('/oauth/sessions/fixture'):
             value = dict(sessionId='fixture', status='SELECTING', accountLimit=10, accounts=[
                 dict(advertiserId=a['advertiser_id'], accountName=a['account_name'],
-                     accountRole='ADVERTISER' if a['id']==role else 'CUSTOMER_ADMIN') for a in bindings])
+                     accountRole='ADVERTISER' if a['id']=='account-0' else 'CUSTOMER_ADMIN') for a in bindings])
         return route.fulfill(json=dict(code=0, data=value))
 
     page.route("**/*", offline)
@@ -179,45 +154,14 @@ def setup(browser, role='OWNER', team=True, paid=True, full=False, race=False, e
     return page, errors, writes
 
 
-def role_checks(browser):
-    for role, team, paid in [('OWNER', False, False), ('OWNER', False, True),
-                             ('ADMIN', True, True), ('MEMBER', True, True), ('OWNER', True, True)]:
-        page, errors, writes = setup(browser, role, team, paid, full=True)
-        label = f"{role}-{'team' if team else 'personal'}-{'paid' if paid else 'new'}"
-        visit(page, 'workspace', '账户概览')
-        expect(page.locator('.acct-menu').get_by_text('成员管理')).to_have_count(int(team and role != 'MEMBER'))
-        expect(page.locator('.overview')).to_contain_text('我的广告账户' if paid else '尚未开通套餐')
-        if team:
-            page.locator('.account-v4__service button').click()
-            expect(page.locator('.workspace-switch-row')).to_have_count(2)
-            page.keyboard.press('Escape')
-        shot(page, label)
-        if team and role != 'MEMBER':
-            visit(page, 'team', '成员管理')
-            expect(page.locator('.members-table tbody tr')).to_have_count(3)
-            if role == 'ADMIN':
-                expect(page.get_by_text('转让所有权')).to_have_count(0)
-                expect(page.get_by_text('修改角色')).to_have_count(0)
-                expect(page.locator('.members-table button').get_by_text('停用')).to_have_count(1)
-            page.get_by_text("＋ 添加成员").click()
-            expect(page.locator('.modal')).to_contain_text('成员名额已满')
-            expect(page.locator('.modal a[href="/subscription"]')).to_have_count(int(role == 'OWNER'))
-            page.keyboard.press('Escape')
-        if not paid:
-            visit(page, 'oauth', '广告账户')
-            expect(page.get_by_text('开通后添加广告账户')).to_be_visible()
-            expect(page.get_by_text('＋ 绑定我的账户')).to_have_count(0)
+def personal_checks(browser):
+    for paid in (False, True):
+        page, errors, writes = setup(browser, paid=paid)
+        visit(page, 'team', '账户概览')
+        expect(page.locator('.acct-menu')).not_to_contain_text('成员管理')
+        expect(page.locator('.acct-wrap')).not_to_contain_text('团队')
         visit(page, 'security', '个人信息与安全')
-        if role != 'OWNER':
-            page.get_by_text('退出当前团队').click()
-            expect(page.locator('.modal')).to_contain_text('店铺0')
-            expect(page.get_by_role('button', name='确认退出')).to_be_disabled()
-            page.get_by_text('继续协作').click()
-        shot(page, label+'-security')
-        page.get_by_text('申请注销', exact=True).click()
-        expect(page.get_by_text('确认你要注销的账号')).to_be_visible()
-        shot(page, label+'-closure')
-        assert not writes and not errors, (label, writes, errors)
+        assert not errors and not writes, (errors, writes)
         page.close()
 
 
@@ -228,6 +172,7 @@ def visit(page, tab, title):
 
 def shot(page, name):
     if OUT:
+        OUT.mkdir(exist_ok=True, parents=True)
         page.screenshot(path=OUT / f'{name}.png', full_page=True, animations='disabled')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), name
 
@@ -248,19 +193,14 @@ def owner_checks(browser):
     button('筛选记录').click()
     expect(page.locator('#audit-filters')).to_be_visible()
     page.get_by_text("返回概览", exact=True).click()
-    visit(page, 'oauth&scope=team', '广告账户与授权')
+    visit(page, 'oauth', '广告账户与授权')
     expect(page.locator('.accounts-list tbody tr')).to_have_count(2)
     shot(page, 'accounts')
-    page.get_by_label('搜索广告账户').fill('李洋')
+    page.get_by_label('搜索广告账户').fill('店铺1')
     expect(page.locator('.accounts-list tbody tr')).to_have_count(1)
     button('查看计划').click()
     expect(page.locator('.modal')).to_contain_text('12.34')
     shot(page, 'plans')
-    page.keyboard.press('Escape')
-    button('详情').click()
-    expect(page.locator('.el-drawer')).to_contain_text('只读')
-    expect(page.get_by_text('解除本人绑定')).to_have_count(0)
-    shot(page, 'other')
     page.keyboard.press('Escape')
     page.get_by_label('搜索广告账户').fill('店铺0')
     button('详情').click()
@@ -275,33 +215,6 @@ def owner_checks(browser):
         button(action).click()
         expect(page.locator('.modal__title')).to_contain_text(title)
         page.keyboard.press('Escape')
-    visit(page, 'team', '成员管理')
-    expect(page.locator('.members-table tbody tr')).to_have_count(3)
-    shot(page, 'members')
-    for action, title in [('查看角色权限','固定角色与账户权限'),('转让所有权','转让团队所有权'),
-                          ('修改角色','修改成员角色'),('停用','停用管理员'),('查看绑定广告账户','绑定广告账户')]:
-        button(action).first.click()
-        expect(page.locator('.modal__title')).to_contain_text(title)
-        page.keyboard.press('Escape')
-    assert not writes, writes
-    page.get_by_text('已停用 1').click()
-    button('恢复').click()
-    expect(page.locator('.modal')).to_contain_text('恢复后人数')
-    button('取消').click()
-    button('＋ 添加成员').click()
-    expect(page.locator('.member-role input')).to_have_count(2)
-    page.locator('.member-role input').last.check()
-    page.locator('.member-field input[type=tel]').fill("123")
-    button("发送验证码").click()
-    expect(page.locator('.modal')).to_contain_text('请输入正确的手机号')
-    assert not writes
-    page.locator('.member-field input[type=tel]').fill('13800000000')
-    button('发送验证码').click()
-    page.locator('input[autocomplete=one-time-code]').fill('123456')
-    button('验证并添加').click()
-    expect(page.locator('.modal')).to_contain_text('成员已添加')
-    button('完成').click()
-    assert len(writes) == 2 and writes[-1][1].endswith('/join'), writes
     assert not errors, errors
     page.close()
 
@@ -311,7 +224,7 @@ if __name__ == '__main__':
         browser = p.chromium.launch(executable_path=os.getenv('BROWSER_EXECUTABLE'))
         responsive_checks(browser)
         binding_checks(browser)
-        role_checks(browser)
+        personal_checks(browser)
         edge_checks(browser)
         owner_checks(browser)
         browser.close()

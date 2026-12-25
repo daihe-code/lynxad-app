@@ -52,23 +52,17 @@ class BillingUpgradeIT extends AbstractContainerIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"planCode\":\"BASIC\"}"));
         assertEquals(19900, basic.path("data").path("payableFen").asInt());
-        JsonNode payBasic = BillingItSupport.json(
-                mapper,
-                mvc,
-                MockMvcRequestBuilders.post("/api/v1/billing/payments")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"orderId\":\"" + basic.path("data").path("orderId").asText() + "\"}"));
+        JsonNode payBasic = BillingFlowHelper.prepare(mvc,mapper,token,basic.path("data").path("orderId").asText());
         BillingItSupport.json(
                 mapper,
                 mvc,
                 MockMvcRequestBuilders.post("/api/v1/billing/payments/"
-                                + payBasic.path("data").path("paymentId").asText()
+                                + payBasic.path("paymentId").asText()
                                 + "/mock-complete")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"success\":true,\"nonce\":\""
-                                + payBasic.path("data").path("mockNonce").asText()
+                                + payBasic.path("mockNonce").asText()
                                 + "\"}"));
         JsonNode before = BillingItSupport.json(
                 mapper,
@@ -84,23 +78,17 @@ class BillingUpgradeIT extends AbstractContainerIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"planCode\":\"PROFESSIONAL\"}"));
         assertEquals(619000, upgrade.path("data").path("payableFen").asInt());
-        JsonNode payUpgrade = BillingItSupport.json(
-                mapper,
-                mvc,
-                MockMvcRequestBuilders.post("/api/v1/billing/payments")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"orderId\":\"" + upgrade.path("data").path("orderId").asText() + "\"}"));
+        JsonNode payUpgrade = BillingFlowHelper.prepare(mvc,mapper,token,upgrade.path("data").path("orderId").asText());
         BillingItSupport.json(
                 mapper,
                 mvc,
                 MockMvcRequestBuilders.post("/api/v1/billing/payments/"
-                                + payUpgrade.path("data").path("paymentId").asText()
+                                + payUpgrade.path("paymentId").asText()
                                 + "/mock-complete")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"success\":true,\"nonce\":\""
-                                + payUpgrade.path("data").path("mockNonce").asText()
+                                + payUpgrade.path("mockNonce").asText()
                                 + "\"}"));
         JsonNode after = BillingItSupport.json(
                 mapper,

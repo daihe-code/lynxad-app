@@ -1,7 +1,6 @@
 package com.lynx.ad.modules.tenant.api.dto;
 
 import java.time.Instant;
-import java.util.List;
 
 public record CurrentUserResponse(
         String userId,
@@ -33,6 +32,4 @@ public record CurrentUserResponse(
         Boolean autoRenew,
         String payMethod,
         String subscriptionStatus,
-        List<String> memberRoles,
-        String avatarUrl,
-        boolean teamWorkspace) {}
+        String avatarUrl) {}

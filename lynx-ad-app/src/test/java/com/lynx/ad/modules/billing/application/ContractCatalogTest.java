@@ -8,16 +8,16 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ContractCatalogTest {
-    @Test void publishedPricesAndPointsMatchAllSevenTiers() {
-        assertEquals(List.of(9900,79900,159900,499900,249900,499900,999900),items().stream().map(Sku::monthFen).toList());
-        assertEquals(List.of(0,916980,2038980,6118980,3058980,6118980,12238980),items().stream().map(Sku::yearFen).toList());
-        assertEquals(List.of(7500L,20000L,96000L,408000L,120000L,288000L,600000L),items().stream().map(Sku::monthlyPoints).toList());
-        assertEquals(List.of(1,1,1,1,3,5,10),items().stream().map(Sku::members).toList());
+    @Test void onlyPersonalTiersAreAvailableForNewSales() {
+        assertEquals(List.of(9900,79900,159900,499900),items().stream().map(Sku::monthFen).toList());
+        assertEquals(List.of(0,916980,2038980,6118980),items().stream().map(Sku::yearFen).toList());
+        assertEquals(List.of(7500L,20000L,96000L,408000L),items().stream().map(Sku::monthlyPoints).toList());
         assertTrue(require("P0").monitoring());
-        assertEquals(List.of(2,5,10,20,20,50,100),items().stream().map(Sku::accounts).toList());
+        assertEquals(List.of(2,5,10,20),items().stream().map(Sku::accounts).toList());
         assertEquals(9*169915,require("P2").yearFen()-3*annualUnit(require("P2")));
         assertEquals(Instant.EPOCH.plusSeconds(604800),coverageEnd(Instant.EPOCH,1,Term.TRIAL));
-        assertFalse(canUpgrade(require("P2"),require("E2")));
+        for(var retired:List.of("E1","E2","E3","e2")) assertThrows(BizException.class,()->require(retired));
+        assertEquals(List.of("P0","P1","P2","P3"),items().stream().map(s->s.code().name()).toList());
     }
 
     @Test void originalCalendarAnchorSurvivesFebruaryAndTheAnnualBoundary() {

@@ -43,23 +43,17 @@ class BillingPayFailIT extends AbstractContainerIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"planCode\":\"PROFESSIONAL\"}"));
         String orderId = order.path("data").path("orderId").asText();
-        JsonNode pay = BillingItSupport.json(
-                mapper,
-                mvc,
-                MockMvcRequestBuilders.post("/api/v1/billing/payments")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"orderId\":\"" + orderId + "\"}"));
+        JsonNode pay = BillingFlowHelper.prepare(mvc,mapper,token,orderId);
         JsonNode done = BillingItSupport.json(
                 mapper,
                 mvc,
                 MockMvcRequestBuilders.post("/api/v1/billing/payments/"
-                                + pay.path("data").path("paymentId").asText()
+                                + pay.path("paymentId").asText()
                                 + "/mock-complete")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"success\":false,\"nonce\":\""
-                                + pay.path("data").path("mockNonce").asText()
+                                + pay.path("mockNonce").asText()
                                 + "\"}"));
         assertEquals(0, done.path("code").asInt());
         JsonNode sub = BillingItSupport.json(

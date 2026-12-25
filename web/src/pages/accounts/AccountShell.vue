@@ -1,5 +1,5 @@
 <template>
-  <div class="account-pages acct account-v4" :class="{ 'account-reference': ['workspace','oauth','logs','security','closure','team'].includes(active), 'acct--overview': active === 'workspace', 'acct--log': active === 'logs', 'acct--billing': active === 'billing' }">
+  <div class="account-pages acct account-v4" :class="{ 'account-reference': ['workspace','oauth','logs','security','closure'].includes(active), 'acct--overview': active === 'workspace', 'acct--log': active === 'logs', 'acct--billing': active === 'billing' }">
     <div class="acct-shell">
       <aside class="acct-side">
         <div class="acct-side__brand"><span class="acct-side__ic"><AccountIcon name="grid" /></span><span class="acct-side__t">账户管理</span></div>
@@ -8,12 +8,11 @@
             <AccountIcon :name="item.icon" /><span>{{ item.key === 'workspace' ? '账户概览' : item.label }}</span>
           </router-link>
         </nav>
-        <slot name="sidebar-context" :can-switch="canSwitch" :open-switch="openSwitch">
+        <slot name="sidebar-context">
           <div v-if="user.me" class="account-v4__service">
-            <strong>{{ accountServiceName(isTeam, user.me.tenantName, user.me.nickname) }}</strong>
-            <small>{{ isTeam ? teamRoleLabel(user.me.memberRole)+' · '+(unopened?'服务未开通':'团队共享积分') : active==='billing'?'个人工作 · 仅本人使用':'仅本人使用' }}</small>
+            <strong>{{ accountServiceName(user.me.tenantName, user.me.nickname) }}</strong>
+            <small>仅本人使用</small>
             <span v-if="user.me.displayPlanName || active!=='billing'" class="av4-badge">{{ active==='billing' || user.paidAccess ? user.me.displayPlanName : unopened?'未开通套餐':'套餐已到期' }}</span>
-            <button v-if="canSwitch" class="av4-link" type="button" @click="openSwitch">切换个人或团队</button>
           </div>
         </slot>
         <div v-if="active==='billing'" class="subscription-aside-help"><span aria-hidden="true">✧</span>小灵和你一起<br>把投放这件事做好</div>
@@ -26,18 +25,15 @@
         <slot />
       </div></section>
     </div>
-    <AccountWorkspaceSwitch v-if="switching" @close="switching=false" />
     <AppFooter />
   </div>
 </template>
 <script setup lang="ts">
-import { accountNavigationForRole,teamRoleLabel } from '@/features/tenant/accountNavigation';
-import { useAccountWorkspaces } from '@/features/tenant/useAccountWorkspaces';
-import { computed,ref } from 'vue';
+import { accountNavigationForRole } from '@/features/tenant/accountNavigation';
+import { computed } from 'vue';
 import AppFooter from "@/components/AppFooter.vue";
 import { accountServiceName } from './accountFormat';
 import AccountIcon from './AccountIcon.vue';
-import AccountWorkspaceSwitch from './AccountWorkspaceSwitch.vue';
 import { useUserStore } from '@/stores/user';
 import './account.css';
 import './account-v4.css';
@@ -48,9 +44,8 @@ const props = defineProps<{
     description?: string;
 }>();
 const user = useUserStore();
-const isTeam = computed(() => user.me?.teamWorkspace ?? (!!user.me?.memberRole && user.me.memberRole !== 'OWNER'));
 const unopened = computed(() => !user.paidAccess && !user.me?.subscriptionPlanCode);
-const menus = computed(() => accountNavigationForRole(user.me?.memberRole, user.me?.memberRoles,isTeam.value));
+const menus = computed(() => accountNavigationForRole(user.me?.memberRole));
 const sideItems = computed(() => menus.value.filter(item => item.sidebar));
 const current = computed(() => menus.value.find(item => item.key === props.active));
 const subtitle = computed(() => {
@@ -59,8 +54,6 @@ const subtitle = computed(() => {
   if (unopened.value && props.active==='logs') return '仅展示当前服务真实发生的操作。';
   return current.value?.description;
 });
-const {canSwitch}=useAccountWorkspaces(),switching=ref(false);
-function openSwitch(){switching.value=true;}
 </script>
 <style scoped>
 .acct-head--actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }

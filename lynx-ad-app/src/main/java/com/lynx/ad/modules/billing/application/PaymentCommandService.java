@@ -125,7 +125,7 @@ public class PaymentCommandService {
                 .findByIdForUpdate(tenantId, orderId)
                 .orElseThrow(() -> new BizException(1604, "订单不存在"));
         requireRechargeOwner(order);
-        if(checkoutRules!=null&&checkoutRules.snapshot(order)!=null)throw new BizException(1603,"请从收银台确认适用协议");
+        if(checkoutRules!=null&&checkoutRules.requiresAgreement(order))throw new BizException(1603,"请从收银台确认适用协议");
         if(cashier(order)!=null)throw new BizException(1603,"请从原订单的收银台继续支付");
         requirePayable(order);
         Optional<BillingPayment> existingAlipay = alipayPayment(order);
@@ -214,7 +214,7 @@ public class PaymentCommandService {
         var channel=configuredChannel();
         if(id!=null){
             var order=orderRepository.findById(tenant,id).orElseThrow(()->new BizException(1604,"订单不存在"));
-            if(checkoutRules.snapshot(order)==null)terms=new CheckoutRules.Published(CASHIER_AGREEMENT,null,null,null,null);
+            terms=checkoutRules.forOrder(order);
             // Resuming a payment must reflect its persisted channel, even after a configuration change.
             var attempts=paymentRepository.findByOrder(tenant,id);
             if(!attempts.isEmpty())channel=attempts.stream().map(BillingPayment::channel).distinct().count()==1
@@ -237,6 +237,7 @@ public class PaymentCommandService {
         var order=lockCheckoutOrder(tenant,id);
         if(order.status()!=OrderStatus.PENDING_PAY)return checkoutView(order,null,null,false);
         if(order.cancellationRequested())return checkoutView(order,null,null,false);
+        requirePersonalProduct(order);
         var evidence=checkoutRules.evidence(order,agreement);
         var existingCashier=cashier(order);
         if(existingCashier!=null && evidence.rules()!=null && billingJdbc.queryForObject("""
@@ -506,7 +507,12 @@ public class PaymentCommandService {
                 PaymentStatus.CREATED, order.payableFen(), null, null, Instant.now(), null);
     }
 
+    private static void requirePersonalProduct(BillingOrder order) {
+        if (order.planCode()!=null && order.planCode().teamPlan()) throw new BizException(409,"套餐已停售");
+    }
+
     private void requirePayable(BillingOrder order) {
+        requirePersonalProduct(order);
         if (order.status() != OrderStatus.PENDING_PAY) throw new BizException(1603, "订单状态不允许支付");
         if(order.cancellationRequested())throw new BizException(1603,"订单取消处理中，请勿重复支付");
         if(afterSales!=null)afterSales.guardCheckout(order);
@@ -790,6 +796,7 @@ public class PaymentCommandService {
                 .findById(tenantId, payment.orderId())
                 .orElseThrow(() -> new BizException(1604, "订单不存在"));
         String expected = mockPaymentAdapter.expectedNonce(payment.id(), payment.amountFen(), tenantId.value());
+        requirePersonalProduct(order);
         if (nonce == null || !expected.equals(nonce) || !paymentPort.verifyMockComplete(paymentId, nonce)) {
             throw new BizException(1604, "支付确认无效");
         }

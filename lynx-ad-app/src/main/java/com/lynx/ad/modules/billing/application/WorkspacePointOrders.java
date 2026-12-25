@@ -30,6 +30,12 @@ public class WorkspacePointOrders {
     private final JdbcTemplate jdbc;
     private final SubscriptionSupport subscriptions;
 
+    private WorkspaceAccess.Membership personalOwner() {
+        var owner=access.require(MemberRole.OWNER);
+        access.requirePersonal(owner);
+        return owner;
+    }
+
     public WorkspacePointOrders(WorkspacePricing pricing, WorkspaceAccess access, WorkspaceFoundation foundation,
             OrderRepository orders, PointWalletService wallet, JdbcTemplate jdbc, SubscriptionSupport subscriptions) {
         this.pricing = pricing; this.access = access; this.foundation = foundation; this.orders = orders;
@@ -37,7 +43,7 @@ public class WorkspacePointOrders {
     }
 
     public List<WorkspacePricing.RechargeOption> options() {
-        var owner = access.require(MemberRole.OWNER);
+        var owner = personalOwner();
         return availability(new TenantId(owner.tenantId())) == RechargeAvailability.AVAILABLE
                 ? pricing.options() : List.of();
     }
@@ -50,7 +56,7 @@ public class WorkspacePointOrders {
     public record RechargeCatalog(RechargeAvailability availability, List<WorkspacePricing.RechargeOption> options, OrderView pending) {}
 
     public RechargeCatalog catalog() {
-        var tenant = new TenantId(access.require(MemberRole.OWNER).tenantId());
+        var tenant = new TenantId(personalOwner().tenantId());
         var availability = availability(tenant);
         return new RechargeCatalog(availability, availability == RechargeAvailability.DISABLED ? List.of() : pricing.options(),
                 orders.findPendingRecharge(tenant).map(OrderView::from).orElse(null));
@@ -63,14 +69,14 @@ public class WorkspacePointOrders {
     }
 
     public WorkspacePricing.RechargeOption quote(int amountFen) {
-        access.require(MemberRole.OWNER); // Price lookup only; create and payment both verify eligibility.
+        personalOwner(); // Price lookup only; create and payment both verify eligibility.
         if (!pricing.isEnabled()) throw new BizException(1904, "积分充值尚未开放");
         return pricing.rechargeQuote(amountFen);
     }
 
     private Optional<Subscription> effectiveSubscription(TenantId tenant) {
         return subscriptions.effective(tenant, Instant.now()).filter(s -> (s.paidFenThisPeriod()>0||"ADMIN".equals(s.payMethod()))
-                && s.planCode()!=PlanCode.P0 && (!s.planCode().contractSku()||contracts.activeSku(tenant)!=null));
+                && !s.planCode().teamPlan() && s.planCode()!=PlanCode.P0 && (!s.planCode().contractSku()||contracts.activeSku(tenant)!=null));
     }
 
     public Subscription requireRechargeSubscription(TenantId tenant) {
@@ -79,19 +85,19 @@ public class WorkspacePointOrders {
     }
 
     public OrderView status(String id) {
-        var owner = access.require(MemberRole.OWNER);
+        var owner = personalOwner();
         return orders.findById(new TenantId(owner.tenantId()),id).filter(o -> o.type()==OrderType.POINT_RECHARGE)
                 .map(OrderView::from).orElseThrow(() -> new BizException(1604,"订单不存在"));
     }
 
     public OrderView pending() {
-        var owner = access.require(MemberRole.OWNER);
+        var owner = personalOwner();
         return orders.findPendingRecharge(new TenantId(owner.tenantId())).map(OrderView::from).orElse(null);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public OrderView create(String code, String key) {
-        var owner = access.require(MemberRole.OWNER);
+        var owner = personalOwner();
         if (key == null || !key.matches("[A-Za-z0-9_-]{8,64}")) throw new BizException(1001,"充值请求标识无效");
         var tenant = new TenantId(owner.tenantId());
         String id = UUID.nameUUIDFromBytes(("point-order:"+tenant.value()+":"+key).getBytes(StandardCharsets.UTF_8)).toString();
@@ -124,7 +130,7 @@ public class WorkspacePointOrders {
         var record = jdbc.queryForMap("SELECT actor_user_id,points,validity_months,terms_version FROM workspace_point_order WHERE order_id=? AND tenant_id=?",
                 order.id(),order.tenantId().value());
         var validity=(Number)record.get("validity_months");
-        var granted=ContractCatalog.TERMS_VERSION.equals(record.get("terms_version"))?Instant.now():paidAt;
+        var granted=record.get("terms_version")==null?paidAt:Instant.now();
         var expires=validity==null?null:ContractCatalog.monthBoundary(granted,ContractCatalog.anchor(granted),validity.intValue());
         wallet.creditRecharge(order.tenantId().value(),"recharge:"+order.id(),BigDecimal.valueOf(((Number) record.get("points")).longValue()),
                 (String)record.get("actor_user_id"),expires);

@@ -79,6 +79,9 @@ public class AdminPointService {
         }
 
         String tenant = request.tenantId();
+        validateTenant(tenant);
+        if (com.lynx.ad.modules.tenant.application.PersonalAccountScope.isShared(jdbc,tenant))
+            throw new BizException(1904,"仅可调整个人账户");
         prepareWallet(user, tenant);
         boolean increase = request.direction() == Direction.ADD;
         BigDecimal delta = increase ? value : value.negate();

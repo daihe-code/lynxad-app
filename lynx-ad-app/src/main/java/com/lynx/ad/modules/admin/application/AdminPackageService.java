@@ -49,12 +49,14 @@ public class AdminPackageService {
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public AdminUserQuery.Adjustment extend(String user,ExtendRequest request) {
         var admin=auth.require();validate(request);
-        var tenant=jdbc.query("SELECT tenant_id FROM tenant_member WHERE user_id=?",(r,n)->r.getString(1),user);
+        String owners="SELECT tenant_id FROM tenant_member WHERE user_id=? AND status='ACTIVE' AND member_role='OWNER' "
+                +"AND tenant_id IN ("+com.lynx.ad.modules.tenant.application.PersonalAccountScope.PERSONAL_IDS+")";
+        var tenant=jdbc.queryForList(owners,String.class,user);
         if(tenant.size()!=1)throw new BizException(1904,"用户尚未创建拾个向账户或账户归属不明确，暂不可延期");
         String id=tenant.getFirst();String hash=hash(user,request);
         // Serialize this account's manual grants; repeat submissions are re-read under the lock.
         jdbc.queryForObject("SELECT id FROM sys_tenant WHERE id=? FOR UPDATE",String.class,id);
-        var currentMembership=jdbc.query("SELECT tenant_id FROM tenant_member WHERE user_id=? AND status<>'REMOVED' FOR UPDATE",(r,n)->r.getString(1),user);
+        var currentMembership=jdbc.queryForList(owners+" FOR UPDATE",String.class,user);
         if(currentMembership.size()!=1||!id.equals(currentMembership.getFirst()))throw new BizException(409,"用户的拾个向账户归属已更新，请刷新后重新操作");
         var existing = receipt(request.requestId(), admin.id(), hash);
         if (existing != null) return existing;
@@ -100,7 +102,7 @@ public class AdminPackageService {
                 String.class, tenant).isEmpty()) throw new BizException(1904, "该拾个向账户不可用");
         var membership = jdbc.queryForList("""
                 SELECT m.tenant_id FROM tenant_member m JOIN sys_user u ON u.id=m.user_id
-                WHERE m.user_id=? AND m.tenant_id=? AND m.status<>'REMOVED' AND u.status<>'DELETED'
+                WHERE m.user_id=? AND m.tenant_id=? AND m.status='ACTIVE' AND m.member_role='OWNER' AND u.status<>'DELETED'
                 """, String.class, user, tenant);
         if (membership.isEmpty()) throw new BizException(409, "用户的拾个向账户归属已更新，请刷新后重试");
 
@@ -200,8 +202,10 @@ public class AdminPackageService {
     }
 
     private void protectContract(String tenant,String code) {
+        if (com.lynx.ad.modules.tenant.application.PersonalAccountScope.isShared(jdbc,tenant))
+            throw new BizException(1904,"仅可调整个人账户");
         if(contracts!=null&&contracts.hasOpenContract(tenant)
-                ||com.lynx.ad.modules.billing.application.ContractCatalog.items().stream().anyMatch(sku->sku.code().name().equals(code))
+                ||code!=null&&!code.isBlank()&&PlanCode.parse(code).contractSku()
                 ||jdbc.queryForObject("SELECT COUNT(*) FROM billing_subscription WHERE tenant_id=? AND plan_code IN ('P0','P1','P2','P3','E1','E2','E3')",
                 Integer.class,tenant)>0)
             throw new BizException(1904,"新版合同须通过原订单或售后处理，不能直接改套餐或重算权益");

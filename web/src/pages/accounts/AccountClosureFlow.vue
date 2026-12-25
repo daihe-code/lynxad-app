@@ -12,53 +12,23 @@
       <template v-if="step===1">
         <section class="av4-card av4-stack">
           <h2>确认你要注销的账号</h2><dl class="av4-kv"><div><dt>本人账号</dt><dd>{{ accountName }}</dd></div></dl>
-          <div class="av4-callout"><AccountIcon name="sparkle" />注销覆盖本人的个人服务和团队关系。查看本页或选择处理方式不会立即停服或退出团队。</div>
         </section>
         <section v-for="item in scope.services" :key="item.tenantId" class="av4-card av4-stack">
-          <h2>{{ item.kind==='PERSONAL'?'个人服务':item.kind==='TEAM_OWNER'?'你拥有的团队：'+item.name:'你加入的团队' }}</h2>
+          <h2>{{ item.kind==='PERSONAL'?'个人服务':'历史关联服务' }}</h2>
           <template v-if="item.kind==='PERSONAL'">
             <dl class="av4-kv"><div><dt>当前套餐</dt><dd>{{ plan(item) }}</dd></div><div><dt>可用积分</dt><dd>{{ item.personalBilling?.availablePoints?.toLocaleString('zh-CN') ?? '—' }} 积分</dd></div></dl>
             <p class="av4-muted">注销完成后停止个人服务。剩余套餐、积分及订单按实际账务规则处理。</p>
           </template>
-          <template v-else-if="item.kind==='TEAM_OWNER' && item.requiresOwnerDisposition">
-            <p class="av4-muted">请选择团队后续安排。<template v-if="item.activeColleagues != null">这将影响其他 {{ item.activeColleagues }} 名成员。</template> 需完成团队处理后，才能提交本人注销。</p>
-            <div class="av4-role-grid">
-              <label class="av4-choice"><input type="radio" :name="'disposition-'+item.tenantId" :checked="(ownerChoices[item.tenantId]||'transfer')==='transfer'" @change="ownerChoices[item.tenantId]='transfer'"><span><strong>保留团队，转让所有者</strong><small>接收人确认后，团队服务继续</small></span></label>
-              <label class="av4-choice"><input type="radio" :name="'disposition-'+item.tenantId" :checked="ownerChoices[item.tenantId]==='stop'" @change="ownerChoices[item.tenantId]='stop'"><span><strong>停止团队服务</strong><small>所有成员停止新增业务，剩余权益核对</small></span></label>
-            </div>
-            <template v-if="ownerChoices[item.tenantId]==='stop'">
-              <div class="av4-callout av4-callout--warn"><AccountIcon name="sparkle" />团队停止新增业务；平台广告不自动暂停，剩余权益按规则核对。</div>
-              <div class="av4-actions"><button class="av4-button av4-button--danger" type="button" :disabled="!!aftercareToken" @click="termination=item.tenantId">查看停止团队服务</button></div>
-            </template>
-            <template v-else-if="item.tenantId===user.me?.tenantId && !aftercareToken">
-              <label class="closure-field">接收人
-                <select v-model="recipient" class="av4-input">
-                  <option value="" disabled>选择接收人</option>
-                  <option v-for="person in eligible" :key="person.id" :value="person.id">{{ person.nickname || person.phone }} · {{ teamRoleLabel(person.role) }}</option>
-                </select>
-              </label>
-              <div class="av4-callout"><AccountIcon name="sparkle" />接收人须满足服务持有数量限制，并由本人确认接收。</div>
-              <p v-if="directoryError" class="av4-error">{{ directoryError }}</p>
-              <p v-else-if="!eligible.length" class="av4-muted">当前没有符合角色要求的有效成员。</p>
-              <div class="av4-actions"><button class="av4-button" type="button" :disabled="!recipient" @click="transferOpen=true">发送转让请求</button></div>
-            </template>
-            <div v-else class="av4-actions"><button class="av4-button" type="button" :disabled="!!aftercareToken" @click="otherTeam(item.tenantId)">切换到该团队处理转让</button></div>
-            <p v-if="switchError" class="av4-error" role="alert">{{ switchError }}</p>
-          </template>
           <template v-else>
-            <dl class="av4-kv"><div><dt>团队名称</dt><dd>{{ item.name }}</dd></div><div><dt>当前角色</dt><dd>{{ teamRoleLabel(item.role) }}</dd></div></dl>
-            <div class="av4-callout"><AccountIcon name="sparkle" />{{ label(item) }}。团队套餐和共享积分不会随个人账号注销转移。</div>
-            <div v-if="item.kind==='JOINED_TEAM'" class="av4-role-grid">
-              <div class="closure-note"><strong>进入本人验证时</strong><p>通知团队所有者和管理员，仅作知会，无需审批。</p></div>
-              <div class="closure-note"><strong>注销完成时</strong><p>撤销本人登录和团队访问权限，已有平台广告不会自动暂停。</p></div>
-            </div>
+            <p v-if="item.requiresOwnerDisposition" class="av4-error">仍有名下的历史服务，请联系支持人员处理后再注销。</p>
+            <p v-else>注销将撤销本人在该服务的访问权限，不转移余额。仍有效的关联服务将收到注销通知。</p>
           </template>
         </section>
         <section class="av4-card av4-stack">
           <h2>广告账户与任务</h2>
           <p>本人绑定的广告账户停止拾个向新增操作。已发送任务按原回执继续核对。</p>
           <div class="av4-callout av4-callout--warn"><AccountIcon name="sparkle" />千川平台上的广告不会因注销而自动暂停，可能继续产生费用，请由有权人员检查。</div>
-          <p class="av4-muted">其他成员不会继承你的平台授权。<template v-if="scope.detachedBindings">另有 {{ scope.detachedBindings }} 个历史绑定，不会随注销立即释放。</template></p>
+          <p v-if="scope.detachedBindings" class="av4-muted">另有 {{ scope.detachedBindings }} 个历史绑定，不会随注销立即释放。</p>
         </section>
         <div class="av4-actions">
           <button class="av4-button" type="button" :disabled="busy" @click="receipt?.progress.status==='STARTED' ? cancel() : emit('close')">取消</button>
@@ -69,7 +39,7 @@
         <section class="av4-card av4-stack">
           <h2>请确认本次注销结果</h2>
           <dl class="av4-kv"><div><dt>注销账号</dt><dd>{{ accountName }}</dd></div>
-            <div v-for="item in scope.services" :key="item.tenantId"><dt>{{ item.kind==='PERSONAL'?'个人服务':'团队关系' }}</dt><dd>{{ item.kind==='PERSONAL'?'停止本人个人服务':item.name+' · '+label(item) }}</dd></div>
+            <div v-for="item in scope.services" :key="item.tenantId"><dt>{{ item.kind==='PERSONAL'?'个人服务':'历史关联服务' }}</dt><dd>{{ item.kind==='PERSONAL'?'停止本人个人服务':'撤销本人访问权限' }}</dd></div>
             <div><dt>本人绑定广告账户</dt><dd>停止新增操作，不自动暂停平台广告</dd></div>
           </dl>
         </section>
@@ -82,7 +52,7 @@
               <div class="av4-inline closure-code"><input :id="formId+'-code'" v-model.trim="code" class="av4-input" type="text"
                 inputmode="numeric" autocomplete="one-time-code" maxlength="6" :disabled="busy || !challenge" placeholder="输入本人收到的 6 位验证码">
                 <button class="av4-button" type="button" :disabled="busy || cooldown>0" @click="send">{{ cooldown?cooldown+' 秒后重发':challenge?'重新发送验证码':'发送验证码' }}</button></div>
-              <small class="av4-muted">验证码仅用于本次注销，不可使用登录或添加成员验证码。</small>
+              <small class="av4-muted">验证码仅用于本次注销。</small>
             </div>
             <router-link class="av4-link" to="/account-access-appeal?purpose=CLOSURE">原手机号无法使用</router-link>
             <label class="av4-inline"><input v-model="confirmed" type="checkbox" :disabled="busy"> 我已确认以上影响，申请注销本人拾个向账号。</label>
@@ -96,13 +66,11 @@
         </div>
       </template>
     </template>
-    <OwnershipTransferDialog v-if="transferOpen" :recipients="eligible" :initial="recipient" @close="transferOpen=false" @sent="transferOpen=false;load()" />
-    <WorkspaceTerminationModal v-if="termination" :tenant="termination" @close="termination=''" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, useId, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useUserStore } from '@/stores/user';
 import { requestFailure } from '@/api/apiErrors';
@@ -110,11 +78,6 @@ import { closureScope,currentClosure,sendClosureCode,startClosure,submitClosure,
   closureStatus,type ClosureReceipt,type ClosureScope } from '@/features/tenant/accountClosureApi';
 import AccountClosureSteps from './AccountClosureSteps.vue';
 import AccountIcon from './AccountIcon.vue';
-import OwnershipTransferDialog from './OwnershipTransferDialog.vue';
-import WorkspaceTerminationModal from './WorkspaceTerminationModal.vue';
-import {useAccountWorkspaces} from '@/features/tenant/useAccountWorkspaces';
-import {workspaceDirectory,type WorkspaceDirectoryMember} from '@/features/tenant/workspaceApi';
-import {teamRoleLabel} from '@/features/tenant/accountNavigation';
 import {shanghaiDay} from '@/features/tenant/accountSpendDates';
 
 const emit = defineEmits<{ close: []; working: [boolean] }>();
@@ -123,10 +86,7 @@ const router = useRouter(), user = useUserStore(), formId = useId();
 const scope = ref<ClosureScope>(), receipt = ref<ClosureReceipt | null>(null);
 const error = ref(''), loading = ref(false), busy = ref(false), code = ref(''), confirmed = ref(false);
 watch(busy,value=>emit('working',value));
-const step=ref<1|2>(1),ownerChoices=reactive<Record<string,'transfer'|'stop'>>({}),recipient=ref(''),transferOpen=ref(false),termination=ref('');
-const eligible=ref<WorkspaceDirectoryMember[]>([]),directoryError=ref(''),switchError=ref('');
-const currentOwned=computed(()=>scope.value?.services.find(s=>s.tenantId===user.me?.tenantId&&s.requiresOwnerDisposition));
-const {change,spaces}=useAccountWorkspaces();
+const step=ref<1|2>(1);
 const accountName=computed(()=>[user.me?.nickname,scope.value?.maskedPhone].filter(Boolean).join(' · '));
 const clock = ref(Date.now());
 const ticker = setInterval(() => { clock.value = Date.now(); },1000);
@@ -137,11 +97,6 @@ const cooldown = computed(() => {
   const expires = receipt.value?.codeExpiresAt;
   return !expires ? 0 : Math.max(0,Math.ceil((Date.parse(expires)-240_000-clock.value)/1000));
 });
-function label(item: ClosureScope['services'][number]) {
-  if(item.kind==='JOINED_TEAM'&&item.tenantStatus&&item.tenantStatus!=='ACTIVE')return '加入的团队 · 服务已停止';
-  return item.kind === 'PERSONAL' ? '个人服务' : item.kind === 'TEAM_OWNER' ? '自有团队'
-    : item.role === 'ADMIN' ? '加入的团队 · 管理员' : '加入的团队 · 协作成员';
-}
 function keep(value: ClosureReceipt) {
   receipt.value = value; clock.value = Date.now();
   const owner = user.me?.userId || props.aftercareUserId;
@@ -153,24 +108,13 @@ async function load() {
     const [range,current] = await Promise.all([closureScope(props.aftercareToken),currentClosure(props.aftercareToken)]);
     scope.value = range;
     if (current) keep(current); else receipt.value = null;
-    if (receipt.value?.progress.status === 'STARTED') step.value=2;
-    if (currentOwned.value && !props.aftercareToken) {
-      try{eligible.value=(await workspaceDirectory()).members.filter(r=>r.status==='ACTIVE'&&(r.role==='ADMIN'||r.role==='MEMBER'));}
-      catch(e){directoryError.value=requestFailure(e).message;}
-    }
+    step.value=receipt.value?.progress.status==='STARTED' && !blocked.value ? 2 : 1;
   } catch (err) { scope.value = undefined; error.value = requestFailure(err).message; }
   finally { loading.value = false; }
 }
 async function begin() {
   if (blocked.value || busy.value || !scope.value) return;
   await prepare(true);
-}
-async function otherTeam(tenant: string) {
-  switchError.value='';
-  if (!spaces.value.some(item=>item.tenantId===tenant)) {
-    switchError.value='当前会话无法切换到该团队，请重新登录后在该团队处理。';return;
-  }
-  try{await change(tenant,'/accounts?tab=closure');}catch(e){switchError.value=requestFailure(e).message;}
 }
 function plan(s:ClosureScope['services'][number]) {
   const p=s.personalBilling;

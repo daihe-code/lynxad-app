@@ -110,9 +110,8 @@ public class AdminAccountModeration {
     }
 
     private void requireClosable(String tenant, String user) {
-        if (exists("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND user_id<>? AND status<>'REMOVED'", tenant, user)
-                || exists("SELECT COUNT(*) FROM workspace_child_invite WHERE tenant_id=? AND status='PENDING' AND expires_at>CURRENT_TIMESTAMP", tenant)) {
-            throw new BizException(1904, "请先处理该工作空间的子账户和待接受邀请");
+        if (exists("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND user_id<>? AND status<>'REMOVED'", tenant, user)) {
+            throw new BizException(1904, "此账户仍关联其他用户，请先核实历史服务");
         }
         if (exists("SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED','RELEASING','HANDOFF_PENDING')", tenant)
                 || exists("SELECT COUNT(*) FROM ad_plan WHERE tenant_id=? AND status NOT IN ('DRAFT','FINISHED','DELETED','REJECTED')", tenant)) {

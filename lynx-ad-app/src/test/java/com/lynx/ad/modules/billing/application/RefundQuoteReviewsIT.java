@@ -56,7 +56,7 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
     @Test void annualUsesImmutableOrderPriceAndActualServiceMonthBoundaries() throws Exception {
         var f=owner("13900007601"); var manager=admin("13900007611");
         var order=buy(f,"P1","YEAR");
-        // Model a historical sale with a different locked monthly transaction price. The receipt and original paid amount stay intact.
+        // The V4.1 annual effective rate is locked to the purchase price, not the monthly list price.
         var snapshot=(ObjectNode)json.readTree(jdbc.queryForObject("SELECT sku_json FROM billing_contract_quote WHERE id=?",String.class,order));
         snapshot.put("monthFen",87900);
         jdbc.update("UPDATE billing_contract_quote SET sku_json=? WHERE id=?",json.writeValueAsString(snapshot),order);
@@ -64,14 +64,14 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
         var b=quote(manager,order).path("basis");
         int paid=ContractCatalog.find(PlanCode.P1).yearFen();
         assertEquals(paid,b.path("originalPaidFen").asInt());
-        assertEquals(87900,b.at("/contract/lockedMonthFen").asInt());
+        assertEquals(76415,b.at("/contract/lockedMonthFen").asInt());
         assertEquals(1,b.at("/contract/startedMonths").asInt());
-        assertEquals(paid-87900,b.path("estimatedRefundFen").asInt());
+        assertEquals(paid-76415,b.path("estimatedRefundFen").asInt());
         var cutoff=Instant.parse(b.at("/contract/currentServiceMonthEndsAt").asText());
         assertEquals(1,quotes.compute(UUID.fromString(order),cutoff.minusMillis(1)).basis().contract().startedMonths());
         var after=quotes.compute(UUID.fromString(order),cutoff).basis();
         assertEquals(2,after.contract().startedMonths());
-        assertEquals(paid-2*87900,after.estimatedRefundFen());
+        assertEquals(paid-2*76415,after.estimatedRefundFen());
         var finished=quotes.compute(UUID.fromString(order),Instant.parse(b.at("/contract/endsAt").asText())).basis();
         assertEquals(0,finished.estimatedRefundFen());
         assertEquals(12,finished.contract().startedMonths());
@@ -80,7 +80,7 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
 
     @Test void approvalOnlyRecordsAnOpinionAndDoesNotModifyOriginalTables() throws Exception {
         var f=owner("13900007602"); var maker=admin("13900007612"); var checker=admin("13900007622");
-        var order=buy(f,"P0","YEAR");
+        var order=buy(f,"P1","YEAR");
         var before=snapshot(f);
         assertNotEquals(0,call(get(ADMIN+"/quote/"+order),f.token,null).path("code").asInt());
         var quote=quote(maker,order);
@@ -101,38 +101,43 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
 
     @Test void rechargeRefundUsesOnlyTheOriginalAvailableLotAndAChangeRequiresNewQuote() throws Exception {
         var f=owner("13900007603"); var maker=admin("13900007613"); var checker=admin("13900007623");
-        buy(f,"P0","MONTH");
+        buy(f,"P1","MONTH");
         // Spend the included subscription points so test reservations hit the original recharge lot.
-        hold(f,"use-plan",11000);
-        wallet.settle(f.tenant,"use-plan",BigDecimal.valueOf(11000));
+        hold(f,"use-plan",20000);
+        wallet.settle(f.tenant,"use-plan",BigDecimal.valueOf(20000));
         var first=recharge(f,"review-recharge-one");
         hold(f,"used-recharge",200);
         wallet.settle(f.tenant,"used-recharge",BigDecimal.valueOf(200));
         hold(f,"pending-task",300);
         recharge(f,"review-recharge-two"); // This independent lot must not increase the first quote.
+        var held=quote(maker,first);
+        assertEquals("MANUAL_REVIEW",held.at("/basis/eligibility").asText());
+        assertEquals(0,held.at("/basis/estimatedRefundFen").asInt());
+        wallet.release(f.tenant,"pending-task");
         var before=snapshot(f);
         var q=quote(maker,first);
-        assertEquals("3000",q.at("/basis/batch/issuedPoints").asText());
-        assertEquals("2500",q.at("/basis/batch/eligiblePoints").asText());
-        assertEquals("300",q.at("/basis/batch/heldPoints").asText());
-        assertEquals(8250,q.at("/basis/estimatedRefundFen").asInt());
+        assertEquals("9600",q.at("/basis/batch/issuedPoints").asText());
+        assertEquals("9400",q.at("/basis/batch/eligiblePoints").asText());
+        assertEquals("0",q.at("/basis/batch/heldPoints").asText());
+        assertEquals(11750,q.at("/basis/estimatedRefundFen").asInt());
         var id=ok(call(post(ADMIN),maker,request(first,q))).path("id").asText();
         assertEquals(before,snapshot(f));
-        wallet.release(f.tenant,"pending-task");
-        var afterNormalRelease=snapshot(f);
+        hold(f,"another-task",300);
+        wallet.settle(f.tenant,"another-task",BigDecimal.valueOf(300));
+        var afterSettlement=snapshot(f);
         assertEquals("STALE",ok(decide(checker,id,"APPROVE")).path("status").asText());
         var refreshed=quote(maker,first);
-        assertEquals("2800",refreshed.at("/basis/batch/eligiblePoints").asText());
+        assertEquals("9100",refreshed.at("/basis/batch/eligiblePoints").asText());
         var replacement=ok(call(post(ADMIN),maker,request(first,refreshed))).path("id").asText();
         assertEquals("REJECTED",ok(decide(checker,replacement,"REJECT")).path("status").asText());
         assertEquals("PENDING",ok(call(post(ADMIN),maker,request(first,refreshed))).path("status").asText());
-        assertEquals(afterNormalRelease,snapshot(f));
+        assertEquals(afterSettlement,snapshot(f));
         verify(gateway,never()).submit(eq(PayChannel.MOCK),any());
     }
 
     @Test void expiredRechargeStaysUntouchedAndOriginalRefundCannotBeQuotedAgain() throws Exception {
         var f=owner("13900007604"); var maker=admin("13900007614");
-        buy(f,"P0","MONTH");
+        buy(f,"P1","MONTH");
         var original=recharge(f,"review-expiring");
         jdbc.update("UPDATE point_batch SET expires_at=? WHERE tenant_id=? AND source_key=?",
                 Timestamp.from(Instant.now().minusSeconds(10)),f.tenant,"recharge:"+original);
@@ -145,7 +150,7 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
         jdbc.update("UPDATE billing_payment_receipt SET status='REFUNDED',refund_id=?,refunded_at=? WHERE primary_order_id=?",
                 UUID.randomUUID().toString(),Timestamp.from(Instant.now()),original);
         var refunded=snapshot(f);
-        assertEquals(9900,quote(maker,original).at("/basis/locallyRefundedFen").asInt());
+        assertEquals(12000,quote(maker,original).at("/basis/locallyRefundedFen").asInt());
         assertEquals(0,quote(maker,original).at("/basis/recordedChannelRemainingFen").asInt());
         assertEquals(refunded,snapshot(f));
         verify(gateway,never()).submit(eq(PayChannel.MOCK),any());
@@ -153,8 +158,8 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
 
     @Test void contractAfterPaidUpgradeAndHistoricalMissingReceiptNeedManualReview() throws Exception {
         var f=owner("13900007605"); var maker=admin("13900007615");
-        var original=buy(f,"P0","YEAR");
-        buy(f,"P1","YEAR");
+        var original=buy(f,"P1","YEAR");
+        buy(f,"P2","YEAR");
         var unchanged=snapshot(f);
         assertEquals("MANUAL_REVIEW",quote(maker,original).at("/basis/eligibility").asText());
         assertTrue(quote(maker,original).at("/basis/reason").asText().contains("分段"));
@@ -167,11 +172,12 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
 
     @Test void manualExecutionOnlyHoldsUnusedRechargeAndTimeoutQueriesTheSameRefundBeforeFinishing() throws Exception {
         var f=owner("13900007606"); var maker=admin("13900007616"); var checker=admin("13900007626");
-        buy(f,"P0","MONTH");
-        hold(f,"spend-subscription",11000);
-        wallet.settle(f.tenant,"spend-subscription",BigDecimal.valueOf(11000));
+        buy(f,"P1","MONTH");
+        hold(f,"spend-subscription",20000);
+        wallet.settle(f.tenant,"spend-subscription",BigDecimal.valueOf(20000));
         var order=recharge(f,"approved-recharge-1");
-        hold(f,"generation-still-held",300);
+        hold(f,"generation-used",300);
+        wallet.settle(f.tenant,"generation-used",BigDecimal.valueOf(300));
         var approved=approve(maker,checker,order);
         assertEquals(0,scalar("SELECT COUNT(*) FROM billing_approved_refund WHERE order_id=?",order));
         assertNotEquals(0,call(post(ADMIN+"/"+approved+"/execution"),f.token,null).path("code").asInt());
@@ -179,11 +185,11 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
         var same=execute(checker,approved);
         var refund=exec.path("refundId").asText();
         assertEquals(refund,same.path("refundId").asText());
-        assertEquals("2700",exec.path("refundPoints").asText());
+        assertEquals("9300",exec.path("refundPoints").asText());
         assertEquals("QUEUED",exec.path("status").asText());
         int amount=exec.path("amountFen").asInt();
-        assertEquals(8910,amount);
-        assertEquals(300,wallet.balance(f.tenant).frozen().intValueExact());
+        assertEquals(11625,amount);
+        assertEquals(0,wallet.balance(f.tenant).frozen().intValueExact());
         assertEquals(0,wallet.balance(f.tenant).available().intValueExact());
         assertEquals(1,scalar("SELECT COUNT(*) FROM point_ledger WHERE event_key=?","cash-refund-hold:"+refund));
         var sentAt=Instant.now().plusSeconds(1);
@@ -194,7 +200,7 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
         var original=original(order);
         // The external simulator accepted the request; the caller lost its response.
         jdbc.update("INSERT INTO billing_mock_refund_provider(refund_id,payment_id,trade_no,original_fen,amount_fen) VALUES(?,?,?,?,?)",
-                refund,original.get("payment_id"),original.get("trade_no"),9900,amount);
+                refund,original.get("payment_id"),original.get("trade_no"),12000,amount);
         executions.process(approved,sentAt.plusSeconds(120));
         executions.process(approved,sentAt.plusSeconds(600));
         assertEquals("SUCCEEDED",executions.status(UUID.fromString(approved)).status().name());
@@ -202,25 +208,24 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
         verify(channel,times(2)).query(argThat(r->r!=null&&refund.equals(r.id())));
         assertEquals(1,scalar("SELECT COUNT(*) FROM point_ledger WHERE event_key=?","cash-refund:"+refund));
         assertEquals(0,wallet.balance(f.tenant).available().intValueExact());
-        assertEquals(300,wallet.balance(f.tenant).frozen().intValueExact());
+        assertEquals(0,wallet.balance(f.tenant).frozen().intValueExact());
         assertEquals(1,scalar("SELECT COUNT(*) FROM billing_mock_refund_provider WHERE refund_id=?",refund));
         var bill=bills.list(new TenantId(f.tenant),new PaymentBillQuery.Filter(null,null,null,null,order),1,20).items().getFirst();
         assertEquals(PaymentBillQuery.Status.PARTIAL_REFUND,bill.status());
         assertEquals(amount,bill.refundedFen());
-        wallet.release(f.tenant,"generation-still-held");
         var subsequent=quote(maker,order);
-        assertEquals("300",subsequent.at("/basis/batch/eligiblePoints").asText());
-        assertEquals(9900-amount,subsequent.at("/basis/estimatedRefundFen").asInt());
+        assertEquals("0",subsequent.at("/basis/batch/eligiblePoints").asText());
+        assertEquals(0,subsequent.at("/basis/estimatedRefundFen").asInt());
     }
 
     @Test void insufficientProviderBalanceOrStaleApprovalCannotTouchPoints() throws Exception {
         var f=owner("13900007607"); var maker=admin("13900007617"); var checker=admin("13900007627");
-        buy(f,"P0","MONTH");
+        buy(f,"P1","MONTH");
         var order=recharge(f,"approved-recharge-2");
         var approved=approve(maker,checker,order);
         var original=original(order);
         jdbc.update("INSERT INTO billing_mock_refund_provider(refund_id,payment_id,trade_no,original_fen,amount_fen) VALUES(?,?,?,?,?)",
-                UUID.randomUUID().toString(),original.get("payment_id"),original.get("trade_no"),9900,500);
+                UUID.randomUUID().toString(),original.get("payment_id"),original.get("trade_no"),12000,500);
         var before=snapshot(f);
         assertEquals(409,call(post(ADMIN+"/"+approved+"/execution"),checker,null).path("code").asInt());
         assertEquals(0,scalar("SELECT COUNT(*) FROM billing_approved_refund WHERE order_id=?",order));
@@ -237,14 +242,14 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
 
     @Test void annualRefundWaitsForServiceMonthEndAndDoesNotGrantNextMonth() throws Exception {
         var f=owner("13900007608"); var maker=admin("13900007618"); var checker=admin("13900007628");
-        var order=buy(f,"P0","YEAR");
+        var order=buy(f,"P1","YEAR");
         var approved=approve(maker,checker,order);
         var exec=execute(checker,approved); var refund=exec.path("refundId").asText();
         Instant cutoff=Instant.parse(exec.path("cutoffAt").asText());
         executions.process(approved,cutoff.minusMillis(1));
         assertEquals(0,scalar("SELECT COUNT(*) FROM billing_mock_refund_provider WHERE refund_id=?",refund));
         assertEquals("ACTIVE",jdbc.queryForObject("SELECT status FROM billing_contract WHERE id=?",String.class,order));
-        assertEquals(11000,wallet.balance(f.tenant).available().intValueExact());
+        assertEquals(20000,wallet.balance(f.tenant).available().intValueExact());
         executions.process(approved,cutoff);
         assertEquals("ENDED",jdbc.queryForObject("SELECT status FROM billing_contract WHERE id=?",String.class,order));
         assertEquals(1,scalar("SELECT months_granted FROM billing_contract WHERE id=?",order));
@@ -256,7 +261,7 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
 
     @Test void missingOriginalRefundIsQueriedBeforeRetryingTheSameNumber() throws Exception {
         var f=owner("13900007609"); var maker=admin("13900007619"); var checker=admin("13900007629");
-        buy(f,"P0","MONTH"); var order=recharge(f,"approved-recharge-3");
+        buy(f,"P1","MONTH"); var order=recharge(f,"approved-recharge-3");
         var approved=approve(maker,checker,order); var refund=execute(checker,approved).path("refundId").asText();
         doThrow(new IllegalStateException("before provider accepts"))
                 .doCallRealMethod().when(channel).submit(argThat(r->r!=null&&refund.equals(r.id())));
@@ -313,12 +318,13 @@ class RefundQuoteReviewsIT extends AbstractContainerIT {
         return order;
     }
     private String recharge(Fixture f,String key)throws Exception {
-        var order=ok(call(post(BILLING+"/points/orders").header("Idempotency-Key",key),f.token,Map.of("code","T300"))).path("orderId").asText();
+        var order=ok(call(post(BILLING+"/points/orders").header("Idempotency-Key",key),f.token,Map.of("code","TOPUP_120_V41"))).path("orderId").asText();
         complete(f,order);
         return order;
     }
     private void complete(Fixture f,String order)throws Exception {
-        var pay=ok(call(post(BILLING+"/checkout/orders/"+order+"/prepare"),f.token,Map.of("version",PaymentCommandService.CASHIER_AGREEMENT))).path("payment");
+        var rules=ok(call(get(BILLING+"/checkout/rules").param("orderId",order),f.token,null));
+        var pay=ok(call(post(BILLING+"/checkout/orders/"+order+"/prepare"),f.token,Map.of("version",rules.path("version").asText()+":"+rules.path("digest").asText()))).path("payment");
         ok(call(post(BILLING+"/payments/"+pay.path("paymentId").asText()+"/mock-complete"),f.token,
                 Map.of("nonce",pay.path("mockNonce").asText(),"success",true)));
     }

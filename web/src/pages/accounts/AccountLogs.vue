@@ -36,7 +36,6 @@
       <div v-else-if="!rows.length" class="nodata"><p class="nodata__t">没有符合条件的操作记录</p><p class="nodata__d">调整类型、日期范围或搜索关键词后重试</p><button class="obtn mt-[18px]" @click="reset">重置筛选</button></div>
       <div class="acct-pager"><p class="acct-pager__info">共 <b>{{ total }}</b> 条记录，每页 {{ pageSize }} 条</p><nav class="acct-pager__l" aria-label="日志分页"><button class="acct-pager__b" aria-label="上一页" :disabled="page === 1 || loading" @click="go(page - 1)"><AccountIcon name="chevron-right" class="account-chevron-left" /></button><template v-for="(p, index) in pages" :key="`${p}-${index}`"><span v-if="p === '…'">…</span><button v-else class="acct-pager__b" :aria-current="page === p ? 'page' : undefined" :disabled="loading" @click="go(Number(p))">{{ p }}</button></template><button class="acct-pager__b" aria-label="下一页" :disabled="page >= pageCount || loading" @click="go(page + 1)"><AccountIcon name="chevron-right" /></button></nav></div>
     </section>
-    <p class="av4-callout"><AccountIcon name="sparkle" />角色提升、降级和团队所有权转让不会自动改变广告账户绑定人；记录与积分归属不随身份变化而改写。</p>
   </div>
 </template>
 <script setup lang="ts">

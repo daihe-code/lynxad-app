@@ -59,7 +59,7 @@ class AlipayPageCheckoutTest {
         ReflectionTestUtils.setField(service, "billingJdbc", db);
         ReflectionTestUtils.setField(service, "contracts", contracts);
         ReflectionTestUtils.setField(service, "pointOrders", points);
-        ReflectionTestUtils.setField(service, "checkoutRules", new CheckoutRules(db,"service","refund","points",digest));
+        ReflectionTestUtils.setField(service, "checkoutRules", ApprovedCheckoutRulesTest.fixture(db,"service","refund","points",digest));
         db.execute("""
                 CREATE TABLE billing_checkout (order_id VARCHAR PRIMARY KEY, tenant_id VARCHAR, payment_id VARCHAR,
                     actor_user_id VARCHAR, agreement_version VARCHAR, amount_fen INT, mode VARCHAR, accepted_at TIMESTAMP,
@@ -97,10 +97,10 @@ class AlipayPageCheckoutTest {
             db.update("INSERT INTO workspace_point_order VALUES (?,?, 'TOPUP_120_V41',9600,12,?)",
                     tenant.value(),id,ContractCatalog.TERMS_VERSION);
         } else {
-            db.update("INSERT INTO billing_contract_quote VALUES (?,?,'owner','{}','MONTH',?,0,'source')",
-                    tenant.value(),id,action);
+            db.update("INSERT INTO billing_contract_quote VALUES (?,?,'owner',?,'MONTH',?,0,'source')",
+                    tenant.value(),id,"{\"termsVersion\":\""+ContractCatalog.TERMS_VERSION+"\"}",action);
             when(contracts.orderStatus(tenant,id)).thenReturn(new PlanContractService.Quote(id,null,null,
-                    PlanContractService.Action.valueOf(action),amount,0,null,null,deadline,"PENDING_PAY",null,null));
+                    PlanContractService.Action.valueOf(action),amount,0,null,null,deadline,"PENDING_PAY"));
         }
     }
 
@@ -406,7 +406,7 @@ class AlipayPageCheckoutTest {
         Instant expired = Instant.now().minusSeconds(5);
         db.update("UPDATE billing_checkout SET expires_at=?",java.sql.Timestamp.from(expired));
         when(contracts.orderStatus(tenant,id)).thenReturn(new PlanContractService.Quote(id,null,null,
-                PlanContractService.Action.START,79900,0,null,null,expired,"PENDING_PAY",null,null));
+                PlanContractService.Action.START,79900,0,null,null,expired,"PENDING_PAY"));
         assertEquals(409,assertThrows(BizException.class, () -> service.prepareCheckout(tenant,id,agreement)).code());
         verify(alipay,times(1)).checkoutUrl(any(),anyString(),anyBoolean(),any(Instant.class));
         verify(alipay,never()).close(anyString());
@@ -416,7 +416,7 @@ class AlipayPageCheckoutTest {
         Instant expired=Instant.now().minusSeconds(5);
         db.update("UPDATE billing_checkout SET expires_at=?",java.sql.Timestamp.from(expired));
         when(contracts.orderStatus(tenant,id)).thenReturn(new PlanContractService.Quote(id,null,null,
-                PlanContractService.Action.START,79900,0,null,null,expired,"AWAITING_PAYMENT",null,null));
+                PlanContractService.Action.START,79900,0,null,null,expired,"AWAITING_PAYMENT"));
     }
 
     @Test

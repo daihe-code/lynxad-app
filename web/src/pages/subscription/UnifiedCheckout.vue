@@ -3,14 +3,15 @@
     :description="showPayment ? '核对购买信息，在此完成付款' : undefined" expanded :busy="busy" @close="emit('close')">
     <div class="cashier">
       <section class="cashier-order">
-        <div v-if="workspace" class="cashier-scope">
-          <span aria-hidden="true">{{ team ? '♧' : '✧' }}</span>
-          <div><small>本次购买归属</small><strong>{{ quote?.newTeamName || workspace }}</strong></div>
-          <small class="cashier-tag">{{ team ? '团队协作' : '个人工作' }}</small>
+        <p v-if="retired" role="status">该套餐已停售，未付款订单可关闭。</p>
+        <div v-else-if="workspace" class="cashier-scope">
+          <span aria-hidden="true">✧</span>
+          <div><small>本次购买归属</small><strong>{{ workspace }}</strong></div>
+          <small class="cashier-tag">个人服务</small>
         </div>
         <h3 v-if="!quote && (!purchase?.rechargePoints || existingId)">{{ title }}</h3>
         <slot v-if="!existingId && (!order || purchase?.rechargePoints)" :locked="busy || agreed || !!order" />
-        <CheckoutPlan v-if="quote" :quote="quote" />
+        <CheckoutPlan v-if="quote && !retired" :quote="quote" />
         <template v-if="!purchase?.rechargePoints || !$slots.default">
           <p v-for="line in details" :key="line">{{ line }}</p>
         </template>
@@ -31,7 +32,7 @@
         </div>
         <div v-if="previewOnly" class="cashier-info">
           <p>本次仅查看报价。购买前请先处理待支付的原订单。</p>
-          <button type="button" class="link-act" @click="emit('viewPending')">{{ pendingCancellation ? '查看取消进度' : '继续支付原订单' }}</button>
+          <button type="button" class="link-act" @click="emit('viewPending')">{{ pendingCancellation ? '查看取消进度' : pendingRetired ? '处理停售订单' : '继续支付原订单' }}</button>
         </div>
         <div v-else-if="phase==='paid'" role="status" class="cashier-info cashier-outcome">
           <span class="cashier-icon" aria-hidden="true">✓</span>
@@ -108,7 +109,7 @@
       <router-link v-if="phase==='paid' && order" class="btn-modal-primary cashier-link" :to="resultLink">查看原单</router-link>
       <button v-else-if="processing" type="button" class="btn-modal-primary" :disabled="busy" @click="checkPayment()">核对支付结果</button>
       <template v-else-if="phase!=='closed'">
-        <button v-if="pendingOrder && (!canceling || checked)" type="button" class="btn-modal-ghost" :disabled="busy" @click="toggleCancel">{{ canceling ? '返回付款' : '取消原订单' }}</button>
+        <button v-if="pendingOrder && (!canceling || checked && !retired)" type="button" class="btn-modal-ghost" :disabled="busy" @click="toggleCancel">{{ canceling ? '返回付款' : '取消原订单' }}</button>
 
         <button v-if="canceling && order && checked" type="button" class="btn-modal-primary" :disabled="busy" @click="cancelOrder">确认取消</button>
         <button v-else-if="pendingOrder && (!checked || payment || phase==='confirming')"
@@ -123,7 +124,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
-import { listWorkspaces } from '@/features/tenant/workspaceApi';
 import { paymentAfterSales, alipayFrameUrl, alipayGatewayUrl, checkOrderPayment, closeOrder, closeRecharge, mockComplete, type OrderView, type PaymentView } from '@/features/billing/billingApi';
 import { getBillOrder } from '@/features/billing/paymentBillsApi';
 import { getContractOrder, type ContractQuote } from '@/features/billing/contractApi';
@@ -131,7 +131,7 @@ import { checkoutRules,type Rules,prepareCheckout, type CheckoutPurchase } from 
 import AccountModal from '@/pages/accounts/AccountModal.vue';
 import CheckoutPlan from './CheckoutPlan.vue';
 
-const props=defineProps<{ purchase?:CheckoutPurchase; usable?:boolean; existingId?:string; existingTitle?:string; cancelOnly?:boolean; previewOnly?:boolean; pendingCancellation?:boolean }>();
+const props=defineProps<{ purchase?:CheckoutPurchase; usable?:boolean; existingId?:string; existingTitle?:string; cancelOnly?:boolean; previewOnly?:boolean; pendingRetired?:boolean; pendingCancellation?:boolean }>();
 const emit=defineEmits<{ close:[]; viewPending:[]; ordered:[order:OrderView]; terminal:[order:OrderView] }>();
 const user=useUserStore();
 const scope=[user.me?.tenantId,user.me?.userId].join('/');
@@ -169,14 +169,14 @@ const acceptVersion=computed(()=>rules.value?.digest?rules.value.version+':'+rul
 const previewOnly=computed(()=>props.previewOnly && !order.value);
 const title=computed(()=>props.purchase?.title||contract.value?.sku.name||props.existingTitle||'原订单');
 const quote=computed(()=>props.purchase?.quote ?? contract.value);
-const team=computed(()=>quote.value ? quote.value.sku.series==='TEAM' : user.me?.teamWorkspace);
+const retired=computed(()=>/^E[1-3]$/.test(order.value?.planCode ?? '') || quote.value?.sku.series==='TEAM');
 const recharge=computed(()=>!!props.purchase?.rechargePoints || order.value?.type==='POINT_RECHARGE');
-const showPayment=computed(()=>!previewOnly.value && !canceling.value && phase.value!=='closed' && !!(props.purchase || order.value));
+const showPayment=computed(()=>!retired.value && !previewOnly.value && !canceling.value && phase.value!=='closed' && !!(props.purchase || order.value));
 // Server configuration describes new checkouts. A receipt always overrides that hint.
 const issuedChannel=ref<string>();
 const channel=computed(()=>issuedChannel.value ?? rules.value?.channel);
 const scan=computed(()=>channel.value==='ALIPAY');
-const canAgree=computed(()=>!previewOnly.value && (scan.value || channel.value==='MOCK')
+const canAgree=computed(()=>!retired.value && !previewOnly.value && (scan.value || channel.value==='MOCK')
   && !!acceptVersion.value && !!workspace.value && phase.value==='waiting'
   && (order.value ? checked.value : !props.existingId && !!props.purchase));
 const frameUrl=ref('');
@@ -204,7 +204,6 @@ const dialogTitle=computed(()=>{
 });
 const details=computed(()=>{
   if(props.purchase)return props.purchase.details;
-  if(contract.value?.newTeamName)return ['开通独立团队「'+contract.value.newTeamName+'」'];
   return order.value?.discountLabel?[order.value.discountLabel]:[];
 });
 const amount=computed(()=>{
@@ -323,7 +322,7 @@ async function checkPayment(showError=true) {
 }
 function agree() { if(!agreed.value&&canAgree.value){agreed.value=true;void prepare();} }
 async function prepare() {
-  if(previewOnly.value||!agreed.value||busy.value||canceling.value||!active())return;
+  if(retired.value||previewOnly.value||!agreed.value||busy.value||canceling.value||!active())return;
   busy.value=true;error.value='';
   try {
     let original=order.value;
@@ -332,6 +331,7 @@ async function prepare() {
       original=await props.purchase.createOrder();
       if(!active())return;
       order.value=original;
+      if(retired.value)return;
       emit('ordered',original);
     }
     const latest=await checkOrderPayment(original.orderId,lifetime.signal);
@@ -403,7 +403,7 @@ async function completeMock() {
 watch(()=>props.purchase?.key,()=>{ if(!order.value){agreed.value=false;error.value='';} });
 onMounted(()=>{
   void checkoutRules(props.existingId,lifetime.signal).then(r=>{if(active())rules.value=r;}).catch(()=>{error.value='协议读取失败，请重新打开收银台。';});
-  void listWorkspaces().then(items=>{if(active())workspace.value=items.find(item=>item.tenantId===user.me?.tenantId)?.name??user.me?.tenantName??'';}).catch(()=>{error.value='服务归属核对失败，请重试。';});
+  if(user.me?.memberRole==='OWNER' && user.me.tenantId) workspace.value=user.me.tenantName||'个人账户';
   if(props.existingId)void checkPayment();
 });
 onBeforeUnmount(()=>{

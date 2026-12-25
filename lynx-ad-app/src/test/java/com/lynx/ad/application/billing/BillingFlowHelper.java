@@ -27,18 +27,7 @@ public final class BillingFlowHelper {
             return order;
         }
         String orderId = order.path("data").path("orderId").asText();
-        JsonNode pay = BillingItSupport.json(
-                mapper,
-                mvc,
-                MockMvcRequestBuilders.post("/api/v1/billing/checkout/orders/" + orderId + "/prepare")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"version\":\"" + PaymentCommandService.CASHIER_AGREEMENT + "\"}"));
-        if (pay.path("code").asInt(-1) != 0) return pay;
-        var payment = pay.path("data").path("payment");
-        if (payment.path("paymentId").asText().isBlank() || payment.path("mockNonce").asText().isBlank()) {
-            throw new AssertionError("Expected an original order's mock checkout payment");
-        }
+        var payment = prepare(mvc,mapper,token,orderId);
         return BillingItSupport.json(
                 mapper,
                 mvc,
@@ -50,5 +39,16 @@ public final class BillingFlowHelper {
                         .content("{\"success\":true,\"nonce\":\""
                                 + payment.path("mockNonce").asText()
                                 + "\"}"));
+    }
+    static JsonNode prepare(MockMvc mvc,ObjectMapper mapper,String token,String orderId) throws Exception {
+        var pay = BillingItSupport.json(mapper,mvc,
+                MockMvcRequestBuilders.post("/api/v1/billing/checkout/orders/" + orderId + "/prepare")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(java.util.Map.of("version",PaymentCommandService.CASHIER_AGREEMENT))));
+        var payment = pay.path("data").path("payment");
+        if (pay.path("code").asInt(-1)!=0 || payment.path("paymentId").asText().isBlank() || payment.path("mockNonce").asText().isBlank())
+            throw new AssertionError("Expected original order mock payment: "+pay.path("message").asText());
+        return payment;
     }
 }

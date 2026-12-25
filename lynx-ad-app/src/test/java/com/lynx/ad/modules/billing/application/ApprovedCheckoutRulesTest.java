@@ -14,6 +14,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class ApprovedCheckoutRulesTest {
+    static CheckoutRules fixture(JdbcTemplate db,String service,String refund,String points,String digest) {
+        return new CheckoutRules(db,new org.springframework.mock.env.MockEnvironment()
+                .withProperty("lynx.ad.billing.personal-service-terms",service)
+                .withProperty("lynx.ad.billing.personal-refund-terms",refund)
+                .withProperty("lynx.ad.billing.personal-point-terms",points)
+                .withProperty("lynx.ad.billing.personal-rules-digest",digest));
+    }
+
     // Exercise the actual production profile and @Value binding, but never connect to a payment system.
     private final JdbcTemplate db = new JdbcTemplate(new DriverManagerDataSource(
             "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1"));
@@ -27,8 +35,8 @@ class ApprovedCheckoutRulesTest {
         config.run(context -> {
             var rules = context.getBean(CheckoutRules.class);
             var published = rules.published();
-            assertEquals("subscription-terms-v4.1", published.version());
-            assertEquals("3f2c8b753249ba74c53eac7d75a7a153822841124ba10f6b80605f643be974a7", published.digest());
+            assertEquals("subscription-terms-v4.1-p", published.version());
+            assertEquals("558d2699383dcb01adf9d54552f7dee114bcbcb1a7bdcdc84745733c5f8f7132", published.digest());
             assertTrue(published.service().startsWith("拾个向付费服务协议\n"));
             assertTrue(published.refund().startsWith("拾个向订阅与退款规则\n"));
             assertTrue(published.points().contains("不预扣、不冻结"));
@@ -38,6 +46,9 @@ class ApprovedCheckoutRulesTest {
             assertTrue(published.points().contains("已确认的最高扣分额不会事后上调"));
             for (var internal : List.of("每秒", "每张", "向上取整", "720p", "换算口径"))
                 assertFalse(published.points().contains(internal));
+            assertTrue(published.refund().contains("保留的广告账户和客户空间"));
+            for (var clause : List.of(published.service(),published.refund(),published.points()))
+                assertFalse(clause.matches("(?s).*(团队|成员|跨系列|管理员).*"));
             var accepted = published.version() + ":" + published.digest();
             db.execute("""
                     CREATE TABLE billing_contract_quote (tenant_id VARCHAR, id VARCHAR, buyer_id VARCHAR,
@@ -53,8 +64,8 @@ class ApprovedCheckoutRulesTest {
                     db.update("INSERT INTO workspace_point_order VALUES ('tenant',?,'TOPUP_360_V41',28800,12,?)",
                             action, published.version());
                 } else {
-                    db.update("INSERT INTO billing_contract_quote VALUES ('tenant',?,'buyer','{}','MONTH',?,0,'source')",
-                            action, action);
+                    db.update("INSERT INTO billing_contract_quote VALUES ('tenant',?,'buyer',?,'MONTH',?,0,'source')",
+                            action, "{\"termsVersion\":\""+published.version()+"\"}", action);
                 }
                 var type = topUp ? OrderType.POINT_RECHARGE : action.equals("UPGRADE") ? OrderType.UPGRADE : OrderType.FIRST_SUBSCRIBE;
                 var order = order(action, type, PlanCode.P2);
@@ -63,6 +74,20 @@ class ApprovedCheckoutRulesTest {
                 var evidence = rules.evidence(order, accepted);
                 assertEquals(published.digest(), evidence.rules());
                 assertTrue(evidence.quote().matches("[0-9a-f]{64}"));
+                // A pending order created before the cut-over still requires its original documents.
+                String old = ContractCatalog.PREVIOUS_TERMS_VERSION;
+                if (topUp) db.update("UPDATE workspace_point_order SET terms_version=? WHERE order_id=?",old,action);
+                else db.update("UPDATE billing_contract_quote SET sku_json=? WHERE id=?","{\"termsVersion\":\""+old+"\"}",action);
+                var previous = rules.forOrder(order);
+                assertEquals(old,previous.version());
+                assertEquals("3f2c8b753249ba74c53eac7d75a7a153822841124ba10f6b80605f643be974a7",previous.digest());
+                assertTrue(previous.refund().contains("团队标准版"));
+                assertThrows(BizException.class, () -> rules.evidence(order,accepted));
+                assertEquals(previous.digest(),rules.evidence(order,old+":"+previous.digest()).rules());
+                if (topUp) db.update("UPDATE workspace_point_order SET terms_version='unknown' WHERE order_id=?",action);
+                else db.update("UPDATE billing_contract_quote SET sku_json='{}' WHERE id=?",action);
+                assertThrows(BizException.class, () -> rules.forOrder(order));
+                assertThrows(BizException.class, () -> rules.evidence(order,PaymentCommandService.CASHIER_AGREEMENT));
             }
             var legacy = order("legacy", OrderType.FIRST_SUBSCRIBE, PlanCode.BASIC);
             assertNull(rules.evidence(legacy, PaymentCommandService.CASHIER_AGREEMENT).rules());
@@ -75,7 +100,7 @@ class ApprovedCheckoutRulesTest {
     }
 
     @Test void unapprovedOverridesDoNotPublishAnyTerms() {
-        for (String override : List.of("v41-rules-digest=3c70b72bb395b82c7116ddbb95f9d5968e2e3ff045992179d85affa68f509fcd", "point-terms=unapproved", "refund-terms=", "v41-rules-digest=")) {
+        for (String override : List.of("personal-rules-digest=3c70b72bb395b82c7116ddbb95f9d5968e2e3ff045992179d85affa68f509fcd", "personal-point-terms=unapproved", "personal-refund-terms=", "personal-rules-digest=")) {
             config.withPropertyValues("lynx.ad.billing." + override).run(context ->
                     assertNull(context.getBean(CheckoutRules.class).published().digest()));
         }

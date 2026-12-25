@@ -58,7 +58,6 @@ class AccountInitializationTest {
     BillingTrialService trials;
     AccountInitializationService initialization;
     AuthCommandService auth;
-    InvitationStore invitations;
     OtpStore otp;
     JwtService jwt;
     MockMvc mvc;
@@ -115,7 +114,6 @@ class AccountInitializationTest {
         TrialRepository trialRepository = (TrialRepository) MpTrialRepository.class.getConstructor(trialMapper).newInstance(session.getMapper(trialMapper));
         otp = mock(OtpStore.class);
         when(otp.verifyAndConsume(any(), eq("123456"))).thenReturn(true);
-        invitations = mock(InvitationStore.class);
         var properties = new LynxAdProperties();
         properties.getJwt().setSecret("registration-tests-only-32-bytes-secret");
         jwt = new JwtService(properties, users);
@@ -126,11 +124,10 @@ class AccountInitializationTest {
         context.registerBean(JdbcTemplate.class, () -> jdbc);
         context.registerBean(WorkspaceFoundation.class, () -> new WorkspaceFoundation(jdbc));
         context.registerBean(WorkspaceAccess.class);
-        context.registerBean(WorkspaceTeamIdentity.class);
+        context.registerBean(PersonalAccountScope.class);
         context.registerBean(com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.class,
                 () -> mock(com.lynx.ad.modules.tenant.application.WorkspaceTerminationService.class));
         context.registerBean(PhoneAccess.class);
-        context.registerBean(AccountClosureInbox.class);
         context.registerBean(AccountClosureService.class);
         context.registerBean(AdminAuthService.class, () -> mock(AdminAuthService.class));
         context.registerBean(AdminAccountStore.class, () -> mock(AdminAccountStore.class));
@@ -138,18 +135,13 @@ class AccountInitializationTest {
         context.registerBean(WorkspacePricing.class);
         context.registerBean(EntitlementQueryService.class, () -> {
             var limits=mock(EntitlementQueryService.class);
-            when(limits.childAccountLimit(any())).thenReturn(1);
             return limits;
         });
-        context.registerBean(WorkspaceTeamService.class);
-        context.registerBean(WorkspaceOwnerTransferService.class);
-        context.registerBean(com.lynx.ad.modules.tenant.application.WorkspaceTeamJoinService.class);
         context.registerBean(PointLedgerService.class, () -> new PointLedgerService(jdbc, json));
         context.registerBean(UserRepository.class, () -> users);
         context.registerBean(TenantRepository.class, () -> new MpTenantRepository(session.getMapper(TenantMapper.class), session.getMapper(TenantMemberMapper.class)));
         context.registerBean(BillingTrialService.class, () -> trials);
         context.registerBean(OtpStore.class, () -> otp);
-        context.registerBean(InvitationStore.class, () -> invitations);
         context.registerBean(SmsGateway.class, () -> mock(SmsGateway.class));
         context.registerBean(PasswordHasher.class, () -> new PasswordHasher() {
             public String hash(String raw) { return "test-hash:" + raw; }
@@ -171,9 +163,7 @@ class AccountInitializationTest {
         auth = context.getBean(AuthCommandService.class);
         var queries = context.getBean(TenantQuerySupport.class);
         var workspaces = new WorkspaceController(mock(WorkspaceQueryService.class), context.getBean(WorkspaceAccess.class),
-                mock(PointWalletService.class), mock(ClientSpaceService.class), context.getBean(WorkspaceTeamService.class),
-                context.getBean(WorkspaceTeamJoinService.class), context.getBean(PointLedgerService.class));
-        org.springframework.test.util.ReflectionTestUtils.setField(workspaces,"ownership",context.getBean(WorkspaceOwnerTransferService.class));
+                mock(PointWalletService.class), mock(ClientSpaceService.class), context.getBean(PointLedgerService.class));
         mvc = MockMvcBuilders.standaloneSetup(
                 new TenantAuthController(auth, mock(UserLoginJournal.class)),
                 new TenantUserController(queries, mock(OnboardingCommandService.class), context.getBean(AccountCommandService.class), auth),
@@ -403,15 +393,14 @@ class AccountInitializationTest {
         assertEquals("STALE",closure.submit(id,code,true).status());
         assertThrows(BizException.class,()->closure.start(revision));
         assertEquals(id,closure.start(preview.preview().scopeRevision()).progress().id());
-        assertEquals(2,count("account_closure_notice"));
-        assertEquals(2,jdbc.queryForObject("SELECT COUNT(DISTINCT tenant_id) FROM account_closure_notice WHERE request_id=? AND stage='STARTED'",Integer.class,id));
+        assertEquals(0,count("account_closure_notice"));
         assertThrows(BizException.class,()->closure.submit(id,code,true));
         jdbc.update("INSERT INTO billing_subscription VALUES(?,'E1','ACTIVE',TIMESTAMP '2099-01-01 00:00:00')", applicant.tenantId().orElseThrow().value());
         assertThrows(BizException.class,()->closure.start(preview.preview().scopeRevision()));
     }
 
     @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})
-    void teamNoticesReleaseOnlyOnCompletionAndTheNumberCanBeReleasedAgain(String mode) throws Exception {
+    void legacyBindingsReleaseOnlyOnCompletionAndTheNumberCanBeReleasedAgain(String mode) throws Exception {
         closureDatabase(mode);
         var owner = jwt.parse(login("13900008823").path("token").asText());
         String teamId = owner.tenantId().orElseThrow().value();
@@ -427,30 +416,18 @@ class AccountInitializationTest {
         jdbc.update("INSERT INTO oauth_account(id,tenant_id,platform,advertiser_id,status,grant_id) VALUES('team-one',?,'QIANCHUAN','1890000000056235121','ACTIVE','g1'),('team-other',?,'QIANCHUAN','1890000000056235120','ACTIVE','g1')",teamId,teamId);
         jdbc.update("INSERT INTO oauth_authorization_session(id,tenant_id,grant_id,catalog_json) VALUES('discovery',?,'g1',?)",
                 teamId,"[{\"advertiserId\":\"1890000000056235120\",\"accountRole\":\"ADVERTISER\"},{\"advertiserId\":\"1890000000056235121\",\"accountRole\":\"AGENT\"}]");
-        var query = new WorkspaceQueryService(jdbc,context.getBean(WorkspaceAccess.class),null,users,jwt,null,null,null);
+        var query = new WorkspaceQueryService(jdbc,context.getBean(WorkspaceAccess.class),null,null,null);
         TenantContext.set(jwt.parse(login(number.value()).path("token").asText()));
-        assertEquals(1,query.bindings().size());
+        assertNotEquals(owner.tenantId(),TenantContext.require().tenantId());
+        assertTrue(query.bindings().isEmpty());
         String id = closure.start(preview.preview().scopeRevision()).progress().id();
         assertEquals(id, closure.start(preview.preview().scopeRevision()).progress().id());
-        assertEquals(1, count("account_closure_notice"));
-        assertThrows(BizException.class, () -> query.closureBindings(java.util.UUID.fromString(id)));
+        assertEquals(0, count("account_closure_notice"));
         assertEquals(id, closure.send(preview.preview().scopeRevision()).progress().id());
         assertEquals(member.id(), users.findByPhone(number).orElseThrow().id());
         assertNull(jdbc.queryForObject("SELECT closed_phone FROM account_closure WHERE id=?", String.class, id));
         assertEquals("COMPLETED", closure.submit(id, sentClosureCode(number.value()), true).status());
-        assertEquals(2, count("account_closure_notice"));
-        TenantContext.set(owner);
-        var filtered = query.closureBindings(java.util.UUID.fromString(id));
-        assertEquals(1,filtered.size());
-        assertEquals("1890000000056235121",filtered.getFirst().get("advertiser_id"));
-        assertEquals("AGENT",filtered.getFirst().get("account_role"));
-        assertEquals(1,filtered.getFirst().get("holder_deleted"));
-        assertFalse(filtered.getFirst().containsKey("discovery_catalog"));
-        assertFalse(json.writeValueAsString(filtered).contains("1890000000056235120"));
-        assertFalse(json.writeValueAsString(filtered).contains("\"ADVERTISER\""));
-        assertThrows(BizException.class, () -> query.closureBindings(java.util.UUID.randomUUID()));
-        assertTrue(closure.approvals().isEmpty());
-        assertThrows(BizException.class, () -> closure.decide(id, true));
+        assertEquals(0, count("account_closure_notice"));
         assertTrue(users.findByPhone(number).isEmpty());
         TenantContext.clear();
         var next = jwt.parse(login(number.value()).path("token").asText());
@@ -469,6 +446,24 @@ class AccountInitializationTest {
     }
 
     @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})
+    void archivedOwnerGetsOneIsolatedPersonalAccountAndNoAccessToTheOldSubscription(String mode) throws Exception {
+        database(mode);
+        String phone="13900008896";
+        var first=jwt.parse(login(phone).path("token").asText());
+        var historical=first.tenantId().orElseThrow().value();
+        jdbc.update("UPDATE sys_tenant SET workspace_kind='TEAM' WHERE id=?",historical);
+        jdbc.update("INSERT INTO billing_subscription(tenant_id,plan_code,status) VALUES(?,'E2','ACTIVE')",historical);
+        var personal=jwt.parse(login(phone).path("token").asText());
+        assertNotEquals(first.tenantId(),personal.tenantId());
+        assertEquals(personal.tenantId(),jwt.parse(login(phone).path("token").asText()).tenantId());
+        assertEquals(first.userId(),personal.userId());
+        assertEquals(MemberRole.OWNER,personal.memberRole().orElseThrow());
+        assertEquals(2,count("sys_tenant"));
+        assertEquals(1,count("billing_subscription"));
+        assertEquals("E2",jdbc.queryForObject("SELECT plan_code FROM billing_subscription WHERE tenant_id=?",String.class,historical));
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})
     void firstLoginCreatesUsableOwnerSessionAndTrialWithoutCollectingProfile(String mode) throws Exception {
         database(mode);
         JsonNode result = login("13900008801");
@@ -482,8 +477,7 @@ class AccountInitializationTest {
         assertFalse(me.path("needOnboarding").asBoolean());
         assertTrue(me.path("trialActive").asBoolean());
         assertFalse(me.path("hasPassword").asBoolean());
-        assertTrue(me.path("teamWorkspace").isBoolean());
-        assertFalse(me.path("teamWorkspace").asBoolean());
+        assertFalse(me.has("teamWorkspace"));
         assertTrue(me.path("email").isNull());
         assertTrue(me.path("companyName").isNull());
         assertEquals(0, count("user_profile"));
@@ -523,104 +517,6 @@ class AccountInitializationTest {
         verify(trials, times(1)).start(eq(tenant.id()), any());
     }
 
-    @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})
-    void dedicatedJoinCodeDoesNotReserveSeatsOrSetPasswordsAndCannotBeReplayed(String mode) throws Exception {
-        database(mode);
-        String owner = login("13900008803").path("token").asText();
-        String path = "/api/v1/tenant/workspaces/current/team";
-        String phone = "13900008804";
-        assertEquals(1911, call("POST",path+"/invitations","{}",owner).path("code").asInt());
-        assertThrows(BizException.class, () -> auth.smsLogin(new PhoneNumber(phone),"123456","retired-token"));
-        var send = call("POST",path+"/join-codes", joinPayload(phone,"MEMBER",null),owner);
-        assertEquals(0,send.path("code").asInt(),send.toString());
-        assertEquals(0,call("GET",path,null,owner).path("data").path("used").asInt());
-        var captor=org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(phone)),captor.capture());
-        String code=captor.getValue();
-        var join=path+"/join-codes/"+send.path("data").path("id").asText()+"/join";
-        assertEquals(1101,call("POST",join,joinPayload(phone,"ADMIN",code),owner).path("code").asInt());
-        assertEquals(1101,call("POST",join,joinPayload("13900008805","MEMBER",code),owner).path("code").asInt());
-        assertEquals(1101,call("POST",join,joinPayload(phone,"MEMBER",code.equals("000000")?"111111":"000000"),owner).path("code").asInt());
-        var first=call("POST",join,joinPayload(phone,"MEMBER",code),owner);
-        assertEquals(0,first.path("code").asInt());
-        var retry=call("POST",join,joinPayload(phone,"MEMBER",code),owner);
-        assertEquals(0,retry.path("code").asInt());
-        assertEquals(first.at("/data/membershipId"),retry.at("/data/membershipId"));
-        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM workspace_team_event WHERE event_type='JOIN_SMS'",Integer.class));
-        assertEquals(1910,call("POST",path+"/join-codes",joinPayload("13900008805","MEMBER",null),owner).path("code").asInt());
-        var memberToken=login(phone).path("token").asText();
-        var member=jwt.parse(memberToken);
-        assertEquals(jwt.parse(owner).tenantId(),member.tenantId());
-        assertEquals(MemberRole.MEMBER,member.memberRole().orElseThrow());
-        assertTrue(call("GET","/api/v1/tenant/users/me",null,owner).path("data").path("teamWorkspace").asBoolean());
-        assertTrue(call("GET","/api/v1/tenant/users/me",null,memberToken).path("data").path("teamWorkspace").asBoolean());
-        assertEquals(1,count("sys_tenant"));assertEquals(1,count("billing_trial"));assertEquals(2,count("tenant_member"));
-        assertFalse(users.findByPhone(new PhoneNumber(phone)).orElseThrow().canPasswordLogin());
-        assertEquals(403,call("GET",path,null,memberToken).path("code").asInt());
-        assertEquals(1, jdbc.queryForObject("SELECT attempts FROM workspace_team_join_code",Integer.class));
-    }
-
-    @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})
-    void usesExistingLiveSmsConfigurationWithoutSharingLoginChallenges(String mode) throws Exception {
-        database(mode);
-        String owner = login("13900008803").path("token").asText();
-        configureLoginSmsTemplate();
-
-        String path = "/api/v1/tenant/workspaces/current/team/join-codes";
-        String phone = "13900008804";
-        var target = new PhoneNumber(phone);
-        clearInvocations(otp);
-        var send = call("POST", path, joinPayload(phone, "MEMBER", null), owner);
-        assertEquals(0, send.path("code").asInt(), send.toString());
-        var captor = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(target), captor.capture());
-        String joinCode = captor.getValue();
-        String loginCode = joinCode.equals("123456") ? "654321" : "123456";
-        when(otp.verifyAndConsume(target, joinCode)).thenReturn(false);
-        when(otp.verifyAndConsume(target, loginCode)).thenReturn(true);
-
-        String join = path + "/" + send.path("data").path("id").asText() + "/join";
-        assertEquals(1101, call("POST", join, joinPayload(phone, "MEMBER", loginCode), owner).path("code").asInt());
-        assertTrue(users.findByPhone(target).isEmpty());
-        verifyNoInteractions(otp);
-        assertEquals(1101, assertThrows(BizException.class, () -> auth.smsLogin(target, joinCode)).code());
-        assertEquals(0, call("POST", join, joinPayload(phone, "MEMBER", joinCode), owner).path("code").asInt());
-        assertEquals(2, count("tenant_member"));
-    }
-
-    @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})
-    void administratorCannotInviteAdministratorsAndLastSeatIsCheckedAgainAtJoin(String mode) throws Exception {
-        database(mode);
-        String owner=login("13900008803").path("token").asText();
-        var limits=context.getBean(EntitlementQueryService.class);
-        when(limits.childAccountLimit(any())).thenReturn(2);
-        var cap=org.mockito.ArgumentCaptor.forClass(String.class);
-        String path="/api/v1/tenant/workspaces/current/team";
-        String adminPhone="13900008804", memberPhone="13900008805";
-        var sent=call("POST",path+"/join-codes",joinPayload(adminPhone,"ADMIN",null),owner);
-        assertEquals(0,sent.path("code").asInt(),sent.toString());
-        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(adminPhone)),cap.capture());
-        var join=path+"/join-codes/"+sent.path("data").path("id").asText()+"/join";
-        assertEquals(0,call("POST",join,joinPayload(adminPhone,"ADMIN",cap.getValue()),owner).path("code").asInt());
-        var admin=login(adminPhone).path("token").asText();
-        assertEquals(403,call("POST",path+"/join-codes",joinPayload(memberPhone,"ADMIN",null),admin).path("code").asInt());
-        sent=call("POST",path+"/join-codes",joinPayload(memberPhone,"MEMBER",null),admin);
-        assertEquals(0,sent.path("code").asInt(),sent.toString());
-        verify(context.getBean(SmsGateway.class)).sendTeamJoin(eq(new PhoneNumber(memberPhone)),cap.capture());
-        join=path+"/join-codes/"+sent.path("data").path("id").asText()+"/join";
-        when(limits.childAccountLimit(any())).thenReturn(1);
-        assertEquals(1910,call("POST",join,joinPayload(memberPhone,"MEMBER",cap.getValue()),admin).path("code").asInt());
-        assertTrue(users.findByPhone(new PhoneNumber(memberPhone)).isEmpty());
-        when(limits.childAccountLimit(any())).thenReturn(2);
-        assertEquals(0,call("POST",join,joinPayload(memberPhone,"MEMBER",cap.getValue()),admin).path("code").asInt());
-    }
-
-    private String joinPayload(String phone,String role,String code) throws Exception {
-        var body=json.createObjectNode().put("phone",phone).put("role",role);
-        if (code != null) body.put("code",code);
-        return json.writeValueAsString(body);
-    }
-
     @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
     void accountPlansAreReadOnlyAndScopedToTheCurrentRoleAndTenant(String mode) throws Exception {
         database(mode);
@@ -634,7 +530,7 @@ class AccountInitializationTest {
         jdbc.update(plan,tenant.value(),"1","Current");
         jdbc.update(plan,"another","2","Foreign");
         jdbc.update("UPDATE ad_plan SET budget=135.50,qc_plan_id='qc-id' WHERE id='1'");
-        var query=new WorkspaceQueryService(jdbc,context.getBean(WorkspaceAccess.class),null,users,jwt,null,null,null);
+        var query=new WorkspaceQueryService(jdbc,context.getBean(WorkspaceAccess.class),null,null,null);
         var cached = mock(com.lynx.ad.modules.delivery.application.PlanStatisticsService.class);
         org.springframework.test.util.ReflectionTestUtils.setField(query, "statistics", cached);
         var data = new com.lynx.ad.modules.delivery.application.PlanStatisticsService.Snapshot(java.util.Map.of(
@@ -648,11 +544,11 @@ class AccountInitializationTest {
         jdbc.update("UPDATE tenant_member SET member_role='ADMIN',permission_version=permission_version+1 WHERE membership_id='staff'");
         TenantContext.set(jwt.parse(jwt.issueForUser(user,Optional.of(tenant),MemberRole.ADMIN)));
         verifyNoInteractions(cached);
-        var views = "SELECT COUNT(*) FROM workspace_team_event WHERE tenant_id=? AND actor_user_id=? AND target_id='a' AND event_type='VIEW_TEAM_PLANS'";
-        assertEquals(0,jdbc.queryForObject(views,Integer.class,tenant.value(),user.id().value()));
+        assertThrows(BizException.class,()->query.accountPlans("a",1));
+        jdbc.update("DELETE FROM tenant_member WHERE membership_id='staff'");
+        TenantContext.set(owner);
         var initial = query.accountPlans("a",1);
         assertEquals(1,initial.total());
-        assertEquals(1,jdbc.queryForObject(views,Integer.class,tenant.value(),user.id().value()));
         assertNull(initial.records().get(0).todayCost());
         var current = query.accountPlans("a",1).records().get(0);
         assertEquals("Current",current.name());
@@ -662,97 +558,6 @@ class AccountInitializationTest {
         assertThrows(BizException.class,()->query.accountPlans("a",0));
         jdbc.update("UPDATE ad_account_binding SET status='RELEASED' WHERE id='a'");
         assertThrows(BizException.class,()->query.accountPlans("a",1));
-        assertEquals(2,jdbc.queryForObject(views,Integer.class,tenant.value(),user.id().value()));
-    }
-
-    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
-    void stoppingOneBindingIsScopedVersionedAndDoesNotPauseAdvertising(String mode) throws Exception {
-        database(mode);
-        jwt.memberships(context.getBean(WorkspaceAccess.class));
-        String owner=login("13900008803").path("token").asText();
-        var tenant=jwt.parse(owner).tenantId().orElseThrow();
-        var user=User.register(new PhoneNumber("13900008804")); users.save(user);
-        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'MEMBER','holder')",tenant.value(),user.id().value());
-        jdbc.update("INSERT INTO ad_account_binding(id,tenant_id,bound_user_id,status,binding_version) VALUES('first',?,?,'ACTIVE',7),('other',?,?,'ACTIVE',3)",
-                tenant.value(),user.id().value(),tenant.value(),user.id().value());
-        jdbc.update("INSERT INTO ad_plan(tenant_id,status) VALUES(?,'RUNNING')",tenant.value());
-        String member=jwt.issueForUser(user,Optional.of(tenant),MemberRole.MEMBER);
-        String base="/api/v1/tenant/workspaces/current/accounts/", path=base+"first/stop", body="{\"bindingVersion\":7}";
-        assertEquals(403,call("POST",path,body,member).path("code").asInt());
-        assertEquals(404,call("POST",base+"absent/stop",body,owner).path("code").asInt());
-        assertEquals(409,call("POST",path,"{\"bindingVersion\":6}",owner).path("code").asInt());
-        for (int i=0;i<2;i++) assertEquals(0,call("POST",path,body,owner).path("code").asInt());
-        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM workspace_team_event WHERE event_type='STOP_ACCOUNT_SERVICE'",Integer.class));
-        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE id='first' AND bound_user_id=? AND status='MEMBER_SUSPENDED' AND binding_version=8 AND requires_grant_after IS NOT NULL",Integer.class,user.id().value()));
-        assertEquals("ACTIVE",jdbc.queryForObject("SELECT status FROM ad_account_binding WHERE id='other'",String.class));
-        assertEquals("RUNNING",jdbc.queryForObject("SELECT status FROM ad_plan WHERE tenant_id=?",String.class,tenant.value()));
-        assertDoesNotThrow(()->jwt.parse(member));
-    }
-
-    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
-    void leavingRevokesOnlyThatWorkspaceAndDoesNotPausePlans(String mode) throws Exception {
-        database(mode);
-        jwt.memberships(context.getBean(WorkspaceAccess.class));
-        String owner=login("13900008803").path("token").asText();
-        var tenant=jwt.parse(owner).tenantId().orElseThrow();
-        String phone="13900008804";
-        var user=User.register(new PhoneNumber(phone)); users.save(user);
-        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'MEMBER','leaver')",tenant.value(),user.id().value());
-        jdbc.update("INSERT INTO ad_account_binding(id,tenant_id,bound_user_id,status,binding_version) VALUES('basketball',?,?,'ACTIVE',1)",tenant.value(),user.id().value());
-        jdbc.update("INSERT INTO ad_plan(tenant_id,status) VALUES(?,'RUNNING')",tenant.value());
-        String member=jwt.issueForUser(user,Optional.of(tenant),MemberRole.MEMBER);
-        assertEquals(1911,call("POST","/api/v1/tenant/workspaces/current/team/leave","{}",owner).path("code").asInt());
-        assertEquals(0,call("POST","/api/v1/tenant/workspaces/current/team/leave","{}",member).path("code").asInt());
-        assertThrows(BizException.class,()->jwt.parse(member));
-        assertDoesNotThrow(()->jwt.parse(owner));
-        assertEquals("REMOVED",jdbc.queryForObject("SELECT status FROM tenant_member WHERE membership_id='leaver'",String.class));
-        assertEquals("MEMBER_SUSPENDED",jdbc.queryForObject("SELECT status FROM ad_account_binding WHERE id='basketball'",String.class));
-        assertEquals("RUNNING",jdbc.queryForObject("SELECT status FROM ad_plan WHERE tenant_id=?",String.class,tenant.value()));
-        String personal=login(phone).path("token").asText();
-        assertNotEquals(tenant,jwt.parse(personal).tenantId().orElseThrow());
-        jdbc.update("UPDATE tenant_member SET status='ACTIVE',membership_id='rejoined' WHERE membership_id='leaver'");
-        assertThrows(BizException.class,()->jwt.parse(member));
-        assertDoesNotThrow(()->jwt.parse(personal));
-        assertDoesNotThrow(()->jwt.parse(jwt.issueForUser(user,Optional.of(tenant),MemberRole.MEMBER)));
-    }
-
-    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
-    void verifiedTransferRequiresRecipientAndKeepsBindingsAndBillingUntouched(String mode) throws Exception {
-        database(mode);
-        String ownerPhone="13900008803";
-        String owner=login(ownerPhone).path("token").asText();
-        var former=jwt.parse(owner);
-        var tenant=former.tenantId().orElseThrow();
-        // The recipient may own a personal workspace, but not a second team.
-        String personal=login("13900008804").path("token").asText();
-        var own=jwt.parse(personal);
-        var recipient=own.userId();
-        var user=users.findById(recipient).orElseThrow();
-        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'MEMBER','recipient')",tenant.value(),recipient.value());
-        jdbc.update("INSERT INTO ad_account_binding(id,tenant_id,bound_user_id,status,binding_version) VALUES('original',?,?,'ACTIVE',7)",tenant.value(),former.userId().value());
-        String recipientToken=jwt.issueForUser(user,Optional.of(tenant),MemberRole.MEMBER);
-        var path="/api/v1/tenant/workspaces/current/team/ownership";
-        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'MEMBER','another-team-member')",own.tenantId().orElseThrow().value(),former.userId().value());
-        assertEquals(1911,call("POST",path,"{\"membershipId\":\"recipient\"}",owner).path("code").asInt());
-        jdbc.update("DELETE FROM tenant_member WHERE membership_id='another-team-member' AND tenant_id=?",own.tenantId().orElseThrow().value());
-        var sent=call("POST",path,"{\"membershipId\":\"recipient\"}",owner);
-        assertEquals(0,sent.path("code").asInt(),sent.toString());
-        var id=sent.path("data").path("id").asText();
-        var code=org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(context.getBean(SmsGateway.class)).send(eq(new PhoneNumber(ownerPhone)),code.capture());
-        assertEquals(1911,call("POST",path+"/"+id+"/accept","{}",recipientToken).path("code").asInt());
-        String wrong=code.getValue().equals("000000")?"111111":"000000";
-        assertEquals(1911,call("POST",path+"/"+id+"/confirm","{\"code\":\""+wrong+"\"}",owner).path("code").asInt());
-        assertEquals(0,call("POST",path+"/"+id+"/confirm","{\"code\":\""+code.getValue()+"\"}",owner).path("code").asInt());
-        assertTrue(call("GET",path,null,recipientToken).path("data").path("canAccept").asBoolean());
-        assertEquals(403,call("POST",path+"/"+id+"/accept","{}",owner).path("code").asInt());
-        for(int retry=0;retry<2;retry++) assertEquals(0,call("POST",path+"/"+id+"/accept","{}",recipientToken).path("code").asInt());
-        assertEquals("OWNER",jdbc.queryForObject("SELECT member_role FROM tenant_member WHERE membership_id='recipient'",String.class));
-        assertEquals("ADMIN",jdbc.queryForObject("SELECT member_role FROM tenant_member WHERE tenant_id=? AND user_id=?",String.class,tenant.value(),former.userId().value()));
-        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND member_role='OWNER'",Integer.class,tenant.value()));
-        assertEquals(former.userId().value(),jdbc.queryForObject("SELECT bound_user_id FROM ad_account_binding WHERE id='original'",String.class));
-        assertEquals(7L,jdbc.queryForObject("SELECT binding_version FROM ad_account_binding WHERE id='original'",Long.class));
-        assertEquals(2,count("billing_trial"));
     }
 
     @ParameterizedTest @ValueSource(strings = {"PostgreSQL", "MySQL"})

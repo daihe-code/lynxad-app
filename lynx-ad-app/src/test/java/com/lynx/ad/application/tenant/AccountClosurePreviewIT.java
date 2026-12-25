@@ -59,7 +59,7 @@ class AccountClosurePreviewIT extends AbstractContainerIT {
         String held=binding(joined,self,"MEMBER_SUSPENDED");
         binding(joined,other,"ACTIVE");
         binding(detached,self,"RELEASING");
-        String token=jwt.issue(self,Optional.of(joined),MemberRole.ADMIN,SysRole.USER);
+        String token=jwt.issue(self,Optional.of(personal),MemberRole.OWNER,SysRole.USER);
 
         var body=json.readTree(mvc.perform(get(PREVIEW).header("Authorization","Bearer "+token)
                         .param("userId",other.value()).param("tenantId",unrelated.value()))

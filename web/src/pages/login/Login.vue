@@ -96,7 +96,7 @@
             </div>
             <p v-if="legalError" id="code-legal-error" class="field__error legal-error" role="alert">{{ legalError }}</p>
           </div>
-          <button class="btn-brand" type="submit" :disabled="loading" :data-loading="loading">{{ loading ? "登录中…" : (invitation ? "激活子账户" : "登录 / 注册") }}</button>
+          <button class="btn-brand" type="submit" :disabled="loading" :data-loading="loading">{{ loading ? "登录中…" : "登录 / 注册" }}</button>
         </form>
 
         <form class="auth-form" aria-labelledby="auth-title"
@@ -185,7 +185,7 @@
           <button class="btn-brand" type="submit" :disabled="loading" :data-loading="loading">{{ loading ? '重置中…' : '重置密码' }}</button>
           <button class="auth-forgot" type="button" :disabled="loading" @click="switchTab('password', true)">返回密码登录</button>
         </form>
-        <div v-if="!invitation && !resetting" class="login-switch">
+        <div v-if="!resetting" class="login-switch">
           <button type="button" :disabled="loading" @click="switchTab(tab === 'sms' ? 'password' : 'sms', true)">
             {{ tab === 'sms' ? '使用密码登录' : '使用验证码登录 / 注册' }} <span aria-hidden="true">→</span>
           </button>
@@ -197,7 +197,7 @@
       <p>© 2026 拾个向 <span aria-hidden="true">·</span> 您的AI广告投放助手</p>
       <nav v-if="hasClosureReceipt || hasTerminationReceipt" aria-label="账号帮助">
         <router-link v-if="hasClosureReceipt" to="/account-closure-progress">查看账号注销进度</router-link>
-        <router-link v-if="hasTerminationReceipt" to="/team-termination-progress">查看团队终止进度</router-link>
+        <router-link v-if="hasTerminationReceipt" to="/team-termination-progress">查询历史服务处理进度</router-link>
       </nav>
     </footer>
   </div>
@@ -217,10 +217,9 @@ import { savedTermination } from '@/features/tenant/workspaceTerminationApi';
 const route = useRoute(), router = useRouter(), user = useUserStore();
 const hasClosureReceipt = Boolean(savedClosure());
 const hasTerminationReceipt = Boolean(savedTermination());
-const invitation = new URLSearchParams(route.hash.slice(1)).get('invite') || undefined;
 type LoginTab = "sms" | "password";
 type FieldKey = "smsPhone" | "code" | "pwdPhone" | "password" | "newPassword" | "confirmPassword";
-const tab = ref<LoginTab>(!invitation && route.query.tab === "password" ? "password" : "sms");
+const tab = ref<LoginTab>(route.query.tab === "password" ? "password" : "sms");
 const phone = ref(""), code = ref(""), pwdPhone = ref(""), password = ref("");
 const agreed = ref(false), showPassword = ref(false);
 const resetting = ref(false), resetSuccess = ref(false), newPassword = ref(""), confirmPassword = ref("");
@@ -242,8 +241,8 @@ const slides = [
 const carouselIntervalMs = 3000;
 const activeSlide = ref(0);
 const slide = computed(() => slides[activeSlide.value]!);
-const formTitle = computed(() => resetting.value ? "找回密码" : invitation ? "激活子账户" : tab.value === "sms" ? "登录 / 注册" : "密码登录");
-const formHint = computed(() => resetting.value ? "验证手机号后设置新密码" : invitation ? "验证手机号并激活受邀账户" : tab.value === "sms" ? "手机号验证通过后，未注册用户将自动注册" : "使用已注册的手机号登录");
+const formTitle = computed(() => resetting.value ? "找回密码" : tab.value === "sms" ? "登录 / 注册" : "密码登录");
+const formHint = computed(() => resetting.value ? "验证手机号后设置新密码" : tab.value === "sms" ? "手机号验证通过后，未注册用户将自动注册" : "使用已注册的手机号登录");
 let carouselTimer: number | undefined;
 let reducedMotion: MediaQueryList | undefined;
 let carouselStopped = false;
@@ -409,7 +408,7 @@ async function onSmsLogin() {
   if (loading.value || !validateForm(["smsPhone", "code"])) return;
   loading.value = true;
   try {
-    await user.loginBySms(phone.value.trim(), code.value.trim(), invitation);
+    await user.loginBySms(phone.value.trim(), code.value.trim());
     if (!disposed) await afterLogin();
   } catch { /* The API interceptor reports failed authentication. */ }
   finally { loading.value = false; }
@@ -441,7 +440,7 @@ async function onResetPassword() {
 }
 async function afterLogin() {
   // Only the service plans link can override the default entry. Route guards still enforce onboarding and roles.
-  const destination = !invitation && route.query.redirect === "/subscription" ? "/subscription" : await user.entryPath();
+  const destination = route.query.redirect === "/subscription" ? "/subscription" : await user.entryPath();
   if (!disposed) await router.replace(destination);
 }
 </script>

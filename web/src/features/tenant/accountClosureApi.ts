@@ -53,8 +53,8 @@ export function closureStatus(p: ClosureProgress) {
     case 'STARTED': return '申请已发起，尚未验码并提交。';
     case 'PENDING_APPROVAL': return '历史申请尚未完成，请重新核对注销范围并验证本人。';
     case 'COMPLETED': return '账号已注销，登录和操作权限已撤销。已有广告的投放状态未改动。';
-    case 'REJECTED': return '团队未批准注销申请，账号未注销。';
-    case 'STALE': return '账号或团队关系已变更。请重新核对注销范围后再申请。';
+    case 'REJECTED': return '注销申请未通过，账号未注销。';
+    case 'STALE': return '账号关联服务已变更。请重新核对注销范围后再申请。';
     case 'CANCELLED': return '你已取消注销申请，账号权限未变更。';
     case 'EXPIRED': return '申请已过期，账号未注销。';
   }

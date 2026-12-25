@@ -35,7 +35,6 @@ public class WorkspacePricing {
             new RechargeOption("TOPUP_1200_V41",120_000,96_000,12));
 
     private boolean enabled;
-    private Map<String, Integer> childSeats = new LinkedHashMap<>(Map.of("trial", 2, "basic", 0, "professional", 3, "flagship", 10));
     private Map<String, Long> periodPoints = new LinkedHashMap<>(Map.of("basic", 2000L, "professional", 3000L, "flagship", 5000L));
     private Map<String, Long> generationPoints = new LinkedHashMap<>(Map.of("video", 240L, "image", 15L,
             "native_image_text", 60L, "title", 1L, VIDEO_SECOND, SECOND_720, IMAGE_UNIT, IMAGE_PRICE,
@@ -44,13 +43,10 @@ public class WorkspacePricing {
     public record RechargeOption(String code, int priceFen, long points, int validityMonths) {}
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
-    public Map<String, Integer> getChildSeats() { return childSeats; }
-    public void setChildSeats(Map<String, Integer> value) { childSeats = value; }
     public Map<String, Long> getPeriodPoints() { return periodPoints; }
     public void setPeriodPoints(Map<String, Long> value) { periodPoints = value; }
     public Map<String, Long> getGenerationPoints() { return generationPoints; }
     public void setGenerationPoints(Map<String, Long> value) { generationPoints = value; }
-    public int seats(String plan) { var sku=contractSku(plan);return sku==null?Math.max(0,childSeats.getOrDefault(plan.toLowerCase(Locale.ROOT),0)):sku.members()-1; }
     public long points(String plan) { var sku=contractSku(plan);return sku==null?Math.max(0,periodPoints.getOrDefault(plan.toLowerCase(Locale.ROOT),0L)):sku.monthlyPoints(); }
     private ContractCatalog.Sku contractSku(String plan) {
         try{return ContractCatalog.find(PlanCode.parse(plan));}catch(IllegalArgumentException ignored){return null;}

@@ -40,16 +40,6 @@ public class RedisOtpStore implements OtpStore {
     }
 
     @Override
-    public void saveChildActivation(String invitationId, PhoneNumber phone, String codeHash, Duration ttl) {
-        saveLimited(activationKey(invitationId, phone), codeHash, ttl);
-    }
-
-    @Override
-    public boolean verifyAndConsumeChildActivation(String invitationId, PhoneNumber phone, String code) {
-        return consumeLimited(activationKey(invitationId, phone), code);
-    }
-
-    @Override
     public boolean reserveAdminSms(PhoneNumber phone, Duration cooldown) {
         return Boolean.TRUE.equals(redis.opsForValue().setIfAbsent("otp:admin:cd:" + phone.value(), "1", cooldown));
     }
@@ -117,9 +107,5 @@ public class RedisOtpStore implements OtpStore {
 
     public static String cooldownKey(PhoneNumber phone) {
         return "otp:cd:" + phone.value();
-    }
-
-    private static String activationKey(String invitationId, PhoneNumber phone) {
-        return "otp:child:" + invitationId + ":" + phone.value();
     }
 }

@@ -108,7 +108,7 @@ const unread = computed(() => inbox.value.filter(item => item.unread).length);
 const pointsAccess = computed(() => {
   const me = user.me;
   if (me?.memberRole === 'OWNER') return 'owner';
-  return me?.memberRole === 'FINANCE' || me?.memberRoles?.includes('FINANCE') ? 'finance' : null;
+  return null;
 });
 const popoverOptions = { modifiers: [{ name: 'offset', options: { offset: [42, 22] } }] };
 const highlighted = ref(new Set<string>());
@@ -238,11 +238,6 @@ async function visit(item: InboxMessage) {
   if (target === 'remake' && item.bizId) {
     open.value = false;
     await router.push({ path: '/creatives', query: { remakeTask: item.bizId } });
-    return;
-  }
-  if (target === 'closureAccounts') {
-    open.value = false;
-    await router.push({path:'/accounts',query:{tab:'oauth',scope:'team',closure:item.bizId || undefined}});
     return;
   }
   if (target === 'pointRecharge' || target === 'pointWorkspace') {

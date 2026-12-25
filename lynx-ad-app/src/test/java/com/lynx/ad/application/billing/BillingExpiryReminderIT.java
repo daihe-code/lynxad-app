@@ -40,18 +40,18 @@ class BillingExpiryReminderIT extends AbstractContainerIT {
     @Autowired JwtService jwt;
     @Autowired BillingExpiryReminders reminders;
 
-    @Test void paidPlanAndAvailableExpiringLotsGetOneNoticeWithReadAndTeamIsolation() throws Exception {
-        var now=Instant.now().truncatedTo(ChronoUnit.SECONDS);var team=tenant();var other=tenant();
-        var owner=member(team,"13901009501",MemberRole.OWNER);var finance=member(team,"13901009502",MemberRole.FINANCE);
-        var member=member(team,"13901009503",MemberRole.MEMBER);var outsider=member(other,"13901009504",MemberRole.OWNER);
-        var end=now.plus(7,ChronoUnit.DAYS);legacy(team,now,end,false,5500);
-        var monthEnd=now.plus(3,ChronoUnit.DAYS);String monthly=batch(team,"SUBSCRIPTION",monthEnd,"42.5000");
-        String recharge=batch(team,"RECHARGE",now.plus(2,ChronoUnit.DAYS),"12.25");
-        batch(team,"LEGACY",null,"100");batch(team,"RECHARGE",monthEnd,"0");
-        batch(team,"SUBSCRIPTION",now.minusSeconds(1),"15");batch(team,"RECHARGE",monthEnd.plusSeconds(1),"19");
-        var originalWallet=jdbc.queryForMap("SELECT * FROM point_wallet WHERE tenant_id=?",team);
-        var originalSub=jdbc.queryForMap("SELECT * FROM billing_subscription WHERE tenant_id=?",team);
-        var originalBatches=jdbc.queryForList("SELECT * FROM point_batch WHERE tenant_id=? ORDER BY id",team);
+    @Test void paidPlanAndAvailableExpiringLotsGetOneNoticeWithReadAndAccountIsolation() throws Exception {
+        var now=Instant.now().truncatedTo(ChronoUnit.SECONDS);var account=tenant();var other=tenant();
+        var owner=member(account,"13901009501",MemberRole.OWNER);
+        var outsider=member(other,"13901009504",MemberRole.OWNER);
+        var end=now.plus(7,ChronoUnit.DAYS);legacy(account,now,end,false,5500);
+        var monthEnd=now.plus(3,ChronoUnit.DAYS);String monthly=batch(account,"SUBSCRIPTION",monthEnd,"42.5000");
+        String recharge=batch(account,"RECHARGE",now.plus(2,ChronoUnit.DAYS),"12.25");
+        batch(account,"LEGACY",null,"100");batch(account,"RECHARGE",monthEnd,"0");
+        batch(account,"SUBSCRIPTION",now.minusSeconds(1),"15");batch(account,"RECHARGE",monthEnd.plusSeconds(1),"19");
+        var originalWallet=jdbc.queryForMap("SELECT * FROM point_wallet WHERE tenant_id=?",account);
+        var originalSub=jdbc.queryForMap("SELECT * FROM billing_subscription WHERE tenant_id=?",account);
+        var originalBatches=jdbc.queryForList("SELECT * FROM point_batch WHERE tenant_id=? ORDER BY id",account);
         try(var pool=Executors.newFixedThreadPool(2)) {
             var a=pool.submit(()->reminders.scan(now));var b=pool.submit(()->reminders.scan(now));
             a.get(25,TimeUnit.SECONDS);b.get(25,TimeUnit.SECONDS);
@@ -65,19 +65,20 @@ class BillingExpiryReminderIT extends AbstractContainerIT {
         assertTrue(lot.path("body").asText().contains("42.5 积分可用"));
         assertTrue(lot.path("body").asText().contains(beijing(monthEnd)));
         assertTrue(another.path("body").asText().contains("12.25 积分可用"));
-        assertEquals(0,data(member).size());assertEquals(0,data(outsider).size());assertEquals(2,data(finance).size());
+        assertEquals(0,data(outsider).size());
         var planId=plan.path("id").asText();var lotId=lot.path("id").asText();
-        assertEquals(1001,read(finance,planId).path("code").asInt());
-        assertEquals(1001,read(member,lotId).path("code").asInt());
-        assertEquals(0,all(member).path("data").asInt());
-        assertEquals(2,all(finance).path("data").asInt());
+        assertEquals(1001,read(outsider,planId).path("code").asInt());
+        assertEquals(1001,read(outsider,lotId).path("code").asInt());
+        assertEquals(0,all(outsider).path("data").asInt());
+        assertEquals(0,read(owner,lotId).path("code").asInt());
+        assertEquals(0,read(owner,another.path("id").asText()).path("code").asInt());
         assertTrue(find(data(owner),PLAN,"legacy").path("unread").asBoolean());
         assertEquals(1,all(owner).path("data").asInt());
-        assertEquals(originalWallet,jdbc.queryForMap("SELECT * FROM point_wallet WHERE tenant_id=?",team));
-        assertEquals(originalSub,jdbc.queryForMap("SELECT * FROM billing_subscription WHERE tenant_id=?",team));
-        assertEquals(originalBatches,jdbc.queryForList("SELECT * FROM point_batch WHERE tenant_id=? ORDER BY id",team));
-        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM billing_order WHERE tenant_id=?",Integer.class,team));
-        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM point_ledger WHERE tenant_id=?",Integer.class,team));
+        assertEquals(originalWallet,jdbc.queryForMap("SELECT * FROM point_wallet WHERE tenant_id=?",account));
+        assertEquals(originalSub,jdbc.queryForMap("SELECT * FROM billing_subscription WHERE tenant_id=?",account));
+        assertEquals(originalBatches,jdbc.queryForList("SELECT * FROM point_batch WHERE tenant_id=? ORDER BY id",account));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM billing_order WHERE tenant_id=?",Integer.class,account));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM point_ledger WHERE tenant_id=?",Integer.class,account));
     }
 
     @Test void annualExpiryUsesContractEndAndPaidNextPeriodNeverPromptsAnotherPayment() throws Exception {

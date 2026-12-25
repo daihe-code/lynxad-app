@@ -12,7 +12,8 @@ import java.util.List;
 
 public final class ContractCatalog {
     public static final String VERSION="subscription-v4.1";
-    public static final String TERMS_VERSION="subscription-terms-v4.1";
+    public static final String PREVIOUS_TERMS_VERSION="subscription-terms-v4.1";
+    public static final String TERMS_VERSION="subscription-terms-v4.1-p";
     public static final int ANNUAL_BPS=8500;
     static final ZoneId ZONE=ZoneId.of("Asia/Shanghai");
     public enum Term {
@@ -20,22 +21,20 @@ public final class ContractCatalog {
         final int months;
         Term(int months){this.months=months;}
     }
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties("members") // Historic contract snapshots.
     public record Sku(PlanCode code,String name,String series,int rank,int standardMonthFen,int monthFen,int yearFen,int annualBps,
-                      long monthlyPoints,int accounts,int members,int spaces,boolean monitoring,String version,String termsVersion) {}
+                      long monthlyPoints,int accounts,int spaces,boolean monitoring,String version,String termsVersion) {}
     public record Upgrade(int amountFen,long bonusPoints) {}
     private static final List<Sku> SKUS=List.of(
-            sku(PlanCode.P0,"PERSONAL",1,9900,9900,7500,2,1,1,true),
-            sku(PlanCode.P1,"PERSONAL",2,89900,79900,20000,5,1,1,true),
-            sku(PlanCode.P2,"PERSONAL",3,199900,159900,96000,10,1,1,true),
-            sku(PlanCode.P3,"PERSONAL",4,599900,499900,408000,20,1,1,true),
-            sku(PlanCode.E1,"TEAM",1,299900,249900,120000,20,3,5,true),
-            sku(PlanCode.E2,"TEAM",2,599900,499900,288000,50,5,10,true),
-            sku(PlanCode.E3,"TEAM",3,1199900,999900,600000,100,10,25,true));
+            sku(PlanCode.P0,"PERSONAL",1,9900,9900,7500,2,1,true),
+            sku(PlanCode.P1,"PERSONAL",2,89900,79900,20000,5,1,true),
+            sku(PlanCode.P2,"PERSONAL",3,199900,159900,96000,10,1,true),
+            sku(PlanCode.P3,"PERSONAL",4,599900,499900,408000,20,1,true));
     private ContractCatalog() {}
 
-    private static Sku sku(PlanCode code,String series,int rank,int standard,int price,long points,int accounts,int members,int spaces,boolean monitoring) {
+    private static Sku sku(PlanCode code,String series,int rank,int standard,int price,long points,int accounts,int spaces,boolean monitoring) {
         return new Sku(code,code.displayName(),series,rank,standard,price,code==PlanCode.P0?0:(int)((long)standard*12*ANNUAL_BPS/10000),code==PlanCode.P0?0:ANNUAL_BPS,
-                points,accounts,members,spaces,monitoring,VERSION,TERMS_VERSION);
+                points,accounts,spaces,monitoring,VERSION,TERMS_VERSION);
     }
     public static List<Sku> items(){return SKUS;}
     public static Sku find(PlanCode code){return SKUS.stream().filter(s->s.code==code).findFirst().orElse(null);}
@@ -62,7 +61,7 @@ public final class ContractCatalog {
     }
     static Sku atPrice(Sku sku,int price) {
         return new Sku(sku.code,sku.name,sku.series,sku.rank,sku.standardMonthFen,price,sku.yearFen,sku.annualBps,
-                sku.monthlyPoints,sku.accounts,sku.members,sku.spaces,sku.monitoring,sku.version,sku.termsVersion);
+                sku.monthlyPoints,sku.accounts,sku.spaces,sku.monitoring,sku.version,sku.termsVersion);
     }
     static int annualUnit(Sku sku) {
         return VERSION.equals(sku.version) ? sku.yearFen/12 : sku.monthFen;
@@ -70,7 +69,7 @@ public final class ContractCatalog {
     static boolean canUpgrade(Sku from,Sku to) {
         return !(VERSION.equals(from.version)&&from.code==PlanCode.P0)&&from.series.equals(to.series)&&to.rank>from.rank
                 &&(VERSION.equals(to.version)?to.standardMonthFen:to.monthFen)>from.monthFen
-                &&to.monthlyPoints>=from.monthlyPoints&&to.accounts>=from.accounts&&to.members>=from.members&&to.spaces>=from.spaces;
+                &&to.monthlyPoints>=from.monthlyPoints&&to.accounts>=from.accounts&&to.spaces>=from.spaces;
     }
     static Upgrade upgrade(Sku from,Sku to,Term term,int annualBps,Instant start,Instant end,Instant at,int futureMonths) {
         long total=Duration.between(start,end).getSeconds(), remaining=Duration.between(at,end).getSeconds();

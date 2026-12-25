@@ -1,7 +1,7 @@
-export function accountServiceName(isTeam: boolean, workspace?: string, nickname?: string) {
+export function accountServiceName(workspace?: string, nickname?: string) {
   const name = nickname?.trim();
-  if (!isTeam && name) return `${name}的个人服务`;
-  return workspace?.trim() || (isTeam ? '团队服务' : '个人服务');
+  if (name) return `${name}的个人服务`;
+  return workspace?.trim() || '个人服务';
 }
 
 const subscriptionDate = new Intl.DateTimeFormat('zh-CN', {

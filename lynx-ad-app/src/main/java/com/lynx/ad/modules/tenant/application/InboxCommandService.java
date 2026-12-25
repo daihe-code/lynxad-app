@@ -31,8 +31,6 @@ public class InboxCommandService {
     private OptimizationInboxAdvice advice;
     @org.springframework.beans.factory.annotation.Autowired public void inboxAdvice(OptimizationInboxAdvice value){advice=value;}
     @org.springframework.beans.factory.annotation.Autowired public void deliveryJob(InboxDeliveryJob value){deliveries=value;}
-    private AccountClosureInbox closureInbox;
-    @org.springframework.beans.factory.annotation.Autowired public void closureInbox(AccountClosureInbox value){closureInbox=value;}
     private WorkspaceAccess workspace;
     @org.springframework.beans.factory.annotation.Autowired public void workspaceAccess(WorkspaceAccess value){workspace=value;}
     private static final Set<String> BILLING_NOTICES=Set.of(PLAN_NOTICE,POINT_NOTICE);
@@ -60,11 +58,6 @@ public class InboxCommandService {
     }
 
     public void markRead(TenantId tenantId, NotificationId id, UserId reader) {
-        if (id.value().startsWith("closure:")) {
-            if (closureInbox==null || closureInbox.markRead(tenantId.value(),reader.value(),id.value().substring(8))==0)
-                throw new BizException(1001,"通知不存在");
-            return;
-        }
         InboxMessage msg = repository.findById(tenantId, id).orElseThrow(() -> new BizException(1001, "通知不存在"));
         if(hiddenReminder(msg,hiddenReminders(tenantId)))throw new BizException(1001,"通知不存在");
         msg.markRead();
@@ -77,7 +70,7 @@ public class InboxCommandService {
         var inbox = repository.listByTenant(tenantId);
         var decisions = advice != null && inbox.stream().anyMatch(m -> m.ref()!=null && "OPTIMIZATION_ADVICE".equals(m.ref().bizType()))
                 ? advice.decisions(tenantId.value()) : java.util.Map.<String, OptimizationInboxAdvice.Decision>of();
-        var messages = inbox.stream()
+        return inbox.stream()
                 .filter(m -> !isCollectionNotice(m)&&!hiddenReminder(m,hidden))
                 .map(m -> {
                     var ref=m.ref();
@@ -87,10 +80,6 @@ public class InboxCommandService {
                             m.unread(),m.sentAt(),ref==null?null:ref.result(),decisions.get(m.id().value()));
                 })
                 .toList();
-        if (closureInbox==null || TenantContext.current().isEmpty()) return messages;
-        return java.util.stream.Stream.concat(closureInbox.list(tenantId.value(),
-                        TenantContext.userId().value()).stream(),messages.stream())
-                .sorted(java.util.Comparator.comparing(InboxMessageVo::sentAt).reversed()).toList();
     }
 
     private Set<String> hiddenReminders(TenantId tenant) {
@@ -120,8 +109,6 @@ public class InboxCommandService {
         Instant boundary = before == null || before.isAfter(now) ? now : before;
         var hidden=hiddenReminders(tenantId);
         int count=hidden.equals(BILLING_NOTICES)?repository.markAllRead(tenantId,boundary):repository.markAllRead(tenantId,boundary,hidden);
-        if (closureInbox!=null && TenantContext.current().isPresent())
-            count += closureInbox.markAllRead(tenantId.value(),TenantContext.userId().value(),boundary);
         return count;
     }
 }

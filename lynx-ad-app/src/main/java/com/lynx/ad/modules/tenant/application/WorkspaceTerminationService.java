@@ -5,14 +5,12 @@ import com.lynx.ad.common.config.LynxAdProperties;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.common.domain.Ids.UserId;
-import com.lynx.ad.common.security.JwtService;
 import com.lynx.ad.common.security.SysRole;
 import com.lynx.ad.common.security.TenantContext;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.Timestamp;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
@@ -26,26 +24,22 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Stop new team business without changing any existing media-platform plan or its authorization. */
+/** Read and settle existing termination receipts only. New requests are no longer supported. */
 @Service
 public class WorkspaceTerminationService {
-    private static final Duration DRAIN_WINDOW = Duration.ofHours(48);
-    private static final Duration RECEIPT_WINDOW = Duration.ofDays(30);
-    public static final String STOPPED = "团队服务已停止，未发送的任务已取消";
+    public static final String STOPPED = "服务已停止，未发送的任务已取消";
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
-    private final JwtService jwt;
     private final LynxAdProperties config;
     private final TransactionTemplate tx;
 
-    public WorkspaceTerminationService(JdbcTemplate jdbc,ObjectMapper json,JwtService jwt,
+    public WorkspaceTerminationService(JdbcTemplate jdbc,ObjectMapper json,
                                        LynxAdProperties config,PlatformTransactionManager manager) {
-        this.jdbc=jdbc;this.json=json;this.jwt=jwt;this.config=config;
+        this.jdbc=jdbc;this.json=json;this.config=config;
         tx=new TransactionTemplate(manager);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
-    private record Team(String id,String name,String status) {}
     private record Case(String id,String tenant,String owner,String name,int members,String status,Instant requested,
                         Instant deadline,Instant receiptUntil,Instant stopped,Instant reviewed) {}
     public record Work(int generation,int remake,int platformReceipts,int optimization,int held,int planned) {
@@ -57,77 +51,9 @@ public class WorkspaceTerminationService {
             return available.signum()!=0||debt.signum()!=0||frozen.signum()!=0||paidPeriodRemaining||pendingOrders>0||latePayments>0;
         }
     }
-    public record Preview(String tenantId,String teamName,int affectedMembers,Work inFlight,Equity equity,
-                          Instant smsLoginUntil,boolean automaticallyPausesAds) {}
     public record Progress(String id,String tenantId,String teamName,int affectedMembers,String serviceStatus,
                            String taskStatus,String equityStatus,Work inFlight,Equity equity,Instant requestedAt,
                            Instant requestedReviewBy,Instant stoppedAt,boolean automaticallyPausesAds) {}
-    public record Receipt(Progress progress,String receipt) {
-        @Override public String toString() {return "TerminationReceipt[" + progress.id() + "]";}
-    }
-
-    public Preview preview(String tenant) {
-        String owner=owner();
-        Team team=team(tenant,false);
-        verifyOwner(tenant,owner);
-        if(!"ACTIVE".equals(team.status)||!recordedTeam(tenant,owner))
-            throw new BizException(409,"当前服务不是可终止的自有团队");
-        Instant now=Instant.now();
-        return new Preview(tenant,team.name,memberCount(tenant),work(tenant),equity(tenant,now),
-                TenantContext.require().recentSmsLoginUntil(now).orElse(null),false);
-    }
-
-    public Receipt confirm(String tenant,String name,Integer expectedMembers,boolean confirmed) {
-        if(!confirmed||name==null||expectedMembers==null)throw new BizException(400,"请核对团队、受影响人数并确认终止");
-        String owner=owner();
-        Case request=tx.execute(status->{
-            // Serialize a change of the owner's credentials with this irreversible confirmation.
-            jdbc.queryForList("SELECT id FROM sys_user WHERE id=? AND status='ACTIVE' FOR UPDATE",String.class,owner);
-            Team team=team(tenant,true);
-            verifyOwner(tenant,owner);
-            Case existing=byTenant(tenant);
-            if(existing!=null) {
-                if(!existing.owner.equals(owner))throw missing();
-                return existing;
-            }
-            if(!"ACTIVE".equals(team.status)||!recordedTeam(tenant,owner))throw missing();
-            if(count("SELECT COUNT(*) FROM billing_approved_refund WHERE tenant_id=? AND active_payment_id IS NOT NULL",tenant)>0)
-                throw new BizException(409,"有原路退款正在核对，请先处理退款再终止团队");
-            Instant now=Instant.now();
-            var actor=TenantContext.require();
-            if(!jwt.matchesCurrentSmsLogin(actor,now)||jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM workspace_session_revocation WHERE session_id=? AND expires_at>?",Integer.class,
-                    actor.sessionId().orElse(""),ts(now))>0)throw new BizException(409,"请先使用短信验证码登录，再确认终止团队");
-            int members=memberCount(tenant);
-            if(!team.name.equals(name.trim())||members!=expectedMembers)
-                throw new BizException(409,"团队名称或成员人数已变化，请重新核对后确认");
-            String id=UUID.randomUUID().toString();
-            jdbc.update("""
-                    INSERT INTO workspace_termination(id,tenant_id,owner_user_id,confirmed_name,affected_members,status,requested_at,deadline_at,receipt_until)
-                    VALUES(?,?,?,?,?,'TERMINATING',?,?,?)
-                    """,id,tenant,owner,team.name,members,ts(now),ts(now.plus(DRAIN_WINDOW)),ts(now.plus(RECEIPT_WINDOW)));
-            jdbc.update("UPDATE sys_tenant SET status='TERMINATING' WHERE id=? AND status='ACTIVE'",tenant);
-            // Do not revoke provider tokens or release the global advertiser slot. Disable renewal, not prior contract facts.
-            jdbc.update("UPDATE billing_subscription SET auto_renew=FALSE WHERE tenant_id=?",tenant);
-            jdbc.update("UPDATE workspace_team_join_code SET status='REVOKED' WHERE tenant_id=? AND status IN ('CREATED','SENT')",tenant);
-            jdbc.update("UPDATE workspace_owner_transfer SET status='CANCELLED',code_hash=NULL WHERE tenant_id=? AND status IN ('SENDING','CHALLENGE','PENDING')",tenant);
-            // Existing applicants reconfirm the changed scope rather than wait on a stopped team.
-            jdbc.update("""
-                    UPDATE account_closure SET status='STALE',updated_at=?,code_hash=NULL,code_expires_at=NULL,send_nonce=NULL
-                    WHERE status='PENDING_APPROVAL' AND id IN (SELECT request_id FROM account_closure_approval WHERE tenant_id=?)
-                    """,ts(now),tenant);
-            jdbc.update("INSERT INTO workspace_team_event(id,tenant_id,actor_user_id,target_id,event_type) VALUES(?,?,?,?,?)",
-                    UUID.randomUUID().toString(),tenant,owner,id,"TERMINATE_TEAM");
-            return byTenant(tenant);
-        });
-        return receipt(request);
-    }
-
-    public Receipt current(String tenant) {
-        Case request=byTenant(tenant);
-        if(request==null||!request.owner.equals(owner()))throw missing();
-        return receipt(request);
-    }
 
     public Progress progress(String id,String receipt) {
         return progress(caseWithReceipt(id,receipt));
@@ -162,7 +88,7 @@ public class WorkspaceTerminationService {
         String operator=admin();
         if(reference==null||!reference.matches("[A-Za-z0-9_-]{3,80}"))throw new BizException(400,"请输入可核实的售后工单编号");
         return tx.execute(t->{
-            team(tenant,true);
+            lockStatus(tenant);
             Case request=byTenant(tenant);
             if(request==null)throw missing();
             if (request.reviewed!=null) return progress(request);
@@ -182,9 +108,9 @@ public class WorkspaceTerminationService {
                 SELECT tenant_id FROM workspace_termination WHERE status='TERMINATING' ORDER BY requested_at LIMIT 100
                 """,String.class)) {
             tx.executeWithoutResult(t->{
-                Team team=team(tenant,true);
+                String status=lockStatus(tenant);
                 Case active=byTenant(tenant);
-                if(!"TERMINATING".equals(team.status)||active==null||!"TERMINATING".equals(active.status))return;
+                if(!"TERMINATING".equals(status)||active==null||!"TERMINATING".equals(active.status))return;
                 Instant now=Instant.now();
                 if(work(tenant).pending()&&now.isBefore(active.deadline))return;
                 // At the deadline unresolved receipts remain separately visible and keep their original holds.
@@ -242,7 +168,6 @@ public class WorkspaceTerminationService {
         },tenant).stream().findFirst().orElseThrow(WorkspaceTerminationService::missing);
     }
 
-    private Receipt receipt(Case request) {return new Receipt(progress(request),key(request));}
     private String key(Case request) {
         try {
             Mac mac=Mac.getInstance("HmacSHA256");mac.init(new SecretKeySpec(config.getJwt().getSecret().getBytes(StandardCharsets.UTF_8),"HmacSHA256"));
@@ -251,22 +176,15 @@ public class WorkspaceTerminationService {
         } catch(java.security.GeneralSecurityException e) {throw new IllegalStateException(e);}
     }
     private int count(String query,Object... args) {return jdbc.queryForObject(query,Integer.class,args);}
-    private int memberCount(String tenant) {return count("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND status IN ('ACTIVE','DISABLED')",tenant);}
-    private boolean recordedTeam(String tenant,String owner) {
-        return count("""
-                SELECT COUNT(*) FROM sys_tenant t WHERE t.id=? AND (t.workspace_kind='TEAM'
-                 OR EXISTS(SELECT 1 FROM tenant_member m WHERE m.tenant_id=t.id AND m.user_id<>? AND m.member_role<>'OWNER'))
-                """,tenant,owner)>0;
-    }
     private void verifyOwner(String tenant,String owner) {
         if(count("""
                 SELECT COUNT(*) FROM tenant_member m JOIN sys_user u ON u.id=m.user_id AND u.status='ACTIVE'
                 WHERE m.tenant_id=? AND m.user_id=? AND m.member_role='OWNER' AND m.status='ACTIVE'
                 """,tenant,owner)!=1)throw missing();
     }
-    private Team team(String tenant,boolean lock) {
-        return jdbc.query("SELECT id,name,status FROM sys_tenant WHERE id=?"+(lock?" FOR UPDATE":""),
-                (r,i)->new Team(r.getString(1),r.getString(2),r.getString(3)),tenant).stream().findFirst().orElseThrow(WorkspaceTerminationService::missing);
+    private String lockStatus(String tenant) {
+        return jdbc.queryForList("SELECT status FROM sys_tenant WHERE id=? FOR UPDATE",String.class,tenant)
+                .stream().findFirst().orElseThrow(WorkspaceTerminationService::missing);
     }
     private Case byTenant(String tenant) {
         return jdbc.query("SELECT * FROM workspace_termination WHERE tenant_id=?",WorkspaceTerminationService::map,tenant)
@@ -279,11 +197,6 @@ public class WorkspaceTerminationService {
                 r.getTimestamp("deadline_at").toInstant(),r.getTimestamp("receipt_until").toInstant(),
                 stopped==null?null:stopped.toInstant(),reviewed==null?null:reviewed.toInstant());
     }
-    private static String owner() {
-        var p=TenantContext.require();
-        if(p.sysRole()!=SysRole.USER)throw missing();
-        return p.userId().value();
-    }
     private static String admin() {
         var p=TenantContext.require();
         if(p.sysRole()!=SysRole.ADMIN)throw missing();
@@ -291,5 +204,5 @@ public class WorkspaceTerminationService {
     }
     private static BigDecimal zero(BigDecimal n) {return n==null?BigDecimal.ZERO:n;}
     private static Timestamp ts(Instant now) {return Timestamp.from(now);}
-    private static BizException missing() {return new BizException(403,"团队终止申请或进度凭证不可用");}
+    private static BizException missing() {return new BizException(403,"历史服务处理凭证不可用");}
 }

@@ -9,7 +9,6 @@
   </div>
   <div class="cashier-benefits">
     <div><strong>{{ sku.accounts }} <small>个</small></strong><span>可接入广告账户</span></div>
-    <div><strong>{{ sku.members }} <small>人</small></strong><span>使用成员（含所有者）</span></div>
     <div><strong>{{ formatCount(sku.monthlyPoints) }}</strong><span>积分 / {{ trial ? '7天' : '服务月' }}</span></div>
   </div>
   <dl class="cashier-facts">
@@ -75,7 +74,7 @@ const remaining=computed(()=>{
 .plan-symbol { flex:none; display:grid; place-items:center; width:57px; height:57px; font-size:31px; border-radius:14px; background:var(--av4-selected); color:var(--av4-brand); }
 .cashier-plan h3 { font-size:23px; font-weight:650; margin:4px 0 0; line-height:1.45; }
 .cashier-plan small { font-size:11px; color:var(--dialog-muted); }
-.cashier-benefits { display:grid; grid-template-columns:1fr 1fr 1.2fr; padding-bottom:19px; margin:20px 0; border-bottom:1px solid var(--av4-line); }
+.cashier-benefits { display:grid; grid-template-columns:1fr 1.2fr; padding-bottom:19px; margin:20px 0; border-bottom:1px solid var(--av4-line); }
 .cashier-benefits strong { display:block; font-size:23px; font-weight:600; color:var(--dialog-value); }
 .cashier-benefits small { font-size:11px; font-weight:400; }
 .cashier-benefits span { display:block; font-size:10px; color:var(--dialog-muted); margin-top:7px; }

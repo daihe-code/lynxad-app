@@ -38,8 +38,6 @@ class PointBatchDetailsIT extends AbstractContainerIT {
 
     @Test void groupsIssuedLotsAndOnlyShowsCurrentHoldAndOriginalBillableLots() throws Exception {
         var tenant=tenant();var owner=member(tenant,"13901009601",MemberRole.OWNER);
-        var author=member(tenant,"13901009602",MemberRole.MEMBER);
-        var finance=member(tenant,"13901009603",MemberRole.FINANCE);
         var outsider=member(tenant(),"13901009604",MemberRole.OWNER);
         var now=Instant.now().truncatedTo(ChronoUnit.MILLIS);
         var monthExpiry=now.plusSeconds(3600);var rechargeExpiry=now.plusSeconds(7200);
@@ -47,7 +45,7 @@ class PointBatchDetailsIT extends AbstractContainerIT {
         wallet.creditServiceMonth(tenant,"subscription:current",p(40),monthExpiry,now);
         wallet.creditRecharge(tenant,"recharge:test-large",p(35),owner.id,rechargeExpiry);
         var key=quote(tenant);
-        var held=wallet.reserve(tenant,key,null,author.id,p(65));
+        var held=wallet.reserve(tenant,key,null,owner.id,p(65));
         var page=data(owner,"/batches");
         assertEquals(3,page.path("batches").size());
         assertEquals("30",page.path("available").asText());
@@ -59,24 +57,20 @@ class PointBatchDetailsIT extends AbstractContainerIT {
         assertEquals("25",bySource(page,"RECHARGE").path("held").asText());
         assertEquals("20",bySource(page,"LEGACY").path("available").asText());
         assertFalse(bySource(page,"LEGACY").hasNonNull("expiresAt"));
-        assertEquals(page,data(finance,"/batches"));
-        assertEquals(403,body(author,"/batches").path("code").asInt());
-        assertEquals(404,body(finance,task(held.id())).path("code").asInt());
         assertEquals(404,body(outsider,task(held.id())).path("code").asInt());
-        var inFlight=data(author,task(held.id()));
+        var inFlight=data(owner,task(held.id()));
         assertEquals("65",inFlight.path("held").asText());
         assertFalse(inFlight.hasNonNull("charged"));
         assertFalse(bySource(inFlight,"RECHARGE").has("available")); // Own-task detail doesn't expose the shared lot balance.
 
         wallet.settle(tenant,key,p(55));
-        var settled=data(author,task(held.id()));
-        assertEquals(settled,data(owner,task(held.id())));
+        var settled=data(owner,task(held.id()));
         assertEquals("55",settled.path("charged").asText());
         assertEquals("0",settled.path("held").asText());
         assertEquals("40",bySource(settled,"SUBSCRIPTION").path("charged").asText());
         assertEquals("15",bySource(settled,"RECHARGE").path("charged").asText());
 
-        var later=quote(tenant);wallet.reserve(tenant,later,null,author.id,p(5));
+        var later=quote(tenant);wallet.reserve(tenant,later,null,owner.id,p(5));
         jdbc.update("UPDATE point_batch SET expires_at=? WHERE tenant_id=? AND source_type='RECHARGE'",Timestamp.from(now.minusSeconds(2)),tenant);
         var rawBefore=jdbc.queryForMap("SELECT available,expired FROM point_batch WHERE tenant_id=? AND source_type='RECHARGE'",tenant);
         var versionBefore=wallet.balance(tenant);var ledgerBefore=ledger(tenant);
@@ -87,8 +81,8 @@ class PointBatchDetailsIT extends AbstractContainerIT {
         assertTrue(bySource(expired,"RECHARGE").path("expired").asBoolean());
         assertEquals(rawBefore,jdbc.queryForMap("SELECT available,expired FROM point_batch WHERE tenant_id=? AND source_type='RECHARGE'",tenant));
         assertEquals(versionBefore,wallet.balance(tenant));assertEquals(ledgerBefore,ledger(tenant));
-        jdbc.update("UPDATE tenant_member SET status='REMOVED' WHERE tenant_id=? AND user_id=?",tenant,author.id);
-        assertEquals(401,body(author,task(held.id())).path("code").asInt());
+        jdbc.update("UPDATE tenant_member SET status='REMOVED' WHERE tenant_id=? AND user_id=?",tenant,owner.id);
+        assertEquals(401,body(owner,task(held.id())).path("code").asInt());
     }
 
     @Test void debtRepaymentAndMissingLegacyMetadataStaySeparateFromOriginalSpending() throws Exception {

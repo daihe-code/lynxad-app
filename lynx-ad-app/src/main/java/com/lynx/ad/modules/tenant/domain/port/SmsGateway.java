@@ -10,8 +10,4 @@ public interface SmsGateway {
     default void sendClosure(PhoneNumber phone, String code) {
         send(phone, code);
     }
-
-    default void sendTeamJoin(PhoneNumber phone, String code) {
-        send(phone, code);
-    }
 }

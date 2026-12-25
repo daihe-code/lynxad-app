@@ -16,7 +16,7 @@
     <section class="acct-card subscription-overview" aria-labelledby="subscription-current-heading">
       <header class="subscription-section__head">
         <h2 id="subscription-current-heading" class="acct-card__t">当前订阅</h2>
-        <span class="subscription-muted">{{ workspaceSeries==='TEAM'?'团队共用一份权益':'个人工作' }}</span>
+        <span class="subscription-muted">个人服务</span>
       </header>
       <div class="subscription-overview__strip">
         <div class="subscription-overview__identity">
@@ -99,9 +99,9 @@
       </template>
       </AccountModal>
       <div v-if="pendingOrder" class="account-pending-order">
-        <p>{{ pendingOrder.cancellationRequested ? '订单取消处理中，原订单金额' : '有一笔待支付订单，应付' }} {{ money(pendingOrder.payableYuan) }}</p>
+        <p>{{ pendingOrder.cancellationRequested ? '订单取消处理中，原订单金额' : pendingRetired ? '原套餐已停售，请取消未付款订单，原订单金额' : '有一笔待支付订单，应付' }} {{ money(pendingOrder.payableYuan) }}</p>
         <div v-if="canManage">
-          <el-button type="primary" :disabled="busy" @click="openPending(false)">{{ pendingOrder.cancellationRequested ? '查看取消进度' : '继续支付' }}</el-button>
+          <el-button v-if="!pendingRetired || pendingOrder.cancellationRequested" type="primary" :disabled="busy" @click="openPending(false)">{{ pendingOrder.cancellationRequested ? '查看取消进度' : '继续支付' }}</el-button>
           <el-button type="primary" :disabled="busy" @click="viewPaymentResult(pendingOrder.orderId)">查询支付结果</el-button>
           <el-button v-if="!pendingOrder.cancellationRequested" type="primary" :disabled="busy" @click="openPending(true)">取消订单</el-button>
         </div>
@@ -110,7 +110,7 @@
     <section id="subscription-plans" class="acct-card subscription-section" aria-labelledby="subscription-plans-heading" tabindex="-1">
       <header class="subscription-section__head">
         <div><h2 id="subscription-plans-heading" class="acct-card__t">选择适合你的服务方案</h2>
-          <p class="subscription-muted">根据广告账户数量和协作人数，按需选择套餐。</p></div>
+          <p class="subscription-muted">根据广告账户数量和积分用量选择套餐。</p></div>
       </header>
       <div v-if="agreement.next || agreement.outstanding" class="subscription-notice" role="status">
         <p v-if="agreement.next">已支付下期方案：{{ agreement.next.sku.name }} · {{ termLabel(agreement.next.term) }} · {{ agreement.next.status === 'BLOCKED_CAPACITY' ? '容量待调整，尚未开通' : date(agreement.next.startsAt) + ' 生效' }}</p>
@@ -127,10 +127,6 @@
         </p>
       </div>
       <div class="subscription-selectors">
-        <el-radio-group v-model="series" class="subscription-switch subscription-switch--series" aria-label="套餐系列">
-          <el-radio-button value="PERSONAL">个人工作</el-radio-button>
-          <el-radio-button value="TEAM">团队协作</el-radio-button>
-        </el-radio-group>
         <div class="subscription-cycle">
           <el-radio-group v-model="term" class="subscription-switch" aria-label="订阅周期">
             <el-radio-button value="MONTH">包月</el-radio-button>
@@ -139,13 +135,10 @@
           <span v-if="term==='YEAR' && savings" class="subscription-pill subscription-pill--savings">省{{ savings }}%</span>
         </div>
       </div>
-      <div class="subscription-catalog-hint subscription-muted">
-        <span>{{ series === 'TEAM' ? '适合商家团队、企业投放部门及代理团队；成员共享租户权益。' : '适合商家、独立投手及企业内个人经营投放。' }}</span>
-      </div>
-      <div v-if="cards.length" class="subscription-catalog" :class="{ 'subscription-catalog--team': series === 'TEAM' }">
+      <div v-if="cards.length" class="subscription-catalog">
         <article v-for="{ sku, price, copy, selected } in cards" :key="sku.code" :data-plan="sku.code"
           class="subscription-plan" :class="{ 'subscription-plan--selected': selected }" @click="selectCard(sku)">
-          <span v-if="sku.code===recommendedCode" class="subscription-plan__ribbon">{{ sku.code==='P2'?'推荐·持续经营投放':'推荐·多人多账户协作' }}</span>
+          <span v-if="sku.code===recommendedCode" class="subscription-plan__ribbon">推荐·持续经营投放</span>
           <span v-if="sku.code===currentPlanCode" class="subscription-plan__ribbon subscription-plan__ribbon--current">当前套餐</span>
           <header>
             <div class="subscription-plan__head">
@@ -156,7 +149,7 @@
               </h3>
               <span class="subscription-plan__series">{{ sku.code==='P0' ? '7天体验' : seriesLabel(sku.series) }}</span>
             </div>
-            <p class="subscription-muted subscription-plan__note">{{ copy?.intro || `${formatCount(sku.accounts)} 个广告账户 · ${formatCount(sku.members)} 人使用` }}</p>
+            <p class="subscription-muted subscription-plan__note">{{ copy?.intro || `${formatCount(sku.accounts)} 个广告账户` }}</p>
           </header>
           <div class="subscription-plan__price">
             <p class="subscription-plan__price-line"><strong><span>¥</span>{{ price.headline.slice(1) }}</strong><small>{{ sku.code==='P0'?'/7天':'/月' }}</small><del v-if="price.comparison">{{ term==='YEAR'?'月付标准':'标准价' }}{{ price.comparison }}/月</del></p>
@@ -167,25 +160,24 @@
           </div>
           <button v-if="canManage" type="button" class="subscription-button subscription-plan__action"
             :class="{ 'subscription-button--primary': selected }"
-            :disabled="busy || switchingTeam"
+            :disabled="busy"
             @click.stop="onPlan(sku)">{{ planAction(sku) }}</button>
           <div class="subscription-plan__benefits">
             <div class="subscription-plan__points">
               <div><strong>{{ formatCount(sku.monthlyPoints) }}</strong> <small>{{ sku.code==='P0'?'积分/7天':'积分/月' }}</small></div>
-              <span v-if="pointRatio(sku)" class="subscription-pill subscription-pill--ratio">较{{ series==='TEAM'?'标准版':'入门版' }} <b>{{ pointRatio(sku) }}倍</b></span>
+              <span v-if="pointRatio(sku)" class="subscription-pill subscription-pill--ratio">较入门版 <b>{{ pointRatio(sku) }}倍</b></span>
               <span v-else-if="copy?.points" class="subscription-plan__points-tag">{{ copy.points }}</span>
             </div>
             <p class="subscription-muted subscription-plan__points-note">{{ sku.code==='P0'?'7天共用一份积分':'逐服务月发放，当月有效' }}</p>
             <dl class="subscription-plan__limits">
               <div><dt>可接入广告账户</dt><dd>{{ formatCount(sku.accounts) }}<small> 个</small></dd></div>
-              <div><dt>使用人数 · 含所有者</dt><dd>{{ formatCount(sku.members) }}<small> 人</small></dd></div>
             </dl>
           </div>
           <ul class="subscription-plan__features">
             <li><AccountIcon name="check" />智能素材生成 · 爆款复刻</li>
             <li><AccountIcon name="check" />商品投流组合推荐</li>
             <li><AccountIcon name="check" />盯盘优化 · 授权内执行</li>
-            <li><AccountIcon name="check" />{{ sku.series==='TEAM' ? '成员协作 · 角色权限管理' : '个人经营 · 多账户管理' }}</li>
+            <li><AccountIcon name="check" />个人经营 · 多账户管理</li>
           </ul>
           <div v-if="copy" class="subscription-plan__scenario"><strong>{{ copy.title }}</strong><p>{{ copy.description }}</p></div>
         </article>
@@ -235,7 +227,7 @@
     </template>
     <template v-else-if="active==='points'">
       <section class="acct-card usage-summary">
-        <div><span class="usage-label">{{ workspaceSeries==='TEAM'&&!canManage?'团队可用积分':'当前可用积分' }}</span><strong class="balance-number">{{ formatCount(workspace?.wallet?.available ?? workspace?.availablePoints) }}</strong>
+        <div><span class="usage-label">当前可用积分</span><strong class="balance-number">{{ formatCount(workspace?.wallet?.available ?? workspace?.availablePoints) }}</strong>
           <small v-if="(workspace?.wallet?.available ?? workspace?.availablePoints ?? 0) < 0">充值先抵欠分，余额大于 0 后可发起新任务。</small>
         </div>
         <div v-if="usage"><span>{{ usage.scope==='SELF'?'本人本服务月已使用':'本服务月已使用' }}</span><strong>{{ formatCount(Number(usage.used)) }}</strong></div>
@@ -247,11 +239,10 @@
           <span v-if="held>0">历史暂占 {{ formatCount(held) }} 积分 <button class="link-act" @click="heldOpen=true">暂占是什么？</button> · </span>
           <template v-if="usage">
             <span v-if="usage.earliestExpiry">最早到期 {{ date(usage.earliestExpiry) }} · </span>截至 {{ date(usage.snapshotAt) }}
-            <span v-if="usage.scope==='SELF'"> · 余额为团队共享，仅展示本人使用记录</span>
           </template>
         </p>
       </section>
-      <PointTaskDetails ref="pointTasks" subscription :initial-filter="initialFilter" :service-month="!initialFilter" :owner="workspaceSeries==='TEAM' && (canManage || user.me?.memberRole==='ADMIN')" :refresh-key="billRefresh" />
+      <PointTaskDetails ref="pointTasks" subscription :initial-filter="initialFilter" :service-month="!initialFilter" :owner="false" :refresh-key="billRefresh" />
       <WorkflowBudgets v-if="canManage" :key="user.me?.tenantId" />
     </template>
     <template v-else>
@@ -308,13 +299,13 @@
         <div><dt>目标套餐</dt><dd>{{ seriesLabel(choice.sku.series) }} · {{ shortPlanName(choice.sku) }}</dd></div>
         <div v-if="choice.kind==='lower'"><dt>{{ choice.cycle==='YEAR'?'下期年费':'下期月费' }}</dt>
           <dd>{{ money((choice.cycle==='YEAR'?choice.sku.yearFen:choice.sku.standardMonthFen??choice.sku.monthFen)/100) }}</dd></div>
-        <div><dt>可接入广告账户 / 使用人数</dt><dd>{{ choice.sku.accounts }} 个 / {{ choice.sku.members }} 人</dd></div>
+        <div><dt>可接入广告账户</dt><dd>{{ choice.sku.accounts }} 个</dd></div>
         <div><dt>每服务月积分</dt><dd>{{ formatCount(choice.sku.monthlyPoints) }}</dd></div>
       </dl>
       <p class="billing-tip">{{ choice.note }}</p>
     </div>
     <template #footer>
-      <button type="button" class="btn-modal-ghost" @click="choice=undefined">{{ choice.kind==='trial'?'关闭':choice.kind==='series'?'返回选择':'返回' }}</button>
+      <button type="button" class="btn-modal-ghost" @click="choice=undefined">{{ choice.kind==='trial'?'关闭':'返回' }}</button>
       <button v-if="choice.kind==='annual'" class="btn-modal-ghost" type="button" @click="openPlan(choice.sku,'YEAR')">下期改为包年</button>
       <button v-if="choice.action" class="btn-modal-primary" type="button" @click="openPlan(choice.sku,choice.kind==='annual'?'MONTH':choice.cycle)">{{ choice.action }}</button>
     </template>
@@ -322,14 +313,9 @@
   <UnifiedCheckout v-if="checkoutOrder || selectedPlan" :key="checkoutOrder || `${selectedPlan?.code}:${checkoutTerm}`"
     :existing-id="checkoutOrder" :existing-title="checkoutOrder ? undefined : selectedPlan?.name"
     :cancel-only="checkoutCancel" :purchase="checkoutOrder ? undefined : purchase"
-    :preview-only="!!pendingOrder && !checkoutOrder" :pending-cancellation="pendingOrder?.cancellationRequested" @view-pending="openPending(false)"
+    :preview-only="!!pendingOrder && !checkoutOrder" :pending-retired="pendingRetired" :pending-cancellation="pendingOrder?.cancellationRequested" @view-pending="openPending(false)"
     @close="closeCheckout" @ordered="rememberOrder" @terminal="orderTerminal">
     <template v-if="!checkoutOrder">
-      <label v-if="newTeamCheckout" class="flex items-center gap-2">团队名称
-        <el-input v-model="teamName" maxlength="128" placeholder="输入新团队名称" :disabled="quoting" />
-      </label>
-      <button v-if="newTeamCheckout && !offer" type="button" class="obtn"
-        :disabled="quoting || !teamName.trim()" @click="requestTeamQuote">查看报价</button>
       <template v-if="downgrade && draftOptions && !offer">
         <RetentionPicker v-model="draftRetention" :options="draftOptions" :disabled="quoting" />
         <button type="button" class="obtn" :disabled="quoting" @click="requestDowngradeQuote">核对保留名单并报价</button>
@@ -355,11 +341,11 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
-import { switchWorkspace, workspacePointHistory } from '@/features/tenant/workspaceApi';
+import { workspacePointHistory } from '@/features/tenant/workspaceApi';
 import { getSubscription, patchAutoRenew, getPendingOrder, getRechargeCatalog, type OrderView, type SubscriptionView } from '@/features/billing/billingApi';
 import { listContractSkus,getContracts,quoteContract,checkoutContract,refreshContracts,
   getRetentionOptions,getScheduledRetention,saveScheduledRetention,cancelScheduledContract,
-  type ContractSku,type ContractSeries,type ContractTerm,type ContractQuote,type ContractState,
+  type ContractSku,type ContractTerm,type ContractQuote,type ContractState,
   type RetentionChoice,type RetentionOptions } from '@/features/billing/contractApi';
 import type { CheckoutPurchase } from '@/features/billing/checkoutApi';
 import { annualSavings, benefitRows, catalogCardPrice, formatCount, parseTerm, planAction, seriesLabel,
@@ -394,15 +380,14 @@ function selectTab(tab: string) {
   if(route.hash!==hash) void router.replace({query:route.query,hash});
   window.scrollTo(0,0);
 }
-const topUpLine=ref('增购不增加账户或成员名额，不延长服务期。');
+const topUpLine=ref('增购不增加广告账户名额，不延长服务期。');
 const batchOpen=ref(false),heldOpen=ref(false);
 const pointsOpen=ref(false),rechargeOpen=ref(false),detailOrder=ref<string>();
 const billingRulesOpen=defineModel<boolean>('billingRules',{default:false});
 const sub=ref<SubscriptionView|null>(null), plans=ref<ContractSku[]>([]);
 const { data:workspace, isError:overviewError, refetch:readOverview }=useWorkspaceBalance(false);
-const series=ref<ContractSeries>('PERSONAL'),term=ref<ContractTerm>('MONTH'),agreement=ref<ContractState>({});
-const workspaceSeries=computed(() => agreement.value.workspaceSeries ?? agreement.value.current?.sku.series
-  ?? (workspace.value?.isTeam ? 'TEAM' : 'PERSONAL'));
+const term=ref<ContractTerm>('MONTH'),agreement=ref<ContractState>({});
+const workspaceSeries='PERSONAL';
 const currentTerm=computed(() => agreement.value.current?.term ?? 'MONTH');
 const currentEndsAt=computed(() => agreement.value.current?.endsAt ?? sub.value?.periodEnd);
 const currentPlanName=computed(() => agreement.value.current ? shortPlanName(agreement.value.current.sku) : sub.value?.hasPaidSubscription ? sub.value.planName : expired.value ? '已到期' : '尚未开通');
@@ -418,7 +403,7 @@ const canStopRenew=computed(()=>!agreement.value.current && sub.value?.payMethod
 const currentDisplayPrice=computed(()=>agreement.value.current
   ? (agreement.value.current.term==='YEAR'?agreement.value.current.sku.yearFen:agreement.value.current.sku.monthFen)/100
   : sub.value?.listPriceYuan);
-const offer=ref<ContractQuote>(),quoting=ref(false),teamName=ref(''),switchingTeam=ref(false);
+const offer=ref<ContractQuote>(),quoting=ref(false);
 const busy=ref(false),renewing=ref(false),loading=ref(true),loadError=ref(''),error=ref('');
 const canManage=computed(()=>user.me?.memberRole==='OWNER');
 const tabs=computed(()=>[{id:'plans',label:canManage.value?'套餐与订阅':'套餐权益'},{id:'points',label:'积分明细'},
@@ -437,8 +422,9 @@ const currentHint=computed(()=>{
   if(workspace.value?.wallet && workspace.value.wallet.available<=0)return '不需积分的功能仍可使用，需要积分的新任务请先补充积分。';
   return '生成、复刻、推荐和盯盘等任务共用套餐积分。';
 });
-const canSeeBalance=computed(() => canManage.value || user.me?.memberRole === 'FINANCE' || user.me?.memberRoles?.includes('FINANCE'));
+const canSeeBalance=canManage;
 const pendingOrder=ref<OrderView|null>(null),checkoutOrder=ref<string>(),checkoutCancel=ref(false),billRefresh=ref(0);
+const pendingRetired=computed(()=>/^E[1-3]$/.test(pendingOrder.value?.planCode ?? ''));
 const pointTasks=ref<InstanceType<typeof PointTaskDetails>>();
 async function showRunningTasks(){
   heldOpen.value=false;
@@ -460,66 +446,64 @@ watch([active,billRefresh],()=>{if(active.value==='points'){void readUsage();voi
 const aliases:Record<string,string>={basic:'P1',pro:'P2',flagship:'P3'};
 const currentPlanCode=computed(() => {
   if(agreement.value.current)return agreement.value.current.sku.code;
-  if(!sub.value?.hasPaidSubscription || series.value!==workspaceSeries.value)return;
+  if(!sub.value?.hasPaidSubscription)return;
   const code=sub.value.planCode;
   return code==='PROFESSIONAL' ? aliases.pro : aliases[code?.toLowerCase()] ?? code;
 });
-const visiblePlans=computed(() => seriesPlans(plans.value, series.value));
-const recommendedCode=computed(() => series.value==='TEAM'?'E2':'P2');
+const visiblePlans=computed(() => seriesPlans(plans.value));
+const recommendedCode='P2';
 // Comparing plans is independent of opening a quote or changing the active subscription.
-const choices=ref<Partial<Record<ContractSeries,string>>>({});
+const selectedCode=ref<string>();
 const chosenCode=computed(() => {
   const visible=visiblePlans.value;
-  return visible.find(p=>p.code===choices.value[series.value])?.code
-    ?? visible.find(p=>p.code===recommendedCode.value)?.code ?? visible[0]?.code;
+  return visible.find(p=>p.code===selectedCode.value)?.code
+    ?? visible.find(p=>p.code===recommendedCode)?.code ?? visible[0]?.code;
 });
 function selectCard(sku:ContractSku) {
-  choices.value[sku.series]=sku.code;
+  selectedCode.value=sku.code;
 }
 const savings=computed(() => annualSavings(visiblePlans.value));
-const comparison=computed(() => benefitRows(series.value, visiblePlans.value));
+const comparison=computed(() => benefitRows(visiblePlans.value));
 const cards=computed(() => visiblePlans.value.map(sku => {
   return {sku, price:catalogCardPrice(sku,term.value), copy:planNotes(sku),selected:sku.code===chosenCode.value};
 }));
 const routePlanCode=computed(() => typeof route.query.plan === 'string' ? aliases[route.query.plan] || route.query.plan : undefined);
-const selectedPlan=computed(()=>canManage.value?plans.value.find(p=>p.code===routePlanCode.value&&(p.code!=='P0'||canTrial.value)):undefined);
+const selectedPlan=computed(()=>canManage.value?visiblePlans.value.find(p=>p.code===routePlanCode.value&&(p.code!=='P0'||canTrial.value)):undefined);
 watch(selectedPlan,plan=>{
   if(plan) {
-    series.value=plan.series;
     selectCard(plan);
   }
 });
 const checkoutTerm=computed<ContractTerm>(() => selectedPlan.value?.code==='P0'?'TRIAL':parseTerm(route.query.term) ?? term.value);
-const newTeamCheckout=computed(()=>selectedPlan.value?.series==='TEAM'&&agreement.value.workspaceSeries==='PERSONAL');
 const downgrade=computed(()=>{
   const target=selectedPlan.value, current=agreement.value.current;
   return !!target&&target.code!=='P0'&&!!current&&target.series===current.sku.series&&target.rank<current.sku.rank;
 });
-const emptyRetention=():RetentionChoice=>({ accounts:[],members:[],spaces:[] });
+const emptyRetention=():RetentionChoice=>({ accounts:[],spaces:[] });
 const draftOptions=ref<RetentionOptions>(), draftRetention=ref<RetentionChoice>(emptyRetention());
 const manageOpen=ref(false), manageOptions=ref<RetentionOptions>(), scheduledRetention=ref<RetentionChoice>(emptyRetention());
 const manageOrder=ref<string>(), manageError=ref(''),manageBusy=ref<'load'|'save'|'cancel'>();
 function planNotes(sku:ContractSku) {
   if(sku.code==='P0')return {intro:'7天体验投放经营流程',title:'先体验，再决定',
     description:'生成、复刻等任务共享'+formatCount(sku.monthlyPoints)+'积分。',points:'小成本体验'};
-  const base=sku.code==='P1'||sku.code==='E1';
+  const base=sku.code==='P1';
   return {
-    intro:formatCount(sku.accounts)+'个广告账户 · '+(sku.series==='TEAM'?formatCount(sku.members)+'人协作':'个人经营投放'),
-    title:base?'适合持续开展投放经营':sku.code===recommendedCode.value?'为持续投放经营而设计':'适合高频开展投放经营',
+    intro:formatCount(sku.accounts)+'个广告账户 · 个人经营投放',
+    title:base?'适合持续开展投放经营':sku.code===recommendedCode?'为持续投放经营而设计':'适合高频开展投放经营',
     description:'同一服务下的任务共用积分。',
     points:base?'积分基准':undefined,
   };
 }
 const includedFeatures = ['素材生成与复刻', '投流组合推荐', '盯盘优化'];
 function pointRatio(sku: ContractSku) {
-  const baseline=visiblePlans.value.find(plan=>plan.code===(sku.series==='TEAM'?'E1':'P1'));
+  const baseline=visiblePlans.value.find(plan=>plan.code==='P1');
   return baseline?.monthlyPoints && sku.monthlyPoints>baseline.monthlyPoints
     ? (sku.monthlyPoints/baseline.monthlyPoints).toLocaleString('zh-CN',{minimumFractionDigits:1,maximumFractionDigits:1}) : '';
 }
 const purchaseQuestions = [
   {title:'哪些任务会使用积分？',answer:'生成、复刻、智能推荐和盯盘等任务共用积分，普通浏览不消耗积分。'},
   {title:'年付积分何时到账？',answer:'每服务月发放，当月有效，不一次发放全年积分。'},
-  {title:'为什么增购不能替代套餐？',answer:'订阅提供持续经营服务与账户、成员容量；增购只补充积分。'},
+  {title:'为什么增购不能替代套餐？',answer:'订阅提供持续经营服务和广告账户名额。增购只补充积分。'},
   {title:'不再使用后如何退款？',answer:'已使用当月不作普通退订退款；未来未开始服务月按实付分摊退款，法定及平台未履约例外保留。'},
 ];
 const billingQuestions = [
@@ -527,18 +511,17 @@ const billingQuestions = [
   {title:'积分用完，小灵还会继续盯盘吗？',answer:'可用积分不足时，不会启动新的付费生成任务。盯盘和自动优化能力以当前套餐、服务状态和账户授权为准。'},
   {title:'包年提前取消，怎么结算？',answer:'包年一次支付，积分按服务月发放。普通取消时，未来未开始的服务月按实付金额分摊退款，不按标准月价倒扣。退款以原单核对结果为准。'},
   {title:'增购积分有有效期，停订后能用吗？',answer:'新增购积分自到账起有效 12 个月，停订期间有效期继续计算。恢复正式订阅后，可使用仍在有效期内的积分。'},
-  {title:'更换广告账户，会立即释放名额吗？',answer:'解绑保护期或交接未结束时，账户仍占用名额；释放时间以对应账户的实际状态为准。'},
+  {title:'更换广告账户，会立即释放名额吗？',answer:'解绑保护期内仍占用名额，具体释放时间以账户状态为准。'},
 ];
 function initialRetention(value:RetentionOptions):RetentionChoice{
   const choose=(key:keyof RetentionChoice)=>value[key].filter(x=>x.required
     ||(value.saved ? value.saved[key].includes(x.id) : value[key].length<=value.target[key])).map(x=>x.id);
-  return { accounts:choose('accounts'),members:choose('members'),spaces:choose('spaces') };
+  return { accounts:choose('accounts'),spaces:choose('spaces') };
 }
 const purchase=computed<CheckoutPurchase|undefined>(()=>{
   const q=offer.value;
-  if(!q||q.sku.code!==selectedPlan.value?.code||q.term!==checkoutTerm.value||(newTeamCheckout.value&&q.newTeamName!==teamName.value.trim()))return;
+  if(!q||q.sku.code!==selectedPlan.value?.code||q.term!==checkoutTerm.value)return;
   const details:string[]=[];
-  if(q.newTeamName)details.push(`付款后开通独立团队「${q.newTeamName}」，套餐与积分归新团队。`);
   if(downgrade.value)details.push('生效前须完成保留名单内的容量调整，未完成则暂不启用下期权益。');
   return {key:q.id,quote:q,title:q.sku.name,payableFen:q.amountFen,details,createOrder:()=>checkoutContract(q)};
 });
@@ -547,7 +530,6 @@ function payMethod(raw?:string|null){
   const labels:Record<string,string>={ALIPAY:'支付宝',WECHAT:'微信支付',WX:'微信支付',MOCK:'演示支付',ADMIN:'后台调整'};
   return raw?labels[raw]??raw:'—';
 }
-function redirectTeam(p:ContractSku){return p.series==='TEAM'&&agreement.value.workspaceSeries==='PERSONAL'?agreement.value.ownedTeamId:null;}
 async function viewPlans(){
   rechargeOpen.value=false;
   showCurrentDetails.value=false;
@@ -562,7 +544,6 @@ async function reload(){
     const [s,p,c,o]=await Promise.all([getSubscription(),listContractSkus(),getContracts(),canManage.value?getPendingOrder():Promise.resolve(null)]);
     sub.value=s;
     if(!plans.value.length){
-      series.value=p.find(sku=>sku.code===routePlanCode.value)?.series??c.workspaceSeries??c.current?.sku.series??'PERSONAL';
       term.value=parseTerm(route.query.term)??parseTerm(c.current?.term)??'MONTH';
     }
     if(!plans.value.length && !routePlanCode.value && route.query.recharge==='1' && canManage.value)rechargeOpen.value=true;
@@ -582,12 +563,12 @@ async function reload(){
   finally { loading.value=false; }
 }
 type Choice = {
-  kind:'trial'|'lower'|'annual'|'series'|'pending';
+  kind:'trial'|'lower'|'annual'|'pending';
   sku:ContractSku;cycle:ContractTerm;title:string;description:string;note:string;action?:string;
 };
 const choice=ref<Choice>();
 function onPlan(p:ContractSku,cycle=term.value){
-  if(!canManage.value||busy.value||switchingTeam.value)return;
+  if(!canManage.value||busy.value)return;
   selectCard(p);
   showCurrentDetails.value=false;
   error.value='';
@@ -599,21 +580,14 @@ function onPlan(p:ContractSku,cycle=term.value){
       note:canTopUp.value?'可继续使用当前权益，或按需增购积分。':'可以选择正式套餐，查看对应的价格与权益。'};
     return;
   }
-  if((agreement.value.next||agreement.value.outstanding)&&!redirectTeam(p)){
+  if(agreement.value.next||agreement.value.outstanding){
     choice.value={...target,kind:'pending',title:'已有下期方案或待核对订单',description:'请先核对当前订单',
       note:'请在套餐列表上方查看下期安排或订单进度，避免重复支付。'};
     return;
   }
-  if(p.series!==workspaceSeries.value){
-    const existing=redirectTeam(p);
-    choice.value={...target,kind:'series',title:'跨系列变更',description:'当前服务的订阅与积分保持不变',
-      note:p.series==='PERSONAL'?'请先核对保留成员及广告账户，确认无超限后再查看变更报价。不迁移个人与团队之间的积分。':existing?'切换到已有团队后，按团队当前权益重新核价。':'团队与个人分开订阅。确认团队名称后查看报价，付款后开通独立团队。',
-      action:p.series==='TEAM'?(existing?'进入已有团队':'开通独立团队'):'核对容量并报价'};
-    return;
-  }
   if(current&&!trial.value&&p.rank<current.sku.rank){
     choice.value={...target,kind:'lower',title:'预约下期降级',description:'当前服务周期不变',
-      note:'请核对保留成员及广告账户。下期开始后按新容量生效，金额以确认页报价为准。',action:'预约变更'};
+      note:'请核对保留的广告账户。下期开始后按新容量生效，金额以确认页报价为准。',action:'预约变更'};
     return;
   }
   if(current&&!trial.value&&p.rank>current.sku.rank&&cycle==='YEAR'&&current.term==='MONTH'){
@@ -624,19 +598,10 @@ function onPlan(p:ContractSku,cycle=term.value){
   void openPlan(p,cycle);
 }
 async function openPlan(p:ContractSku,cycle:ContractTerm){
-  if(!canManage.value||switchingTeam.value)return;
+  if(!canManage.value)return;
   choice.value=undefined;
   if(cycle!=='TRIAL')term.value=cycle;
-  const team=redirectTeam(p);
-  if(!team){
-    teamName.value='';void router.push({query:{...route.query,plan:p.code,term:cycle},hash:route.hash});return;
-  }
-  switchingTeam.value=true;
-  try {
-    const session=await switchWorkspace(team);
-    localStorage.setItem('lynx.token',session.token);
-    window.location.assign('/subscription?'+new URLSearchParams({term:cycle,plan:p.code}));
-  } catch(failure){ElMessage.error(requestFailure(failure).message);switchingTeam.value=false;}
+  await router.push({query:{...route.query,plan:p.code,term:cycle},hash:route.hash});
 }
 let terminalCheckout=false;
 function closeCheckout(){
@@ -649,7 +614,7 @@ function clearQuoteRoute(){
 }
 function openPending(cancel:boolean){
   if(!pendingOrder.value)return;
-  checkoutCancel.value=cancel || !!pendingOrder.value.cancellationRequested;checkoutOrder.value=pendingOrder.value.orderId;
+  checkoutCancel.value=cancel || pendingRetired.value || !!pendingOrder.value.cancellationRequested;checkoutOrder.value=pendingOrder.value.orderId;
   clearQuoteRoute();
 }
 const cancellingRecharge=ref<string>();
@@ -727,12 +692,12 @@ async function toggleRenew(){
     ElMessage.success(sub.value.autoRenew?'已开启自动续费':'已关闭自动续费');
   } catch { /* API reports failure. */ } finally { renewing.value=false; }
 }
-let teamQuoteRequest:AbortController|undefined;
-watch([selectedPlan,checkoutTerm,newTeamCheckout,teamName,downgrade],([plan,cycle,isNewTeam,_name,isDowngrade],_previous,onCleanup)=>{
-  teamQuoteRequest?.abort();
+let retentionQuoteRequest:AbortController|undefined;
+watch([selectedPlan,checkoutTerm,downgrade],([plan,cycle,isDowngrade],_previous,onCleanup)=>{
+  retentionQuoteRequest?.abort();
   if(terminalCheckout&&plan)return;
   offer.value=undefined;draftOptions.value=undefined;quoting.value=false;error.value='';
-  if(!plan||isNewTeam)return;
+  if(!plan)return;
   const request=new AbortController();
   onCleanup(()=>request.abort());
   quoting.value=true;
@@ -751,23 +716,11 @@ async function requestDowngradeQuote(){
   const plan=selectedPlan.value;
   if(!plan||!downgrade.value||!draftOptions.value||quoting.value)return;
   const request=new AbortController();
-  teamQuoteRequest=request;quoting.value=true;error.value='';
+  retentionQuoteRequest=request;quoting.value=true;error.value='';
   try{
-    const q=await quoteContract(plan.code,checkoutTerm.value,request.signal,undefined,draftRetention.value);
+    const q=await quoteContract(plan.code,checkoutTerm.value,request.signal,draftRetention.value);
     if(!request.signal.aborted)offer.value=q;
   }catch(failure){if(!request.signal.aborted)error.value=requestFailure(failure).message;}
-  finally{if(!request.signal.aborted)quoting.value=false;}
-}
-async function requestTeamQuote(){
-  const plan=selectedPlan.value,name=teamName.value.trim();
-  if(!plan||!newTeamCheckout.value||!name||quoting.value)return;
-  const request=new AbortController();
-  teamQuoteRequest=request;
-  quoting.value=true;error.value='';
-  try {
-    const q=await quoteContract(plan.code,checkoutTerm.value,request.signal,name);
-    if(!request.signal.aborted)offer.value=q;
-  } catch(failure){if(!request.signal.aborted)error.value=requestFailure(failure).message;}
   finally{if(!request.signal.aborted)quoting.value=false;}
 }
 async function reconcile(){
@@ -776,7 +729,7 @@ async function reconcile(){
   finally{busy.value=false;}
 }
 onMounted(()=>{void reload();if(active.value==='points')void readUsage();});
-onBeforeUnmount(()=>{teamQuoteRequest?.abort();usageRequest?.abort();});
+onBeforeUnmount(()=>{retentionQuoteRequest?.abort();usageRequest?.abort();});
 </script>
 
 <style scoped>
@@ -860,18 +813,15 @@ onBeforeUnmount(()=>{teamQuoteRequest?.abort();usageRequest?.abort();});
 .subscription-shared { display: inline-flex; align-items: center; gap: 4px; color: var(--sub-muted); font-size: 10px; }
 .subscription-shared svg { width: 12px; height: 12px; }
 .subscription-notice { display: grid; gap: 5px; margin-top: 12px; padding: 10px 13px; border-radius: 8px; background: var(--sub-tint); font-size: 13px; }
-.subscription-selectors { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 18px; margin: 20px 0 13px; }
-.subscription-switch--series { grid-column: 2; }
+.subscription-selectors { display: flex; justify-content: center; margin: 20px 0; }
 .subscription-cycle { justify-self: end; display: flex; align-items: center; gap: 6px; }
 .subscription-switch {
   padding: 4px; gap: 3px; border-radius: 9px; background: var(--sub-tint); white-space: nowrap;
 }
-.subscription-switch--series { padding: 5px; }
 .subscription-switch :deep(.el-radio-button__inner) {
   border: 0; border-radius: 7px; padding: 6px 18px; background: transparent; color: var(--sub-muted);
   font: inherit; font-size: 13px; line-height: 1.65; box-shadow: none !important; transition: none;
 }
-.subscription-switch--series :deep(.el-radio-button__inner) { padding: 8px 21px; }
 .subscription-switch :deep(.el-radio-button.is-active .el-radio-button__inner) {
   background: var(--sub-card); color: var(--sub-text); font-weight: 600;
 }
@@ -879,7 +829,6 @@ onBeforeUnmount(()=>{teamQuoteRequest?.abort();usageRequest?.abort();});
 .subscription-catalog-hint { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; margin: 15px 0 27px; }
 .subscription-catalog-hint__recommend { color: var(--sub-accent); }
 .subscription-catalog { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-.subscription-catalog--team { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 .subscription-plan {
   box-sizing: border-box; position: relative; display: flex; flex-direction: column; min-width: 0; cursor: pointer;
   padding: 22px 18px;
@@ -941,7 +890,7 @@ onBeforeUnmount(()=>{teamQuoteRequest?.abort();usageRequest?.abort();});
 .subscription-plan__scenario strong { color: var(--sub-accent); font-size: 12px; font-weight: 600; }
 .subscription-plan__scenario p { line-height:1.9; margin-top: 7px; }
 .subscription-plan--selected .subscription-plan__scenario { background: var(--sub-selected); }
-.subscription-plan__limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 0 22px; }
+.subscription-plan__limits { display: grid; grid-template-columns: 1fr; margin: 0 0 22px; }
 .subscription-plan__limits > div { display: flex; flex-direction: column-reverse; }
 .subscription-plan__limits > div + div { padding-left: 20px; border-left: 1px solid var(--sub-line); }
 .subscription-plan__limits small { font-size: 11px; }
@@ -1000,10 +949,9 @@ onBeforeUnmount(()=>{teamQuoteRequest?.abort();usageRequest?.abort();});
 }
 @media (max-width: 1150px) {
   .subscription-catalog { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .subscription-catalog--team { grid-template-columns: minmax(0, 1fr); }
 }
 @container (max-width: 365px) {
-  .subscription-catalog, .subscription-catalog--team { grid-template-columns: minmax(0, 1fr); }
+  .subscription-catalog { grid-template-columns: minmax(0, 1fr); }
 }
 .account-pending-order .el-button {
     height: 36px;
@@ -1056,7 +1004,7 @@ onBeforeUnmount(()=>{teamQuoteRequest?.abort();usageRequest?.abort();});
   .subscription-overview__strip { display:grid; grid-template-columns:minmax(0,1fr); }
   .subscription-overview__strip .subscription-overview__metric { padding:0; border:none; }
   .subscription-selectors { display:flex; flex-direction:column; align-items:center; gap:16px; }
-  .subscription-catalog,.subscription-catalog--team { grid-template-columns:minmax(0,1fr); gap:25px; }
+  .subscription-catalog { grid-template-columns:minmax(0,1fr); gap:25px; }
   .subscription-plan { padding:22px 18px; }
   .subscription-plan__price strong { font-size:32px; }
   .subscription-recharge > div { flex-basis: calc(100% - 45px); }

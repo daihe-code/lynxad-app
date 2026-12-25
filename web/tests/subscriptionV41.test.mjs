@@ -21,10 +21,10 @@ test('体验卡独立于包月及包年，首月价不参与年付折扣',()=>{
   assert.doesNotMatch(JSON.stringify(repeat),/1,599|首购优惠/);
 });
 test('仅展示套餐权益与购买资格，不按内部单价折算素材数量',()=>{
-  const rows=benefitRows('PERSONAL',catalog);
+  const rows=benefitRows(catalog.slice(0,4));
   assert.doesNotMatch(JSON.stringify(rows),/纯输出|独立图片|五图图文|约\d+[条套张]/);
   assert.equal(rows[0].values[0],'7,500 / 7天');
   assert.equal(rows.at(-1).values[0],'暂不开放');
   assert.equal(rows.at(-1).values[1],'有效订阅内支持');
-  assert.doesNotMatch(JSON.stringify(benefitRows('TEAM',catalog.slice(4))),/客户空间|50秒/);
+  assert.doesNotMatch(JSON.stringify(rows),/客户空间|50秒|成员|团队/);
 });

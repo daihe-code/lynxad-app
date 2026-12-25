@@ -39,6 +39,9 @@ class LiveQianchuanAuthorizationIT extends AbstractContainerIT {
     @MockitoBean EntitlementQueryService entitlements;
     private TenantId tenant;
     private UserId user;
+    // Claims are global, even across the independent tenants created by these tests.
+    private final String advertiser = Long.toString(UUID.randomUUID().getLeastSignificantBits() & Long.MAX_VALUE);
+    private final String otherAdvertiser = Long.toString(UUID.randomUUID().getLeastSignificantBits() & Long.MAX_VALUE);
     @BeforeEach void fixtures() {
         tenant=new TenantId(UUID.randomUUID().toString()); user=new UserId(UUID.randomUUID().toString());
         jdbc.update("INSERT INTO sys_tenant(id,name,status) VALUES(?,?,'ACTIVE')",tenant.value(),"OAuth contract tenant");
@@ -46,9 +49,16 @@ class LiveQianchuanAuthorizationIT extends AbstractContainerIT {
         jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role) VALUES(?,?,'OWNER')",tenant.value(),user.value());
         when(entitlements.adAccountLimit(any())).thenReturn(2);
         when(remote.exchangeToken(anyString(),anyString(),anyString())).thenReturn(new TokenBundle("fixture-access","fixture-refresh",Instant.now().plusSeconds(3600),Instant.now().plusSeconds(86400)));
-        when(remote.discover(anyString())).thenReturn(List.of(new AuthorizedAdvertiser("991001","Real fixture account","ADVERTISER",null)));
+        when(remote.discover(anyString())).thenReturn(List.of(new AuthorizedAdvertiser(advertiser,"Real fixture account","ADVERTISER",null)));
         when(remote.loadAwemes(anyString(),anyString())).thenReturn(List.of());
         when(remote.refreshToken(anyString(),anyString(),anyString())).thenReturn(new TokenBundle("rotated-access","rotated-refresh",Instant.now().plusSeconds(7200),Instant.now().plusSeconds(172800)));
+    }
+    @Test void previouslyIssuedStateCannotAuthorizeAnArchivedSharedWorkspace() {
+        var state = start();
+        jdbc.update("UPDATE sys_tenant SET workspace_kind='TEAM' WHERE id=?",tenant.value());
+        assertThrows(BizException.class, this::start);
+        assertFalse(service.callback("unused",state).ok());
+        verify(remote,never()).exchangeToken(anyString(),anyString(),anyString());
     }
     private String start() {
         return state(service.start(tenant,user,"/accounts?tab=oauth").url());
@@ -84,15 +94,15 @@ class LiveQianchuanAuthorizationIT extends AbstractContainerIT {
     }
     @Test void failedDiscoveryCanResumeWithoutExchangingCodeAgain() {
         when(remote.discover(anyString())).thenThrow(new BizException(9999,"temporary network failure"))
-            .thenReturn(List.of(new AuthorizedAdvertiser("991001","Recovered","ADVERTISER",null)));
+            .thenReturn(List.of(new AuthorizedAdvertiser(advertiser,"Recovered","ADVERTISER",null)));
         var outcome=authorize(); assertTrue(outcome.ok()); assertEquals("DISCOVERY_FAILED",service.view(outcome.sessionId(),tenant,user).status());
         assertEquals("COMPLETED",service.retry(outcome.sessionId(),tenant,user).status()); verify(remote,times(1)).exchangeToken(anyString(),anyString(),anyString());
     }
     @Test void severalAccountsShareOneGrantAndOnlyAuthorizedCandidatesCanBind() {
-        when(remote.discover(anyString())).thenReturn(List.of(new AuthorizedAdvertiser("991001","A","ADVERTISER",null),new AuthorizedAdvertiser("991002","B","ADVERTISER",null)));
+        when(remote.discover(anyString())).thenReturn(List.of(new AuthorizedAdvertiser(advertiser,"A","ADVERTISER",null),new AuthorizedAdvertiser(otherAdvertiser,"B","ADVERTISER",null)));
         var outcome=authorize(); assertEquals("SELECTING",service.view(outcome.sessionId(),tenant,user).status());
         assertEquals(403,assertThrows(BizException.class,()->service.bind(outcome.sessionId(),tenant,user,List.of("999"))).code());
-        var bound=service.bind(outcome.sessionId(),tenant,user,List.of("991001","991002")); assertEquals(2,bound.size());
+        var bound=service.bind(outcome.sessionId(),tenant,user,List.of(advertiser,otherAdvertiser)); assertEquals(2,bound.size());
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(DISTINCT grant_id) FROM oauth_account WHERE tenant_id=?",Integer.class,tenant.value()));
         service.refresh(tenant,new AccountId(bound.getFirst().accountId()),true,false);
         assertEquals("rotated-access",credentials.getUsableCredential(tenant,new AccountId(bound.getLast().accountId())).accessToken());
@@ -100,14 +110,14 @@ class LiveQianchuanAuthorizationIT extends AbstractContainerIT {
     }
     @Test void accountLimitFailureKeepsSessionAvailableForChoosingFewerAccounts() {
         when(entitlements.adAccountLimit(any())).thenReturn(1);
-        when(remote.discover(anyString())).thenReturn(List.of(new AuthorizedAdvertiser("991001","A","ADVERTISER",null),new AuthorizedAdvertiser("991002","B","ADVERTISER",null)));
-        var outcome=authorize(); assertThrows(BizException.class,()->service.bind(outcome.sessionId(),tenant,user,List.of("991001","991002")));
-        assertEquals("SELECTING",service.view(outcome.sessionId(),tenant,user).status()); assertEquals(1,service.bind(outcome.sessionId(),tenant,user,List.of("991002")).size());
+        when(remote.discover(anyString())).thenReturn(List.of(new AuthorizedAdvertiser(advertiser,"A","ADVERTISER",null),new AuthorizedAdvertiser(otherAdvertiser,"B","ADVERTISER",null)));
+        var outcome=authorize(); assertThrows(BizException.class,()->service.bind(outcome.sessionId(),tenant,user,List.of(advertiser,otherAdvertiser)));
+        assertEquals("SELECTING",service.view(outcome.sessionId(),tenant,user).status()); assertEquals(1,service.bind(outcome.sessionId(),tenant,user,List.of(otherAdvertiser)).size());
     }
     @Test void sessionCannotBeReadOrBoundByAnotherUserOrTenant() {
         var outcome=authorize(); TenantId otherTenant=new TenantId(UUID.randomUUID().toString()); UserId otherUser=new UserId(UUID.randomUUID().toString());
         assertThrows(BizException.class,()->service.view(outcome.sessionId(),otherTenant,otherUser));
-        assertThrows(BizException.class,()->service.bind(outcome.sessionId(),tenant,otherUser,List.of("991001")));
+        assertThrows(BizException.class,()->service.bind(outcome.sessionId(),tenant,otherUser,List.of(advertiser)));
     }
     @Test void temporaryRefreshFailureDoesNotInvalidateAuthorizationAndLeaseIsReleased() {
         var outcome=authorize(); String id=accountId(outcome.sessionId());
@@ -146,30 +156,6 @@ class LiveQianchuanAuthorizationIT extends AbstractContainerIT {
         assertEquals("fixture-access",credentials.getUsableCredential(tenant,new AccountId(next)).accessToken());
         assertThrows(BizException.class,()->credentials.getUsableCredential(tenant,new AccountId(id)));
     }
-    @Test void handoffAuthorizationOnlyBindsSelectedAdvertiserUnderRecipientGrant() {
-        final String advertiser="991990";
-        when(remote.discover(anyString())).thenReturn(List.of(new AuthorizedAdvertiser(advertiser,"Target","ADVERTISER",null)));
-        String old=accountId(authorize().sessionId());
-        var receiver=new UserId(UUID.randomUUID().toString());
-        jdbc.update("INSERT INTO sys_user(id,phone,status) VALUES(?,?,'ACTIVE')",receiver.value(),UUID.randomUUID().toString().substring(0,20));
-        jdbc.update("INSERT INTO tenant_member(tenant_id,user_id,member_role,membership_id) VALUES(?,?,'MEMBER','fixture-successor')",tenant.value(),receiver.value());
-        bindings.requestHandoff(tenant.value(),old,user.value(),"fixture-successor");
-        assertThrows(BizException.class,()->service.start(tenant,receiver,"/accounts?tab=oauth",old));
-        jdbc.update("UPDATE ad_account_binding SET reusable_at=? WHERE id=?",java.sql.Timestamp.from(Instant.now().minusSeconds(1)),old);
-        assertThrows(BizException.class,()->service.start(tenant,user,"/accounts?tab=oauth",old));
-        when(remote.exchangeToken(anyString(),anyString(),anyString())).thenReturn(new TokenBundle("recipient-access","recipient-refresh",Instant.now().plusSeconds(3600),Instant.now().plusSeconds(86400)));
-        when(remote.discover(eq("recipient-access"))).thenReturn(List.of(new AuthorizedAdvertiser(advertiser,"Target","ADVERTISER",null),new AuthorizedAdvertiser("991987","Not requested","ADVERTISER",null)));
-        var redirect=state(service.start(tenant,receiver,"/accounts?tab=oauth",old).url());
-        var result=service.callback(UUID.randomUUID().toString(),redirect);
-        assertTrue(result.ok(),result.error());
-        var view=service.view(result.sessionId(),tenant,receiver);
-        assertEquals(List.of(advertiser),view.accounts().stream().map(AuthorizedAdvertiser::advertiserId).toList());
-        assertEquals("COMPLETED",view.status());
-        String next=view.boundAccountIds().getFirst();
-        assertNotEquals(old,next);
-        assertEquals("recipient-access",credentials.getUsableCredential(tenant,new AccountId(next)).accessToken());
-        assertThrows(BizException.class,()->credentials.getUsableCredential(tenant,new AccountId(old)));
-    }
     @Test void concurrentRefreshCannotConsumeSameRefreshTokenTwice() throws Exception {
         String id=accountId(authorize().sessionId()); CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
         when(remote.refreshToken(anyString(),anyString(),anyString())).thenAnswer(call->{entered.countDown();assertTrue(release.await(10,TimeUnit.SECONDS));return new TokenBundle("rotated-access","rotated-refresh",Instant.now().plusSeconds(7200),Instant.now().plusSeconds(86400));});
@@ -182,7 +168,7 @@ class LiveQianchuanAuthorizationIT extends AbstractContainerIT {
     }
     @Test void accountDetailIncludesStoredIdentitiesAndAwemeAvatarButNeverCredentials() throws Exception {
         jdbc.update("INSERT INTO user_profile(user_id,nickname) VALUES(?,?)",user.value(),"绑定操作者");
-        when(remote.discover(anyString())).thenReturn(List.of(new AuthorizedAdvertiser("991001","真实店铺","CUSTOMER_ADMIN","88001")));
+        when(remote.discover(anyString())).thenReturn(List.of(new AuthorizedAdvertiser(advertiser,"真实店铺","CUSTOMER_ADMIN","88001")));
         when(remote.loadAwemes(anyString(),anyString())).thenReturn(List.of(new com.lynx.ad.modules.identity.domain.port.OauthTokenPort.AwemeDraft("77001","店铺抖音号","https://example.com/avatar.png",com.lynx.ad.modules.identity.domain.model.AwemeType.AUTHORIZED,false,"已授权抖音号")));
         String id=accountId(authorize().sessionId()); var info=queries.detail(tenant,new AccountId(id));
         assertEquals("fixture-qianchuan-app",info.appId());assertEquals(tenant.value(),info.tenantId());

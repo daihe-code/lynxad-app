@@ -299,7 +299,7 @@
           <article class="bg-deep-card">
             <span class="icon-tile reason-assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-ad-specialist"/></svg></span>
             <h3>您在 AI 时代的<br>专属投流助手</h3>
-            <p>集选品分析、素材制作、广告投放与数据复盘于一体，让一个人也能拥有团队般的投放能力。</p>
+            <p>集选品分析、素材制作、广告投放与数据复盘于一体，一个人也能完成投放全流程。</p>
           </article>
           <article class="bg-deep-card">
             <span class="icon-tile reason-creative"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-wand"/></svg></span>

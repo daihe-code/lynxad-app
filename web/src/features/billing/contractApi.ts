@@ -5,34 +5,32 @@ export type ContractSeries = 'PERSONAL' | 'TEAM';
 export interface ContractSku {
   code: string; name: string; series: ContractSeries; rank: number; monthFen: number; yearFen: number;
   standardMonthFen?: number;
-  monthlyPoints: number; accounts: number; members: number; spaces: number; monitoring: boolean;
+  monthlyPoints: number; accounts: number; spaces: number; monitoring: boolean;
   version: string; termsVersion: string;
 }
 export interface ContractQuote {
   id: string; sku: ContractSku; term: ContractTerm; action: 'START'|'UPGRADE'|'NEXT';
   amountFen: number; bonusPoints: number; startsAt?: string; endsAt?: string; expiresAt: string;
-  newTeamName?: string | null; fulfilledTeamId?: string | null;
   status: 'QUOTE'|'AWAITING_PAYMENT'|'PAYMENT_RECORDED'|'SCHEDULED'|'FULFILLED'|'REVIEW_REQUIRED'|'BLOCKED_CAPACITY'|'CANCEL_REQUESTED'|'REFUND_LOCKED'|'REFUNDED';
 }
 export interface SubscriptionContract {
   sku: ContractSku; term: ContractTerm; startsAt: string; endsAt: string; nextGrantAt?: string;
   monthsGranted: number; status: 'ACTIVE'|'SCHEDULED'|'BLOCKED_CAPACITY'; id: string; scheduledChange: boolean;
 }
-export interface RetentionChoice { accounts: string[]; members: string[]; spaces: string[] }
-export interface RetentionItem { id: string; name: string; required: boolean; memberId?: string; spaceId?: string }
-export interface RetentionOptions { target: ContractSku; accounts: RetentionItem[]; members: RetentionItem[]; spaces: RetentionItem[]; saved?: RetentionChoice }
+export interface RetentionChoice { accounts: string[]; spaces: string[] }
+export interface RetentionItem { id: string; name: string; required: boolean; spaceId?: string }
+export interface RetentionOptions { target: ContractSku; accounts: RetentionItem[]; spaces: RetentionItem[]; saved?: RetentionChoice }
 export interface ScheduledCancellation {
   orderId: string; requestedAt: string;
   status: 'PENDING'|'APPROVED'|'REJECTED'|'STALE'|'REFUND_PROCESSING'|'REFUND_REVIEW'|'REFUNDED';
 }
-export interface ContractState { trialEligible?: boolean; current?: SubscriptionContract; next?: SubscriptionContract; outstanding?: ContractQuote;
-  workspaceSeries?: ContractSeries; ownedTeamId?: string | null }
+export interface ContractState { trialEligible?: boolean; current?: SubscriptionContract; next?: SubscriptionContract; outstanding?: ContractQuote }
 const root = '/api/v1/billing/contracts';
 const quiet = { headers: { 'X-Quiet-Request': 'true' } };
 export const listContractSkus = () => apiGet<ContractSku[]>(root + '/catalog');
 export const getContracts = () => apiGet<ContractState>(root);
-export const quoteContract = (planCode: string,term: ContractTerm,signal?: AbortSignal,newTeamName?: string,retention?: RetentionChoice) =>
-  apiPost<ContractQuote>(root + '/quotes',{planCode,term,newTeamName,retention},{...quiet,signal});
+export const quoteContract = (planCode: string,term: ContractTerm,signal?: AbortSignal,retention?: RetentionChoice) =>
+  apiPost<ContractQuote>(root + '/quotes',{planCode,term,retention},{...quiet,signal});
 export const checkoutContract = (quote: ContractQuote) =>
   apiPost<OrderView>(root + '/quotes/'+encodeURIComponent(quote.id)+'/checkout',{termsVersion:quote.sku.termsVersion},quiet);
 export const getContractOrder = (id: string,signal?: AbortSignal) =>

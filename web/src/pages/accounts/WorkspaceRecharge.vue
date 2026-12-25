@@ -26,7 +26,7 @@
             <dl>
               <dt>{{ selectedOption.validityMonths }}个月有效</dt><dd>到账起{{ selectedOption.validityMonths }}个自然月；停订不暂停有效期。</dd>
               <dt>需有效订阅</dt><dd>停订期间不能使用；充值先抵欠分，实际以到账后可用积分为准。</dd>
-              <dt>仅增加积分</dt><dd>不增加广告账户和成员，不延长订阅期限。</dd>
+              <dt>仅增加积分</dt><dd>不增加广告账户名额，不延长订阅期限。</dd>
             </dl>
           </div>
         </template>

@@ -45,14 +45,8 @@ class BillingPayForbidIT extends AbstractContainerIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"planCode\":\"PROFESSIONAL\"}"));
         String orderId = order.path("data").path("orderId").asText();
-        JsonNode pay = BillingItSupport.json(
-                mapper,
-                mvc,
-                MockMvcRequestBuilders.post("/api/v1/billing/payments")
-                        .header("Authorization", "Bearer " + tokenA)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"orderId\":\"" + orderId + "\"}"));
-        String paymentId = pay.path("data").path("paymentId").asText();
+        JsonNode pay = BillingFlowHelper.prepare(mvc,mapper,tokenA,orderId);
+        String paymentId = pay.path("paymentId").asText();
 
         JsonNode noNonce = BillingItSupport.json(
                 mapper,

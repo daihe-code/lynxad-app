@@ -16,9 +16,9 @@ test('子账户即使有财务查看权限也没有充值入口', () => {
   }
 });
 
-test('只有主账户和团队管理员有成员管理入口', () => {
+test('旧角色和个人账户均无成员管理入口', () => {
   for (const role of ['OWNER', 'ADMIN', 'MEMBER', 'OPERATOR', 'VIEWER', 'FINANCE']) {
-    assert.equal(accountNavigationForRole(role).some(item => item.key === 'team'), ['OWNER', 'ADMIN'].includes(role));
+    assert.equal(accountNavigationForRole(role).some(item => item.key === 'team'), false);
   }
   assert.equal(accountNavigationForRole('ADMIN').some(item => item.key === 'billing'), false);
 });

@@ -91,13 +91,14 @@ class PaymentBillHistoryIT extends AbstractContainerIT {
         assertEquals(1,rows.size());
         assertEquals("PAID",rows.get(0).path("status").asText());
         assertEquals("MOCK",rows.get(0).path("method").asText());
+        // Adding a non-owner invalidates every session for this previously personal account.
         String finance=member(tenant,"13901009904",MemberRole.FINANCE);
         String operator=member(tenant,"13901009905",MemberRole.OPERATOR);
-        assertEquals(403,response(finance,"export").path("code").asInt());
-        assertEquals(403,response(operator,"history").path("code").asInt());
+        assertEquals(401,response(finance,"export").path("code").asInt());
+        assertEquals(401,response(operator,"history").path("code").asInt());
         jdbc.update("UPDATE tenant_member SET member_role='FINANCE' WHERE tenant_id=? AND member_role='OWNER'",tenant);
-        assertEquals(403,response(owner,"history").path("code").asInt());
-        assertEquals(403,response(owner,"export").path("code").asInt());
+        assertEquals(401,response(owner,"history").path("code").asInt());
+        assertEquals(401,response(owner,"export").path("code").asInt());
     }
 
     @Test void separatesRenewalQuotesFromPurchasesInHistoryAndExport() throws Exception {

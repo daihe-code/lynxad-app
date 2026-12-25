@@ -36,7 +36,7 @@ class LiveSmsGatewayTest {
     }
 
     @Test
-    void teamJoinAndClosureUseLoginTemplateWithOnlyTheCode() {
+    void loginAndClosureUseLoginTemplateWithOnlyTheCode() {
         var calls = new AtomicInteger();
         var gateway = new LiveSmsGateway(configured(), request -> {
             assertEquals(PHONE.value(), request.getPhoneNumbers());
@@ -47,7 +47,7 @@ class LiveSmsGatewayTest {
             return response("OK");
         });
 
-        gateway.sendTeamJoin(PHONE, "056031");
+        gateway.send(PHONE, "056031");
         gateway.sendClosure(PHONE, "003187");
         assertEquals(2, calls.get());
     }
@@ -59,12 +59,12 @@ class LiveSmsGatewayTest {
             throw new AssertionError("should not call provider");
         });
         assertEquals(1113, assertThrows(BizException.class, () -> gateway.send(PHONE, null)).code());
-        assertEquals(1113, assertThrows(BizException.class, () -> gateway.sendTeamJoin(PHONE, "12345")).code());
+        assertEquals(1113, assertThrows(BizException.class, () -> gateway.send(PHONE, "12345")).code());
         assertEquals(1113, assertThrows(BizException.class, () -> gateway.sendClosure(PHONE, "12345a")).code());
 
         properties.getSms().getLive().setTemplateCode("EMPTY");
         assertEquals(1114, assertThrows(BizException.class, () -> gateway.send(PHONE, "123456")).code());
-        assertEquals(1114, assertThrows(BizException.class, () -> gateway.sendTeamJoin(PHONE, "056031")).code());
+        assertEquals(1114, assertThrows(BizException.class, () -> gateway.send(PHONE, "056031")).code());
         assertEquals(1114, assertThrows(BizException.class, () -> gateway.sendClosure(PHONE, "003187")).code());
     }
 

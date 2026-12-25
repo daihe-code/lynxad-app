@@ -50,14 +50,6 @@ public class AuditQueryService {
 
     private static String authority(String type) {
         return switch (type == null ? "" : type) {
-            case "VIEW_TEAM_PLANS" -> "团队管理查看权限";
-            case "JOIN_SMS" -> "手机号、团队与角色专用验证";
-            case "OFFER_OWNERSHIP", "CANCEL_OWNERSHIP" -> "团队所有者权限";
-            case "ACCEPT_OWNERSHIP" -> "接收人本人确认";
-            case "UPDATE_MEMBER", "DISABLE_MEMBER", "RESTORE_MEMBER", "REMOVE_MEMBER" -> "团队成员管理权限";
-            case "STOP_ACCOUNT_SERVICE" -> "团队账户管理权限";
-            case "ACCOUNT_HANDOFF" -> "账户交接权限";
-            case "LEAVE_TEAM" -> "成员本人操作";
             case "GENERATION_TASK" -> "当前服务计费任务";
             case "OAUTH_ACCOUNT" -> "本人平台授权";
             case "USER" -> "本人身份验证";

@@ -18,9 +18,13 @@ public class WorkspaceAccess {
     public Membership member(String tenant,String user) {
         return jdbc.query("SELECT m.* FROM tenant_member m JOIN sys_tenant t ON t.id=m.tenant_id JOIN sys_user u ON u.id=m.user_id WHERE m.tenant_id=? AND m.user_id=? AND m.status='ACTIVE' AND t.status='ACTIVE' AND u.status='ACTIVE'",(r,i)->{
             var primary = MemberRole.valueOf(r.getString("member_role"));
-            return new Membership(r.getString("membership_id"),tenant,user,primary,r.getLong("permission_version"),
-                WorkspaceChildRoles.read(r.getString("child_roles"), primary));
-        },tenant,user).stream().findFirst().orElseThrow(()->new BizException(403,"工作空间成员身份已失效"));
+            return new Membership(r.getString("membership_id"),tenant,user,primary,r.getLong("permission_version"));
+        },tenant,user).stream().findFirst().orElseThrow(()->new BizException(403,"个人账户已失效，请重新登录"));
+    }
+    public void requirePersonal(Membership member) {
+        if (member.role()!=MemberRole.OWNER || !Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM sys_tenant t WHERE t.id=? AND "+PersonalAccountScope.PERSONAL+")",
+                Boolean.class,member.tenantId()))) throw new BizException(401,"请重新登录个人账户");
     }
     public Membership current() {return member(TenantContext.requireTenantId().value(),TenantContext.userId().value());}
     public record SessionMembership(String id, boolean previouslyLeft) {}
@@ -59,7 +63,7 @@ public class WorkspaceAccess {
                 "SELECT id FROM ad_account_binding WHERE tenant_id=? AND bound_user_id=?",String.class,tenant,principal.userId().value())));
     }
     public void requireReadableBinding(String tenant,String binding) {
-        if(!canReadBinding(tenant,binding))throw new BizException(403,"当前成员没有此广告账户的访问权限");
+        if(!canReadBinding(tenant,binding))throw new BizException(403,"当前账户没有此广告账户的访问权限");
     }
     public record ReportBinding(String boundUserId,long version,String status) {}
     /** A read-only account summary does not inherit the account's execution credentials. */
@@ -68,9 +72,9 @@ public class WorkspaceAccess {
                 SELECT bound_user_id,binding_version,status FROM ad_account_binding
                 WHERE tenant_id=? AND id=? AND status<>'RELEASED'
                 """,(r,i)->new ReportBinding(r.getString(1),r.getLong(2),r.getString(3)),member.tenantId(),id)
-                .stream().findFirst().orElseThrow(()->new BizException(403,"当前成员没有此广告账户的访问权限"));
+                .stream().findFirst().orElseThrow(()->new BizException(403,"当前账户没有此广告账户的访问权限"));
         if (member.role()!=MemberRole.OWNER && member.role()!=MemberRole.ADMIN && !member.userId().equals(binding.boundUserId()))
-            throw new BizException(403,"当前成员没有此广告账户的访问权限");
+            throw new BizException(403,"当前账户没有此广告账户的访问权限");
         return binding;
     }
     /** Tenant-wide legacy list APIs cannot safely expose another responsible user's resources. */
@@ -79,7 +83,7 @@ public class WorkspaceAccess {
     }
     public Membership require(MemberRole... roles) {
         var m=current();for(var role:roles)if(m.roles().contains(role))return m;
-        throw new BizException(403,"当前成员没有此操作权限");
+        throw new BizException(403,"当前账户没有此操作权限");
     }
     public boolean revoked(String session) {return session!=null&&jdbc.queryForObject("SELECT COUNT(*) FROM workspace_session_revocation WHERE session_id=? AND expires_at>CURRENT_TIMESTAMP",Integer.class,session)>0;}
 }

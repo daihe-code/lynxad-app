@@ -68,7 +68,8 @@ public class MpTenantRepository implements TenantRepository {
         TenantMemberPo mp = memberMapper.selectOne(
                 new LambdaQueryWrapper<TenantMemberPo>().eq(TenantMemberPo::getUserId, userId.value())
                         .eq(TenantMemberPo::getStatus,"ACTIVE")
-                        .inSql(TenantMemberPo::getTenantId,"SELECT id FROM sys_tenant WHERE status='ACTIVE'")
+                        .eq(TenantMemberPo::getMemberRole,"OWNER")
+                        .inSql(TenantMemberPo::getTenantId,com.lynx.ad.modules.tenant.application.PersonalAccountScope.PERSONAL_IDS)
                         .orderByAsc(TenantMemberPo::getCreatedAt,TenantMemberPo::getTenantId).last("limit 1"));
         if (mp == null) {
             return Optional.empty();

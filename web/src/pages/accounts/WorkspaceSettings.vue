@@ -6,22 +6,14 @@
           <span class="workspace-mark"><AccountIcon name="grid" /></span>
           <div class="workspace-identity">
             <h2 id="workspace-name">{{ overview.name }}</h2>
-            <el-tag v-if="roleLabel" class="workspace-role" effect="light" size="small">{{ roleLabel }}</el-tag>
           </div>
           <div class="workspace-quota">
             <AccountIcon name="douyin" />
             <span>千川账户</span>
             <strong>{{ overview.accountsUsed }} / {{ overview.accountLimit }}</strong>
           </div>
-          <el-button v-if="!isOwner" text type="danger" :disabled="teamBusy" @click="leave">退出团队</el-button>
-          <el-button v-else-if="overview.isTeam" text type="danger" @click="terminateOpen=true">终止团队</el-button>
         </header>
-        <div v-if="ownership" class="group-actions">
-          <span>{{ ownership.canAccept ? '你收到了团队所有权转让请求' : '所有权转让待接收人确认' }}</span>
-          <el-button v-if="ownership.canAccept" text type="primary" :disabled="teamBusy" @click="respondOwnership(true)">接受转让</el-button>
-          <el-button v-else text :disabled="teamBusy" @click="respondOwnership(false)">撤回转让</el-button>
-        </div>
-        <section v-if="overview.wallet || isOwner" class="wallet-grid" aria-label="工作空间积分">
+        <section v-if="overview.wallet || isOwner" class="wallet-grid" aria-label="个人积分">
           <div class="wallet-available">
             <div class="wallet-value">
               <span><AccountIcon name="wallet" />可用积分</span>
@@ -43,7 +35,7 @@
       <section class="acct-card" aria-labelledby="workspace-groups-heading">
         <header class="section-heading">
           <h2 id="workspace-groups-heading" class="acct-card__t">客户分组</h2>
-          <button v-if="canManage" type="button" class="workspace-add-group" @click="editClient()">
+          <button type="button" class="workspace-add-group" @click="editClient()">
             <AccountIcon name="plus" />新增分组
           </button>
         </header>
@@ -54,7 +46,7 @@
               <strong>{{ client.name }}</strong>
               <span v-if="client.is_default" class="group-default">默认</span>
             </div>
-            <div v-if="canManage" class="group-actions">
+            <div class="group-actions">
               <button type="button" @click="editClient(client)">重命名</button>
               <button v-if="!client.is_default" type="button" class="group-remove" @click="removeClient(client)">删除</button>
             </div>
@@ -66,7 +58,6 @@
       <section class="acct-card" aria-labelledby="workspace-bindings-heading">
         <header class="section-heading">
           <h2 id="workspace-bindings-heading" class="acct-card__t">账户绑定</h2>
-          <el-button v-if="overview.isTeam" text type="primary" @click="crossTeamOpen = true">跨团队交接</el-button>
         </header>
         <el-table :data="accounts" row-key="id" class="account-bindings" empty-text="暂无绑定的广告账户">
           <el-table-column label="广告账户" min-width="180">
@@ -78,7 +69,7 @@
           <el-table-column label="绑定状态" min-width="100">
             <template #default="{ row }">
               <el-tag size="small" effect="light" :type="bindingStatus[row.status]?.type || 'info'">
-                {{ row.cross_team_pending ? '跨团队交接中' : bindingStatus[row.status]?.label || row.status }}
+                {{ bindingStatus[row.status]?.label || row.status }}
               </el-tag>
               <span v-if="row.reusable_at && ['RELEASING', 'HANDOFF_PENDING'].includes(row.status)" class="binding-id">最早 {{ date(row.reusable_at) }}</span>
             </template>
@@ -100,13 +91,6 @@
               <span v-else>{{ overview.clientSpaces.find(client => client.id === row.client_space_id)?.name || '—' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" min-width="146">
-            <template #default="{ row }">
-              <span v-if="row.cross_team_pending">请到跨团队交接查看</span>
-              <el-button v-else-if="row.status === 'HANDOFF_PENDING' && row.handoff_membership_id === overview.membershipId" text type="primary" :disabled="teamBusy" @click="takeOver(row)">本人授权接手</el-button>
-              <el-button v-else-if="(['ACTIVE', 'MEMBER_SUSPENDED', 'RELEASING', 'HANDOFF_PENDING'].includes(row.status) && row.bound_user_id === user.me?.userId) || (isOwner && ['MEMBER_SUSPENDED', 'RELEASING', 'HANDOFF_PENDING'].includes(row.status))" text :disabled="teamBusy" @click="editHandoff(row)">{{ row.status === 'HANDOFF_PENDING' ? '变更接收人' : '交接账户' }}</el-button>
-            </template>
-          </el-table-column>
         </el-table>
       </section>
 
@@ -118,9 +102,6 @@
     </template>
     <el-button v-else-if="!loading" @click="load">重新加载</el-button>
     <PointBatchDetails v-if="batchesOpen && overview?.wallet" :key="overview.tenantId" :focus-batch="focusedBatch" @close="closeBatches" />
-    <WorkspaceTerminationModal v-if="terminateOpen && overview" :tenant="overview.tenantId" @close="terminateOpen=false" />
-    <CrossTeamHandoffs v-if="crossTeamOpen && overview?.isTeam" :key="overview.tenantId" :tenant-id="overview.tenantId"
-      :owner="isOwner" :accounts="accounts" @updated="load" @close="crossTeamOpen = false" />
     <el-dialog v-model="clientDialog" :title="editing ? '重命名分组' : '新增分组'" width="min(420px, calc(100vw - 32px))">
       <el-input v-model="clientName" maxlength="128" placeholder="分组名称" aria-label="分组名称" />
       <p v-if="clientError" class="field-error" role="alert">{{ clientError }}</p>
@@ -129,29 +110,10 @@
         <el-button type="primary" :loading="saving" @click="saveClient">保存</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="handoffOpen" title="账户交接 · 接收人重新授权" width="min(520px, calc(100vw - 32px))">
-      <dl v-if="handoffRow" class="av4-kv">
-        <div><dt>实际广告账户</dt><dd>{{ handoffRow.account_name }} · {{ handoffRow.advertiser_id }}</dd></div>
-        <div><dt>所属服务</dt><dd>{{ overview?.name }}</dd></div>
-        <div><dt>当前状态</dt><dd>{{ serviceState(handoffRow) }}</dd></div>
-        <div><dt>接收条件</dt><dd>具备本人平台操作权限，且符合当前团队名额</dd></div>
-      </dl>
-      <el-select v-model="recipient" placeholder="选择接收人" aria-label="选择接收人">
-        <el-option v-for="item of recipients" :key="item.membership_id" :value="item.membership_id" :label="item.nickname ? `${item.nickname} · ${item.phone}` : item.phone" />
-      </el-select>
-      <p class="av4-callout">发起后停止原绑定的新操作，核实在途请求。不会自动暂停已有投放，保护期结束后由接收人使用自己的千川账号授权，不继承原授权。</p>
-      <template #footer>
-        <el-button @click="handoffOpen = false">取消</el-button>
-        <el-button type="primary" :disabled="!recipient" :loading="teamBusy" @click="saveHandoff">确认交接</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 <script setup lang="ts">
-import WorkspaceTerminationModal from './WorkspaceTerminationModal.vue';
-import CrossTeamHandoffs from './CrossTeamHandoffs.vue';
 import { computed, onMounted, ref, watch } from 'vue';
-import { serviceState } from '@/features/tenant/accountBindingDisplay';
 import { useRoute, useRouter } from 'vue-router';
 import { isPointBatchId } from '@/features/tenant/inboxPresentation';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -163,13 +125,9 @@ import AccountIcon from './AccountIcon.vue';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
 import { getGenerationAccess, pointsBalanceWarning } from '@/features/billing/billingApi';
 import { requestFailure } from '@/api/apiErrors';
-import { oauthUrl } from '@/features/identity/oauthApi';
-import { workspaceOverview, workspaceAccounts, workspacePointHistory, saveClientSpace, deleteClientSpace, assignClientSpace, workspaceAccountLabel,
-  pendingOwnership, acceptOwnership, cancelOwnership, leaveTeam, handoffRecipients, requestHandoff,
-  type PendingOwnership, type HandoffRecipient, type WorkspaceOverview, type AccountBinding, type ClientSpace } from '@/features/tenant/workspaceApi';
+import { workspaceOverview, workspaceAccounts, workspacePointHistory, saveClientSpace, deleteClientSpace, assignClientSpace,
+  type WorkspaceOverview, type AccountBinding, type ClientSpace } from '@/features/tenant/workspaceApi';
 const user = useUserStore(), overview = ref<WorkspaceOverview>(), accounts = ref<AccountBinding[]>([]), loading = ref(true);
-const terminateOpen = ref(false);
-const crossTeamOpen = ref(false);
 const route=useRoute(),router=useRouter();
 const batchesOpen = ref(false);
 const focusedBatch=computed(()=>isPointBatchId(route.query.pointBatch)?route.query.pointBatch:undefined);
@@ -180,65 +138,17 @@ function closeBatches(){
 }
 const ledgerRefresh = ref(0);
 const isOwner = computed(() => overview.value?.role === 'OWNER');
-const roleLabel = computed(() => workspaceAccountLabel(overview.value?.role));
-const canManage = computed(() => ['OWNER', 'ADMIN'].includes(overview.value?.role || ''));
 const bindingStatus: Record<string, { label: string; type: 'success' | 'warning' | 'info' }> = {
   ACTIVE: { label: '已绑定', type: 'success' },
   REVIEW_REQUIRED: { label: '待核验', type: 'warning' },
   MEMBER_SUSPENDED: { label: '待本人重新授权', type: 'warning' },
-  HANDOFF_PENDING: { label: '待交接', type: 'warning' },
+  HANDOFF_PENDING: { label: '待处理', type: 'warning' },
   RELEASING: { label: '解绑保护期', type: 'warning' },
   RELEASED: { label: '已解绑', type: 'info' },
 };
 const number = (value: number) => Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 4 });
 const pointsWarning = ref('');
 const date = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-const ownership = ref<PendingOwnership | null>(null), teamBusy = ref(false);
-const handoffOpen = ref(false), recipient = ref(''), handoffRow = ref<AccountBinding>(), recipients = ref<HandoffRecipient[]>([]);
-async function leave() {
-  try { await ElMessageBox.confirm('退出后将立即失去当前团队的操作权限。已有千川投放不会自动暂停。', '退出团队', { type: 'warning', confirmButtonText: '确认退出' }); } catch { return; }
-  teamBusy.value = true;
-  try { await leaveTeam(); await user.logout(); window.location.replace('/login'); }
-  catch (error) { ElMessage.error(requestFailure(error).message); }
-  finally { teamBusy.value = false; }
-}
-async function respondOwnership(accept: boolean) {
-  if (!ownership.value) return;
-  const id = ownership.value.id;
-  if (accept) {
-    try { await ElMessageBox.confirm('接受后你将成为当前团队所有者，已有账务、账户绑定和投放不变。', '接受所有权', { type: 'warning' }); } catch { return; }
-  }
-  teamBusy.value = true;
-  try { if (accept) { await acceptOwnership(id); await user.loadMe(); } else await cancelOwnership(id); await load(); }
-  catch (error) { ElMessage.error(requestFailure(error).message); }
-  finally { teamBusy.value = false; }
-}
-async function editHandoff(row: AccountBinding) {
-  teamBusy.value = true;
-  try {
-    recipients.value = (await handoffRecipients()).filter(item => item.user_id !== row.bound_user_id);
-    if (!recipients.value.length) { ElMessage.info('当前团队没有可接手的成员'); return; }
-    recipient.value = row.handoff_membership_id || ''; handoffRow.value = row; handoffOpen.value = true;
-  } catch (error) { ElMessage.error(requestFailure(error).message); }
-  finally { teamBusy.value = false; }
-}
-async function saveHandoff() {
-  if (!handoffRow.value || !recipient.value) return;
-  teamBusy.value = true;
-  try { await requestHandoff(handoffRow.value.id, recipient.value); handoffOpen.value = false; await load(); }
-  catch (error) { ElMessage.error(requestFailure(error).message); }
-  finally { teamBusy.value = false; }
-}
-async function takeOver(row: AccountBinding) {
-  teamBusy.value = true;
-  try {
-    const { url } = await oauthUrl('QIANCHUAN', '/accounts?tab=oauth', row.id);
-    const destination = new URL(url);
-    if (destination.protocol !== 'https:' || destination.hostname !== 'qianchuan.jinritemai.com') throw new Error('千川授权链接无效');
-    window.location.assign(destination.href);
-  } catch (error) { ElMessage.error(requestFailure(error).message); }
-  finally { teamBusy.value = false; }
-}
 async function load() {
   loading.value = true;
   try {
@@ -251,7 +161,7 @@ async function load() {
     } else {
       pointsWarning.value = '';
     }
-    [accounts.value, ownership.value] = await Promise.all([workspaceAccounts(), pendingOwnership().catch(() => null)]);
+    accounts.value = await workspaceAccounts();
   } finally {
     loading.value = false;
   }

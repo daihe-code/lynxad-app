@@ -92,7 +92,7 @@ import { pointStatuses,pointTaskAccount,pointTaskTime,pointTaskTypes } from '@/f
 const props=defineProps<{ task?: PointTaskRow; focusBatch?: string }>();
 const emit=defineEmits<{ close: [] }>();
 const user=useUserStore();
-const principal=()=>[user.me?.tenantId,user.me?.userId,user.me?.memberRole,user.me?.memberRoles?.join(',')].join('/');
+const principal=()=>[user.me?.tenantId,user.me?.userId,user.me?.memberRole].join('/');
 const wallet=ref<WalletBatches>(),detail=ref<PointTaskBatches>(),loading=ref(true),error=ref('');
 const walletList=ref<HTMLElement>();
 const count=(value?:string|null)=>value?.replace(/^\d+/,whole=>whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')) ?? '—';

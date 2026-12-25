@@ -12,17 +12,6 @@ public class WorkspaceTerminationController {
     private final WorkspaceTerminationService service;
     public WorkspaceTerminationController(WorkspaceTerminationService service) {this.service=service;}
 
-    @GetMapping("/api/v1/tenant/workspaces/{tenant}/termination/preview")
-    public ResponseEntity<ApiResponse<WorkspaceTerminationService.Preview>> preview(@PathVariable String tenant) {
-        return response(service.preview(tenant));
-    }
-    @PostMapping("/api/v1/tenant/workspaces/{tenant}/termination")
-    public ResponseEntity<ApiResponse<WorkspaceTerminationService.Receipt>> confirm(@PathVariable String tenant,@RequestBody Confirm body) {
-        return response(service.confirm(tenant,body.teamName(),body.affectedMembers(),Boolean.TRUE.equals(body.confirmed())));
-    }
-    @GetMapping("/api/v1/tenant/workspaces/{tenant}/termination")
-    public ResponseEntity<ApiResponse<WorkspaceTerminationService.Receipt>> current(@PathVariable String tenant) {return response(service.current(tenant));}
-
     @GetMapping("/api/v1/tenant/team-termination/{id}/progress")
     public ResponseEntity<ApiResponse<WorkspaceTerminationService.Progress>> progress(@PathVariable String id,
             @RequestHeader(value="X-Termination-Receipt",required=false) String receipt) {return response(service.progress(id,receipt));}
@@ -34,7 +23,6 @@ public class WorkspaceTerminationController {
         return response(service.recordReview(tenant,body.reference()));
     }
 
-    public record Confirm(String teamName,Integer affectedMembers,Boolean confirmed) {}
     public record Review(String reference) {}
     private static <T> ResponseEntity<ApiResponse<T>> response(T result) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(result));

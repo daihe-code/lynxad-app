@@ -3,7 +3,6 @@ package com.lynx.ad.modules.tenant.api;
 import com.lynx.ad.common.api.ApiResponse;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.tenant.application.AccountClosureService;
-import java.util.List;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -45,21 +44,10 @@ public class AccountClosureController {
         return noStore(service.readReceipt(id,receipt));
     }
 
-    @GetMapping("/approvals")
-    public ResponseEntity<ApiResponse<List<AccountClosureService.Approval>>> approvals() { return noStore(service.approvals()); }
-
-    @PostMapping("/{id}/decision")
-    public ResponseEntity<ApiResponse<Void>> decide(@PathVariable String id,@RequestBody Decision body) {
-        if (body.approve()==null) throw new BizException(400,"请选择审批结果");
-        service.decide(id,body.approve());
-        return noStore(null);
-    }
-
     public record ScopeConfirmation(String scopeRevision) {}
     public record Submit(String code,Boolean confirmed) {
         @Override public String toString() { return "AccountClosureSubmit[confirmed=" + confirmed + "]"; }
     }
-    public record Decision(Boolean approve) {}
     private static <T> ResponseEntity<ApiResponse<T>> noStore(T value) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(value));
     }

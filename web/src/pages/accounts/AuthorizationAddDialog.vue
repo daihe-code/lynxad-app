@@ -1,7 +1,7 @@
 <template>
   <AccountModal class="authorization-add-modal" :class="{ 'authorization-add-modal--guide': guideOpen }" :title="guideOpen ? '查看授权页面操作示例' : '绑定我的广告账户 · 1/3'" expanded :busy="busy" @close="emit('close')">
     <form v-if="!guideOpen" :id="formId" class="add-authorization" @submit.prevent="emit('authorize', false)">
-      <p class="add-intro">{{ accountServiceName(!!user.me?.teamWorkspace,user.me?.tenantName,user.me?.nickname) }} · {{ user.me?.nickname || '本人' }} 自行绑定</p>
+      <p class="add-intro">{{ accountServiceName(user.me?.tenantName,user.me?.nickname) }} · {{ user.me?.nickname || '本人' }} 自行绑定</p>
       <p class="add-intro">授权后，我就能为你的账户生成投放素材、持续盯盘并提供优化建议，发现投放异常时及时提醒你。</p>
 
       <div v-if="overview && overview.accountLimit>0" class="av4-callout" :class="{'av4-callout--warn':overview.accountsUsed>=overview.accountLimit}">
@@ -22,7 +22,7 @@
       <div class="av4-callout">
         <div><strong>平台身份路径</strong>
           <p>请使用本人有权操作的千川身份授权。直投、代理投放等账户按平台实际返回的授权路径选择。</p>
-          <p>{{ user.me?.teamWorkspace?'占用团队账户名额，共享团队积分。所有者和管理员可查看业务，不能代你投放。':'占用个人账户名额，使用个人服务积分。同一广告账户不能与团队重复绑定。' }}</p>
+          <p>占用个人广告账户名额，使用个人服务积分。</p>
         </div>
       </div>
       <section class="add-benefits" aria-labelledby="add-benefits-title">

@@ -36,11 +36,12 @@ public class AdminUserQuery {
             """;
     private static final String JOIN = USER_SOURCE + """
              LEFT JOIN user_profile p ON p.user_id=u.id
-             LEFT JOIN tenant_member m ON m.user_id=u.id AND m.status<>'REMOVED' AND u.status<>'DELETED'
+             LEFT JOIN tenant_member m ON m.user_id=u.id AND m.status='ACTIVE' AND m.member_role='OWNER' AND u.status<>'DELETED'
+                AND m.tenant_id IN (%s)
              LEFT JOIN sys_tenant t ON t.id=m.tenant_id AND t.status='ACTIVE'
              LEFT JOIN billing_subscription s ON s.tenant_id=t.id
              LEFT JOIN billing_trial b ON b.tenant_id=t.id
-            """;
+            """.formatted(com.lynx.ad.modules.tenant.application.PersonalAccountScope.PERSONAL_IDS);
     private static final String FORMER_ACCOUNTS = """
              FROM tenant_member fm JOIN sys_tenant ft ON ft.id=fm.tenant_id
              WHERE fm.status='REMOVED'

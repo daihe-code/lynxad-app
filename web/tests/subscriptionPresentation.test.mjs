@@ -18,40 +18,32 @@ const e2 = sku('E2', 'TEAM', 2, '团队高阶版', 649900, 450000, 10, 5, 10);
 const e3 = sku('E3', 'TEAM', 3, '团队尊享版', 1199900, 850000, 25, 10, 25);
 const catalog = [e2, p3, p1, e3, p2, e1, p0];
 
-test('个人包月四档、团队包月三档以目录为准，切换系列不改价格或排序', () => {
-  const personal = seriesPlans(catalog, 'PERSONAL');
-  const team = seriesPlans(catalog, 'TEAM');
+test('旧目录中的团队档位和错标系列不会进入个人购买列表', () => {
+  const personal = seriesPlans([...catalog,{...e2,series:'PERSONAL'},{...p1,series:'TEAM'}]);
   assert.deepEqual(personal.map(row => row.code), ['P0', 'P1', 'P2', 'P3']);
-  assert.deepEqual(team.map(row => row.code), ['E1', 'E2', 'E3']);
+  assert.equal(personal.length,4);
   assert.deepEqual(personal.map(row => planPrice(row, 'MONTH').headline), ['¥199.00', '¥899.00', '¥2,499.00', '¥6,999.00']);
-  assert.deepEqual(team.map(row => planPrice(row, 'MONTH').headline), ['¥3,499.00', '¥6,499.00', '¥11,999.00']);
   assert.equal(planPrice(e2, 'MONTH').payment, '按月支付');
   assert.equal(catalog[0], e2);
 });
 
-test('个人与团队包年都区分折合月价与实付年费，折扣来自目录', () => {
-  const options = [['PERSONAL', ['¥2,268.60', '¥10,248.60', '¥28,488.60', '¥79,788.60']],
-    ['TEAM', ['¥39,888.60', '¥74,088.60', '¥136,788.60']]];
-  for (const [series, totals] of options) {
-    const rows = seriesPlans(catalog, series);
+test('个人包年区分折合月价与实付年费，折扣来自目录', () => {
+  const totals=['¥2,268.60','¥10,248.60','¥28,488.60','¥79,788.60'];
+  const rows=seriesPlans(catalog);
     assert.deepEqual(rows.map(row => planPrice(row, 'YEAR').payment), totals.map(total => '一次支付 ' + total + ' / 年'));
     assert.equal(annualSavings(rows), 5);
-  }
   assert.deepEqual(planPrice(p1, 'YEAR'), { headline: '¥854.05', unit: '/月（折合）', payment: '一次支付 ¥10,248.60 / 年' });
   assert.equal(planPrice(e2, 'YEAR').headline, '¥6,174.05');
   assert.equal(annualSavings([e2, {...e3, yearFen: e3.monthFen * 12}]), undefined);
   assert.equal(annualSavings([]), undefined);
 });
 
-test('权益表不造示例额度，团队显示客户空间，不添加智能分析次数', () => {
-  const personal = benefitRows('PERSONAL', seriesPlans(catalog, 'PERSONAL'));
-  const team = benefitRows('TEAM', seriesPlans(catalog, 'TEAM'));
+test('权益表使用个人目录且不显示成员名额', () => {
+  const personal = benefitRows(seriesPlans(catalog));
   assert.deepEqual(personal[0].values, ['11,000', '35,000', '200,000', '600,000']);
   assert.deepEqual(personal.at(-1).values, ['不包含', '包含', '包含', '包含']);
   assert.equal(personal.some(row => row.label === '客户空间'), false);
-  assert.deepEqual(team.find(row => row.label === '成员名额（含所有者）').values, ['3 人', '5 人', '10 人']);
-  assert.deepEqual(team.find(row => row.label === '客户空间').values, ['5 个', '10 个', '25 个']);
-  assert.equal(team.some(row => /智能分析/.test(row.label)), false);
+  assert.equal(personal.some(row => /成员|智能分析|团队/.test(row.label)), false);
   assert.equal(formatCount(0), '0');
   assert.equal(formatCount(undefined), '—');
 });
@@ -70,8 +62,8 @@ test('四种卡片状态使用目录实付、折合月价和真实比较价，�
 });
 
 test('选择按钮标识目标套餐，续订、升级或下期生效由实际报价决定', () => {
-  assert.deepEqual([p0,p1,p2,p3,e1,e2,e3].map(planAction),
-    ['购买7天体验','选择入门版','选择专业版','选择高阶版','选择标准版','选择高阶版','选择尊享版']);
+  assert.deepEqual(seriesPlans(catalog).map(planAction),
+    ['购买7天体验','选择入门版','选择专业版','选择高阶版']);
   for (const [current, higher] of [[p2, p3], [e2, e3]]) {
     const state = { workspaceSeries: current.series, current: { sku: current, term: 'MONTH' } };
     assert.equal(currentTier(state, current), true);
@@ -91,8 +83,8 @@ test('套餐按钮按周期打开所选报价，待付原单独立处理且不�
   const checkout = readFileSync(new URL('../src/pages/subscription/UnifiedCheckout.vue', import.meta.url), 'utf8');
   assert.match(source, /:preview-only="!!pendingOrder && !checkoutOrder"/);
   assert.match(source, /@view-pending="openPending\(false\)"/);
-  assert.match(checkout, /canAgree=computed\(\(\)=>!previewOnly\.value/);
-  assert.match(checkout, /if\(previewOnly\.value\|\|!agreed\.value/);
+  assert.match(checkout, /canAgree=computed\(\(\)=>!retired\.value && !previewOnly\.value/);
+  assert.match(checkout, /if\(retired\.value\|\|previewOnly\.value\|\|!agreed\.value/);
   assert.match(source, /<PaymentBills v-if="canManage"/);
   assert.match(source, /workspace\?\.wallet\?\.available/);
   assert.match(source, /agreement\.current\?\.nextGrantAt/);

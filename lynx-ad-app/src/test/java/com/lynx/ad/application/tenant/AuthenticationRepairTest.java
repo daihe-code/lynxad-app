@@ -26,7 +26,7 @@ class AuthenticationRepairTest {
     final OtpStore otp = mock(OtpStore.class);
     final PasswordHasher hasher = mock(PasswordHasher.class);
     final AuthCommandService auth = new AuthCommandService(otp, mock(SmsGateway.class), users,
-            mock(TenantRepository.class), mock(InvitationStore.class), hasher,
+            hasher,
             mock(JwtService.class), new LynxAdProperties(), mock(AuditRecorder.class),
             mock(PasswordLoginGuard.class), mock(AccountInitializationService.class), mock(PhoneAccess.class));
 
@@ -123,8 +123,8 @@ class AuthenticationRepairTest {
         JwtService jwt = new JwtService(new LynxAdProperties(), users);
         var initialization = mock(AccountInitializationService.class);
         when(initialization.initialize(id)).thenReturn(Tenant.createForFirstOnboarding(id, "Race fixture"));
-        var commands = new AuthCommandService(otp, mock(SmsGateway.class), users, mock(TenantRepository.class),
-                mock(InvitationStore.class), hasher, jwt, new LynxAdProperties(), mock(AuditRecorder.class),
+        var commands = new AuthCommandService(otp, mock(SmsGateway.class), users,
+                hasher, jwt, new LynxAdProperties(), mock(AuditRecorder.class),
                 mock(PasswordLoginGuard.class), initialization, mock(PhoneAccess.class));
         assertEquals(1101, assertThrows(BizException.class,
                 () -> commands.passwordLogin(phone, "OldPassword123")).code());

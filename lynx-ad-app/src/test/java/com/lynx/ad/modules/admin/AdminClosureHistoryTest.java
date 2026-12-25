@@ -28,7 +28,7 @@ class AdminClosureHistoryTest {
                 INSERT INTO platform_phone_access VALUES ('13900000001',TRUE);
                 CREATE TABLE user_profile(user_id VARCHAR,nickname VARCHAR,company_name VARCHAR,email VARCHAR,industry VARCHAR,
                     avatar_url VARCHAR,company_scale VARCHAR,position VARCHAR,monthly_budget VARCHAR,ad_experience VARCHAR,core_demand VARCHAR,completed_at TIMESTAMP);
-                CREATE TABLE sys_tenant(id VARCHAR PRIMARY KEY,name VARCHAR,status VARCHAR);
+                CREATE TABLE sys_tenant(id VARCHAR PRIMARY KEY,name VARCHAR,status VARCHAR,workspace_kind VARCHAR);
                 CREATE TABLE tenant_member(user_id VARCHAR,tenant_id VARCHAR,status VARCHAR,member_role VARCHAR);
                 CREATE TABLE billing_subscription(tenant_id VARCHAR,status VARCHAR,plan_code VARCHAR,period_end TIMESTAMP);
                 CREATE TABLE billing_trial(tenant_id VARCHAR,expires_at TIMESTAMP);
@@ -54,7 +54,7 @@ class AdminClosureHistoryTest {
                     ('d','pending','PENDING_APPROVAL',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
                 INSERT INTO user_profile(user_id,nickname,company_name) VALUES('closed','老用户','青山公司');
                 INSERT INTO user_login_record VALUES('closed','SUCCESS','2026-01-31 01:00:00+00'),('closed','FAILURE',CURRENT_TIMESTAMP);
-                INSERT INTO sys_tenant VALUES ('one','旧店甲','ACTIVE'),('two','旧店乙','ACTIVE');
+                INSERT INTO sys_tenant(id,name,status) VALUES ('one','旧店甲','ACTIVE'),('two','旧店乙','ACTIVE');
                 INSERT INTO tenant_member VALUES ('closed','one','REMOVED','OWNER'),('closed','two','REMOVED','ADMIN');
                 INSERT INTO billing_trial VALUES('one',TIMESTAMP '2099-01-01 00:00:00');
                 """);

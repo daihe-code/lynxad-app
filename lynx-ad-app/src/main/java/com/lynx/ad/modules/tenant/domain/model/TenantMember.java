@@ -27,8 +27,4 @@ public class TenantMember {
     public Instant joinedAt() {
         return joinedAt;
     }
-
-    public boolean canInvite() {
-        return role == MemberRole.OWNER;
-    }
 }

@@ -104,7 +104,7 @@ class AccountClosureIT extends AbstractContainerIT {
         assertEquals("COMPLETED",data(progress(id,key)).path("status").asText());
     }
 
-    @Test void twoTeamsAreNotifiedWithoutApprovalAndNoticesArePrivateWithoutChangingExistingDelivery() throws Exception {
+    @Test void legacyRelationshipsDoNotExposeNoticesOrChangeExistingDelivery() throws Exception {
         var applicant = user("13900009021");
         var firstOwner = user("13900009022");
         var admin = user("13900009023");
@@ -119,7 +119,7 @@ class AccountClosureIT extends AbstractContainerIT {
         member(applicant,second,MemberRole.ADMIN);
         member(secondOwner,second,MemberRole.OWNER);
         member(admin,second,MemberRole.ADMIN);
-        String applicantToken=token(applicant,first,MemberRole.MEMBER);
+        String applicantToken=personalToken(applicant);
         String ownerToken=token(firstOwner,first,MemberRole.OWNER);
         String adminFirstToken=token(admin,first,MemberRole.ADMIN);
         String adminSecondToken=token(admin,second,MemberRole.ADMIN);
@@ -131,20 +131,10 @@ class AccountClosureIT extends AbstractContainerIT {
 
         var receipt=started(applicantToken,preview(applicantToken));
         String id=receipt.path("progress").path("id").asText(), key=receipt.path("receipt").asText();
-        assertEquals(4,noticeCount(id)); // owner + admin in each team
-        assertEquals(0,closureNotices(otherToken).size());
-        assertEquals(0,closureNotices(applicantToken).size());
-        var firstNotice=closureNotices(ownerToken).getFirst();
-        assertEquals("成员发起账号注销",firstNotice.path("title").asText());
-        assertEquals(1001,call(post(NOTICES+"/"+firstNotice.path("id").asText()+"/read"),adminFirstToken,null).path("code").asInt());
-        data(call(post(NOTICES+"/"+firstNotice.path("id").asText()+"/read"),ownerToken,null));
-        assertFalse(closureNotices(ownerToken).getFirst().path("unread").asBoolean());
-        assertTrue(closureNotices(adminFirstToken).getFirst().path("unread").asBoolean());
-
+        assertEquals(0,noticeCount(id));
+        for (String old : java.util.List.of(adminSecondToken,otherToken,ownerToken,adminFirstToken,secondOwnerToken))
+            assertEquals(401,call(get(NOTICES),old,null).path("code").asInt());
         String code=sent("13900009021");
-        assertEquals(0,data(call(get(ROOT+"/approvals"),adminSecondToken,null)).size());
-        for (String reviewer : java.util.List.of(adminSecondToken,otherToken,ownerToken,adminFirstToken,secondOwnerToken))
-            assertEquals(403,decide(reviewer,id,true).path("code").asInt());
         assertEquals("ACTIVE",userStatus(applicant));
         assertEquals("ACTIVE",bindingStatus(binding));
         var result=data(submit(applicantToken,id,code,true));
@@ -156,10 +146,7 @@ class AccountClosureIT extends AbstractContainerIT {
         assertEquals("ACTIVE",bindingStatus(untouched));
         assertEquals("delivering",jdbc.queryForObject("SELECT status FROM ad_plan WHERE id=?",String.class,plan));
         assertEquals("8921",jdbc.queryForObject("SELECT qc_plan_id FROM ad_plan WHERE id=?",String.class,plan));
-        assertEquals(8,noticeCount(id));
-        assertEquals("成员已完成账号注销",closureNotices(ownerToken).getFirst().path("title").asText());
-        jdbc.update("UPDATE tenant_member SET member_role='MEMBER' WHERE tenant_id=? AND user_id=?",first.value(),admin.value());
-        assertEquals(0,closureNotices(adminFirstToken).size());
+        assertEquals(0,noticeCount(id));
     }
 
     @Test void teamOwnerCannotSendAndChangedScopeCannotReleaseAnAlreadyVerifiedCase() throws Exception {
@@ -172,7 +159,7 @@ class AccountClosureIT extends AbstractContainerIT {
         member(applicant,joined,MemberRole.MEMBER);
         member(applicant,owned,MemberRole.OWNER);
         member(teammate,owned,MemberRole.MEMBER);
-        String token=token(applicant,joined,MemberRole.MEMBER);
+        String token=personalToken(applicant);
         assertEquals(409,call(post(ROOT+"/send"),token,Map.of("scopeRevision",preview(token))).path("code").asInt());
         verifyNoInteractions(sms);
         jdbc.update("UPDATE tenant_member SET member_role='ADMIN' WHERE user_id=? AND tenant_id=?",applicant.value(),owned.value());
@@ -184,7 +171,7 @@ class AccountClosureIT extends AbstractContainerIT {
         assertEquals("STALE",data(submit(token,id,sent("13900009031"),true)).path("status").asText());
         assertEquals("STALE",data(progress(id,key)).path("status").asText());
         assertEquals("ACTIVE",userStatus(applicant));
-        assertEquals(2,noticeCount(id));
+        assertEquals(0,noticeCount(id));
     }
 
     @Test void expiredAndExhaustedChallengesCannotCompleteAndResendDoesNotDuplicateTheStartNotice() throws Exception {
@@ -193,7 +180,7 @@ class AccountClosureIT extends AbstractContainerIT {
         var team=tenant();
         member(applicant,team,MemberRole.MEMBER);
         member(owner,team,MemberRole.OWNER);
-        String token=token(applicant,team,MemberRole.MEMBER);
+        String token=personalToken(applicant);
         String revision=preview(token);
         var receipt=started(token,revision);
         String id=receipt.path("progress").path("id").asText();
@@ -204,7 +191,7 @@ class AccountClosureIT extends AbstractContainerIT {
         var fresh=started(token,revision);
         assertEquals(id,fresh.path("progress").path("id").asText());
         assertEquals(receipt.path("receipt"),fresh.path("receipt"));
-        assertEquals(1,noticeCount(id));
+        assertEquals(0,noticeCount(id));
         var capture=ArgumentCaptor.forClass(String.class);
         verify(sms,times(2)).sendClosure(eq(new PhoneNumber("13900009041")),capture.capture());
         String valid=capture.getValue(), invalid=valid.equals("123456") ? "234567" : "123456";
@@ -215,7 +202,7 @@ class AccountClosureIT extends AbstractContainerIT {
         assertEquals("CANCELLED",data(progress(id,receipt.path("receipt").asText())).path("status").asText());
     }
 
-    @Test void managerCannotRejectAndTheTeamJoinChallengeCannotVerifyClosure() throws Exception {
+    @Test void anotherAccountAndLegacyChallengeCannotVerifyClosure() throws Exception {
         String phone="13900009051";
         var applicant=user(phone);
         var owner=user("13900009052");
@@ -224,7 +211,7 @@ class AccountClosureIT extends AbstractContainerIT {
         member(applicant,team,MemberRole.MEMBER);
         member(owner,team,MemberRole.OWNER);
         member(owner,unrelated,MemberRole.OWNER);
-        String own=token(applicant,team,MemberRole.MEMBER), reviewer=token(owner,team,MemberRole.OWNER);
+        String own=personalToken(applicant), reviewer=token(owner,team,MemberRole.OWNER);
         String reviewerOther=token(owner,unrelated,MemberRole.OWNER);
         var receipt=started(own,preview(own));
         String id=receipt.path("progress").path("id").asText(), key=receipt.path("receipt").asText();
@@ -238,12 +225,12 @@ class AccountClosureIT extends AbstractContainerIT {
                 VALUES(?,?,?,?,0,?,'MEMBER',?,'SENT',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+interval '5 minutes')
                 """,joinId,unrelated.value(),owner.value(),managerMembership,phone,hashes.hash(joinId+":"+joinCode));
         assertEquals(400,submit(own,id,joinCode,true).path("code").asInt());
-        assertEquals(403,decide(reviewerOther,id,true).path("code").asInt());
-        assertEquals(403,decide(reviewer,id,false).path("code").asInt());
+        assertEquals(403,submit(reviewerOther,id,code,true).path("code").asInt());
+        assertEquals(401,submit(reviewer,id,code,true).path("code").asInt());
         assertEquals("STARTED",data(progress(id,key)).path("status").asText());
         assertEquals("ACTIVE",userStatus(applicant));
-        assertEquals(403,decide(reviewer,id,true).path("code").asInt());
-        assertEquals(1,noticeCount(id));
+        assertEquals(401,submit(reviewer,id,code,true).path("code").asInt());
+        assertEquals(0,noticeCount(id));
     }
 
     private String preview(String token) throws Exception { return data(call(get(ROOT+"-preview"),token,null)).path("scopeRevision").asText(); }
@@ -261,16 +248,13 @@ class AccountClosureIT extends AbstractContainerIT {
         return data(call(post("/api/v1/tenant/auth/sms/login"),null,Map.of("phone",phone,"code",code.getValue())))
                 .path("token").asText();
     }
-    private JsonNode decide(String token,String id,boolean approve) throws Exception {
-        return call(post(ROOT+"/"+id+"/decision"),token,Map.of("approve",approve));
+    private String personalToken(UserId applicant) {
+        var personal=tenant();
+        member(applicant,personal,MemberRole.OWNER);
+        return token(applicant,personal,MemberRole.OWNER);
     }
     private JsonNode progress(String id,String receipt) throws Exception {
         return call(get(ROOT+"/"+id+"/progress").header("X-Closure-Receipt",receipt),null,null);
-    }
-    private java.util.List<JsonNode> closureNotices(String token) throws Exception {
-        var list=new java.util.ArrayList<JsonNode>();
-        data(call(get(NOTICES),token,null)).forEach(n -> { if ("ACCOUNT_CLOSURE".equals(n.path("bizType").asText())) list.add(n); });
-        return list;
     }
     private String sent(String phone) {
         var code=ArgumentCaptor.forClass(String.class);

@@ -6,7 +6,6 @@ export interface PlanItem {
   listPriceFen: number;
   listPriceYuan: number;
   adAccountLimit: number;
-  childAccountLimit: number;
   periodPoints: number;
   suitableFor: string;
   benefits: string[];

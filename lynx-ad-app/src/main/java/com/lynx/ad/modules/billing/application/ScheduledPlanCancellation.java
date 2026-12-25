@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.tenant.application.WorkspaceFoundation;
-import com.lynx.ad.modules.tenant.application.WorkspaceTeamIdentity;
+import com.lynx.ad.modules.tenant.application.PersonalAccountScope;
 import java.io.IOException;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -20,11 +20,11 @@ public class ScheduledPlanCancellation {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final WorkspaceFoundation workspace;
-    private final WorkspaceTeamIdentity teams;
+    private final PersonalAccountScope accountScope;
     private final RefundQuoteQuery quotes;
     public ScheduledPlanCancellation(JdbcTemplate jdbc,ObjectMapper json,WorkspaceFoundation workspace,
-                                     WorkspaceTeamIdentity teams,RefundQuoteQuery quotes){
-        this.jdbc=jdbc;this.json=json;this.workspace=workspace;this.teams=teams;this.quotes=quotes;
+                                     PersonalAccountScope accountScope,RefundQuoteQuery quotes){
+        this.jdbc=jdbc;this.json=json;this.workspace=workspace;this.accountScope=accountScope;this.quotes=quotes;
     }
     public record Progress(String orderId,String status,Instant requestedAt) {}
 
@@ -53,7 +53,7 @@ public class ScheduledPlanCancellation {
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public Progress request(TenantId tenant,UUID id,String actor) {
         String scope=tenant.value(),order=id.toString();
-        if(!workspace.lockForDispatch(scope)||!teams.owns(scope,actor))
+        if(!workspace.lockForDispatch(scope)||!accountScope.owns(scope,actor))
             throw new BizException(403,"只有工作空间所有者可以撤销下期方案");
         var previous=progress(tenant,id);
         if(previous!=null)return previous;

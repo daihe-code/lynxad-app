@@ -16,7 +16,7 @@ assert (DIST / "index.html").is_file()
 def fixture(path, request, submissions, fallback_supported, empty_photo):
     if path.endswith("/me"):
         return dict(tenantId="sample", userId="owner", nickname="示例用户", tenantName="个人服务",
-                    memberRole="OWNER", teamWorkspace=False, displayPlanName="专业版",
+                    memberRole="OWNER", displayPlanName="专业版",
                     subscriptionPlanCode="P2", subscriptionStatus="ACTIVE")
     if path.endswith("/welcome"):
         return dict(acknowledged=True)
