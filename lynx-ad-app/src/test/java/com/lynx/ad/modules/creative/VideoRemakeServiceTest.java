@@ -1433,7 +1433,8 @@ class VideoRemakeServiceTest {
 
     @ParameterizedTest
     @CsvSource({"output_brand_unconfirmed", "output_safety_unconfirmed", "output_lip_timing", "output_cast_mismatch",
-            "output_pitch_unconfirmed", "output_dialogue_unconfirmed", "output_sound_form"})
+            "output_pitch_unconfirmed", "output_dialogue_unconfirmed", "output_sound_form",
+            "output_caption_residual", "output_caption_unconfirmed"})
     void outputCheckFailureAfterRenderNeverResubmitsOrChargesTwice(String stage) {
         String request = "{\"model_profile\":\"happywan_remake_v1\"}";
         var task = row("GENERATING", request);

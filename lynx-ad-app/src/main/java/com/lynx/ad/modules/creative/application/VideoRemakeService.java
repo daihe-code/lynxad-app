@@ -57,7 +57,7 @@ public class VideoRemakeService {
     private static final String RECEIPT_PENDING = "原提交结果待确认，未重复提交";
     private static final Set<String> OUTPUT_ISSUES = Set.of("output_brand_unconfirmed", "output_safety_unconfirmed",
             "output_lip_timing", "output_cast_mismatch", "output_pitch_unconfirmed", "output_dialogue_unconfirmed",
-            "output_sound_form");
+            "output_sound_form", "output_caption_residual", "output_caption_unconfirmed");
     private static final Set<String> SOURCE_ISSUES = Set.of("source_incompatible", "source_face", "source_logo",
             "source_safety", "source_safety_uncertain", "source_edit_mismatch", "source_gallery", "source_model_ratio",
             "source_watermark", "source_overlay_uncertain", "source_overlay_short",
