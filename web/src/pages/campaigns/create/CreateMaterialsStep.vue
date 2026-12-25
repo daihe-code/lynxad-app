@@ -47,7 +47,17 @@
               <div v-for="m in visible" :key="m.id" class="matrow" :class="{ 'matrow--active': active?.id === m.id }">
                 <button class="material-select" type="button" :aria-pressed="active?.id === m.id" @click="selectedId = m.id">
                   <span class="matrow__thumb"><img v-if="thumbnail(m) && !brokenThumbnails[m.id]" :src="thumbnail(m)" alt="" @load="imageMetadata(m.id, $event)" @error="brokenThumbnails[m.id] = true" /><ReferenceIcon v-else :name="m.type === 'VIDEO' ? 'video' : m.type === 'IMAGE' ? 'image' : 'article'" /></span>
-                  <span class="matrow__body"><span class="matrow__title" :title="m.displayName || m.title">{{ m.displayName || m.title }}</span><span class="matrow__meta">{{ metadataLabel(m) }}</span><span class="matrow__tag"><span class="srctag" :class="isGeneratedMaterial(m) ? 'srctag--ai' : 'srctag--manual'"><ReferenceIcon v-if="isGeneratedMaterial(m)" name="sparkle" />{{ materialSourceLabel(m) }}</span><span v-if="latestAddition?.phase === 'done' && latestAddition.result.id === m.id" class="addition-done">生成完成</span></span><span v-if="m.generationDescription" class="material-generation-description" :title="m.generationDescription">生成要求：{{ m.generationDescription }}</span><span v-if="!materialDisplayIsReady(m)" class="material-status" :class="{ 'material-status--error': materialFailed(m) }">{{ materialProcessingLabel(m) }}</span><span v-if="m.processing?.message && !systemSyncIssue(m) && !materialFailed(m) && !activeGenerationIssues(state).some(issue => issue.materialId === m.id)" class="material-processing-message">{{ m.processing.message }}</span></span>
+                  <span class="matrow__body">
+                    <span class="matrow__title" :title="m.displayName || m.title">{{ m.displayName || m.title }}</span>
+                    <span class="matrow__meta">{{ metadataLabel(m) }}</span>
+                    <span class="matrow__tag">
+                      <span class="srctag" :class="isGeneratedMaterial(m) ? 'srctag--ai' : 'srctag--manual'"><ReferenceIcon v-if="isGeneratedMaterial(m)" name="sparkle" />{{ materialSourceLabel(m) }}</span>
+                      <span v-if="isGeneratedMaterial(m) && m.deliverySource !== 'product_reference' && materialDisplayIsReady(m)" class="generation-done">生成完成</span>
+                    </span>
+                    <span v-if="m.generationDescription" class="material-generation-description" :title="m.generationDescription">生成要求：{{ m.generationDescription }}</span>
+                    <span v-if="!materialDisplayIsReady(m)" class="material-status" :class="{ 'material-status--error': materialFailed(m) }">{{ materialProcessingLabel(m) }}</span>
+                    <span v-if="m.processing?.message && !systemSyncIssue(m) && !materialFailed(m) && !activeGenerationIssues(state).some(issue => issue.materialId === m.id)" class="material-processing-message">{{ m.processing.message }}</span>
+                  </span>
                 </button>
                 <p v-if="materialFailed(m) || activeGenerationIssues(state).some(issue => issue.materialId === m.id)" class="material-failure-reason" role="alert"><span class="material-failure-badge" aria-hidden="true">!</span><span v-if="materialFailureReason(m, state) === '生成失败'">生成失败</span><span v-else>失败原因：{{ materialFailureReason(m, state) }}</span></p>
                 <div class="material-actions">
@@ -407,7 +417,6 @@ function retryFailure(issue: GenerationIssue) {
   const job = props.state.generationAdditions?.find(item => 'addition:' + item.id === issue.slotId);
   if (job?.status === 'FAILED') additionProgressId.value = job.id;
 }
-const latestAddition = computed(() => additionProgress(props.state, props.state.generationAdditions?.at(-1)?.id));
 const pointsWarning = computed(() => pointsBalanceWarning(generationAccess.value));
 let accessRequest: AbortController | undefined;
 async function refreshGenerationAccess() {
@@ -552,7 +561,7 @@ watch(productId, () => { selectedId.value = ''; const first = materials.value[0]
 .publish-locate { margin-left: 8px; color: var(--primary, #575cf6); font: inherit; cursor: pointer; }
 .addition-row { display: flex; align-items: center; gap: 10px; padding: 14px 16px; width: 100%; margin-bottom: 10px; background: #f5f4ff; color: #453bc8; font-size: 14px; border: 1px solid #dfdcff; border-radius: 10px; }
 .addition-row b { margin-left: auto; font-weight: 600; }
-.addition-done { margin-left: 6px; font-size: 12px; color: #13743c; background: #dff8e7; border-radius: 10px; padding: 2px 7px; }
+.generation-done { margin-left: 6px; white-space: nowrap; font-size: 12px; color: #13743c; background: #dff8e7; border-radius: 10px; padding: 2px 7px; }
 .addition-row span { width: 17px; height: 17px; border-radius: 50%; border: 2px solid #d6d2ff; border-right-color: currentColor; border-top-color: currentColor; }
 @media (prefers-reduced-motion: no-preference) { .addition-row span { animation: addition-spin 1s linear infinite; } }
 @keyframes addition-spin { to { transform: rotate(360deg); } }

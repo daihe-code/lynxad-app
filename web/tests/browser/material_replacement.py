@@ -111,6 +111,9 @@ with sync_playwright() as engine:
         dict(video("carousel", 0), type="CAROUSEL", previewUrl=None, posterUrl="/clip/0.svg?Signature=a",
              imageUrls=[f"/clip/{i}.svg?Signature=a" for i in range(6)],
              processing=progress)])
+    draft["generationAdditions"] = [
+        dict(id=f"job-{mid}", materialId=mid, productId="123", type="VIDEO", status="SUCCEEDED")
+        for mid in ("original", "added")]
     page = browser.new_page(viewport=dict(width=1366, height=768), service_workers="block")
     page.context.route("**/*", serve)
     page.add_init_script("localStorage.setItem('lynx.token','fixture')")
@@ -119,11 +122,14 @@ with sync_playwright() as engine:
     page.on("request", lambda req: writes.append(req.url) if PLAN in req.url and req.method != "GET" else None)
     page.goto("https://local.test/campaigns/create?draftId=draft")
     publish = page.get_by_role("button", name="发布投放", exact=True)
+    badges = page.locator(".matrow__tag").get_by_text("生成完成", exact=True)
+    expect(badges).to_have_count(2)
     expect(publish).to_be_disabled()
     expect(page.locator(".creation-footer__hint")).to_contain_text("图文：正在保存图片 6")
     page.get_by_role("button", name="定位素材").click()
     expect(page.get_by_role("tab", name="图文")).to_have_attribute("aria-selected", "true")
     expect(page.locator(".material-select")).to_be_focused()
+    expect(badges).to_have_count(0)
     page.get_by_role("button", name="查看第 6 张图片").click()
     frame = page.locator(".feed-visual img")
     expect(frame).to_have_attribute("src", "/clip/5.svg?Signature=a")
@@ -135,6 +141,7 @@ with sync_playwright() as engine:
         dict(component=key, storageStatus="SUCCEEDED", reviewStatus="NOT_REQUIRED", syncStatus="SUCCEEDED")
         for key in ["TEXT"] + [f"IMAGE_{i}" for i in range(6)]])
     expect(publish).to_be_enabled(timeout=10000)
+    expect(badges).to_have_count(1)
     expect(page.locator(".creation-footer__hint")).to_have_count(0)
     expect(page.locator(".feed-format")).to_have_text("6 / 6")
     assert frame.evaluate("img => img === window.lastFrame && img.getAttribute('src') === '/clip/5.svg?Signature=a'"), \
@@ -163,6 +170,23 @@ with sync_playwright() as engine:
     expect(other).to_have_attribute("src", "/clip/1.svg?version=2&Signature=e")
     page.reload()
     expect(publish).to_be_enabled()
+    for tab, count in (("视频", 2), ("图片", 1), ("图文", 1)):
+        page.get_by_role("tab", name=tab).click()
+        expect(badges).to_have_count(count)
+    # Source and completion belong to each material, even without addition history.
+    draft.update(generationAdditions=[], materials=[
+        dict(video("library", 22), engineMaterialId=None, source="LYNX", addedVia="LIBRARY"),
+        dict(video("upload", 18), engineMaterialId=None, source="UPLOAD"),
+        dict(video("failed", 23), status="FAILED"),
+        dict(video("pending", 24), status="PROCESSING"),
+        dict(video("product", 0), type="IMAGE", deliverySource="product_reference", imageUrls=["/clip/product.svg"])])
+    page.reload()
+    expect(page.locator(".matrow")).to_have_count(4)
+    expect(badges).to_have_count(1)
+    expect(page.locator(".matrow__tag").filter(has_text="来源素材库")).to_contain_text("生成完成")
+    page.get_by_role("tab", name="图片").click()
+    expect(page.locator(".matrow__tag")).to_contain_text("商品原图版")
+    expect(badges).to_have_count(0)
     assert not writes and not errors, (writes, errors)
     page.close()
     browser.close()
