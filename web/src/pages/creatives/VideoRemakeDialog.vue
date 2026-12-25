@@ -520,7 +520,7 @@
                   {{ referenceRepairAvailable(task.stage) ? '修复参考图并继续' : '从审核断点继续' }}
                 </el-button>
                 <el-button v-else-if="needsAdjustment(task.phase, task.stage)" type="primary" :disabled="busy"
-                  @click="adjustSource">{{ lastDraft?.id === task.id ? '调整复刻设置' : '重新选择素材' }}</el-button>
+                  @click="adjustSource">{{ lastDraft?.id === task.id ? '调整复刻设置' : task.stage === 'output_lip_timing' ? '新建复刻' : '重新选择素材' }}</el-button>
                 <el-button v-else :disabled="busy" @click="newTask">新建复刻</el-button>
               </div>
             </div>
@@ -1007,7 +1007,7 @@ const sourceIssue: Record<string, string> = {
   pitch_timing: '旁白已自动重写两次，台词仍对不上原片的说话时段。请换一段说话更连贯的原片。',
   pitch_evidence: '旁白已自动重写两次，仍有商品描述没通过检查。请核对所选商品，也可以换一段更贴合商品用途的参考视频。',
   pitch_benefit: '旁白已自动重写两次，仍没说清商品适合谁、为什么值得买。请选一段能展示实际用途的视频。',
-  output_lip_timing: '无法确认人物口型和配音逐句对齐。请换用嘴部清晰、没有遮挡的片段。',
+  output_lip_timing: '生成的视频未通过口型和配音同步检查。',
   output_cast_mismatch: '成片声音与出镜人物不匹配。请换用声音清晰的单人口播片段。',
   output_pitch_unconfirmed: '成片旁白没有清楚说明有依据的购买理由。请选用能展示实际用途的片段。',
   output_dialogue_unconfirmed: '未能确认成片的声音和画面与定稿逐句一致。请选用声音清晰、画面连续的片段。',
@@ -1037,6 +1037,7 @@ const sourceIssue: Record<string, string> = {
 function adjustmentMessage(item: RemakeTask) {
   const issue = item.sourceIssue;
   const fallback = sourceIssue[item.stage ?? ''] ?? '';
+  if (item.stage === 'output_lip_timing') return fallback;
   const source = !issue || issue.subject === 'source';
   const position = source
     ? item.issueSecond != null ? `原片约第 ${item.issueSecond} 秒：` : issue ? '原片：' : ''

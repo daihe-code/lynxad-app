@@ -143,6 +143,8 @@ test('复核在原任务内完成，未交付显示具体原因且不再挂起',
     assert.equal(state.needsAdjustment('GENERATING', code), false);
   }
   assert.doesNotMatch(state.sourceIssue.pitch_evidence, /图片|换图/);
+  assert.match(state.sourceIssue.output_lip_timing, /生成的视频/);
+  assert.doesNotMatch(state.sourceIssue.output_lip_timing, /换用|原片|遮挡|重新选择/);
   assert.equal(state.needsAdjustment('FAILED', 'toString'), false);
   assert.equal(state.needsAdjustment('FAILED', 'submit_declined'), false);
   assert.equal(state.needsAdjustment('GENERATING', 'source_face'), false);
