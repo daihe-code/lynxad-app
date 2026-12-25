@@ -31,7 +31,7 @@
 <script setup lang="ts">
 import { useRevisionDialog } from '@/features/delivery/useRevisionDialog';
 import { useCreationActionNotices } from '@/features/delivery/useCreationActionNotices';
-import { requestInboxRefresh } from '@/features/tenant/inboxRefresh';
+import { GENERATION_FINISHED, requestInboxRefresh } from '@/features/tenant/inboxRefresh';
 import { useCreationVisibility } from '@/features/delivery/useCreationVisibility';
 import { addProductTitle, type TitleAddition, type TitleAdditionReceipt } from '@/features/delivery/titleAddition';
 import { roiInputError, scheduleInputError } from '@/features/delivery/inputValidation';
@@ -39,7 +39,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import { ElMessageBox, ElMessage } from 'element-plus';
 import { ApiRequestError, requestFailure } from '@/api/apiErrors';
-import { pollRecoveryDelay } from '@/api/readRetry';
+import { creationPollDelay, creationReadBackoff, generationInProgress } from '@/features/delivery/creationPolling';
 import RequestFailureNotice from '@/components/RequestFailureNotice.vue';
 import { listAccounts, type AccountVo } from '@/features/identity/oauthApi';
 import * as api from '@/features/delivery/creationApi';
@@ -48,7 +48,7 @@ import * as recommendations from '@/features/delivery/creationRecommendations';
 import { recommendedRoiDefault } from '@/features/delivery/creationRoiDefault';
 import { creationReachedStep } from '@/features/delivery/creationProgress';
 import { selectionImpact, selectionImpactText } from '@/features/delivery/selectionImpact';
-import { activeGenerationAddition, productSelectionLocked } from '@/features/delivery/generationSelection';
+import { productSelectionLocked } from '@/features/delivery/generationSelection';
 import { preparePublishQuote } from '@/features/delivery/creationQuoteReview';
 import { creationBudgetError } from '@/features/delivery/budgetValidation';
 import { useCreationModeBudgets } from '@/features/delivery/creationModeBudgets';
@@ -121,8 +121,7 @@ const resumeMaterialEntry = computed(() => contentEditing.value && props.initial
   && sameSelection.value && JSON.stringify(state.value?.products.map(p => p.qcProductId)) === materialEntryProducts.value);
 const pendingSelectionImpact = computed(() => state.value ? selectionImpact(state.value.products,selected.value,state.value.materials) : undefined);
 const selectionReady = computed(() => sameSelection.value && selected.value.length > 0 && state.value?.basicAnalysis?.canContinue === true);
-const working = computed(() => !!state.value && (!!activeGenerationAddition(state.value)
-  || ['QUEUED','RUNNING','REVISING','SUBMITTING','UNCERTAIN','IMPORTING'].includes(state.value.generationStatus)));
+const working = computed(() => !!state.value && generationInProgress(state.value));
 // Ask for the persisted inbox receipt once, never infer success from the end of polling.
 watch([working, () => state.value?.planId], ([active, plan], [wasActive, previous]) => {
   if (wasActive && !active && plan && plan === previous) requestInboxRefresh();
@@ -186,7 +185,13 @@ async function restoreDraft(values: DraftInputs): Promise<string | undefined> {
 }
 const autosave = useCreationDraftAutosave({ scope: draftScope, server: () => state.value, today, capture: captureDraft, restore: restoreDraft,
   refreshServer: async () => { if (state.value) state.value = await api.creationGet(state.value.planId); },
-  reconnect: () => { if (!disposed && !busy.value) { if (initialFailure.value || !account.value) void initialize(); else { void poll(); void loadProducts(); } } },
+  reconnect: () => {
+    if (disposed) return;
+    if (initialFailure.value || !account.value) { if (!busy.value) void initialize(); return; }
+    if (pollFailure.value?.kind === 'NETWORK' && !pollFailure.value.retryAfterMs) retryAt = 0;
+    requestDraftRead();
+    if (!busy.value) void loadProducts();
+  },
 });
 const { status: draftStatus, unresolved: draftUnresolved, restoring: draftRestoring, online: draftOnline } = autosave;
 function acceptWrite(saved: api.CreationState, fields: (keyof DraftInputs)[] = []) {
@@ -577,27 +582,63 @@ async function saveAndLeave() {
   });
 }
 async function discardAndLeave() { await run(async () => { if (state.value) await api.creationDiscard(state.value.planId); autosave.discard(); await router.push('/campaigns'); }); }
-function schedulePoll() { clearTimeout(pollTimer); if (!disposed && state.value) pollTimer = setTimeout(poll, state.value.generationResultStatus === 'UNCERTAIN' ? 30000 : working.value || state.value.titleGeneration && ['SENDING','PROCESSING'].includes(state.value.titleGeneration.status) || state.value.materials.some(m => m.status === 'PROCESSING' || m.processing?.stage === 'REVIEW') || ['QUEUED','SENDING'].includes(state.value.publishStatus) ? 2500 : 15000); }
+const readBlocked = computed(() => busy.value || initializing.value || draftRestoring.value || recovering.value);
+let queuedRead = false, retryAt = 0;
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  const draft = state.value;
+  if (disposed || !draft || draft.publishStatus === 'CREATED' || polling.value) return;
+  if (queuedRead && readBlocked.value) return; // The watcher below drains the request.
+  const wait = queuedRead ? 100 : creationPollDelay(draft);
+  if (Number.isFinite(retryAt)) pollTimer = setTimeout(poll, Math.max(wait, retryAt - Date.now()));
+}
+function requestDraftRead() {
+  if (disposed || !state.value) return;
+  queuedRead = true;
+  schedulePoll();
+}
+function refreshMaterials() {
+  if (step.value === 3 && !document.hidden) requestDraftRead();
+}
+function onGenerationFinished(event: Event) {
+  if (state.value && (event as CustomEvent<Set<string>>).detail?.has(state.value.planId)) refreshMaterials();
+}
+watch(readBlocked, blocked => { if (!blocked && queuedRead) schedulePoll(); });
+watch(() => state.value?.planId, () => {
+  queuedRead = false; retryAt = 0; pollFailures = 0; pollFailure.value = undefined;
+  pollRequest?.abort();
+}, { flush: 'sync' });
+watch(step, value => { if (value === 3 && !initializing.value) refreshMaterials(); });
 async function poll() {
   clearTimeout(pollTimer);
-  if (disposed || !state.value || polling.value || busy.value) { if (!disposed && state.value) schedulePoll(); return; }
+  if (disposed || !state.value || state.value.publishStatus === 'CREATED') return;
+  if (polling.value || readBlocked.value) { queuedRead = true; return; }
+  queuedRead = false;
   const planId = state.value.planId, selectedAccount = accountKey.value;
-  pollRequest = new AbortController(); polling.value = true;
+  const controller = new AbortController();
+  pollRequest = controller; polling.value = true;
+  const current = () => !disposed && !controller.signal.aborted && accountKey.value === selectedAccount && state.value?.planId === planId;
   try {
-    const updated = await api.creationGet(planId,pollRequest.signal);
-    if (!disposed && !busy.value && !draftRestoring.value && accountKey.value === selectedAccount && isCurrentCreationPoll(state.value, updated, planId)) {
-      acceptRead(updated); if(contentEditing.value)await contentSaved(); pollFailure.value = undefined; pollFailures = 0;
+    const updated = await api.creationGet(planId,controller.signal);
+    if (current() && readBlocked.value) queuedRead = true;
+    else if (current() && isCurrentCreationPoll(state.value, updated, planId)) {
+      pollFailure.value = undefined; pollFailures = 0; retryAt = 0;
+      acceptRead(updated); if(contentEditing.value)await contentSaved();
       if (['QUEUED','SENDING','UNCERTAIN','CREATED'].includes(updated.publishStatus)) step.value = 4;
     }
   } catch (error) {
-    if (!disposed && accountKey.value === selectedAccount && state.value?.planId === planId) {
+    if (current()) {
       const failure=requestFailure(error,{method:'GET'});
-      if (failure.kind !== 'CANCELLED') { pollFailure.value = failure; pollFailures++; }
+      if (failure.kind !== 'CANCELLED') {
+        pollFailure.value = failure;
+        const delay = creationReadBackoff(failure, ++pollFailures);
+        retryAt = delay === undefined ? Infinity : Date.now() + delay;
+        if (delay !== undefined) queuedRead = true;
+      }
     }
-  } finally { polling.value = false; }
-  if (!disposed && state.value && state.value.publishStatus !== 'CREATED') {
-    if (!pollFailure.value) schedulePoll();
-    else { const delay=pollRecoveryDelay(pollFailure.value,pollFailures); if (delay !== undefined) pollTimer=setTimeout(poll,delay); }
+  } finally {
+    polling.value = false;
+    schedulePoll();
   }
 }
 async function initialize() {
@@ -655,7 +696,20 @@ async function initialize() {
   } catch (error) { if (!disposed) { const failure=requestFailure(error,{method:'GET'}); if (failure.kind !== 'CANCELLED') initialFailure.value = failure; } }
   finally { initializing.value = false; }
 }
-onMounted(initialize); onUnmounted(() => { disposed = true; visibility.stop(); clearTimeout(pollTimer); productRequest?.abort(); pollRequest?.abort(); requestNo++; });
+onMounted(() => {
+  window.addEventListener(GENERATION_FINISHED, onGenerationFinished);
+  window.addEventListener('focus', refreshMaterials);
+  window.addEventListener('pageshow', refreshMaterials);
+  document.addEventListener('visibilitychange', refreshMaterials);
+  void initialize();
+});
+onUnmounted(() => {
+  disposed = true; visibility.stop(); clearTimeout(pollTimer); productRequest?.abort(); pollRequest?.abort(); requestNo++;
+  window.removeEventListener(GENERATION_FINISHED, onGenerationFinished);
+  window.removeEventListener('focus', refreshMaterials);
+  window.removeEventListener('pageshow', refreshMaterials);
+  document.removeEventListener('visibilitychange', refreshMaterials);
+});
 onBeforeRouteLeave(async () => { if (!await visibility.flush()) return false; if (!autosave.flush()) { ElMessage.warning('未提交内容尚未可靠保存，请先处理草稿提示或明确选择不保存'); return false; } });
 onBeforeRouteUpdate(async (to, from) => {
   if (to.query.draftId !== from.query.draftId && !await visibility.flush()) return false;

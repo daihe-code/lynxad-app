@@ -92,7 +92,7 @@ import { listInbox, readAllInbox, readInbox, type InboxMessage } from '@/feature
 import { billingReminderRoute, filterInbox, inboxBody, inboxDecisionDetail, inboxPresentation, inboxReminder, inboxTime, optimizationInboxRoute, type InboxFilterCategory } from '@/features/tenant/inboxPresentation';
 import { useInboxReminders } from '@/features/tenant/useInboxReminders';
 import NotificationIcon from './NotificationIcon.vue';
-import { INBOX_CHANGED } from '@/features/tenant/inboxRefresh';
+import { GENERATION_FINISHED, INBOX_CHANGED } from '@/features/tenant/inboxRefresh';
 import { getPlan, listPlans } from '@/features/delivery/deliveryApi';
 import { generationNotice, generationNoticeRoute } from '@/features/tenant/inboxGeneration';
 import { pointRechargePath } from '@/features/tenant/accountNavigation';
@@ -167,7 +167,15 @@ async function refresh(background = true) {
   try {
     const next = await listInbox(background);
     if (disposed || epoch !== version) return;
+    const previous = new Set(inbox.value.map(item => item.id));
+    const completed = new Set<string>();
+    for (const item of next) {
+      if (previous.has(item.id) || !generationNotice(item)) continue;
+      const planId = item.result?.creationPlanId || item.bizId;
+      if (planId) completed.add(planId);
+    }
     inbox.value = next.sort((a, b) => new Date(b.sentAt).getTime() - new Date(a.sentAt).getTime());
+    if (completed.size) window.dispatchEvent(new CustomEvent(GENERATION_FINISHED, { detail: completed }));
     failed.value = false;
   } catch { if (!disposed && epoch === version) failed.value = true; }
   finally { loading.value = false; flushRefresh(); }

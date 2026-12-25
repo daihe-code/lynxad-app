@@ -145,7 +145,9 @@ export const creationProducts = (accountId: string, awemeId: string, query: Prod
 export const creationProductSuggestions = (accountId: string, awemeId: string, productIds: string[], draftId?: string, refresh = false, signal?: AbortSignal, excludeProductIds?: string[]) => apiGet<ProductSuggestions>(`${root}/products/suggestions`, {
   ...quiet, timeout: 90000, readRetry: false, signal, params: { accountId, awemeId, productIds: productIds.join(','), excludeProductIds:excludeProductIds?.join(','), draftId, refresh },
 });
-export const creationGet = (id: string, signal?: AbortSignal) => apiGet<CreationState>(`${root}/${id}`, {...quiet,signal});
+export const creationGet = (id: string, signal?: AbortSignal) => apiGet<CreationState>(`${root}/${id}`, {
+  headers: { ...quiet.headers, 'Cache-Control': 'no-cache' }, signal,
+});
 export type PublishedTitleIssue = {productId:string;kind:'CUSTOM'|'CARD';index:number;message:string};
 export const creationGenerationPreview = (id: string, material: string, signal?: AbortSignal) =>
   apiGet<GenerationPreview>(`${root}/${encodeURIComponent(id)}/generation/preview/${encodeURIComponent(material)}`, {...quiet,signal});
