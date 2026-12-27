@@ -75,7 +75,7 @@
         <div class="hero-copy text-center">
           <span class="badge-pill hero-badge">
             <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-sparkles"/></svg>
-            懂生意、能执行的 AI 广告投放助手
+            懂生意、能执行的AI广告投放助手
           </span>
 
           <h1 id="hero-title" class="hero-title">
@@ -181,7 +181,7 @@
     <section id="features" class="product-features">
       <div class="container-page">
         <div class="text-center">
-          <span class="badge-pill bg-tint-mint">AI 广告投放助手</span>
+          <span class="badge-pill bg-tint-mint">AI广告投放助手</span>
           <h2 class="sec-title">拾个向懂你的生意，<span>更懂广告投放</span></h2>
           <p class="sec-sub">从选品到复盘，六个环节都由 AI 自动跑，你只需要看结果</p>
         </div>
