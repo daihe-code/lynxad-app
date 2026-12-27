@@ -296,8 +296,6 @@
     <div class="subscription-current-details">
       <dl v-if="choice.kind!=='trial'">
         <div><dt>目标套餐</dt><dd>{{ seriesLabel(choice.sku.series) }} · {{ shortPlanName(choice.sku) }}</dd></div>
-        <div v-if="choice.kind==='lower'"><dt>{{ choice.cycle==='YEAR'?'下期年费':'下期月费' }}</dt>
-          <dd>{{ money((choice.cycle==='YEAR'?choice.sku.yearFen:choice.sku.standardMonthFen??choice.sku.monthFen)/100) }}</dd></div>
         <div><dt>可接入广告账户</dt><dd>{{ choice.sku.accounts }} 个</dd></div>
         <div><dt>每服务月积分</dt><dd>{{ formatCount(choice.sku.monthlyPoints) }}</dd></div>
       </dl>
@@ -305,8 +303,6 @@
     </div>
     <template #footer>
       <button type="button" class="btn-modal-ghost" @click="choice=undefined">{{ choice.kind==='trial'?'关闭':'返回' }}</button>
-      <button v-if="choice.kind==='annual'" class="btn-modal-ghost" type="button" @click="openPlan(choice.sku,'YEAR')">下期改为包年</button>
-      <button v-if="choice.action" class="btn-modal-primary" type="button" @click="openPlan(choice.sku,choice.kind==='annual'?'MONTH':choice.cycle)">{{ choice.action }}</button>
     </template>
   </AccountModal>
   <UnifiedCheckout v-if="checkoutOrder || selectedPlan" :key="checkoutOrder || `${selectedPlan?.code}:${checkoutTerm}`"
@@ -316,8 +312,8 @@
     @close="closeCheckout" @ordered="rememberOrder" @terminal="orderTerminal">
     <template v-if="!checkoutOrder">
       <template v-if="downgrade && draftOptions && !offer">
-        <RetentionPicker v-model="draftRetention" :options="draftOptions" :disabled="quoting" />
-        <button type="button" class="obtn" :disabled="quoting" @click="requestDowngradeQuote">核对保留名单并报价</button>
+        <RetentionPicker v-model="draftRetention" :options="draftOptions" :disabled="quoting" immediate />
+        <button type="button" class="obtn" :disabled="quoting || (!!draftOptions.accounts.length && !draftRetention.accounts.length)" @click="requestDowngradeQuote">核对保留名单并报价</button>
       </template>
       <p v-if="quoting" role="status">正在核对报价…</p>
       <p v-if="error" class="account-error" role="alert">{{ error }}</p>
@@ -522,12 +518,15 @@ const purchase=computed<CheckoutPurchase|undefined>(()=>{
   const q=offer.value;
   if(!q||q.sku.code!==selectedPlan.value?.code||q.term!==checkoutTerm.value)return;
   const details:string[]=[];
-  if(downgrade.value)details.push('生效前须完成保留名单内的容量调整，未完成则暂不启用下期权益。');
+  if(downgrade.value && draftOptions.value?.accounts.length){
+    const kept=draftOptions.value.accounts.filter(a=>draftRetention.value.accounts.includes(a.id));
+    details.push('保留账户：'+kept.map(a=>a.name).join('、')+'。其余账户暂停本站操作和自动优化。');
+  }
   return {key:q.id,quote:q,title:q.sku.name,payableFen:q.amountFen,details,createOrder:()=>checkoutContract(q)};
 });
 function money(value?:number){return value==null?'—':`¥${value.toLocaleString('zh-CN',{maximumFractionDigits:2})}`;}
 function payMethod(raw?:string|null){
-  const labels:Record<string,string>={ALIPAY:'支付宝',WECHAT:'微信支付',WX:'微信支付',MOCK:'演示支付',ADMIN:'后台调整'};
+  const labels:Record<string,string>={CREDIT:'套餐折抵',ALIPAY:'支付宝',WECHAT:'微信支付',WX:'微信支付',MOCK:'演示支付',ADMIN:'后台调整'};
   return raw?labels[raw]??raw:'—';
 }
 async function viewPlans(){
@@ -563,8 +562,8 @@ async function reload(){
   finally { loading.value=false; }
 }
 type Choice = {
-  kind:'trial'|'lower'|'annual'|'pending';
-  sku:ContractSku;cycle:ContractTerm;title:string;description:string;note:string;action?:string;
+  kind:'trial'|'pending';
+  sku:ContractSku;cycle:ContractTerm;title:string;description:string;note:string;
 };
 const choice=ref<Choice>();
 function onPlan(p:ContractSku,cycle=term.value){
@@ -572,7 +571,6 @@ function onPlan(p:ContractSku,cycle=term.value){
   selectCard(p);
   showCurrentDetails.value=false;
   error.value='';
-  const current=agreement.value.current;
   const target={sku:p,cycle};
   if(p.code==='P0'&&!canTrial.value){
     choice.value={...target,kind:'trial',title:'体验版限首次体验',
@@ -583,16 +581,6 @@ function onPlan(p:ContractSku,cycle=term.value){
   if(agreement.value.next||agreement.value.outstanding){
     choice.value={...target,kind:'pending',title:'已有下期方案或待核对订单',description:'请先核对当前订单',
       note:'请在套餐列表上方查看下期安排或订单进度，避免重复支付。'};
-    return;
-  }
-  if(current&&!trial.value&&p.rank<current.sku.rank){
-    choice.value={...target,kind:'lower',title:'预约下期降级',description:'当前服务周期不变',
-      note:'请核对保留的广告账户。下期开始后按新容量生效，金额以确认页报价为准。',action:'预约变更'};
-    return;
-  }
-  if(current&&!trial.value&&p.rank>current.sku.rank&&cycle==='YEAR'&&current.term==='MONTH'){
-    choice.value={...target,kind:'annual',title:'年度升级需单独核价',description:'按现有订单剩余期间计算',
-      note:'本期升级按剩余期间补差，不按新购全年金额收取。也可选择下期改为包年。',action:'查看本期升级'};
     return;
   }
   void openPlan(p,cycle);
@@ -703,7 +691,14 @@ watch([selectedPlan,checkoutTerm,downgrade],([plan,cycle,isDowngrade],_previous,
   quoting.value=true;
   if(isDowngrade){
     void getRetentionOptions(plan.code,request.signal)
-      .then(value=>{if(!request.signal.aborted){draftOptions.value=value;draftRetention.value=initialRetention(value);}})
+      .then(async value=>{
+        if(request.signal.aborted)return;
+        draftOptions.value=value;draftRetention.value=initialRetention(value);
+        if(!value.accounts.length){
+          const q=await quoteContract(plan.code,cycle,request.signal,draftRetention.value);
+          if(!request.signal.aborted)offer.value=q;
+        }
+      })
       .catch(failure=>{if(!request.signal.aborted)error.value=requestFailure(failure).message;})
       .finally(()=>{if(!request.signal.aborted)quoting.value=false;});
     return;

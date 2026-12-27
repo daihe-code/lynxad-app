@@ -5,15 +5,24 @@
       <small>{{ seriesLabel(sku.series) }} · {{ termLabel(quote.term) }}</small>
       <h3>{{ shortPlanName(sku) }}</h3>
     </div>
-    <span class="cashier-tag">{{ upgrade ? '本期升级' : next ? '下期方案' : '新购套餐' }}</span>
+    <span class="cashier-tag">{{ conversion ? '立即变更' : upgrade ? '本期升级' : next ? '下期方案' : '新购套餐' }}</span>
   </div>
   <div class="cashier-benefits">
     <div><strong>{{ sku.accounts }} <small>个</small></strong><span>可接入广告账户</span></div>
     <div><strong>{{ formatCount(sku.monthlyPoints) }}</strong><span>积分 / {{ trial ? '7天' : '服务月' }}</span></div>
   </div>
   <dl class="cashier-facts">
-    <dt>生效时间</dt><dd>{{ next ? time(quote.startsAt).slice(0,16)+' 起，当前合同不变' : '付款成功并开通后' }}</dd>
-    <template v-if="upgrade">
+    <dt>生效时间</dt><dd>{{ conversion ? (quote.amountFen ? '支付成功' : '确认抵扣')+'后立即生效，重新计算期限' : next ? time(quote.startsAt).slice(0,16)+' 起，当前合同不变' : '付款成功并开通后' }}</dd>
+    <template v-if="conversion">
+      <dt>新套餐价格</dt><dd>{{ formatPlanPrice(conversion.priceFen) }} / {{ annual ? '年' : '月' }}</dd>
+      <dt>旧套餐折抵</dt><dd>{{ conversion.unusedMonths }} 个未开始的整月，共 {{ formatPlanPrice(conversion.creditFen) }}</dd>
+      <template v-if="conversion.creditFen > conversion.priceFen">
+        <dt>余款延长服务</dt>
+        <dd>{{ formatPlanPrice(conversion.creditFen-conversion.priceFen) }} 折为 {{ conversion.extraMonths }} 个整月<span v-if="conversion.remainderFen">及下一个服务月的 {{ (conversion.remainderFen*100/conversion.monthlyFen).toFixed(2) }}%</span></dd>
+      </template>
+      <dt>立即发放</dt><dd>{{ formatCount(sku.monthlyPoints) }} 积分，原有积分有效期不变</dd>
+    </template>
+    <template v-else-if="upgrade">
       <dt>本期剩余时间</dt><dd>{{ remaining }}，按剩余时间补差</dd>
       <dt>本次补发积分</dt><dd>{{ formatCount(quote.bonusPoints) }} 积分</dd>
       <dt>本期服务到期</dt><dd>{{ time(quote.endsAt).slice(0,16) }}（保持不变）</dd>
@@ -32,7 +41,8 @@
   <div class="cashier-notice">
     <h4>购买须知</h4>
     <dl>
-      <template v-if="upgrade"><dt>本期升级</dt><dd>{{ annual ? '按当前服务月剩余时间及后续服务月补差；后续积分逐月发放。' : '仅按剩余时间补价差和积分差；' }}原积分及有效期保留。</dd></template>
+      <template v-if="conversion"><dt>套餐变更</dt><dd>旧套餐权益立即结束，已开始的月份不折抵，变更不退现金。后续按服务月发分，尾期不足整月按比例发放。</dd></template>
+      <template v-else-if="upgrade"><dt>本期升级</dt><dd>{{ annual ? '按当前服务月剩余时间及后续服务月补差；后续积分逐月发放。' : '仅按剩余时间补价差和积分差；' }}原积分及有效期保留。</dd></template>
       <template v-else>
         <dt>服务周期</dt>
         <dd v-if="trial">付款开通后可使用7天；{{ formatCount(sku.monthlyPoints) }}积分共用，到期不结转。</dd>
@@ -56,6 +66,7 @@ import { time } from '@/pages/accounts/accountFormat';
 
 const { quote }=defineProps<{ quote:ContractQuote }>();
 const sku=computed(()=>quote.sku);
+const conversion=computed(()=>quote.conversion);
 const upgrade=computed(()=>quote.action==='UPGRADE');
 const next=computed(()=>quote.action==='NEXT');
 const annual=computed(()=>quote.term==='YEAR');

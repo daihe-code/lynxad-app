@@ -65,7 +65,7 @@ public class SubscriptionQueryService {
         Instant now = Instant.now();
         Optional<Subscription> effective = subscriptionSupport.effective(tenantId, now);
         PlanCode current = effective.map(Subscription::planCode).orElse(null);
-        boolean paid = effective.filter(sub -> sub.paidFenThisPeriod() > 0).isPresent();
+        boolean paid = effective.filter(sub -> sub.paidFenThisPeriod() > 0 || "CREDIT".equals(sub.payMethod())).isPresent();
         List<PlanItemView> items = planRepository.findAll().stream()
                 .filter(p->!p.code().contractSku())
                 .sorted((a, b) -> Integer.compare(a.sortNo(), b.sortNo()))

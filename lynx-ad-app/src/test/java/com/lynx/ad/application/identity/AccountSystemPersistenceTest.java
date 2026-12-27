@@ -375,6 +375,24 @@ public class AccountSystemPersistenceTest {
     }
     void bind(Fixture f,String tenant,String id,String adv,String status,String user,String grant) {f.tx.executeWithoutResult(s->f.bindings.synchronize(account(tenant,id,adv,status,user,grant)));}
     @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void planPauseSurvivesRefreshAndRequiresOwnerAndCapacityToResume(String mode) throws Exception {
+        var f=fixture(mode);
+        bind(f,"a","x","1001","ACTIVE","a","direct");
+        f.jdbc.update("UPDATE ad_account_binding SET status='PLAN_PAUSED' WHERE id='x'");
+        bind(f,"a","x","1001","ACTIVE","a","agency");
+        assertEquals(0,f.bindings.releaseAndCount("a"));
+        assertThrows(BizException.class,()->f.bindings.executionScope("a","x",null));
+        assertThrows(BizException.class,()->f.bindings.resumePlanAccount("a","x","b"));
+        f.tx.executeWithoutResult(s->f.bindings.resumePlanAccount("a","x","a"));
+        assertNotNull(f.bindings.executionScope("a","x","a"));
+        f.jdbc.update("UPDATE ad_account_binding SET status='PLAN_PAUSED' WHERE id='x'");
+        bind(f,"a","y","1002","ACTIVE","a","direct");
+        bind(f,"a","z","1003","ACTIVE","a","direct");
+        assertThrows(BizException.class,()->f.tx.executeWithoutResult(s->f.bindings.resumePlanAccount("a","x","a")));
+        assertEquals("PLAN_PAUSED",f.bindings.find("a","x").orElseThrow().status());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
     void reauthorizationUsesOneSlotAndKeepsResponsibilityAcrossPaths(String mode) throws Exception {
         var f=fixture(mode);bind(f,"a","x","1001","ACTIVE","a","direct");bind(f,"a","x","1001","ACTIVE","a","agency");
         assertEquals(1,f.jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_claim",Integer.class));

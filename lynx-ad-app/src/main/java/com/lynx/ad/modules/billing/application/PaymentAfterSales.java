@@ -55,6 +55,7 @@ public class PaymentAfterSales {
     }
 
     private record Accepted(TenantId tenant,String order) {}
+    private record SwitchPaid(TenantId tenant,String order) {}
     record Receipt(String payment,String tenant,String order,boolean primary,PayChannel channel,String trade,int fen,
                    String kind,String status,Instant paid,Instant received,String refund,int attempt) {}
     public record CaseView(String paymentId,String kind,String status,PayChannel channel,int amountFen,
@@ -121,6 +122,10 @@ public class PaymentAfterSales {
         }
         if(contract(order)) {
             if(!contracts.recordReceipt(order,late||retired))setState(payment.id(),"REVIEW");
+            else if(!late&&!retired&&count("""
+                    SELECT COUNT(*) FROM billing_plan_switch WHERE tenant_id=? AND quote_id=?
+                    """,order.tenantId().value(),order.id())==1)
+                events.publishEvent(new SwitchPaid(order.tenantId(),order.id()));
         }
         else if(!late&&!retired) events.publishEvent(new Accepted(order.tenantId(),order.id()));
     }
@@ -148,6 +153,16 @@ public class PaymentAfterSales {
                 """,payment.id(),tenant.value(),order.id(),order.id(),payment.channel().name(),trade,payment.amountFen(),
                 "PAYMENT_RECORDED".equals(quote.status())?"RECORDED":"REVIEW",ts(order.paidAt()),
                 ts(payment.completedAt()==null?order.paidAt():payment.completedAt()),ts(Instant.now()));
+    }
+
+    // Commit the receipt first. The existing contract poller retries interrupted delivery
+    // from PAYMENT_RECORDED without issuing another payment or duplicating a point lot.
+    @TransactionalEventListener
+    public void switchAfterCommit(SwitchPaid event) {
+        try { tx.executeWithoutResult(status->contracts.refresh(event.tenant)); }
+        catch(RuntimeException ex) {
+            log.warn("Plan switch delivery pending for order {} ({})",event.order,ex.getClass().getSimpleName());
+        }
     }
 
     @TransactionalEventListener
@@ -262,6 +277,7 @@ public class PaymentAfterSales {
         if(order.status()!=OrderStatus.PAID)return "UNPAID";
         if(contract(order)) {
             var quote=contracts.orderStatus(tenant,order.id());
+            if(quote!=null&&order.payableFen()==0&&"FULFILLED".equals(quote.status()))return "FULFILLED";
             if(quote!=null&&"PAYMENT_RECORDED".equals(quote.status()))return "RECORDED";
             if(quote!=null&&List.of("REVIEW_REQUIRED","BLOCKED_CAPACITY").contains(quote.status()))return "REVIEW";
         }

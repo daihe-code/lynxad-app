@@ -105,6 +105,12 @@ public class IdentityOauthController {
         return ApiResponse.ok(liveAuthorization.bind(id, TenantContext.requireTenantId(), TenantContext.userId(), request.advertiserIds()));
     }
 
+    @PostMapping("/api/v1/identity/accounts/{id}/resume-plan")
+    public ApiResponse<Void> resumePlanAccount(@PathVariable String id) {
+        requireBinding(id);
+        bindings.resumePlanAccount(TenantContext.requireTenantId().value(),id,TenantContext.userId().value());
+        return ApiResponse.ok(null);
+    }
     @PostMapping("/api/v1/identity/accounts/{id}/refresh")
     public ApiResponse<AccountVo> refresh(@PathVariable String id) {
         requireBinding(id);

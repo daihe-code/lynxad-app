@@ -253,6 +253,10 @@ public class PaymentCommandService {
         if(payment!=null&&payment.channel()==PayChannel.WECHAT)refreshWechat(order,payment,false);
         if(order.status()!=OrderStatus.PENDING_PAY)return checkoutView(order,null,null,false);
         requirePayable(order);
+        if(order.payableFen()==0&&contractOrder(order)&&payment==null) {
+            contracts.settleCredit(order,workspaceAccess.require(MemberRole.OWNER).userId(),evidence);
+            return checkoutView(order,null,null,false);
+        }
         Instant now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS),expires=null;
         String mode;
         if(payment==null) {

@@ -79,6 +79,7 @@ const cancellationLabels: Record<ScheduledCancellation['status'],string> = {
 const contractMessage=computed(()=>{
   if (afterSales.value?.cases.length) return '';
   switch(contract.value?.status){
+    case 'FULFILLED':return contract.value.action==='SWITCH'?'新套餐已开通，原有积分按原有效期继续使用。':'';
     case 'PAYMENT_RECORDED':return '款项已确认，权益正在开通，请勿重复付款。';
     case 'REVIEW_REQUIRED':return '款项已确认，原订单待核对，请勿重复付款。';
     case 'BLOCKED_CAPACITY':return '现有资源超过目标方案容量，调整后再开通。';
@@ -93,6 +94,7 @@ const recharge = computed(() => order.value ? order.value.type === 'POINT_RECHAR
 const returnPath = computed(() => recharge.value ? pointRechargePath : '/subscription');
 const amount = computed(() => order.value ? `¥${order.value.payableYuan.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}` : '');
 const title = computed(() => state.value === 'paid' && afterSales.value?.fulfillment === 'REFUNDED' ? '已原路退款' :
+  state.value === 'paid' && contract.value?.action==='SWITCH' && contract.value.amountFen===0 ? '套餐抵扣成功' :
   state.value === 'paid' && afterSales.value?.fulfillment === 'CANCEL_REQUESTED' ? '下期方案停止开通' :
   state.value === 'paid' && afterSales.value?.fulfillment.startsWith('REFUND_') ? '原订单退款中' :
   state.value === 'paid' && ['RECORDED','REVIEW'].includes(afterSales.value?.fulfillment || '') ? '已付款，权益待处理' : ({

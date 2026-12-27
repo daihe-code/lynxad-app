@@ -1,6 +1,7 @@
 import type { AccountBinding } from './workspaceApi';
 
 const states: Record<string,string> = {
+  PLAN_PAUSED: '套餐已暂停',
   REVIEW_REQUIRED: '待核验', MEMBER_SUSPENDED: '已停服', HANDOFF_PENDING: '待处理',
   RELEASING: '解绑保护期', RELEASED: '已解绑',
 };

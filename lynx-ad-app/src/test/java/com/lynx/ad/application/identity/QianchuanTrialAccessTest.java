@@ -63,7 +63,7 @@ class QianchuanTrialAccessTest {
         db.execute("CREATE TABLE notification(id VARCHAR(36) PRIMARY KEY,tenant_id VARCHAR(64),channel VARCHAR(16),title VARCHAR(128),body TEXT,biz_type VARCHAR(32),biz_id VARCHAR(64),sent_at TIMESTAMP)");
         new ResourceDatabasePopulator(new ClassPathResource(path+"V38__audit_notification_outbox.sql"),
                 new ClassPathResource(path+"V46__notification_task_result.sql")).execute(db.getDataSource());
-        db.execute("CREATE TABLE billing_contract(tenant_id VARCHAR(36),id VARCHAR(36),paid_fen INT,starts_at TIMESTAMP,ends_at TIMESTAMP,status VARCHAR(32))");
+        db.execute("CREATE TABLE billing_contract(tenant_id VARCHAR(36),id VARCHAR(36),paid_fen INT,starts_at TIMESTAMP,ends_at TIMESTAMP,status VARCHAR(32),pay_method VARCHAR(16))");
         db.execute("CREATE TABLE billing_contract_quote(tenant_id VARCHAR(36),id VARCHAR(36),coverage_start TIMESTAMP,action VARCHAR(32),status VARCHAR(32))");
         db.execute("DROP TABLE billing_subscription");
         db.execute("CREATE TABLE billing_subscription(tenant_id VARCHAR(36),plan_code VARCHAR(12),status VARCHAR(32),paid_fen_this_period INT,period_start TIMESTAMP,period_end TIMESTAMP,auto_renew BOOLEAN,pay_method VARCHAR(16))");
@@ -85,6 +85,11 @@ class QianchuanTrialAccessTest {
         reminders.scan(now.plus(WINDOW));
         assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM inbox_outbox WHERE biz_type='POINTS_LOW_BALANCE'",Integer.class));
         assertEquals(4,db.queryForObject("SELECT COUNT(*) FROM inbox_outbox WHERE tenant_id='a'",Integer.class));
+        db.update("UPDATE billing_subscription SET plan_code='P1',pay_method='CREDIT',paid_fen_this_period=0 WHERE tenant_id='b'");
+        db.update("INSERT INTO billing_contract VALUES('b','switched',0,?,?,'ACTIVE','CREDIT')",
+                Timestamp.from(now),Timestamp.from(now.plus(Duration.ofDays(5))));
+        reminders.scan(now.plus(Duration.ofDays(4)));
+        assertEquals(4,db.queryForObject("SELECT COUNT(*) FROM inbox_outbox WHERE tenant_id='b' AND biz_type='BILLING_PLAN_EXPIRING'",Integer.class));
     }
 
     private void bind(org.springframework.jdbc.core.JdbcTemplate db,Instant at){

@@ -20,9 +20,11 @@ public class OauthQueryService {
     @org.springframework.beans.factory.annotation.Autowired
     private AccountBindingRegistry bindings;
     private AccountVo visibleAccount(OauthAccount account) {
-        if (bindings != null && bindings.find(account.tenantId().value(),account.id().value())
-                .filter(binding -> "MEMBER_SUSPENDED".equals(binding.status())).isPresent())
-            return toVo(account,"MEMBER_SUSPENDED");
+        if (bindings != null) {
+            var binding=bindings.find(account.tenantId().value(),account.id().value());
+            if(binding.isPresent() && java.util.List.of("MEMBER_SUSPENDED","PLAN_PAUSED").contains(binding.get().status()))
+                return toVo(account,binding.get().status());
+        }
         return toVo(account);
     }
     @org.springframework.beans.factory.annotation.Autowired(required = false)

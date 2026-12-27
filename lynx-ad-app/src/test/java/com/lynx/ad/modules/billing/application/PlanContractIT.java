@@ -85,25 +85,25 @@ class PlanContractIT extends AbstractContainerIT {
         assertEquals(1,count("SELECT COUNT(*) FROM billing_payment WHERE tenant_id=?",account));
     }
 
-    @Test void annualUpgradeSettlesOnlyTheQuoteBonusAndKeepsItsAnchorAndOldPayment() throws Exception {
+    @Test void annualUpgradeCreditsElevenMonthsAndGrantsFullPoints() throws Exception {
         var account=fixture("13900009611");
         String first=paid(account,"P2","YEAR");
         refresh(account);
         var before=contracts.state(account.tenant,true).current();
         var upgrade=quote(account,"P3","YEAR");
-        assertEquals("UPGRADE",upgrade.path("action").asText());
+        assertEquals("SWITCH",upgrade.path("action").asText());
         int amount=upgrade.path("amountFen").asInt();
         long bonus=upgrade.path("bonusPoints").asLong();
-        assertTrue(amount>=4079900&&amount<=4080000);
-        assertTrue(bonus>311950&&bonus<=312000);
+        assertEquals(4249915,amount);
+        assertEquals(0,bonus);
         String upgradeId=checkout(account,upgrade);
         complete(account,payment(account,upgradeId));
         refresh(account);refresh(account);
         var active=contracts.state(account.tenant,true).current();
         assertEquals("P3",active.sku().code().name());
-        assertEquals(before.startsAt(),active.startsAt());
-        assertEquals(before.endsAt(),active.endsAt());
-        assertEquals(96000+bonus,points(account));
+        assertFalse(active.startsAt().isBefore(before.startsAt()));
+        assertEquals(ContractCatalog.coverageEnd(active.startsAt(),ContractCatalog.anchor(active.startsAt()),ContractCatalog.Term.YEAR),active.endsAt());
+        assertEquals(96000+408000,points(account));
         assertEquals(2038980,jdbc.queryForObject("SELECT payable_fen FROM billing_order WHERE id=?",Integer.class,first));
         assertEquals(amount,jdbc.queryForObject("SELECT payable_fen FROM billing_order WHERE id=?",Integer.class,upgradeId));
         contracts.fulfill(account.tenant,active.nextGrantAt());
@@ -111,20 +111,20 @@ class PlanContractIT extends AbstractContainerIT {
         assertEquals(20,limits.adAccountLimit(account.tenant));
     }
 
-    @Test void monthlyUpgradeChargesOnlyTheLockedDifferenceAndDoesNotStartAnotherMonth() throws Exception {
+    @Test void monthlyUpgradeStartsNewMonthWithoutCreditingStartedMonth() throws Exception {
         var account=fixture("13900009612");
         String first=paid(account,"P2","MONTH");refresh(account);
         var original=contracts.state(account.tenant,true).current();
         var upgrade=quote(account,"P3","MONTH");
-        assertEquals("UPGRADE",upgrade.path("action").asText());
+        assertEquals("SWITCH",upgrade.path("action").asText());
         int amount=upgrade.path("amountFen").asInt();
-        assertTrue(amount>=439900&&amount<=440000);
+        assertEquals(599900,amount);
         String id=checkout(account,upgrade);complete(account,payment(account,id));refresh(account);
         var current=contracts.state(account.tenant,true).current();
-        assertEquals(original.startsAt(),current.startsAt());
-        assertEquals(original.endsAt(),current.endsAt());
+        assertFalse(current.startsAt().isBefore(original.startsAt()));
+        assertEquals(ContractCatalog.coverageEnd(current.startsAt(),ContractCatalog.anchor(current.startsAt()),ContractCatalog.Term.MONTH),current.endsAt());
         assertEquals(1,current.monthsGranted());
-        assertEquals(96000+upgrade.path("bonusPoints").asLong(),points(account));
+        assertEquals(96000+408000,points(account));
         assertEquals(159900,jdbc.queryForObject("SELECT payable_fen FROM billing_order WHERE id=?",Integer.class,first));
     }
 

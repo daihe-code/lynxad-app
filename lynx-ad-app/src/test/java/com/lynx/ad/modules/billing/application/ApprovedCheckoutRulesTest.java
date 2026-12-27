@@ -35,8 +35,8 @@ class ApprovedCheckoutRulesTest {
         config.run(context -> {
             var rules = context.getBean(CheckoutRules.class);
             var published = rules.published();
-            assertEquals("subscription-terms-v4.1-p", published.version());
-            assertEquals("558d2699383dcb01adf9d54552f7dee114bcbcb1a7bdcdc84745733c5f8f7132", published.digest());
+            assertEquals("subscription-terms-v4.2-p", published.version());
+            assertEquals("2bbff83251f23593aa3e574ae21e3f587da3bdbc50634b45f460df1edb8f5f27", published.digest());
             assertTrue(published.service().startsWith("拾个向付费服务协议\n"));
             assertTrue(published.refund().startsWith("拾个向订阅与退款规则\n"));
             assertTrue(published.points().contains("不预扣、不冻结"));
@@ -46,7 +46,8 @@ class ApprovedCheckoutRulesTest {
             assertTrue(published.points().contains("已确认的最高扣分额不会事后上调"));
             for (var internal : List.of("每秒", "每张", "向上取整", "720p", "换算口径"))
                 assertFalse(published.points().contains(internal));
-            assertTrue(published.refund().contains("保留的广告账户和客户空间"));
+            assertTrue(published.refund().contains("保留的千川账户"));
+            assertTrue(published.refund().contains("未开始的完整服务月"));
             for (var clause : List.of(published.service(),published.refund(),published.points()))
                 assertFalse(clause.matches("(?s).*(团队|成员|跨系列|管理员).*"));
             var accepted = published.version() + ":" + published.digest();
@@ -75,6 +76,13 @@ class ApprovedCheckoutRulesTest {
                 assertEquals(published.digest(), evidence.rules());
                 assertTrue(evidence.quote().matches("[0-9a-f]{64}"));
                 // A pending order created before the cut-over still requires its original documents.
+                String personal = ContractCatalog.PERSONAL_TERMS;
+                if (topUp) db.update("UPDATE workspace_point_order SET terms_version=? WHERE order_id=?",personal,action);
+                else db.update("UPDATE billing_contract_quote SET sku_json=? WHERE id=?","{\"termsVersion\":\""+personal+"\"}",action);
+                var original = rules.forOrder(order);
+                assertEquals("558d2699383dcb01adf9d54552f7dee114bcbcb1a7bdcdc84745733c5f8f7132",original.digest());
+                assertTrue(original.refund().contains("保留的广告账户和客户空间"));
+                assertThrows(BizException.class, () -> rules.evidence(order,accepted));
                 String old = ContractCatalog.PREVIOUS_TERMS_VERSION;
                 if (topUp) db.update("UPDATE workspace_point_order SET terms_version=? WHERE order_id=?",old,action);
                 else db.update("UPDATE billing_contract_quote SET sku_json=? WHERE id=?","{\"termsVersion\":\""+old+"\"}",action);

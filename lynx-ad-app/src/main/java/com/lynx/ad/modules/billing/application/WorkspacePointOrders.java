@@ -75,7 +75,7 @@ public class WorkspacePointOrders {
     }
 
     private Optional<Subscription> effectiveSubscription(TenantId tenant) {
-        return subscriptions.effective(tenant, Instant.now()).filter(s -> (s.paidFenThisPeriod()>0||"ADMIN".equals(s.payMethod()))
+        return subscriptions.effective(tenant, Instant.now()).filter(s -> (s.paidFenThisPeriod()>0||"ADMIN".equals(s.payMethod())||"CREDIT".equals(s.payMethod()))
                 && !s.planCode().teamPlan() && s.planCode()!=PlanCode.P0 && (!s.planCode().contractSku()||contracts.activeSku(tenant)!=null));
     }
 

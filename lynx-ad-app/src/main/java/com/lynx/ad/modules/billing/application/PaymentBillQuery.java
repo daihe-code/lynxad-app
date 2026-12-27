@@ -62,7 +62,7 @@ public class PaymentBillQuery {
     List<Row> invoiceOrders(TenantId tenant,String orderId,String search,int page) {
         if(page<1 || page>100000)throw new BizException(1001,"分页参数不正确");
         var q=query(tenant,new Filter(null,null,null,null,search));
-        String sql=q.sql+" , invoice_cash AS (SELECT * FROM filtered WHERE order_status='PAID' AND paid_fen IS NOT NULL";
+        String sql=q.sql+" , invoice_cash AS (SELECT * FROM filtered WHERE order_status='PAID' AND paid_fen>0";
         var arguments=new ArrayList<>(Arrays.asList(q.arguments));
         if(orderId!=null) { sql+=" AND id=?"; arguments.add(orderId); }
         return read(new Query(sql+") ",arguments.toArray()),11,(page-1L)*10,"invoice_cash");
@@ -92,8 +92,10 @@ public class PaymentBillQuery {
                                 WHEN q.action='NEXT' THEN 'RENEWAL' ELSE 'PURCHASE' END AS project,
                            CASE WHEN o.type='POINT_RECHARGE' THEN '工作空间积分充值'
                                 WHEN o.type='UPGRADE' THEN CONCAT(COALESCE(p.name,o.plan_code),' · 升级补差')
+                                WHEN q.action='SWITCH' THEN CONCAT(COALESCE(p.name,o.plan_code),' · 套餐变更')
                                 ELSE COALESCE(p.name,o.plan_code) END AS title,
-                           o.discount_label AS note,COALESCE(r.primary_channel,l.channel,r.receipt_channel) AS method,
+                           o.discount_label AS note,CASE WHEN q.action='SWITCH' AND o.payable_fen=0 THEN 'CREDIT'
+                                ELSE COALESCE(r.primary_channel,l.channel,r.receipt_channel) END AS method,
                            COALESCE(r.primary_paid_at,o.paid_at,r.first_paid_at,o.created_at) AS bill_at,
                            CASE WHEN COALESCE(r.primary_paid_at,o.paid_at,r.first_paid_at) IS NULL THEN 0 ELSE 1 END AS payment_time,
                            -- Legacy paid orders predate receipt capture. Keep their recorded original once,
@@ -108,13 +110,13 @@ public class PaymentBillQuery {
                     LEFT JOIN legacy_channels l ON l.order_id=o.id
                     LEFT JOIN billing_plan p ON p.code=o.plan_code
                     LEFT JOIN billing_contract_quote q ON q.id=o.id AND q.tenant_id=o.tenant_id
-                    WHERE o.tenant_id=? AND (o.payable_fen>0 OR r.receipts_fen>0)
+                    WHERE o.tenant_id=? AND (o.payable_fen>0 OR r.receipts_fen>0 OR (q.action='SWITCH' AND o.payable_fen=0))
                 ), normalized AS (
-                    SELECT cash.*,CASE WHEN gross_fen>0 THEN gross_fen ELSE NULL END AS paid_fen,
+                    SELECT cash.*,CASE WHEN gross_fen>0 OR (method='CREDIT' AND order_status='PAID') THEN gross_fen ELSE NULL END AS paid_fen,
                            CASE WHEN refund_pending_fen>0 THEN 'REFUND_PENDING'
                                 WHEN refunded_fen>0 AND refunded_fen=gross_fen THEN 'REFUNDED'
                                 WHEN refunded_fen>0 THEN 'PARTIAL_REFUND'
-                                WHEN gross_fen>0 THEN 'PAID'
+                                WHEN gross_fen>0 OR (method='CREDIT' AND order_status='PAID') THEN 'PAID'
                                 WHEN order_status='PENDING_PAY' AND cancellation_requested_at IS NOT NULL THEN 'CANCEL_PENDING'
                                 WHEN order_status='PAID' THEN 'PAID_UNVERIFIED' ELSE order_status END AS status
                     FROM cash

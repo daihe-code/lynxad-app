@@ -16,6 +16,7 @@ public class CheckoutRules {
     private final JdbcTemplate db;
     private final Published published;
     private final Published previous;
+    private final Published personal;
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Autowired
@@ -23,6 +24,7 @@ public class CheckoutRules {
         this.db=db;
         published=load(config, ContractCatalog.TERMS_VERSION, "personal-", "personal-rules-digest");
         previous=load(config, ContractCatalog.PREVIOUS_TERMS_VERSION, "", "v41-rules-digest");
+        personal=load(config, ContractCatalog.PERSONAL_TERMS, "legacy-personal-", "legacy-personal-rules-digest");
     }
 
     private static Published load(Environment config,String version,String prefix,String digestKey){
@@ -49,6 +51,7 @@ public class CheckoutRules {
     private Published applicable(Snapshot snapshot){
         if(snapshot==null)return new Published(PaymentCommandService.CASHIER_AGREEMENT,null,null,null,null);
         if(published.version.equals(snapshot.version))return published;
+        if(personal.version.equals(snapshot.version))return personal;
         if(previous.version.equals(snapshot.version))return previous;
         throw new BizException(409,"订单协议版本无法确认，请联系客服");
     }
@@ -67,7 +70,15 @@ public class CheckoutRules {
         return db.query("""
                 SELECT sku_json,term,action,bonus_points,source_fingerprint FROM billing_contract_quote
                 WHERE tenant_id=? AND id=? AND buyer_id IS NOT NULL
-                """,(r,i)->new Snapshot(String.join(":",r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5)),contractVersion(r.getString(1))),
+                """,(r,i)->{
+                    String value=String.join(":",r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5));
+                    if("SWITCH".equals(r.getString(3)))value+=":"+db.queryForObject("""
+                            SELECT s.conversion_json,q.retention_json FROM billing_plan_switch s
+                            JOIN billing_contract_quote q ON s.quote_id=q.id AND s.tenant_id=q.tenant_id
+                            WHERE s.tenant_id=? AND s.quote_id=?
+                            """,(row,n)->row.getString(1)+":"+row.getString(2),order.tenantId().value(),order.id());
+                    return new Snapshot(value,contractVersion(r.getString(1)));
+                },
                 order.tenantId().value(),order.id()).stream().findFirst().orElse(null);
     }
     public record Evidence(String version,String rules,String quote){}

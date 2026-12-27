@@ -12,8 +12,9 @@
         <div class="min-w-0"><div class="authrow__hd"><p class="authrow__n">{{ account.accountName }}</p><span class="authbadge" :class="active(account) ? 'authbadge--valid' : 'authbadge--expired'">{{ status(account) }}</span></div><p class="authrow__m">账号ID：{{ account.advertiserId }} · {{ scope(account) }}</p></div>
         <div class="account-auth-meta"><div class="authrow__d"><p class="authrow__dv">{{ time(account.authorizedAt) }}</p><p class="authrow__dk">授权时间</p></div><div class="authrow__ops">
           <button class="obtn" @click="open({ detail: account.accountId })">详情</button>
-          <button v-if="active(account)" class="obtn" :disabled="!user.authorizationAccess || !!busyId" @click="refresh(account)">{{ busyId === account.accountId ? '刷新中' : '刷新' }}</button><button v-else class="obtn obtn--primary" :disabled="!user.authorizationAccess" @click="open({ modal: 'add' })">重新授权</button>
-          <button class="obtn obtn--danger" :disabled="!!busyId" @click="open(active(account) ? { cancel: account.accountId } : { del: account.accountId })">{{ active(account) ? '取消' : '删除' }}</button>
+          <button v-if="account.status==='PLAN_PAUSED'" class="obtn" :disabled="!user.paidAccess || !!busyId" @click="resume(account)">恢复使用</button>
+          <button v-else-if="active(account)" class="obtn" :disabled="!user.authorizationAccess || !!busyId" @click="refresh(account)">{{ busyId === account.accountId ? '刷新中' : '刷新' }}</button><button v-else class="obtn obtn--primary" :disabled="!user.authorizationAccess" @click="open({ modal: 'add' })">重新授权</button>
+          <button class="obtn obtn--danger" :disabled="!!busyId" @click="open(active(account) || account.status==='PLAN_PAUSED' ? { cancel: account.accountId } : { del: account.accountId })">{{ active(account) || account.status==='PLAN_PAUSED' ? '取消' : '删除' }}</button>
         </div></div>
       </div>
     </div>
@@ -63,9 +64,9 @@
 import { awemeLabels } from '@/features/identity/awemeLabels';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { useUserStore } from '@/stores/user';
-import { listAccounts, mockBind, oauthUrl, refreshAccount, unbindAccount, removeAccount, accountAuthorizationDetail, type AccountVo, type AccountAuthorizationDetail } from '@/features/identity/oauthApi';
+import { listAccounts, resumePlanAccount, mockBind, oauthUrl, refreshAccount, unbindAccount, removeAccount, accountAuthorizationDetail, type AccountVo, type AccountAuthorizationDetail } from '@/features/identity/oauthApi';
 import AccountIcon from './AccountIcon.vue';
 import AccountModal from './AccountModal.vue';
 import AuthorizationAddDialog from './AuthorizationAddDialog.vue';
@@ -86,11 +87,11 @@ const loading = ref(true), loadError = ref(''), error = ref(''), busyId = ref(''
 const detailInfo = ref<AccountAuthorizationDetail | null>(null), detailLoading = ref(false), detailError = ref('');
 let detailRequest = 0;
 function active(account: AccountVo) { return account.credentialSource !== 'MOCK' && account.status === 'ACTIVE' && (!account.refreshExpiresAt || new Date(account.refreshExpiresAt).getTime() > Date.now()); }
-function status(account: AccountVo) { return account.status === 'MEMBER_SUSPENDED' ? '待本人重新授权' : account.credentialSource === 'MOCK' ? '演示账户' : account.status === 'UNBOUND' ? '已取消' : active(account) ? (user.authorizationAccess ? '授权有效' : '服务已到期') : account.status === 'ACTIVE' ? '已过期' : '已失效'; }
+function status(account: AccountVo) { return account.status === 'PLAN_PAUSED' ? '套餐变更已暂停' : account.status === 'MEMBER_SUSPENDED' ? '待本人重新授权' : account.credentialSource === 'MOCK' ? '演示账户' : account.status === 'UNBOUND' ? '已取消' : active(account) ? (user.authorizationAccess ? '授权有效' : '服务已到期') : account.status === 'ACTIVE' ? '已过期' : '已失效'; }
 function scope(account: AccountVo) { return account.platform === 'LOCAL' ? '本地推' : '全域投放'; }
 const activeCount = computed(() => accounts.value.filter(active).length);
 const cancelledCount = computed(() => accounts.value.filter(a => a.credentialSource !== 'MOCK' && a.status === 'UNBOUND').length);
-const expiredCount = computed(() => accounts.value.filter(a => a.credentialSource !== 'MOCK' && a.status !== 'UNBOUND' && !active(a)).length);
+const expiredCount = computed(() => accounts.value.filter(a => a.credentialSource !== 'MOCK' && a.status !== 'UNBOUND' && a.status !== 'PLAN_PAUSED' && !active(a)).length);
 const detail = computed(() => detailInfo.value && detailInfo.value.account.accountId === route.query.detail ? detailInfo.value.account : accounts.value.find(a => a.accountId === route.query.detail));
 const target = computed(() => accounts.value.find(a => a.accountId === (route.query.cancel || route.query.del)));
 const roleNames: Record<string, string> = { ADVERTISER: '广告主直接授权', CUSTOMER_ADMIN: '工作台账户授权', PLATFORM_ROLE_CUSTOMER_ADMIN: '工作台账户授权', PLATFORM_ROLE_ENTERPRISE_BP_ADMIN: '工作台账户授权', PLATFORM_ROLE_SHOP_ACCOUNT: '店铺账户授权' };
@@ -139,6 +140,20 @@ catch {
 finally {
     loading.value = false;
 } }
+async function resume(account: AccountVo) {
+    if (!user.paidAccess || busyId.value || account.status!=='PLAN_PAUSED') return;
+    try {
+        await ElMessageBox.confirm('恢复后将占用一个套餐名额，已开启的自动优化将继续运行。', '恢复使用该千川账户？', {confirmButtonText:'恢复使用',cancelButtonText:'取消'});
+    } catch { return; }
+    busyId.value=account.accountId;
+    try {
+        await resumePlanAccount(account.accountId);
+        await load();
+        ElMessage.success('账户已恢复使用');
+    } catch(e) {
+        ElMessage.error((e as Error).message || '账户恢复失败，请稍后重试');
+    } finally { busyId.value=''; }
+}
 async function refresh(account: AccountVo) { if (!user.authorizationAccess || busyId.value || !active(account))
     return; busyId.value = account.accountId; try {
     await refreshAccount(account.accountId);

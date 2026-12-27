@@ -9,7 +9,8 @@ export interface ContractSku {
   version: string; termsVersion: string;
 }
 export interface ContractQuote {
-  id: string; sku: ContractSku; term: ContractTerm; action: 'START'|'UPGRADE'|'NEXT';
+  id: string; sku: ContractSku; term: ContractTerm; action: 'START'|'UPGRADE'|'NEXT'|'SWITCH';
+  conversion?: { unusedMonths:number; creditFen:number; priceFen:number; extraMonths:number; remainderFen:number; monthlyFen:number };
   amountFen: number; bonusPoints: number; startsAt?: string; endsAt?: string; expiresAt: string;
   status: 'QUOTE'|'AWAITING_PAYMENT'|'PAYMENT_RECORDED'|'SCHEDULED'|'FULFILLED'|'REVIEW_REQUIRED'|'BLOCKED_CAPACITY'|'CANCEL_REQUESTED'|'REFUND_LOCKED'|'REFUNDED';
 }
@@ -18,7 +19,7 @@ export interface SubscriptionContract {
   monthsGranted: number; status: 'ACTIVE'|'SCHEDULED'|'BLOCKED_CAPACITY'; id: string; scheduledChange: boolean;
 }
 export interface RetentionChoice { accounts: string[]; spaces: string[] }
-export interface RetentionItem { id: string; name: string; required: boolean; spaceId?: string }
+export interface RetentionItem { id: string; name: string; required: boolean; advertiserId?: string; spaceId?: string }
 export interface RetentionOptions { target: ContractSku; accounts: RetentionItem[]; spaces: RetentionItem[]; saved?: RetentionChoice }
 export interface ScheduledCancellation {
   orderId: string; requestedAt: string;

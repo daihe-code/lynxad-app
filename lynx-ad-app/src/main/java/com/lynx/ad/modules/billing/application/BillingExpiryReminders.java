@@ -96,7 +96,7 @@ public class BillingExpiryReminders {
         var sql=new StringBuilder("""
                 WITH due_plan AS (
                     SELECT c.tenant_id,c.id AS ref,c.starts_at AS started,c.ends_at AS ending
-                    FROM billing_contract c WHERE c.status='ACTIVE' AND c.paid_fen>0 AND c.starts_at<=? AND c.ends_at>? AND c.ends_at<=?
+                    FROM billing_contract c WHERE c.status='ACTIVE' AND (c.paid_fen>0 OR c.pay_method='CREDIT') AND c.starts_at<=? AND c.ends_at>? AND c.ends_at<=?
                     UNION ALL
                     SELECT s.tenant_id,'legacy' AS ref,s.period_start AS started,s.period_end AS ending
                     FROM billing_subscription s WHERE s.status IN ('ACTIVE','PENDING_DOWNGRADE') AND s.paid_fen_this_period>0

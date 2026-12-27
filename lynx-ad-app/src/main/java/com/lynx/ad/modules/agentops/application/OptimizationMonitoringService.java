@@ -129,6 +129,7 @@ public class OptimizationMonitoringService {
         AdPlan p=null;
         try {
             var tenant=new TenantId(state.tenant());var id=new PlanId(state.plan());p=plan(tenant,id);
+            if(gateway!=null && gateway.planPaused(p))return;
             if(p.transferArchived()) {
                 store.pending(state).ifPresent(pending->store.discard(state,pending.id()));
                 return;

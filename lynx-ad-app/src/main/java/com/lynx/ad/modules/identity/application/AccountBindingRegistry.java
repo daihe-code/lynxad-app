@@ -93,7 +93,7 @@ public class AccountBindingRegistry {
                       AND s.status='SELECTING' AND s.created_at>b.requires_grant_after
                     """,Integer.class,id,tenant,responsible,account.grantId()) == 0))
                 throw new BizException(1211,"请由广告账户责任人重新发起授权");
-            boolean renewingCurrentClaim=existing.filter(b->List.of("ACTIVE","MEMBER_SUSPENDED").contains(b.status())).isPresent()
+            boolean renewingCurrentClaim=existing.filter(b->List.of("ACTIVE","MEMBER_SUSPENDED","PLAN_PAUSED").contains(b.status())).isPresent()
                     &&jdbc.queryForObject("SELECT COUNT(*) FROM ad_account_claim WHERE real_account_id=? AND binding_id=? AND tenant_id=? AND bound_user_id=?",
                             Integer.class,real,id,tenant,responsible)==1;
             String historicalConflict="SELECT COUNT(*) FROM ad_account_binding WHERE real_account_id=? AND tenant_id<>?";
@@ -108,7 +108,8 @@ public class AccountBindingRegistry {
         } else if(existing.isPresent()&&TenantContext.tenantId().isPresent()&&!Objects.equals(responsible,TenantContext.userId().value())) {
             throw new BizException(403,"仅账户绑定责任人可操作");
         }
-        String status=release?"RELEASED":"ACTIVE";
+        // Token refresh or a fresh OAuth grant must not undo a capacity decision.
+        String status=release?"RELEASED":existing.filter(b->"PLAN_PAUSED".equals(b.status())).isPresent()?"PLAN_PAUSED":"ACTIVE";
         if(existing.isEmpty()) jdbc.update("""
                 INSERT INTO ad_account_binding(id,tenant_id,real_account_id,bound_user_id,client_space_id,status,usage_started_at)
                 VALUES(?,?,?,?,?,?,?)
@@ -134,6 +135,20 @@ public class AccountBindingRegistry {
         var binding=find(tenant,account).orElseThrow(()->new BizException(403,"账户绑定不可用"));
         if(actor==null||!Objects.equals(actor,binding.boundUserId()))throw new BizException(403,"仅账户绑定责任人可操作");
         requireOwner(tenant,actor);
+    }
+
+    @Transactional
+    public void resumePlanAccount(String tenant,String account,String actor) {
+        foundation.ensure(tenant);
+        requireRuleOperator(tenant,account,actor);
+        int occupied=releaseAndCount(tenant);
+        if(occupied>=entitlements.adAccountLimit(new com.lynx.ad.common.domain.Ids.TenantId(tenant)))
+            throw new BizException(1206,"当前套餐的广告账户名额不足，请先调整套餐或释放名额");
+        if(jdbc.update("""
+                UPDATE ad_account_binding SET status='ACTIVE',binding_version=binding_version+1,updated_at=CURRENT_TIMESTAMP
+                WHERE tenant_id=? AND id=? AND bound_user_id=? AND status='PLAN_PAUSED'
+                """,tenant,account,actor)!=1)throw new BizException(409,"账户状态已变化，请刷新后重试");
+        executionScope(tenant,account,actor);
     }
 
     public ExecutionScope executionScope(String tenant,String account,String actor) {

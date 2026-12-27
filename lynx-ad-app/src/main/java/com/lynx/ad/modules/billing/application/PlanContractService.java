@@ -48,9 +48,14 @@ public class PlanContractService {
         tx=new TransactionTemplate(manager);tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
-    public enum Action { START, UPGRADE, NEXT }
+    public enum Action { START, UPGRADE, NEXT, SWITCH }
     public record Quote(String id,Sku sku,Term term,Action action,int amountFen,long bonusPoints,
-                        Instant startsAt,Instant endsAt,Instant expiresAt,String status) {}
+                        Instant startsAt,Instant endsAt,Instant expiresAt,String status,Conversion conversion) {
+        public Quote(String id,Sku sku,Term term,Action action,int amountFen,long bonusPoints,
+                     Instant startsAt,Instant endsAt,Instant expiresAt,String status) {
+            this(id,sku,term,action,amountFen,bonusPoints,startsAt,endsAt,expiresAt,status,null);
+        }
+    }
     public record ContractView(Sku sku,Term term,Instant startsAt,Instant endsAt,Instant nextGrantAt,
                                int monthsGranted,String status,String id,boolean scheduledChange) {}
     public record State(ContractView current,ContractView next,Quote outstanding,boolean trialEligible) {}
@@ -100,12 +105,9 @@ public class PlanContractService {
             Sku sku=first?requested:atPrice(requested,requested.standardMonthFen());
             String retained=null;
             if(isDowngrade(source,sku)) {
-                if(keep==null) {
-                    requireCapacity(tenant.value(),sku);
-                    // Internal/legacy clients may still quote when no resources need to be adjusted.
-                } else retained=retention.validate(tenant.value(),sku,keep);
+                retained=retention.validateSwitch(tenant.value(),sku,keep);
             } else {
-                if(keep!=null)throw new BizException(409,"当前报价不是同系列下期降档");
+                if(keep!=null)throw new BizException(409,"仅降级需要选择保留的账户");
                 requireCapacity(tenant.value(),sku);
             }
             Instant start=null,end=null,expires=now.plusSeconds(600);
@@ -113,19 +115,19 @@ public class PlanContractService {
             long bonus=0;
             Integer day=null;
             Action action=Action.START;
+            Conversion conversion=null;
             if(source.end()!=null) {
                 Contract active=source.contract;
-                if(active!=null&&active.term==term&&canUpgrade(active.sku,sku)) {
-                    action=Action.UPGRADE;
-                    int month=monthIndex(active.start,active.anchor,term.months,now);
-                    start=monthBoundary(active.start,active.anchor,month);
-                    end=monthBoundary(active.start,active.anchor,month+1);
-                    expires=earlier(expires,end);
-                    var extra=upgrade(active.sku,sku,term,active.annualBps,start,end,now,term.months-month-1);
-                    amount=extra.amountFen();bonus=extra.bonusPoints();day=active.anchor;
+                if(active!=null&&(active.term!=term||active.sku.code()!=sku.code())) {
+                    action=Action.SWITCH;
+                    int started=fullMonths(active.start,active.anchor,now)+1;
+                    expires=earlier(expires,earlier(active.end,monthBoundary(active.start,active.anchor,started)));
+                    conversion=conversion(active,sku,term,now);
+                    amount=conversion.due();
                 } else {
                     action=Action.NEXT;
-                    start=source.end();day=active!=null&&active.term==Term.TRIAL?anchor(start):source.anchorDay();
+                    start=source.end();day=active!=null&&!start.equals(monthBoundary(active.start,active.anchor,
+                            fullMonths(active.start,active.anchor,start)))?anchor(start):source.anchorDay();
                     end=coverageEnd(start,day,term);
                     expires=earlier(expires,start);
                 }
@@ -137,8 +139,11 @@ public class PlanContractService {
                       source_fingerprint,coverage_start,coverage_end,anchor_day,status,created_at,expires_at,monthly_point_batches,retention_json)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?,'QUOTE',?,?,TRUE,?)
                     """,id,tenant.value(),action.name(),encode(sku),term.name(),amount,bonus,source.key(),ts(start),ts(end),day,ts(now),ts(expires),retained);
+            if(conversion!=null)jdbc.update("""
+                    INSERT INTO billing_plan_switch(quote_id,tenant_id,source_id,conversion_json) VALUES(?,?,?,?)
+                    """,id,tenant.value(),source.contract.id,encode(conversion));
             offers.bind(tenant.value(),actor,id,trial?PurchaseOffers.TRIAL:first?PurchaseOffers.INTRO:null,expires,now);
-            return new Quote(id,sku,term,action,amount,bonus,start,end,expires,"QUOTE");
+            return new Quote(id,sku,term,action,amount,bonus,start,end,expires,"QUOTE",conversion);
         });
     }
 
@@ -163,7 +168,8 @@ public class PlanContractService {
             Quote q=row.view;
             var existing=orders.findById(tenant,id);
             if(existing.isPresent())return OrderView.from(existing.get());
-            if(!VERSION.equals(q.sku.version()))throw new BizException(409,"套餐版本已更新，请重新报价");
+            if(!VERSION.equals(q.sku.version())||!TERMS_VERSION.equals(q.sku.termsVersion()))
+                throw new BizException(409,"套餐版本已更新，请重新报价");
             offers.verify(tenant.value(),id,actor);
             if(!q.sku.termsVersion().equals(acceptedTerms))throw new BizException(400,"请先同意本次报价的订阅协议");
             var now=now();
@@ -355,12 +361,35 @@ public class PlanContractService {
         if(paid==null||!paid.isBefore(q.expiresAt)||!source(tenant,paid).key().equals(row.source)||q.amountFen!=order.payableFen()){
             setStatus(q.id,"REVIEW_REQUIRED");return;
         }
-        String channel=jdbc.query("""
+        String channel=q.action==Action.SWITCH&&q.amountFen==0?"CREDIT":jdbc.query("""
                 SELECT channel FROM billing_payment_receipt WHERE tenant_id=? AND primary_order_id=?
                 """,(r,i)->r.getString(1),tenant.value(),q.id).stream().findFirst().orElseGet(()->jdbc.query("""
                 SELECT channel FROM billing_payment WHERE tenant_id=? AND order_id=? AND status='SUCCEEDED'
                 ORDER BY completed_at DESC,id LIMIT 1
                 """,(r,i)->r.getString(1),tenant.value(),q.id).stream().findFirst().orElseThrow());
+        if(q.action==Action.SWITCH) {
+            var active=source(tenant,paid).contract;
+            if(active==null||!"ACTIVE".equals(active.status)||!asOf.isBefore(active.end)
+                    ||active.granted>fullMonths(active.start,active.anchor,paid)+1
+                    ||!validSwitch(row,active,paid)) {
+                setStatus(q.id,"REVIEW_REQUIRED");return;
+            }
+            // Settle earned batches through the paid instant. Never claw them back or
+            // grant an unstarted month that was converted to the replacement plan.
+            grantThrough(active,paid,asOf);
+            if(row.retentionJson!=null)retention.applySwitch(tenant.value(),q.sku,row.retentionJson);
+            requireCapacity(tenant.value(),q.sku);
+            if(jdbc.update("""
+                    UPDATE billing_contract SET status='REPLACED',version=version+1,next_grant_at=NULL
+                    WHERE id=? AND tenant_id=? AND status='ACTIVE' AND version=?
+                    """,active.id,tenant.value(),active.version)!=1)throw new BizException(409,"原套餐已变更，请核对订单");
+            insertContract(row,tenant.value(),asOf,q.conversion.end(asOf,q.term),anchor(asOf),channel);
+            // Activate in the same transaction. The old subscription must not be left
+            // replaced if the new one cannot be opened.
+            activate(contract(q.id),tenant,asOf);
+            if(!"ACTIVE".equals(contract(q.id).status))throw new BizException(409,"新套餐未开通，请核对原订单");
+            return;
+        }
         if(q.action==Action.UPGRADE) {
             Contract active=source(tenant,paid).contract;
             if(active==null||!"ACTIVE".equals(active.status)||!asOf.isBefore(active.end)||!fits(tenant.value(),q.sku)){
@@ -418,14 +447,20 @@ public class PlanContractService {
     }
 
     private void grantThrough(Contract c,Instant through,Instant asOf) {
-        if(through.isBefore(c.start)||c.granted>=c.term.months)return;
+        if(through.isBefore(c.start))return;
         int i=c.granted;
-        while(i<c.term.months&&!through.isBefore(monthBoundary(c.start,c.anchor,i))) {
-            grantContractPoints(c,"contract-month:"+c.id+":"+(i+1),c.sku.monthlyPoints(),i+1==c.term.months?c.end:monthBoundary(c.start,c.anchor,i+1),asOf);
+        Instant next=monthBoundary(c.start,c.anchor,i);
+        while(next.isBefore(c.end)&&!through.isBefore(next)) {
+            var boundary=monthBoundary(c.start,c.anchor,i+1);
+            long points=c.sku.monthlyPoints();
+            if(i>=c.term.months&&boundary.isAfter(c.end))
+                points=points*ChronoUnit.MILLIS.between(next,c.end)/ChronoUnit.MILLIS.between(next,boundary);
+            if(points>0)grantContractPoints(c,"contract-month:"+c.id+":"+(i+1),points,earlier(c.end,boundary),asOf);
+            next=boundary;
             i++;
         }
         if(i!=c.granted)jdbc.update("UPDATE billing_contract SET months_granted=?,next_grant_at=? WHERE id=?",i,
-                i<c.term.months?ts(monthBoundary(c.start,c.anchor,i)):null,c.id);
+                next.isBefore(c.end)?ts(next):null,c.id);
     }
 
     private void grantContractPoints(Contract c,String event,long points,Instant expires,Instant asOf) {
@@ -465,8 +500,45 @@ public class PlanContractService {
         if(!fits(tenant,sku))throw new BizException(409,"现有广告账户或客户空间超过目标套餐容量，请先调整后再确认");
     }
     private void verifyPlannedCapacity(QuoteRow row) {
+        if(row.view.action==Action.SWITCH) {
+            Instant now=now();
+            var active=contractAt(row.tenant,now);
+            if(active==null||!validSwitch(row,active,now))throw new BizException(409,"原套餐或保留账户已变化，请重新报价");
+            return;
+        }
         if(row.retentionJson==null)requireCapacity(row.tenant,row.view.sku);
         else retention.validate(row.tenant,row.view.sku,retention.decode(row.retentionJson));
+    }
+    private Conversion conversion(Contract c,Sku target,Term term,Instant at) {
+        int unused=Math.max(0,fullMonths(c.start,c.anchor,c.end)-fullMonths(c.start,c.anchor,at)-1);
+        return convert(c.sku,c.term,unused,target,term);
+    }
+    private boolean validSwitch(QuoteRow row,Contract active,Instant at) {
+        Quote q=row.view;
+        if(!conversion(active,q.sku,q.term,at).equals(q.conversion)||q.amountFen!=q.conversion.due())return false;
+        if(row.retentionJson==null)return fits(row.tenant,q.sku)&&active.sku.rank()<=q.sku.rank();
+        return retention.canApply(row.tenant,q.sku,row.retentionJson);
+    }
+
+    // Called under the same workspace + order lock and agreement check as cash payments.
+    void settleCredit(BillingOrder order,String actor,CheckoutRules.Evidence evidence) {
+        var tenant=order.tenantId();
+        var q=quoteRow(tenant.value(),order.id()).view;
+        var at=now();
+        if(q.action!=Action.SWITCH||q.amountFen!=0||q.conversion.due()!=0||order.payableFen()!=0
+                ||evidence.rules()==null||evidence.quote()==null||!at.isBefore(q.expiresAt)
+                ||!accountScope.owns(tenant.value(),actor))throw new BizException(409,"抵扣条件已变化，请核对报价");
+        if(jdbc.update("""
+                UPDATE billing_plan_switch SET accepted_by=?,accepted_at=?,agreement_version=?,rules_digest=?,quote_digest=?
+                WHERE tenant_id=? AND quote_id=? AND accepted_at IS NULL
+                """,actor,ts(at),evidence.version(),evidence.rules(),evidence.quote(),tenant.value(),order.id())!=1)
+            throw new BizException(409,"抵扣订单已处理，请刷新");
+        order.markPaid(at);
+        orders.save(order);
+        paymentRecorded(order,false);
+        fulfill(tenant,at);
+        if(!"FULFILLED".equals(orderStatus(tenant,order.id()).status))
+            throw new BizException(409,"本次抵扣未完成，请核对订单");
     }
     private static boolean isDowngrade(Source source,Sku sku) {
         return source.contract!=null&&source.contract.sku.series().equals(sku.series())&&source.contract.sku.rank()>sku.rank();
@@ -474,7 +546,7 @@ public class PlanContractService {
     public ContractRetention.Options retentionOptions(TenantId tenant,String code) {
         requirePersonal(tenant);
         var sku=require(code);
-        if(!isDowngrade(source(tenant,now()),sku))throw new BizException(409,"只有当前套餐的同系列下期降档支持保留名单");
+        if(!isDowngrade(source(tenant,now()),sku))throw new BizException(409,"仅降级需要选择保留的账户");
         return retention.options(tenant.value(),sku,null);
     }
     public ContractRetention.Options scheduledRetention(TenantId tenant,String order) {
@@ -527,9 +599,16 @@ public class PlanContractService {
                 .orElseThrow(()->new BizException(1604,"报价不存在或不属于当前工作空间"));
     }
     private QuoteRow mapQuote(ResultSet r,int i)throws SQLException {
+        Conversion conversion=null;
+        if("SWITCH".equals(r.getString("action"))) {
+            var raw=jdbc.queryForObject("SELECT conversion_json FROM billing_plan_switch WHERE quote_id=? AND tenant_id=?",
+                    String.class,r.getString("id"),r.getString("tenant_id"));
+            try {conversion=json.readValue(raw,Conversion.class);}
+            catch(Exception e){throw new IllegalStateException("Invalid plan conversion",e);}
+        }
         return new QuoteRow(new Quote(r.getString("id"),decode(r.getString("sku_json")),Term.valueOf(r.getString("term")),
                 Action.valueOf(r.getString("action")),r.getInt("amount_fen"),r.getLong("bonus_points"),
-                instant(r,"coverage_start"),instant(r,"coverage_end"),instant(r,"expires_at"),r.getString("status")),
+                instant(r,"coverage_start"),instant(r,"coverage_end"),instant(r,"expires_at"),r.getString("status"),conversion),
                 r.getString("tenant_id"),r.getString("source_fingerprint"),(Integer)r.getObject("anchor_day"),r.getBoolean("monthly_point_batches"),
                 r.getString("new_team_owner_id"),r.getString("retention_json"));
     }
@@ -540,7 +619,7 @@ public class PlanContractService {
                 r.getBoolean("monthly_point_batches"));
     }
     private void setStatus(String id,String status){jdbc.update("UPDATE billing_contract_quote SET status=? WHERE id=?",status,id);}
-    private String encode(Sku sku){try{return json.writeValueAsString(sku);}catch(java.io.IOException e){throw new IllegalStateException(e);}}
+    private String encode(Object value){try{return json.writeValueAsString(value);}catch(java.io.IOException e){throw new IllegalStateException(e);}}
     private Sku decode(String sku){try{return json.readValue(sku,Sku.class);}catch(java.io.IOException e){throw new IllegalStateException(e);}}
     private static Timestamp ts(Instant value){return value==null?null:Timestamp.from(value);}
     private static Instant instant(ResultSet r,String col)throws SQLException{Timestamp result=r.getTimestamp(col);return result==null?null:result.toInstant();}

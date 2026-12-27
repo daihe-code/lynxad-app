@@ -34,7 +34,12 @@ public class OptimizationExecutionGateway {
     private OptimizationTacticsGateway tactics;
     private AccountBindingRegistry bindings;
     @org.springframework.beans.factory.annotation.Autowired public void bindings(AccountBindingRegistry value){bindings=value;}
+    public boolean planPaused(AdPlan plan){
+        return bindings!=null && bindings.find(plan.tenantId().value(),plan.accountId().value())
+                .filter(b->"PLAN_PAUSED".equals(b.status())).isPresent();
+    }
     public void requireRuleOperator(AdPlan plan){
+        if(planPaused(plan))throw new BizException(1801,"套餐变更后此账户已暂停使用");
         if(TenantContext.current().isPresent())
             bindings.requireRuleOperator(plan.tenantId().value(),plan.accountId().value(),TenantContext.userId().value());
     }
@@ -75,6 +80,7 @@ public class OptimizationExecutionGateway {
     public boolean ready(){return !properties.getMock().isQianchuan();}
     public JsonNode reviewFacts(AdPlan p){var result=(com.fasterxml.jackson.databind.node.ObjectNode)facts(p);if(tactics!=null)result.set("bindings",tactics.merchantBindings(p));return result;}
     public void writable(AdPlan p){
+        if(planPaused(p))throw new BizException(1801,"套餐变更后此账户已暂停使用");
         if(!ready())throw new BizException(1801,"自动执行仅支持正式千川数据源");
         billing.assertWritable(p.tenantId(),Instant.now(),WriteAction.SAVE_PLAN);
         if(entitlements!=null)entitlements.requireMonitoring(p.tenantId());

@@ -8,12 +8,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 public final class ContractCatalog {
     public static final String VERSION="subscription-v4.1";
     public static final String PREVIOUS_TERMS_VERSION="subscription-terms-v4.1";
-    public static final String TERMS_VERSION="subscription-terms-v4.1-p";
+    public static final String PERSONAL_TERMS="subscription-terms-v4.1-p";
+    public static final String TERMS_VERSION="subscription-terms-v4.2-p";
     public static final int ANNUAL_BPS=8500;
     static final ZoneId ZONE=ZoneId.of("Asia/Shanghai");
     public enum Term {
@@ -25,6 +27,37 @@ public final class ContractCatalog {
     public record Sku(PlanCode code,String name,String series,int rank,int standardMonthFen,int monthFen,int yearFen,int annualBps,
                       long monthlyPoints,int accounts,int spaces,boolean monitoring,String version,String termsVersion) {}
     public record Upgrade(int amountFen,long bonusPoints) {}
+    public record Conversion(int unusedMonths, int creditFen, int priceFen, int extraMonths,
+                             int remainderFen, int monthlyFen) {
+        int due() { return Math.max(0, priceFen-creditFen); }
+        Instant end(Instant start, Term term) {
+            int day=anchor(start), n=term.months+extraMonths;
+            var full=monthBoundary(start,day,n);
+            long monthMillis=Duration.between(full,monthBoundary(start,day,n+1)).toMillis();
+            // Keep the millisecond representation from cutting a whole point off
+            // a fractional month's grant when the credit ratio is exact.
+            return full.plusMillis(Math.ceilDiv(monthMillis*remainderFen,monthlyFen));
+        }
+    }
+
+    // Count only prepaid, complete service months. A previous conversion may have
+    // extended a monthly or annual contract beyond its nominal term.
+    static int fullMonths(Instant start,int day,Instant end) {
+        int n=Math.toIntExact(ChronoUnit.MONTHS.between(java.time.YearMonth.from(start.atZone(ZONE)),
+                java.time.YearMonth.from(end.atZone(ZONE))));
+        return n>0 && monthBoundary(start,day,n).isAfter(end) ? n-1 : Math.max(n,0);
+    }
+    static Conversion convert(Sku old, Term prior, int unused, Sku target, Term term) {
+        if (term==Term.TRIAL || unused<0 || prior==Term.TRIAL && unused!=0)
+            throw new BizException(409,"请核对原套餐服务周期");
+        if (unused>0 && (!VERSION.equals(old.version) || prior==Term.YEAR && old.yearFen%12!=0))
+            throw new BizException(409,"历史套餐的实付单价需要人工核对");
+        int credit=Math.multiplyExact(unused,prior==Term.YEAR?annualUnit(old):old.monthFen);
+        int unit=term==Term.YEAR?annualUnit(target):target.monthFen;
+        int price=term==Term.YEAR?target.yearFen:target.monthFen;
+        int excess=Math.max(0,credit-price);
+        return new Conversion(unused,credit,price,excess/unit,excess%unit,unit);
+    }
     private static final List<Sku> SKUS=List.of(
             sku(PlanCode.P0,"PERSONAL",1,9900,9900,7500,2,1,true),
             sku(PlanCode.P1,"PERSONAL",2,89900,79900,20000,5,1,true),

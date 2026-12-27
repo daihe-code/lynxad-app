@@ -1,6 +1,6 @@
 <template>
   <AccountModal class="billing-dialog checkout-modal" :title="dialogTitle"
-    :description="showPayment ? '核对购买信息，在此完成付款' : undefined" expanded :busy="busy" @close="emit('close')">
+    :description="showPayment && !covered ? '核对购买信息，在此完成付款' : undefined" expanded :busy="busy" @close="emit('close')">
     <div class="cashier">
       <section class="cashier-order">
         <p v-if="retired" role="status">该套餐已停售，未付款订单可关闭。</p>
@@ -22,7 +22,7 @@
         </el-dialog>
       </section>
       <section ref="paymentArea" class="cashier-payment" aria-label="付款方式" tabindex="-1">
-        <h3 v-if="showPayment">{{ scan ? '支付宝扫码支付' : '支付信息' }}
+        <h3 v-if="showPayment">{{ covered ? '套餐折抵' : scan ? '支付宝扫码支付' : '支付信息' }}
           <small v-if="purchase || checked">订单信息已核对</small>
         </h3>
         <div class="cashier-due">
@@ -36,7 +36,7 @@
         </div>
         <div v-else-if="phase==='paid'" role="status" class="cashier-info cashier-outcome">
           <span class="cashier-icon" aria-hidden="true">✓</span>
-          <strong>{{ credited ? '购买成功' : '支付成功' }}</strong>
+          <strong>{{ covered ? '抵扣成功' : credited ? '购买成功' : '支付成功' }}</strong>
           <template v-if="order?.type==='POINT_RECHARGE'">
             <template v-if="credited">
               <p>积分已到账{{ usable ? '，可以继续使用' : '' }}</p>
@@ -48,6 +48,7 @@
               <button type="button" class="link-act" :disabled="checkingCredit" @click="verifyCredit(order)">{{ checkingCredit?'正在核对…':'刷新到账状态' }}</button>
             </template>
           </template>
+          <p v-else-if="covered">套餐已变更，无需支付现金。</p>
           <p v-else>已确认收款。请查看原单核对权益到账状态。</p>
         </div>
         <div v-else-if="phase==='closed'" role="status">订单已关闭</div>
@@ -87,7 +88,7 @@
         </div>
         <div v-else-if="canAgree && !agreed" class="cashier-info">
           <span class="cashier-icon" aria-hidden="true">▣</span>
-          <strong>{{ scan ? '勾选协议后自动显示付款码' : '确认协议后可继续付款' }}</strong>
+          <strong>{{ covered ? '全额折抵，无需现金支付' : scan ? '勾选协议后自动显示付款码' : '确认协议后可继续付款' }}</strong>
           <p>请先核对订单信息<br>并勾选下方协议</p>
         </div>
         <div v-else class="cashier-info" role="status">{{ placeholder }}</div>
@@ -114,7 +115,7 @@
         <button v-if="canceling && order && checked" type="button" class="btn-modal-primary" :disabled="busy" @click="cancelOrder">确认取消</button>
         <button v-else-if="pendingOrder && (!checked || payment || phase==='confirming')"
           type="button" class="btn-modal-primary" :disabled="busy" @click="checkPayment()">核对支付结果</button>
-        <button v-else-if="agreed && !expired && !payment && !canceling" type="button" class="btn-modal-primary" :disabled="busy" @click="prepare()">重试原单支付</button>
+        <button v-else-if="agreed && !expired && !payment && !canceling" type="button" class="btn-modal-primary" :disabled="busy" @click="prepare()">{{ covered ? '确认抵扣并生效' : '重试原单支付' }}</button>
       </template>
     </template>
   </AccountModal>
@@ -176,12 +177,14 @@ const showPayment=computed(()=>!retired.value && !previewOnly.value && !cancelin
 const issuedChannel=ref<string>();
 const channel=computed(()=>issuedChannel.value ?? rules.value?.channel);
 const scan=computed(()=>channel.value==='ALIPAY');
-const canAgree=computed(()=>!retired.value && !previewOnly.value && (scan.value || channel.value==='MOCK')
+const covered=computed(()=>quote.value?.action==='SWITCH' && quote.value.amountFen===0);
+const canAgree=computed(()=>!retired.value && !previewOnly.value && (covered.value || scan.value || channel.value==='MOCK')
   && !!acceptVersion.value && !!workspace.value && phase.value==='waiting'
   && (order.value ? checked.value : !props.existingId && !!props.purchase));
 const frameUrl=ref('');
 const amountNote=computed(()=>{
   const q=quote.value;
+  if(q?.action==='SWITCH')return covered.value?'确认后立即变更':'折抵后应付金额';
   if(q?.action==='UPGRADE')return '仅支付本期升级差额';
   if(q?.term==='TRIAL')return '7天体验一次支付';
   if(q?.term==='YEAR')return '全年一次支付';
@@ -200,7 +203,7 @@ const dialogTitle=computed(()=>{
   }
   if(title.value==='增购积分'||order.value?.type==='POINT_RECHARGE')return '增购积分';
   if(props.existingId)return '原订单详情';
-  return action==='UPGRADE'?'确认本期升级':action==='NEXT'?'确认下期方案':action==='START'?'确认订阅':'确认订单';
+  return action==='SWITCH'?'确认套餐变更':action==='UPGRADE'?'确认本期升级':action==='NEXT'?'确认下期方案':action==='START'?'确认订阅':'确认订单';
 });
 const details=computed(()=>{
   if(props.purchase)return props.purchase.details;
@@ -242,6 +245,7 @@ const placeholder=computed(()=>{
   if(busy.value)return '正在核对原订单…';
   if(expired.value)return '付款已超时，请核对原订单后重试或取消。';
   if(props.existingId&&!checked.value)return '请先核对原订单状态。';
+  if(covered.value && agreed.value)return '请点击下方「确认抵扣并生效」。';
   if(rules.value && !scan.value && channel.value!=='MOCK')return order.value?'原订单暂不支持支付宝付款，请核对支付结果或取消原订单。':'支付宝暂不可用';
   if(rules.value&&!acceptVersion.value)return '暂不可付款';
   if(!props.purchase&&!order.value)return '确认商品和报价后可付款。';
@@ -320,7 +324,7 @@ async function checkPayment(showError=true) {
     }
   } finally { busy.value=false;schedulePoll(); }
 }
-function agree() { if(!agreed.value&&canAgree.value){agreed.value=true;void prepare();} }
+function agree() { if(!agreed.value&&canAgree.value){agreed.value=true;if(!covered.value)void prepare();} }
 async function prepare() {
   if(retired.value||previewOnly.value||!agreed.value||busy.value||canceling.value||!active())return;
   busy.value=true;error.value='';

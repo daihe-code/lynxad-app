@@ -141,6 +141,7 @@ const isOwner = computed(() => overview.value?.role === 'OWNER');
 const bindingStatus: Record<string, { label: string; type: 'success' | 'warning' | 'info' }> = {
   ACTIVE: { label: '已绑定', type: 'success' },
   REVIEW_REQUIRED: { label: '待核验', type: 'warning' },
+  PLAN_PAUSED: { label: '套餐变更已暂停', type: 'warning' },
   MEMBER_SUSPENDED: { label: '待本人重新授权', type: 'warning' },
   HANDOFF_PENDING: { label: '待处理', type: 'warning' },
   RELEASING: { label: '解绑保护期', type: 'warning' },

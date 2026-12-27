@@ -53,6 +53,9 @@ export function authorizationSession(id: string) { return apiGet<AuthorizationSe
 export function retryAuthorizationSession(id: string) { return apiPost<AuthorizationSession>(`/api/v1/identity/oauth/sessions/${encodeURIComponent(id)}/retry`); }
 export function bindAuthorizationAccounts(id: string, advertiserIds: string[]) { return apiPost<AccountVo[]>(`/api/v1/identity/oauth/sessions/${encodeURIComponent(id)}/bind`, { advertiserIds }); }
 
+export function resumePlanAccount(id: string) {
+  return apiPost<void>(`/api/v1/identity/accounts/${id}/resume-plan`);
+}
 export function refreshAccount(id: string) {
   return apiPost<AccountVo>(`/api/v1/identity/accounts/${id}/refresh`);
 }
