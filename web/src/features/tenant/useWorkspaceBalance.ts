@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/vue-query';
 import { useUserStore } from '@/stores/user';
 import { workspaceOverview } from './workspaceApi';
 
-// The subscription summary and navigation pill must observe the same settlement refresh.
+// The subscription summary and points details share the same balance after settlement.
 export function useWorkspaceBalance(enabled: Ref<boolean> | false) {
   const user = useUserStore();
   return useQuery({

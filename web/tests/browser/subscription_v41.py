@@ -398,7 +398,7 @@ def run(browser,n,cancel_after_issue=False):
             page.get_by_text('关联订单：order').wait_for()
             assert not any(p.endswith('/applications') for p in calls)
         if n in (55,57):
-            page.locator('.account-header-balance').click()
+            page.locator('.billing-tabs').get_by_text('积分明细',exact=True).click()
             page.locator('.usage-records .task-name').wait_for()
             assert page.url.endswith('#subscription-points')
             if n==55:
@@ -694,8 +694,9 @@ def run(browser,n,cancel_after_issue=False):
         if n in (27,28,29,30,31):page.locator('#subscription-plans').evaluate('el=>el.scrollIntoView()')
         page.get_by_text(EXPECTED[n]).last.wait_for(state='attached')
         if n==21:
-            page.locator('.account-header-balance').filter(has_text='46,620').wait_for()
             page.locator('.usage-summary .balance-number').filter(has_text='46,620').wait_for()
+        if n in (21,55,57,70):
+            assert '积分' not in page.locator('.topbar').inner_text(), 'unexpected points in navigation'
         if n in (5,7,8,9,10,12,15,21,23,24,25,73,74,75,76,77,78):
             dialog=page.locator('.billing-dialog .modal__box')
             expected_width=650 if n in (23,25) else 820 if n in (15,24,74) else 1020
