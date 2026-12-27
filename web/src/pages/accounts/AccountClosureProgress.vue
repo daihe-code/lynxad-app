@@ -50,18 +50,26 @@ import AccountIcon from './AccountIcon.vue';
 import { time } from './accountFormat';
 import './account-v4.css';
 const user = useUserStore();
-const key = savedClosure();
+const key = ref(savedClosure());
 const progress = ref<ClosureProgress>(), busy = ref(false), error = ref('');
 const completed = computed(()=>progress.value?.status==='COMPLETED');
 const canReturn = computed(() => user.isLoggedIn && progress.value?.status !== 'COMPLETED');
 async function load() {
-  if (!key || (user.me && user.me.userId !== key.userId)) { error.value = '此浏览器标签页没有当前账号的有效进度凭证。'; return; }
+  const current = key.value;
+  if (!current || (user.me && user.me.userId !== current.userId)) {
+    key.value = null;
+    error.value = '此浏览器标签页没有当前账号的有效进度凭证。';
+    return;
+  }
   busy.value = true; error.value = '';
   try {
-    progress.value = await getClosureProgress(key);
-    if (progress.value.status === 'COMPLETED' && user.me?.userId === key.userId) user.clearLocalSession();
+    progress.value = await getClosureProgress(current);
+    if (progress.value.status === 'COMPLETED' && user.me?.userId === current.userId) user.clearLocalSession();
   } catch (err) { error.value = requestFailure(err).message; }
-  finally { busy.value = false; }
+  finally {
+    if (savedClosure()?.id !== current.id) key.value = null;
+    busy.value = false;
+  }
 }
 onMounted(load);
 </script>

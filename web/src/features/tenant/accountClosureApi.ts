@@ -1,4 +1,5 @@
 import { apiGet, apiPost } from '@/api/http';
+import { requestFailure } from '@/api/apiErrors';
 
 export interface ClosureScope {
   maskedPhone: string;
@@ -27,7 +28,10 @@ export const startClosure = (scopeRevision: string,aftercare?: string) => apiPos
 export const sendClosureCode = (scopeRevision: string,aftercare?: string) => apiPost<ClosureReceipt>(root + '/send', { scopeRevision }, own(aftercare));
 export const submitClosure = (id: string, code: string, confirmed: boolean,aftercare?: string) =>
   apiPost<ClosureProgress>(path(id) + '/submit', { code, confirmed }, own(aftercare));
-export const cancelClosure = (id: string,aftercare?: string) => apiPost<void>(path(id) + '/cancel', {}, own(aftercare));
+export async function cancelClosure(id: string, aftercare?: string) {
+  await apiPost<void>(path(id) + '/cancel', {}, own(aftercare));
+  forgetClosure(id);
+}
 
 export interface ClosureProgressKey { id: string; receipt: string; userId: string }
 const tabKey = 'lynx.account-closure.receipt';
@@ -36,17 +40,38 @@ export function rememberClosure(key: ClosureProgressKey) {
   inMemory = key;
   try { sessionStorage.setItem(tabKey, JSON.stringify(key)); } catch { /* current route can still read the receipt */ }
 }
-export function savedClosure(): ClosureProgressKey | null {
-  if (inMemory) return inMemory;
+function storedClosure(): ClosureProgressKey | null {
   try {
     const value = JSON.parse(sessionStorage.getItem(tabKey) || 'null') as ClosureProgressKey | null;
     return value && /^[0-9a-f-]{36}$/.test(value.id) && /^[0-9a-f]{64}$/.test(value.receipt) && value.userId ? value : null;
   } catch { return null; }
 }
-export const getClosureProgress = (key: Pick<ClosureProgressKey,'id'|'receipt'>) =>
-  apiGet<ClosureProgress>(path(key.id) + '/progress', {
-    headers: { ...quiet.headers, 'X-Closure-Receipt': key.receipt }, readRetry: false,
-  });
+export function savedClosure(): ClosureProgressKey | null {
+  return inMemory ?? storedClosure();
+}
+export function forgetClosure(id: string) {
+  // A late response must not discard a newer application in this tab.
+  if (inMemory?.id === id) inMemory = null;
+  if (storedClosure()?.id !== id) return;
+  try { sessionStorage.removeItem(tabKey); } catch { /* storage unavailable */ }
+}
+export function closureRequiresRestart(status: ClosureProgress['status']) {
+  // Submit returns STALE for both a scope change and a draft that expired during verification.
+  return status === 'CANCELLED' || status === 'EXPIRED' || status === 'STALE';
+}
+export async function getClosureProgress(key: Pick<ClosureProgressKey,'id'|'receipt'>) {
+  try {
+    const progress = await apiGet<ClosureProgress>(path(key.id) + '/progress', {
+      headers: { ...quiet.headers, 'X-Closure-Receipt': key.receipt }, readRetry: false,
+    });
+    if (closureRequiresRestart(progress.status)) forgetClosure(key.id);
+    return progress;
+  } catch (err) {
+    // Only this endpoint's business code 403 means an invalid or expired receipt.
+    if (requestFailure(err).code === 403) forgetClosure(key.id);
+    throw err;
+  }
+}
 
 export function closureStatus(p: ClosureProgress) {
   switch (p.status) {

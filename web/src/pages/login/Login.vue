@@ -195,9 +195,8 @@
 
     <footer class="login-footer">
       <p>© 2026 拾个向 <span aria-hidden="true">·</span> {{ BRAND_TAGLINE }}</p>
-      <nav v-if="hasClosureReceipt || hasTerminationReceipt" aria-label="账号帮助">
-        <router-link v-if="hasClosureReceipt" to="/account-closure-progress">查看账号注销进度</router-link>
-        <router-link v-if="hasTerminationReceipt" to="/team-termination-progress">查询历史服务处理进度</router-link>
+      <nav v-if="hasTerminationReceipt" aria-label="账号帮助">
+        <router-link to="/team-termination-progress">查询历史服务处理进度</router-link>
       </nav>
     </footer>
   </div>
@@ -214,11 +213,9 @@ import { LOGIN_EXPIRED_MESSAGE, requestFailure } from "@/api/apiErrors";
 import { takeExpiryNotice } from "@/api/session";
 import { useUserStore } from "@/stores/user";
 import { isCnMobile } from "@/utils/phone";
-import { savedClosure } from "@/features/tenant/accountClosureApi";
 import { savedTermination } from '@/features/tenant/workspaceTerminationApi';
 
 const route = useRoute(), router = useRouter(), user = useUserStore();
-const hasClosureReceipt = Boolean(savedClosure());
 const hasTerminationReceipt = Boolean(savedTermination());
 type LoginTab = "sms" | "password";
 type FieldKey = "smsPhone" | "code" | "pwdPhone" | "password" | "newPassword" | "confirmPassword";

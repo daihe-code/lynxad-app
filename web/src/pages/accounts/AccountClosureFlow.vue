@@ -75,7 +75,7 @@ import { useRouter } from 'vue-router';
 import { useUserStore } from '@/stores/user';
 import { requestFailure } from '@/api/apiErrors';
 import { closureScope,currentClosure,sendClosureCode,startClosure,submitClosure,cancelClosure,rememberClosure,getClosureProgress,
-  closureStatus,type ClosureReceipt,type ClosureScope } from '@/features/tenant/accountClosureApi';
+  closureRequiresRestart,closureStatus,forgetClosure,savedClosure,type ClosureReceipt,type ClosureScope } from '@/features/tenant/accountClosureApi';
 import AccountClosureSteps from './AccountClosureSteps.vue';
 import AccountIcon from './AccountIcon.vue';
 import {shanghaiDay} from '@/features/tenant/accountSpendDates';
@@ -97,17 +97,35 @@ const cooldown = computed(() => {
   const expires = receipt.value?.codeExpiresAt;
   return !expires ? 0 : Math.max(0,Math.ceil((Date.parse(expires)-240_000-clock.value)/1000));
 });
-function keep(value: ClosureReceipt) {
-  receipt.value = value; clock.value = Date.now();
-  const owner = user.me?.userId || props.aftercareUserId;
+const owner = props.aftercareUserId || user.me?.userId;
+function saveProgressKey(value: ClosureReceipt) {
   if (owner) rememberClosure({ id: value.progress.id, receipt: value.receipt, userId: owner });
+}
+function keep(value: ClosureReceipt) {
+  const { id, status } = value.progress;
+  clock.value = Date.now();
+  if (closureRequiresRestart(status)) {
+    receipt.value = null;
+    forgetClosure(id);
+    return;
+  }
+  receipt.value = value;
+  // Drafts resume via authenticated /current, not via a public progress key.
+  if (status === 'STARTED') forgetClosure(id);
+  else saveProgressKey(value);
 }
 async function load() {
   loading.value = true; error.value = '';
+  const previous = savedClosure();
   try {
     const [range,current] = await Promise.all([closureScope(props.aftercareToken),currentClosure(props.aftercareToken)]);
     scope.value = range;
-    if (current) keep(current); else receipt.value = null;
+    if (current) keep(current);
+    else {
+      receipt.value = null;
+      // /current returns no receipt for an expired application.
+      if (previous && previous.userId === owner) forgetClosure(previous.id);
+    }
     step.value=receipt.value?.progress.status==='STARTED' && !blocked.value ? 2 : 1;
   } catch (err) { scope.value = undefined; error.value = requestFailure(err).message; }
   finally { loading.value = false; }
@@ -141,11 +159,15 @@ async function submit() {
   busy.value = true; error.value = '';
   try {
     let next;
+    // The server may revoke the login before the submit response arrives.
+    saveProgressKey(current);
     try { next = await submitClosure(current.progress.id,code.value,confirmed.value,props.aftercareToken); }
     catch (err) {
       // A lost response is checked using the original receipt; never resubmit automatically.
       const progress = await getClosureProgress({ id: current.progress.id, receipt: current.receipt }).catch(() => null);
-      if (!progress || progress.status === 'STARTED') {
+      if (!progress) throw err;
+      if (progress.status === 'STARTED') {
+        forgetClosure(current.progress.id);
         throw err;
       }
       next = progress;
