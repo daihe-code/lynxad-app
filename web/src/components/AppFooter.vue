@@ -1,7 +1,7 @@
 <template>
   <footer class="app-footer">
     <div class="app-footer__inner">
-      <p>© 2026 拾个向 · 您的AI广告投放助手</p>
+      <p>© 2026 拾个向 · {{ BRAND_TAGLINE }}</p>
       <nav aria-label="页脚导航">
         <router-link to="/#faq">帮助中心</router-link>
         <router-link to="/legal/terms">使用指南</router-link>
@@ -10,6 +10,10 @@
     </div>
   </footer>
 </template>
+
+<script setup lang="ts">
+import { BRAND_TAGLINE } from "@/brand";
+</script>
 
 <style scoped>
 .app-footer {

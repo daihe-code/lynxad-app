@@ -22,7 +22,7 @@
         <img src="/shigexiang-logo.svg" alt="" width="32" height="32">
         <span>拾个向</span>
       </router-link>
-      <span class="login-tagline">AI广告投放助手</span>
+      <span class="login-tagline">{{ BRAND_TAGLINE }}</span>
     </header>
 
     <main class="login-main">
@@ -194,7 +194,7 @@
     </main>
 
     <footer class="login-footer">
-      <p>© 2026 拾个向 <span aria-hidden="true">·</span> 您的AI广告投放助手</p>
+      <p>© 2026 拾个向 <span aria-hidden="true">·</span> {{ BRAND_TAGLINE }}</p>
       <nav v-if="hasClosureReceipt || hasTerminationReceipt" aria-label="账号帮助">
         <router-link v-if="hasClosureReceipt" to="/account-closure-progress">查看账号注销进度</router-link>
         <router-link v-if="hasTerminationReceipt" to="/team-termination-progress">查询历史服务处理进度</router-link>
@@ -206,6 +206,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { BRAND_TAGLINE } from "@/brand";
 import { resetPassword, sendSms } from "@/features/tenant/authApi";
 import { resetPasswordError } from "./loginRecovery";
 import { requestFailure } from "@/api/apiErrors";
@@ -236,7 +237,7 @@ const slides = [
   { title: "官方平台接入，", line: "投放一站完成。", description: "连接已支持的媒体账户，在一处创建并提交投放计划。" },
   { title: "创意素材批量生成，", line: "省心更省力。", description: "围绕商品生成短视频、图片和图文，轻松准备投放素材。" },
   { title: "专业盯盘优化，", line: "投放更有依据。", description: "持续分析消耗与效果，及时识别风险、发现调整机会。" },
-  { title: "投放持续有人盯，", line: "关键决策你做主。", description: "智能助手持续跟进，调整按你的确认与授权范围执行。" },
+  { title: "投放持续有人盯，", line: "关键决策你做主。", description: `${BRAND_TAGLINE}持续跟进，调整按你的确认与授权范围执行。` },
 ] as const;
 const carouselIntervalMs = 3000;
 const activeSlide = ref(0);

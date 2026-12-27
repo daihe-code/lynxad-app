@@ -75,7 +75,7 @@
         <div class="hero-copy text-center">
           <span class="badge-pill hero-badge">
             <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-sparkles"/></svg>
-            懂生意、能执行的AI广告投放助手
+            {{ BRAND_TAGLINE }}，懂生意、能执行
           </span>
 
           <h1 id="hero-title" class="hero-title">
@@ -181,7 +181,7 @@
     <section id="features" class="product-features">
       <div class="container-page">
         <div class="text-center">
-          <span class="badge-pill bg-tint-mint">AI广告投放助手</span>
+          <span class="badge-pill bg-tint-mint">{{ BRAND_TAGLINE }}</span>
           <h2 class="sec-title">拾个向懂你的生意，<span>更懂广告投放</span></h2>
           <p class="sec-sub">从选品到复盘，六个环节都由 AI 自动跑，你只需要看结果</p>
         </div>
@@ -298,7 +298,7 @@
         <div class="reason-grid grid sm:grid-cols-2 lg:grid-cols-4">
           <article class="bg-deep-card">
             <span class="icon-tile reason-assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-ad-specialist"/></svg></span>
-            <h3>您在 AI 时代的<br>专属投流助手</h3>
+            <h3>{{ BRAND_TAGLINE }}</h3>
             <p>集选品分析、素材制作、广告投放与数据复盘于一体，一个人也能完成投放全流程。</p>
           </article>
           <article class="bg-deep-card">
@@ -486,6 +486,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { BRAND_TAGLINE } from "@/brand";
 import { useUserStore } from "@/stores/user";
 import UserMenu from "@/layouts/UserMenu.vue";
 import { CONTACT_EMAIL, fetchContactInfo, submitContact } from "@/features/notify/notifyApi";
