@@ -20,7 +20,7 @@
         <template v-else>
         <div class="ntc__hd">
           <strong>消息通知</strong>
-          <span :title="watchedPlans === null ? '' : `正在替你盯着 ${watchedPlans} 个投放计划`">小灵 · {{ user.me?.tenantName }}</span>
+          <span :title="watchedPlans === null ? '' : `正在替你盯着 ${watchedPlans} 个投放计划`">小灵</span>
           <button class="ntc__close" type="button" aria-label="关闭消息面板" @click="close">×</button>
         </div>
         <div class="ntc__bar"><div class="ntc__tabs" role="tablist" aria-label="通知筛选"><button v-for="value in ['all', 'unread'] as const" :key="value" :id="`notification-${value}`" class="ntc__tab" :class="{ 'is-on': tab === value }" type="button" role="tab" :aria-selected="tab === value" aria-controls="notification-list" :tabindex="tab === value ? 0 : -1" @click="tab = value" @keydown="tabKey($event)">{{ value === 'all' ? '全部' : '未读' }}<i class="ntc__tab-n">{{ value === 'all' ? inbox.length : unread }}</i></button></div><button class="ntc__allread" type="button" title="将所有类别的消息全部标为已读" aria-description="覆盖所有类别，不受当前筛选影响" :disabled="!unread || readingAll || pending.size > 0" @click="markAll">{{ readingAll ? '正在标记…' : '全部标为已读' }}</button></div>

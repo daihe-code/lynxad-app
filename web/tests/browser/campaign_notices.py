@@ -137,6 +137,7 @@ def check_creative_bell(browser):
     page.clock.fast_forward(3100)
     expect(card).to_contain_text("实时消息")
     card.get_by_text("查看消息").click()
+    expect(page.locator(".ntc__hd span")).to_have_text("小灵")
     expect(page.locator(".ntc__item.is-highlighted")).to_contain_text("实时消息")
     assert not reads
     page.close()
