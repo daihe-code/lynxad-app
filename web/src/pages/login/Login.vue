@@ -36,7 +36,7 @@
             </div>
           </Transition>
         </div>
-        <div class="login-dots" role="group" aria-label="切换产品介绍" @focusin="stopCarousel">
+        <div class="login-dots" role="group" aria-label="切换产品介绍">
           <button v-for="(item, index) in slides" :key="item.title" class="login-dot" type="button"
                   :aria-label="item.title + item.line" :aria-current="index === activeSlide ? 'true' : undefined"
                   @click="selectSlide(index)">
@@ -45,7 +45,7 @@
         </div>
       </section>
 
-      <section class="login-panel" aria-labelledby="auth-title" @focusin="stopCarousel" @pointerdown="stopCarousel" @submit.capture="stopCarousel">
+      <section class="login-panel" aria-labelledby="auth-title">
         <header class="login-panel__head">
           <h2 id="auth-title">{{ formTitle }}</h2>
           <p>{{ formHint }}</p>
@@ -248,7 +248,6 @@ const formTitle = computed(() => resetting.value ? "找回密码" : tab.value ==
 const formHint = computed(() => resetting.value ? "验证手机号后设置新密码" : tab.value === "sms" ? "手机号验证通过后，未注册用户将自动注册" : "使用已注册的手机号登录");
 let carouselTimer: number | undefined;
 let reducedMotion: MediaQueryList | undefined;
-let carouselStopped = false;
 
 function hideLeavingSlide(el: Element) {
   el.setAttribute("aria-hidden", "true");
@@ -260,19 +259,16 @@ function clearCarouselTimer() {
 }
 function syncCarousel() {
   clearCarouselTimer();
-  if (!carouselStopped && !document.hidden && !reducedMotion?.matches) {
+  if (!document.hidden && !reducedMotion?.matches) {
     carouselTimer = window.setInterval(() => {
       if (!document.hidden) activeSlide.value = (activeSlide.value + 1) % slides.length;
     }, carouselIntervalMs);
   }
 }
-function stopCarousel() {
-  carouselStopped = true;
-  clearCarouselTimer();
-}
 function selectSlide(index: number) {
-  stopCarousel();
   activeSlide.value = index;
+  // Give the selected slide a full interval, even just before an automatic switch.
+  syncCarousel();
 }
 
 onMounted(() => {
@@ -282,6 +278,8 @@ onMounted(() => {
   reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   reducedMotion.addEventListener("change", syncCarousel);
   document.addEventListener("visibilitychange", syncCarousel);
+  window.addEventListener("pagehide", clearCarouselTimer);
+  window.addEventListener("pageshow", syncCarousel);
   syncCarousel();
 });
 onUnmounted(() => {
@@ -289,6 +287,8 @@ onUnmounted(() => {
   document.title = previousTitle;
   clearCarouselTimer();
   document.removeEventListener("visibilitychange", syncCarousel);
+  window.removeEventListener("pagehide", clearCarouselTimer);
+  window.removeEventListener("pageshow", syncCarousel);
   reducedMotion?.removeEventListener("change", syncCarousel);
   if (timer) window.clearInterval(timer);
   if (attentionTimer) window.clearTimeout(attentionTimer);
