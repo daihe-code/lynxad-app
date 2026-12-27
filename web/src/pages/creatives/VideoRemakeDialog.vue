@@ -415,8 +415,8 @@
 
       <section v-else-if="panel === 'task'" class="remake-task" :class="{ 'remake-task--with-gallery': progressStage && task?.productImageUrls?.length }">
         <div class="remake-task-header">
-          <el-button link :disabled="busy" @click="history"><AssetIcon name="arrow-left" />返回任务列表</el-button>
           <span v-if="task" class="remake-muted">任务 ID {{ task.id }}</span>
+          <el-button link :disabled="busy" @click="history"><AssetIcon name="arrow-left" />返回任务列表</el-button>
         </div>
         <div v-if="taskLoading && !task" class="remake-empty" role="status">正在加载任务详情…</div>
         <template v-if="task">

@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlparse
 from playwright.sync_api import expect, sync_playwright
 
 DIST = Path("dist").resolve()
+FAILED_TASK_ID = "12345678-1234-4abc-8def-123456789abc"
 OUT = Path(sys.argv[1])
 OUT.mkdir(parents=True, exist_ok=True)
 assert (DIST / "index.html").is_file()
@@ -17,7 +18,8 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
     if path.endswith("/me"):
         return dict(tenantId="sample", userId="owner", nickname="示例用户", tenantName="个人服务",
                     memberRole="OWNER", displayPlanName="专业版",
-                    subscriptionPlanCode="P2", subscriptionStatus="ACTIVE")
+                    subscriptionPlanCode="P2", subscriptionStatus="ACTIVE",
+                    periodStart="2020-01-01", periodEnd="2099-01-01")
     if path.endswith("/welcome"):
         return dict(acknowledged=True)
     if path.endswith(("/workspaces", "/current")):
@@ -59,7 +61,7 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
         submissions.append(request.post_data_json)
         return dict(id="task", phase="PLANNING")
     history = [
-        dict(id="failed", phase="FAILED", product="示例运动上衣", stage="source_model_product_image"),
+        dict(id=FAILED_TASK_ID, phase="FAILED", product="示例运动上衣", stage="source_model_product_image"),
         dict(id="pending", phase="GENERATING", product="回执示例", stage="receipt_pending"),
         dict(id="restoring", phase="GENERATING", product="分段示例", stage="recovering_2_of_3"),
     ]
@@ -320,6 +322,13 @@ def check(browser, width, height, preserve=False, card=False,
             page.get_by_text("返回任务列表", exact=True).click()
             rows.filter(has_text="示例运动上衣").get_by_text("查看任务").click()
             expect(page.get_by_text("请补充一张不含人脸的同款商品图", exact=False)).to_be_visible()
+            header = page.locator(".remake-task-header")
+            task_id = header.get_by_text(f"任务 ID {FAILED_TASK_ID}", exact=True).bounding_box()
+            back = header.get_by_role("button", name="返回任务列表")
+            assert task_id["x"] + task_id["width"] < back.bounding_box()["x"]
+            assert header.evaluate("el => el.scrollWidth <= el.clientWidth")
+            back.click()
+            expect(rows).to_have_count(3)
             assert len(submissions) == 1
             assert not errors, errors
             print("Verified source model", width)

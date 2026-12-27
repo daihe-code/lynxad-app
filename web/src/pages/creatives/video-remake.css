@@ -192,7 +192,8 @@
 .remake-task--with-gallery { grid-template-columns: minmax(0, 1fr) minmax(255px, 32%); }
 .remake-task--with-gallery > :is(.remake-task-header, .remake-task-title, .remake-details) { grid-column: 1 / -1; }
 .remake-task-header, .remake-task-title { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.remake-task-header .remake-muted { font-size: 11px; text-align: right; overflow-wrap: anywhere; }
+.remake-task-header .remake-muted { font-size: 11px; text-align: left; overflow-wrap: anywhere; }
+.remake-task-header > .el-button { flex-shrink: 0; margin-left: auto; }
 .remake-shot-strip { display: flex; flex-wrap: wrap; gap: 7px; }
 .remake-shot-strip button { display: grid; text-align: left; gap: 2px; flex: 1 1 105px; min-width: 0; min-height: 49px; padding: 8px 9px; border-radius: 8px; border: 1px solid var(--remake-border); background: #f7f7fc; color: var(--remake-ink); }
 .remake-shot-strip button[aria-pressed="true"] { background: var(--remake-tint); border-color: var(--remake-accent); color: #433bb5; font-weight: 700; }
