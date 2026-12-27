@@ -660,7 +660,7 @@ async function requestCancellation(){
     await cancelScheduledContract(id);
     await reload();
     ElMessage.success('已提交撤销，退款待核对');
-  } catch(failure){ElMessage.error(requestFailure(failure).message);}
+  } catch(failure){requestFailure(failure).notifyOnce(ElMessage.error);}
   finally {manageBusy.value=undefined;}
 }
 async function orderTerminal(order:OrderView){

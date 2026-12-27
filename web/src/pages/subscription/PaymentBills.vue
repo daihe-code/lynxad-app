@@ -128,7 +128,7 @@ async function download() {
     if(rows.length)csvDownload('支付账单.csv',paymentBillCsv(rows));
     else ElMessage.info('没有可导出的支付账单');
   } catch(error) {
-    if(!lifetime.signal.aborted&&scope===principal())ElMessage.error(requestFailure(error).message);
+    if(!lifetime.signal.aborted&&scope===principal())requestFailure(error).notifyOnce(ElMessage.error);
   } finally {exporting.value=false;}
 }
 onMounted(()=>{void read(1);});

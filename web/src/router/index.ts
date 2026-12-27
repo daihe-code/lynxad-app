@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { useUserStore } from "@/stores/user";
+import { requestFailure } from "@/api/apiErrors";
 import { ElMessage } from 'element-plus';
 import { hasUsableAweme, listAccounts } from "@/features/identity/oauthApi";
 import { hasAdminToken, loadAdminMe, clearAdminSession } from '@/features/admin/adminApi';
@@ -135,15 +136,14 @@ router.beforeEach(async (to) => {
     if (!user.isLoggedIn) {
       return { path: "/login", query: { redirect: to.fullPath } };
     }
-    if (!user.me) {
-      try {
-        await user.loadMe();
-      } catch {
-        await user.logout();
-        return "/login";
-      }
+    try {
+      if (!user.me) await user.loadMe();
+      if (user.welcomeAcknowledged === null) await user.loadWelcome();
+    } catch (error) {
+      // Session expiry owns its redirect. Never issue a second, unauthenticated logout.
+      if (!user.isLoggedIn || requestFailure(error).kind === 'CANCELLED') return false;
+      return "/login";
     }
-    if (user.welcomeAcknowledged === null) await user.loadWelcome();
     if (!user.welcomeAcknowledged && to.path !== '/welcome') return '/welcome';
     if (user.me?.memberRole === 'VIEWER') {
       if (to.meta.requireAweme || /\/(?:edit|transfer)$/.test(to.path)) return '/campaigns';
@@ -156,9 +156,13 @@ router.beforeEach(async (to) => {
       return '/campaigns';
     }
     if (to.meta.requireAweme) {
-      const accounts = await listAccounts();
-      if (!hasUsableAweme(accounts)) {
-        return { path: "/authorization", query: { redirect: to.fullPath } };
+      try {
+        if (!hasUsableAweme(await listAccounts())) {
+          return { path: "/authorization", query: { redirect: to.fullPath } };
+        }
+      } catch (error) {
+        if (!user.isLoggedIn || requestFailure(error).kind === 'CANCELLED') return false;
+        throw error;
       }
     }
   }

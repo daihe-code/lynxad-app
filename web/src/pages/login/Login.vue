@@ -206,10 +206,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { ElMessage } from "element-plus";
 import { BRAND_TAGLINE } from "@/brand";
 import { resetPassword, sendSms } from "@/features/tenant/authApi";
 import { resetPasswordError } from "./loginRecovery";
-import { requestFailure } from "@/api/apiErrors";
+import { LOGIN_EXPIRED_MESSAGE, requestFailure } from "@/api/apiErrors";
+import { takeExpiryNotice } from "@/api/session";
 import { useUserStore } from "@/stores/user";
 import { isCnMobile } from "@/utils/phone";
 import { savedClosure } from "@/features/tenant/accountClosureApi";
@@ -274,6 +276,7 @@ function selectSlide(index: number) {
 }
 
 onMounted(() => {
+  if (takeExpiryNotice()) ElMessage.error(LOGIN_EXPIRED_MESSAGE);
   previousTitle = document.title;
   document.title = "拾个向";
   reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -442,7 +445,7 @@ async function onResetPassword() {
 async function afterLogin() {
   // Only the service plans link can override the default entry. Route guards still enforce onboarding and roles.
   const destination = route.query.redirect === "/subscription" ? "/subscription" : await user.entryPath();
-  if (!disposed) await router.replace(destination);
+  if (!disposed && user.isLoggedIn) await router.replace(destination);
 }
 </script>
 

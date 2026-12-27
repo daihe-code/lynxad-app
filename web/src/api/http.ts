@@ -2,6 +2,7 @@ import axios, { AxiosHeaders, type AxiosRequestConfig } from 'axios';
 import { ElMessage } from 'element-plus';
 import { ApiRequestError, requestFailure } from './apiErrors';
 import { withReadRetry } from './readRetry';
+import { expireSession, requestLifetime, sessionIdentity, sessionSignal } from './session';
 import { monitoringReviewHeader } from '@/features/delivery/optimizationDecisions';
 
 export interface ApiEnvelope<T> { code: number; message: string; data: T; reason?: string | null }
@@ -10,7 +11,6 @@ const http = axios.create({ baseURL: import.meta.env.VITE_API_BASE || '/lynx-ad'
 const publicAuth = (url: string) => /\/tenant\/auth\/(sms|password)\//.test(url)
   || /^\/api\/v1\/tenant\/auth\/account-recovery\/(requests|progress)$/.test(url)
   || /^\/api\/v1\/tenant\/(?:account\/closure|team-termination)\/[0-9a-f-]{36}\/progress$/.test(url);
-function sessionIdentity(): string { try { return localStorage.getItem('lynx.token') || ''; } catch { return ''; } }
 
 http.interceptors.request.use(config => {
   const token = sessionIdentity();
@@ -34,11 +34,18 @@ http.interceptors.response.use(res => {
 
 async function perform<T>(method: string, url: string, data?: unknown, config?: ApiRequestConfig): Promise<T> {
   let identity = sessionIdentity();
+  const headers = AxiosHeaders.from(config?.headers as AxiosHeaders | undefined);
+  const scoped = !publicAuth(url) && !headers.has('Authorization') && !url.startsWith('/api/v1/notify/contact');
+  const session = scoped ? sessionSignal() : undefined;
+  const { signal, dispose } = requestLifetime(session, config?.signal as AbortSignal | undefined);
+  const cancelled = () => new ApiRequestError('请求已取消',{kind:'CANCELLED',action:'NONE',method});
+  const stale = () => signal?.aborted || identity !== sessionIdentity();
   const request = async (retryBudgetMs?: number) => {
-    const response = await http.request<ApiEnvelope<T>>({...config,method,url,data,
+    if (stale()) throw cancelled();
+    const response = await http.request<ApiEnvelope<T>>({...config,method,url,data,signal,
       timeout:retryBudgetMs === undefined ? config?.timeout : Math.min(config?.timeout || http.defaults.timeout || 20000,retryBudgetMs)});
     const replacement = response.headers['x-auth-token'];
-    if (identity && identity === sessionIdentity() && !publicAuth(url) && typeof replacement === 'string' && replacement.trim()) {
+    if (session && identity && !stale() && typeof replacement === 'string' && replacement.trim()) {
       localStorage.setItem('lynx.token', replacement);
       identity = replacement;
       window.dispatchEvent(new Event('lynx:session-replaced'));
@@ -47,20 +54,22 @@ async function perform<T>(method: string, url: string, data?: unknown, config?: 
   };
   try {
     const result = method === 'GET' ? await withReadRetry(request,{method,url,enabled:config?.readRetry,
-      signal:config?.signal as AbortSignal | undefined,identity:sessionIdentity}) : await request();
-    if (identity !== sessionIdentity()) throw new ApiRequestError('请求已取消',{kind:'CANCELLED',action:'NONE',method});
+      signal,identity:sessionIdentity}) : await request();
+    if (stale()) throw cancelled();
     return result;
   } catch (error) {
-    if (identity !== sessionIdentity()) throw new ApiRequestError('请求已取消',{kind:'CANCELLED',action:'NONE',method});
+    if (stale()) throw cancelled();
     const failure = requestFailure(error,{method,url});
-    if (failure.kind === 'LOGIN' && !publicAuth(url) && !AxiosHeaders.from(config?.headers as AxiosHeaders | undefined).has('Authorization') && identity === sessionIdentity()) {
-      try { localStorage.removeItem('lynx.token'); } catch { /* Browser storage may be disabled. */ }
-      if (!location.pathname.startsWith('/login')) location.href = '/login';
-    }
-    if (failure.kind !== 'CANCELLED' && AxiosHeaders.from(config?.headers as AxiosHeaders | undefined).get('X-Quiet-Request') !== 'true' && !failure.notified) {
-      failure.notified = true; ElMessage.error(failure.message);
+    if (failure.kind === 'LOGIN' && session) {
+      failure.notified = true;
+      // Explicit sign-out already clears local state and routes to login.
+      if (url !== '/api/v1/tenant/auth/logout') expireSession(session, () => ElMessage.error(failure.message));
+    } else if (headers.get('X-Quiet-Request') !== 'true') {
+      failure.notifyOnce(ElMessage.error);
     }
     throw failure;
+  } finally {
+    dispose?.();
   }
 }
 export const apiGet = <T>(url: string, config?: ApiRequestConfig) => perform<T>('GET',url,undefined,config);

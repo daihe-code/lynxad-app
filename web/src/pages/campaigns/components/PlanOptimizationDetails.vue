@@ -692,7 +692,9 @@ async function discardPending() {
     ElMessage.success('已放弃待生效修改，原有暂停和执行限制保持不变');
   } catch (cause) {
     if (cause === 'cancel' || cause === 'close' || disposed || props.planId !== plan) return;
-    ElMessage.error(requestFailure(cause, { method: 'POST' }).message);
+    const failure = requestFailure(cause, { method: 'POST' });
+    if (failure.kind === 'CANCELLED' || failure.kind === 'LOGIN') return;
+    failure.notifyOnce(ElMessage.error);
     await load();
   } finally {
     discarding.value = false;

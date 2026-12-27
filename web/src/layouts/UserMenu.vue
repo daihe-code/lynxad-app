@@ -61,7 +61,7 @@ function menuKey(event: KeyboardEvent) {
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
   items[next]?.focus();
 }
-async function logout() { open.value = false; await user.logout(); void router.push('/login'); }
+async function logout() { open.value = false; if (await user.logout()) void router.push('/login'); }
 </script>
 
 <style scoped>

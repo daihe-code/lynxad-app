@@ -590,7 +590,9 @@ async function goTrial() {
   checkingTrial.value = true;
   try {
     const destination = await user.entryPath();
-    if (!disposed) await router.push(destination);
+    if (!disposed && verifiedLogin.value) await router.push(destination);
+  } catch (error) {
+    if (verifiedLogin.value) throw error;
   } finally {
     checkingTrial.value = false;
   }
@@ -674,10 +676,9 @@ onMounted(async () => {
   if (user.isLoggedIn && !user.me) {
     try {
       await user.loadMe();
-    } catch (error) {
-      const authError = error as { code?: number; response?: { status?: number } } | null;
-      // A temporary service error must not discard a saved login session.
-      if (!localStorage.getItem("lynx.token") || authError?.code === 401 || authError?.response?.status === 401) await user.logout();
+    } catch {
+      // The session handler redirects on expiry. Temporary errors keep the saved login.
+      if (!user.isLoggedIn) return;
     }
   }
   if (!disposed && route.query.modal === "contact") await openContact();

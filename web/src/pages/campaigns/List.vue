@@ -532,17 +532,17 @@ async function confirmAction(pauseReason?: PlanPauseReason) {
     await load();
   }
   catch (cause) {
+    const failure = requestFailure(cause, { method: 'POST' });
+    if (failure.kind === 'CANCELLED' || failure.kind === 'LOGIN') return;
     if (resumeForTransfer) {
-      const failure = requestFailure(cause, { method: 'POST' });
       confirmOpen.value = false;
       ElMessage.warning(failure.kind === 'UNCERTAIN' ? '恢复结果待确认，请先查看计划状态。' : '暂时无法恢复投放，请刷新后重试。');
       await load();
     } else if (transferred) {
-      const failure = requestFailure(cause, { method: 'POST' });
       if (failure.kind === 'UNCERTAIN') {
         restorePending.value = true;
         restoreError.value = `${verb}结果待确认，请查询当前状态。`;
-      } else { confirmOpen.value = false; ElMessage.warning(failure.message); await load(); }
+      } else { confirmOpen.value = false; failure.notifyOnce(ElMessage.warning); await load(); }
     }
   }
   finally { actingId.value = ''; }

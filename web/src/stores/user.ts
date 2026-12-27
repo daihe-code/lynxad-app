@@ -3,12 +3,15 @@ import { computed, onScopeDispose, ref, watch } from "vue";
 import { initializeAccount, fetchMe, logoutApi, passwordLogin, smsLogin, welcomeStatus, acknowledgeWelcome, type CurrentUser } from "@/features/tenant/authApi";
 import { loginLandingPath } from "@/features/identity/oauthApi";
 import { workspaceUseAllowed } from "@/features/billing/workspaceAccess";
+import { clearSession, sessionIdentity, sessionSignal, startSession } from "@/api/session";
 
 export const useUserStore = defineStore("user", () => {
-  const token = ref(localStorage.getItem("lynx.token") || "");
-  const syncSession = () => { token.value = localStorage.getItem("lynx.token") || ""; };
+  const token = ref(sessionIdentity());
+  const syncSession = () => { token.value = sessionIdentity(); };
   window.addEventListener("lynx:session-replaced", syncSession);
   onScopeDispose(() => window.removeEventListener("lynx:session-replaced", syncSession));
+  window.addEventListener("lynx:session-expired", resetUser);
+  onScopeDispose(() => window.removeEventListener("lynx:session-expired", resetUser));
   const onStorage = (event: StorageEvent) => {
     if (event.key === 'lynx.token' && event.newValue !== token.value) window.location.reload();
   };
@@ -64,8 +67,8 @@ export const useUserStore = defineStore("user", () => {
   });
 
   function persist(next: string) {
+    startSession(next);
     token.value = next;
-    localStorage.setItem("lynx.token", next);
   }
 
   async function afterLogin(res: { token: string }) {
@@ -115,16 +118,23 @@ export const useUserStore = defineStore("user", () => {
   }
 
   async function logout() {
-    try { if (token.value) await logoutApi(); } catch { /* Local sign-out still completes when the service is unavailable. */ }
+    const session = sessionSignal();
+    try { if (token.value && token.value === sessionIdentity()) await logoutApi(); } catch { /* Still sign out locally. */ }
+    if (session.aborted || token.value !== sessionIdentity()) return false;
     clearLocalSession();
+    return true;
   }
 
   function clearLocalSession() {
+    clearSession();
+    resetUser();
+  }
+
+  function resetUser() {
     inboxLogin = "";
     welcomeAcknowledged.value = null;
     token.value = "";
     me.value = null;
-    localStorage.removeItem("lynx.token");
   }
 
   return {

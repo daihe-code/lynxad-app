@@ -120,7 +120,7 @@ async function download(){
     const rows=await exportPointTasks(filters,lifetime.signal);
     if(lifetime.signal.aborted||scope!==principal()||filters!==applied.value||dirty.value)return;
     if(rows.length)csvDownload('积分明细.csv',pointTasksCsv(rows));else ElMessage.info('没有可导出的积分明细');
-  } catch(error){if(!lifetime.signal.aborted&&scope===principal())ElMessage.error(requestFailure(error).message);}
+  } catch(error){if(!lifetime.signal.aborted&&scope===principal())requestFailure(error).notifyOnce(ElMessage.error);}
   finally {exporting.value=false;}
 }
 watch(()=>props.owner,()=>{data.value=undefined;selectedTask.value=undefined;reset();});

@@ -1,4 +1,5 @@
 import { reactive } from 'vue';
+import { sessionSignal } from '@/api/session';
 import { cancelAssetUpload, completeAssetUpload, getUploadedAsset, getUploadPolicy, initAssetUpload, uploadAssetFile, type UploadedAsset } from './creativeApi';
 import { preflight, targetError, type FileMetadata } from './assetPreflight';
 import { libraryFileError, type UploadLibrary } from './assetUploadTypes';
@@ -100,12 +101,15 @@ export async function startUploads(accountIds: string[], aigc: boolean, library?
   if (running) throw new Error('其他素材正在上传，请稍后重试');
   running = true;
   const session = ownerToken;
+  // Direct OSS PUTs do not pass through the main API client.
+  const lifetime = sessionSignal();
+  const cancelTransfers = () => transfers.forEach(controller => controller.abort());
   function checkSession() { ensureUploadSession(); if (session !== ownerToken || !session) throw new Error('登录账户已切换，文件传输已停止'); }
   const pending = uploadRows.filter(r => !r.stopped && (keys ? keys.includes(r.key) : !r.scope) && (r.library !== 'CAROUSEL' || library === 'CAROUSEL') && r.valid && !r.result && !r.busy && !libraryFileError(r.file.name, library) && !targetError(r.file, accountIds.length > 0));
   let index = 0;
   async function work() {
     while (index < pending.length) {
-      if (session !== localStorage.getItem('lynx.token')) break;
+      if (lifetime.aborted || session !== localStorage.getItem('lynx.token')) break;
       const row = pending[index++]!; row.busy = true; row.error = ''; row.progress = 0; row.stage = '准备上传';
       const controller = new AbortController(); transfers.set(row.key, controller);
       const check = () => { checkSession(); if (row.stopped) throw new DOMException('已停止上传', 'AbortError'); };
@@ -128,7 +132,7 @@ export async function startUploads(accountIds: string[], aigc: boolean, library?
             let etag = '';
             for (let attempt = 0; attempt < 3; attempt++) {
               try { check(); etag = await putPart(urls[n]!, blob, loaded => row.progress = Math.min(99, Math.round((start + loaded) / row.file.size * 100)), controller.signal); break; }
-              catch (error) { if (row.stopped || attempt === 2) throw error; }
+              catch (error) { if (controller.signal.aborted || row.stopped || attempt === 2) throw error; }
             }
             parts.push({ partNumber: n + 1, etag });
           }
@@ -144,7 +148,9 @@ export async function startUploads(accountIds: string[], aigc: boolean, library?
       finally { row.busy = false; transfers.delete(row.key); }
     }
   }
-  try { await Promise.all([work(), work()]); } finally { running = false; }
+  lifetime.addEventListener('abort', cancelTransfers, { once: true });
+  try { await Promise.all([work(), work()]); }
+  finally { lifetime.removeEventListener('abort', cancelTransfers); running = false; }
 }
 let polling = false;
 setInterval(async () => {
