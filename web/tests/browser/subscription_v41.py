@@ -32,7 +32,8 @@ EXPECTED={
     65:'查看进度',66:'增购需要有效正式订阅',67:'当前可用积分已用完',68:'订阅已到期',69:'确认到期取消',
     70:'886,101',71:'专业版',72:'确认下期方案',73:'付款码已过期',74:'待结算，未扣分',75:'¥1,599.00',76:'¥1,600.00',77:'购买 28,800 积分',78:'剩余 04:',
     79:'暂时无法显示付款码',80:'暂时无法显示付款码',81:'支付成功',82:'支付宝暂不可用',83:'请使用支付宝扫码支付',
-    84:'原订单号：existing',85:'原订单号：existing',86:'订单已关闭'
+    84:'原订单号：existing',85:'原订单号：existing',86:'订单已关闭',
+    87:'积分消耗记录',88:'积分消耗记录'
 }
 NOW = "2026-12-20T01:00:00Z"
 END = "2031-01-20T01:00:00Z"
@@ -138,6 +139,7 @@ def fixture(p, req, scene, mode):
     if p.endswith('/welcome'):return dict(acknowledged=True)
     if p.endswith('/workspaces'):return [summary]
     if p.endswith('/current'):return summary
+    if p.endswith('/current/accounts'):return []
     if p.endswith('/subscription'):return dict(hasPaidSubscription=active,planName=plan['name'],planCode=code if active else None,
         remainingDays=7 if scene==23 else 21,periodStart=NOW,periodEnd=END,status='ACTIVE' if active else 'NONE')
     if p.endswith('/contracts/catalog'):return plans
@@ -332,9 +334,26 @@ def assert_complete_qr(page):
           (panel.height<440 || amount.top>=panel.top);
     }"""), 'QR not fully visible in checkout'
 
+def check_overview_points(page):
+    overview='https://local.test/accounts?tab=workspace'
+    page.goto(overview)
+    for entry in ('17,820','查看用量'):
+        link=page.locator('.overview-metrics a').filter(has_text=entry)
+        link.wait_for()
+        page.evaluate('window.scrollTo(0, 160)')
+        link.click()
+        page.wait_for_url('https://local.test/subscription#subscription-points')
+        page.locator('.acct-menu [aria-current="page"]').filter(has_text='订阅与积分').wait_for()
+        page.locator('.billing-tabs [aria-current="page"]').filter(has_text='积分明细').wait_for()
+        page.locator('.usage-records .task-name').wait_for()
+        page.wait_for_function('window.scrollY === 0')
+        if entry=='17,820':
+            page.go_back()
+            page.wait_for_url(overview)
+
 def run(browser,n,cancel_after_issue=False):
     case=f'{n}-cancel' if cancel_after_issue else n
-    mobile=n in (26,27,39,45,57,83)
+    mobile=n in (26,27,39,45,57,83,88)
     viewport=dict(width=390,height=844) if mobile else dict(width=1600,height=1100)
     if n==22:viewport=dict(width=1016,height=680)
     page=browser.new_page(viewport=viewport,timezone_id="Asia/Shanghai",locale="zh-CN",service_workers='block')
@@ -383,7 +402,10 @@ def run(browser,n,cancel_after_issue=False):
     def click(t):page.get_by_text(t,exact=True).first.click()
     try:
         params='?plan='+product[n] if n in (36,37,49) else '?source=test'
-        page.goto('https://local.test/subscription'+params+'&term='+('YEAR' if n in (2,4,7,29,31) else 'MONTH'))
+        if n in (87,88):
+            check_overview_points(page)
+        else:
+            page.goto('https://local.test/subscription'+params+'&term='+('YEAR' if n in (2,4,7,29,31) else 'MONTH'))
         page.locator('.billing-tabs').wait_for()
         page.wait_for_timeout(270)
         defaults={23:'P0',28:'P2',29:'P2',30:'P1',31:'P3',66:'P2',68:'P2',69:'P2',70:'P2'}

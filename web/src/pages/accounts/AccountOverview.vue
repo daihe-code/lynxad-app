@@ -27,7 +27,13 @@
         <div class="overview-metrics overview-metrics--personal">
           <div v-for="metric in metrics" :key="metric.label">
             <span class="av4-muted">{{ metric.label }}</span>
-            <strong :class="{'overview-primary':metric.accent}">{{ metric.value }} <small v-if="metric.suffix">{{ metric.suffix }}</small></strong>
+            <strong>
+              <router-link v-if="metric.linkValue && metric.to" class="overview-primary" :to="metric.to"
+                :aria-label="`${metric.label} ${metric.value} 积分，查看积分明细`">
+                {{ metric.value }} <small>{{ metric.suffix }}</small>
+              </router-link>
+              <template v-else>{{ metric.value }} <small v-if="metric.suffix">{{ metric.suffix }}</small></template>
+            </strong>
             <div v-if="metric.to" class="av4-muted">
               <span v-if="metric.detail">{{ metric.detail }}</span>
               <router-link class="av4-link" :to="metric.to">{{ metric.cta }}</router-link>
@@ -94,7 +100,7 @@ const ownAccounts=computed(()=>accounts.value.filter(a=>a.bound_user_id===user.m
 const unopened=computed(()=>!user.paidAccess&&!user.me?.subscriptionPlanCode&&!bindError.value&&!accounts.value.length&&!overview.value?.accountsUsed);
 const firstBinding=computed(()=>!loading.value&&!bindError.value&&!ownAccounts.value.length&&user.authorizationAccess);
 const n=(v?:number)=>v==null?'—':Number(v).toLocaleString('zh-CN',{maximumFractionDigits:4});
-interface Metric {label:string;value:string;suffix?:string;to?:string;detail?:string;cta?:string;accent?:boolean}
+interface Metric {label:string;value:string;suffix?:string;to?:string;detail?:string;cta?:string;linkValue?:boolean}
 const metrics=computed<Metric[]>(()=>{
   const available=overview.value?.wallet?.available??overview.value?.availablePoints;
   return [
@@ -102,7 +108,7 @@ const metrics=computed<Metric[]>(()=>{
     {label:'广告账户名额',value:n(overview.value?.accountsUsed),suffix:overview.value?.accountLimit?'/ '+n(overview.value.accountLimit)+' 个':'个',
       detail:loading.value||bindError.value?undefined:'本人绑定 '+ownAccounts.value.length+' 个',
       cta:'管理账户',to:'/accounts?tab=oauth'},
-    {label:available!=null&&available<0?'积分余额（欠分）':'可用积分',value:n(available),suffix:'积分',cta:'查看用量',to:'/accounts?tab=benefits',accent:true},
+    {label:available!=null&&available<0?'积分余额（欠分）':'可用积分',value:n(available),suffix:'积分',cta:'查看用量',to:'/subscription#subscription-points',linkValue:true},
   ];
 });
 async function load() {
@@ -145,6 +151,7 @@ onMounted(load);
 .overview-metrics strong small { color: var(--av4-muted); font-size: 11px; line-height: 1.5; font-weight: 400; }
 .overview-metrics > div:first-child strong { font-size: 22px; }
 .overview-primary { color: var(--av4-brand); }
+.overview-primary:hover { text-decoration: underline; }
 @media (min-width: 641px) {
   .overview-metrics { grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); }
   .overview-metrics .av4-muted span::after { content: ' · '; }

@@ -9,6 +9,8 @@ const router = createRouter({
   scrollBehavior(to, from, savedPosition) {
     if (savedPosition) return savedPosition;
     if (to.path === '/campaigns' && from.path === '/campaigns') return false;
+    // This hash selects a tab, not a scroll target.
+    if (to.path === '/subscription' && to.hash === '#subscription-points') return { top: 0 };
     if (to.hash) {
       const top = to.path === "/" && (to.hash === "#features" || to.hash === "#industries")
         ? document.querySelector(".home-page > header")?.getBoundingClientRect().height
