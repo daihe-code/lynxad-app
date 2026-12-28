@@ -103,11 +103,9 @@ export function getPendingOrder() {
   return apiGet<OrderView | null>("/api/v1/billing/orders/pending");
 }
 
-export const SUBSCRIPTION_CANCEL_WAIT_MS = 8_000;
-
 export function closeOrder(orderId: string) {
   return apiPost<OrderView>(`/api/v1/billing/orders/${encodeURIComponent(orderId)}/close`, {},
-    { timeout: SUBSCRIPTION_CANCEL_WAIT_MS, headers: { 'X-Quiet-Request': 'true' } });
+    { headers: { 'X-Quiet-Request': 'true' } });
 }
 
 export function createPayment(orderId: string) {
