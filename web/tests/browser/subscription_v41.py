@@ -2,6 +2,7 @@
 from playwright.sync_api import sync_playwright
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
+from time import monotonic
 from urllib.parse import urlparse, urlencode
 import sys, os, hashlib, json, subprocess, yaml
 DIST = Path("dist").resolve()
@@ -172,7 +173,7 @@ def fixture(p, req, scene, mode):
     recharge = scene in (11,12,20,21,34,73,77,78)
     if p.endswith('/points/orders'):mode['price']=(1200 if scene==12 else 360)*100
     order=dict(orderId='order',status='PENDING_PAY',type='POINT_RECHARGE' if recharge else 'SUBSCRIPTION',
-               planCode='TOPUP_360_V41' if recharge else 'P2',payableFen=mode.get('price',0),payableYuan=mode.get('price',0)/100)
+               planCode='TOPUP_360_V41' if recharge else mode.get('quote',{}).get('planCode','P2'),payableFen=mode.get('price',0),payableYuan=mode.get('price',0)/100)
     if scene in (73,78) and p.endswith(('/check-payment','/prepare')):
         if p.endswith('/prepare') and not req.post_data_json['deferPagePay']:
             mode['codes']=mode.get('codes',0)+1
@@ -182,8 +183,11 @@ def fixture(p, req, scene, mode):
         order['paymentExpiresAt']=mode.setdefault('expires',(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat())
     if scene==81 and mode.get('loads') and p.endswith('/check-payment'):
         return dict(order,status='PAID')
+    if mode.get('handoff') and (p.endswith('/close') or mode.get('cancelling') and p.endswith('/check-payment')):
+        mode['cancelling']=True
+        return dict(order,cancellationRequested=True)
     if p.endswith(('/checkout','/check-payment','/points/orders')):return order
-    if scene in PAGE_PAY and p.endswith('/close'):
+    if scene in (*PAGE_PAY,5,83) and p.endswith('/close'):
         return dict(order,status='CLOSED')
     if p.endswith('/prepare'):
         if scene==89:return dict(order=dict(order,status='PAID'),payment=None,confirming=False)
@@ -364,8 +368,8 @@ def check_overview_points(page):
             page.go_back()
             page.wait_for_url(overview)
 
-def run(browser,n,cancel_after_issue=False):
-    case=f'{n}-cancel' if cancel_after_issue else n
+def run(browser,n,cancel_after_issue=False,cancel_test=None):
+    case=f'{n}-{cancel_test}' if cancel_test else f'{n}-cancel' if cancel_after_issue else n
     mobile=n in (26,27,39,45,57,83,88)
     viewport=dict(width=390,height=844) if mobile else dict(width=1600,height=1100)
     if n==22:viewport=dict(width=1016,height=680)
@@ -373,7 +377,7 @@ def run(browser,n,cancel_after_issue=False):
     page.set_default_timeout(5000)
     errors=[]
     calls=[]
-    mode={}
+    mode={'handoff':cancel_test=='handoff'}
     def route(r):
         parsed=urlparse(r.request.url)
         if r.request.url==mode.get('frame'):
@@ -390,6 +394,9 @@ def run(browser,n,cancel_after_issue=False):
         p=parsed.path
         if '/api/' in p:
             calls.append(p)
+            if cancel_test=='timeout' and (p.endswith('/close') or mode.get('stalled') and p.endswith('/check-payment')):
+                mode.setdefault('stalled',[]).append(r)
+                return  # No response, even to the read-only reconciliation request.
             if p.endswith('/prepare') and r.request.post_data_json.get('version')!=rules['version']+':'+digest:
                 errors.append('incorrect checkout agreement version')
             if n==51 and p.endswith('/orders/original/check-payment'):
@@ -547,6 +554,7 @@ def run(browser,n,cancel_after_issue=False):
             page.set_viewport_size(dict(width=1600,height=1050))
         if n==49:
             page.locator('.cashier-agreement input').check()
+            click('显示付款码')
             page.locator('.cashier-alipay a').wait_for()
             click('取消原订单')
             page.get_by_text('原付款凭证仍待核对',exact=False).wait_for()
@@ -554,7 +562,7 @@ def run(browser,n,cancel_after_issue=False):
             assert not page.locator('.cashier-alipay a').count()
             page.get_by_text('订单已关闭').wait_for()
             assert not any(p.endswith('/close') for p in calls)
-            assert mode['prepare']==[False]
+            assert mode['prepare']==[True,False]
         if n==53:
             page.locator('.account-pending-order').get_by_text('取消订单').click()
             page.get_by_role('button',name='确认取消',exact=True).wait_for()
@@ -677,14 +685,61 @@ def run(browser,n,cancel_after_issue=False):
             page.get_by_text('支付宝暂不可用').wait_for()
             assert not page.locator('.cashier-agreement, .cashier-code').count()
             assert not any(p.endswith(('/prepare','/checkout')) for p in calls)
+        if cancel_test:
+            page.locator('.cashier-agreement input').check()
+            page.get_by_role('button',name='显示付款码',exact=True).wait_for()
+            assert mode['prepare']==[True] and not mode.get('loads')
+            if cancel_test=='handoff':
+                click('显示付款码')
+                assert_complete_qr(page)
+            before=len(calls)
+            click('取消原订单')
+            start=monotonic()
+            click('确认取消')
+            if cancel_test=='handoff':
+                page.get_by_text('取消处理中',exact=True).wait_for()
+                page.locator('.cashier').wait_for(state='hidden',timeout=9800)
+                page.locator('.account-pending-order').get_by_text('查看取消进度').wait_for()
+            elif cancel_test=='timeout':
+                page.get_by_text('取消结果待确认',exact=True).wait_for(timeout=9800)
+                assert page.get_by_role('button',name='关闭',exact=True).last.is_enabled()
+                assert not page.get_by_text('确认取消',exact=True).count()
+                for stalled in mode['stalled']:stalled.abort()
+            else:
+                page.get_by_text('订单已关闭',exact=True).wait_for(timeout=9800)
+                assert not any(p.endswith('/check-payment') for p in calls[before:])
+                assert not page.locator('.account-pending-order').count()
+            elapsed=monotonic()-start
+            assert elapsed<10 and not page.locator('.cashier-code, .cashier-alipay').count()
+            if cancel_test!='handoff':assert mode['prepare']==[True] and not mode.get('loads')
+            if cancel_test!='consent':assert not page.get_by_text('订单已关闭',exact=True).count()
+            assert sum(p.endswith('/billing/orders/order/close') for p in calls)==1
+            assert sum(p.endswith('/checkout') for p in calls)==1
+            if cancel_test=='consent':
+                page.get_by_role('button',name='关闭',exact=True).last.click()
+                page.locator('.cashier').wait_for(state='hidden')
+                page.locator('[data-plan='+product[n]+'] button').click()
+                page.locator('.cashier-agreement input').wait_for()
+                assert not page.locator('.cashier-agreement input').is_checked()
+            assert not errors,errors
+            print(case,'OK',round(elapsed,3),'s',flush=True)
+            page.close()
+            return
         if n in (6,7,8,9,11,12,20,21,22,34,35,36,37,73,75,76,77,78,79,80,81,83):
             consent=page.locator('.cashier-agreement input')
             assert not consent.is_checked()
             assert not mode.get('loads') and not any(p.endswith('/prepare') for p in calls)
             consent.click()  # A successful response can unmount the checkbox immediately.
+            package=n not in (11,12,20,21,34,73,77,78)
+            expected_prepares=[True,False] if package else [False]
+            if package:
+                page.get_by_role('button',name='显示付款码',exact=True).wait_for()
+                assert mode['prepare']==[True] and not mode.get('loads')
+                assert not page.locator('.cashier-code, .cashier-alipay a').count()
+                click('显示付款码')
             if n not in (20,21,34,36,37,79,80):
                 assert_complete_qr(page)
-                assert mode['prepare']==[False] and mode['loads']==1
+                assert mode['prepare']==expected_prepares and mode['loads']==1
                 assert not page.get_by_role('button',name='显示付款码',exact=True).count()
         if n in (79,80):
             page.locator('.cashier-alipay a').wait_for()
@@ -696,7 +751,7 @@ def run(browser,n,cancel_after_issue=False):
                 assert not page.locator('.cashier-code, .cashier-alipay').count()
             else:
                 assert page.locator('.alipay-frame').evaluate('el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth')
-            assert mode['loads']==1 and mode['prepare']==[False]
+            assert mode['loads']==1 and mode['prepare']==expected_prepares
         if n in (73,78):
             page.locator('.cashier-code iframe').wait_for()
             page.get_by_text('付款码已过期',exact=True).wait_for()
@@ -779,7 +834,7 @@ def run(browser,n,cancel_after_issue=False):
                 click('取消原订单')
                 click('确认取消')
                 page.get_by_text('订单已关闭',exact=True).wait_for()
-                assert mode['prepare']==[False]
+                assert mode['prepare']==expected_prepares
                 assert sum(p.endswith('/check-payment') for p in calls)>=2
                 assert not page.get_by_text('取消处理中',exact=True).count()
                 assert not page.locator('.account-pending-order, .cashier-alipay').count()
@@ -793,7 +848,7 @@ def run(browser,n,cancel_after_issue=False):
                     page.locator('[data-plan='+product[n]+'] button').click()
                 page.locator('.cashier-agreement input').wait_for()
                 assert not page.locator('.cashier-agreement input').is_checked()
-                assert mode['prepare']==[False]
+                assert mode['prepare']==expected_prepares
             else:
                 assert len(page.context.pages)==1 and mode['loads']==1
                 assert page.locator('.cashier-code iframe').get_attribute('src')==mode['frame']
@@ -802,11 +857,11 @@ def run(browser,n,cancel_after_issue=False):
                 popup.value.wait_for_url(mode['full'])
                 popup.value.close()
                 click('核对支付结果')
-                assert mode['prepare']==[False]
+                assert mode['prepare']==expected_prepares
             if sum(p.endswith(('/checkout','/points/orders')) for p in calls)!=1:errors.append('duplicate order')
         if n==36 and page.locator('.cashier-alipay a').count():errors.append('untrusted gateway')
         page.wait_for_timeout(360)
-    except Exception as e:errors.append(str(e)[:96])
+    except Exception as e:errors.append(str(e)[:96] or type(e).__name__)
     content=page.locator('body').inner_text()
     if page.locator('.cashier-payment').count() and '微信' in page.locator('.cashier-payment').inner_text():errors.append('unexpected payment channel')
     expected_text='我已阅读并同意' if cancel_after_issue else EXPECTED[n]
@@ -834,5 +889,9 @@ with sync_playwright() as engine:
     for n in (list(map(int,sys.argv[2:])) or sorted(EXPECTED)):
         run(browser,n)
         if n in PAGE_PAY:run(browser,n,cancel_after_issue=True)
+        if n in (5,6,83):run(browser,n,cancel_test='consent')
+        if n==6:
+            run(browser,n,cancel_test='handoff')
+            run(browser,n,cancel_test='timeout')
     browser.close()
     if FAILED:raise SystemExit('Failed: '+str(FAILED))

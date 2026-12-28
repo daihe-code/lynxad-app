@@ -1,6 +1,6 @@
 <template>
   <AccountModal class="billing-dialog checkout-modal" :title="dialogTitle"
-    :description="showPayment && !covered ? '核对购买信息，在此完成付款' : undefined" expanded :busy="busy" @close="emit('close')">
+    :description="showPayment && !covered ? '核对购买信息，在此完成付款' : undefined" expanded :busy="blockClose" @close="emit('close')">
     <div class="cashier">
       <section class="cashier-order">
         <p v-if="retired" role="status">该套餐已停售，未付款订单可关闭。</p>
@@ -54,7 +54,11 @@
         <div v-else-if="phase==='closed'" role="status">订单已关闭</div>
         <div v-else-if="processing" class="cashier-info" role="status">
           <strong>取消处理中</strong>
-          <p>请勿继续付款。系统会自动核对，确认未付款后关闭订单，已付款订单不会取消。</p>
+          <p>可以关闭窗口，系统会在后台核对并关闭未付款订单。请勿继续付款。</p>
+        </div>
+        <div v-else-if="cancelUncertain" class="cashier-info" role="status">
+          <strong>取消结果待确认</strong>
+          <p>请勿继续付款，可关闭窗口后在账单中核对。</p>
         </div>
         <div v-else-if="canceling" class="cashier-info" role="status">
           <template v-if="busy">正在核对原订单…</template>
@@ -73,6 +77,9 @@
           <a v-if="alipayPage" :href="alipayPage" target="_blank" rel="noopener noreferrer">无法扫码？去支付宝付款</a>
           <a v-if="mobileAlipay" :href="mobileAlipay" target="_blank" rel="noopener noreferrer">在支付宝中打开</a>
         </div>
+        <div v-else-if="pagePayReady && !expired" class="cashier-info cashier-alipay">
+          <button type="button" class="cashier-link btn-modal-primary" :disabled="busy" @click="prepare(true)">显示付款码</button>
+        </div>
         <div v-else-if="alipayPage && !expired" class="cashier-info cashier-alipay">
           <small>暂时无法显示付款码，请使用原订单继续付款</small>
           <a class="cashier-link btn-modal-primary" :href="alipayPage" target="_blank" rel="noopener noreferrer">去支付宝付款</a>
@@ -84,11 +91,11 @@
           <span class="cashier-icon" aria-hidden="true">↻</span>
           <strong>{{ scan ? '付款码已过期' : '付款链接已过期' }}</strong>
           <p>核对原订单后，可重新获取{{ scan ? '付款码' : '付款链接' }}</p>
-          <button type="button" class="btn-modal-primary" :disabled="busy" @click="prepare()">{{ scan ? '重新获取付款码' : '重新获取付款链接' }}</button>
+          <button type="button" class="btn-modal-primary" :disabled="busy" @click="prepare(true)">{{ scan ? '重新获取付款码' : '重新获取付款链接' }}</button>
         </div>
         <div v-else-if="canAgree && !agreed" class="cashier-info">
           <span class="cashier-icon" aria-hidden="true">▣</span>
-          <strong>{{ covered ? '全额折抵，无需现金支付' : scan ? '勾选协议后自动显示付款码' : '确认协议后可继续付款' }}</strong>
+          <strong>{{ covered ? '全额折抵，无需现金支付' : scan && recharge ? '勾选协议后自动显示付款码' : '确认协议后可继续付款' }}</strong>
           <p>请先核对订单信息<br>并勾选下方协议</p>
         </div>
         <div v-else class="cashier-info" role="status">{{ placeholder }}</div>
@@ -105,7 +112,7 @@
     </div>
     <p v-if="error" class="cashier-error" role="alert">{{ error }}</p>
     <template #footer>
-      <button type="button" class="btn-modal-ghost" :disabled="busy" @click="emit('close')">关闭</button>
+      <button type="button" class="btn-modal-ghost" :disabled="blockClose" @click="emit('close')">关闭</button>
       <button v-if="canAgree && !agreed && !canceling && !order" type="button" class="btn-modal-primary jump-payment" @click="focusPayment">核对付款信息 ↓</button>
       <router-link v-if="phase==='paid' && order" class="btn-modal-primary cashier-link" :to="resultLink">查看原单</router-link>
       <button v-else-if="processing" type="button" class="btn-modal-primary" :disabled="busy" @click="checkPayment()">核对支付结果</button>
@@ -115,7 +122,7 @@
         <button v-if="canceling && order && checked" type="button" class="btn-modal-primary" :disabled="busy" @click="cancelOrder">确认取消</button>
         <button v-else-if="pendingOrder && (!checked || payment || phase==='confirming')"
           type="button" class="btn-modal-primary" :disabled="busy" @click="checkPayment()">核对支付结果</button>
-        <button v-else-if="agreed && !expired && !payment && !canceling" type="button" class="btn-modal-primary" :disabled="busy" @click="prepare()">{{ covered ? '确认抵扣并生效' : '重试原单支付' }}</button>
+        <button v-else-if="agreed && !expired && !payment && !pagePayReady && !canceling" type="button" class="btn-modal-primary" :disabled="busy" @click="prepare()">{{ covered ? '确认抵扣并生效' : '重试原单支付' }}</button>
       </template>
     </template>
   </AccountModal>
@@ -125,7 +132,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { requestFailure } from '@/api/apiErrors';
 import { useUserStore } from '@/stores/user';
-import { paymentAfterSales, alipayFrameUrl, alipayGatewayUrl, checkOrderPayment, closeOrder, closeRecharge, mockComplete, type OrderView, type PaymentView } from '@/features/billing/billingApi';
+import { paymentAfterSales, alipayFrameUrl, alipayGatewayUrl, checkOrderPayment, closeOrder, closeRecharge, mockComplete, SUBSCRIPTION_CANCEL_WAIT_MS, type OrderView, type PaymentView } from '@/features/billing/billingApi';
 import { getBillOrder } from '@/features/billing/paymentBillsApi';
 import { getContractOrder, type ContractQuote } from '@/features/billing/contractApi';
 import { checkoutRules,type Rules,prepareCheckout, type CheckoutPurchase } from '@/features/billing/checkoutApi';
@@ -162,6 +169,10 @@ const error=ref(''), qr=ref(''), expired=ref(false), phase=ref<'waiting'|'confir
 let pollTimer:number|undefined, expiryTimer:number|undefined, pollCount=0;
 const pendingOrder=computed(()=>!!props.existingId||!!order.value&&order.value.status==='PENDING_PAY');
 const processing=computed(()=>order.value?.status==='PENDING_PAY' && !!order.value.cancellationRequested);
+const cancelUncertain=ref(false);
+const blockClose=computed(()=>busy.value && !processing.value && !cancelUncertain.value);
+let backgroundTimer:number|undefined;
+const pagePayReady=ref(false);
 const rules=ref<Rules>();
 const article=ref<{title:string;body?:string}>();
 const docs=computed(()=>[{title:'付费服务协议',body:rules.value?.service},{title:'订阅与退款规则',body:rules.value?.refund},{title:'积分使用规则',body:rules.value?.points}]);
@@ -254,17 +265,20 @@ const placeholder=computed(()=>{
 const resultLink=computed(()=>({name:'payment-result',query:{order:order.value?.orderId,detail:'1'}}));
 
 function clearCredential() {
+  pagePayReady.value=false;
   payment.value=undefined;
   frameUrl.value='';
   qr.value='';
 }
 function finish(next:OrderView, issued=false) {
   const wasProcessing=processing.value;
+  cancelUncertain.value=false;
   order.value=next;
   checked.value=true;
   window.clearTimeout(expiryTimer);
   window.clearTimeout(pollTimer);
   if(next.status==='PAID'||next.status==='CLOSED') {
+    window.clearTimeout(backgroundTimer);
     clearCredential();expired.value=false;
     phase.value=next.status==='PAID'?'paid':'closed';
     emit('terminal',next);
@@ -294,7 +308,8 @@ function finish(next:OrderView, issued=false) {
 function schedulePoll() {
   window.clearTimeout(pollTimer);
   if(!active()||phase.value==='paid'||phase.value==='closed'||pollCount>=185)return;
-  if(!processing.value && (canceling.value||expired.value||!(qr.value||alipayPage.value||phase.value==='confirming')))return;
+  const resumedPage=props.existingId && pagePayReady.value;
+  if(!processing.value && (canceling.value||expired.value||!(qr.value||alipayPage.value||resumedPage||phase.value==='confirming')))return;
   const delay=Math.min(10_000,2000+pollCount*2000);
   pollTimer=window.setTimeout(()=>{pollCount++;void checkPayment(false);},delay);
 }
@@ -312,8 +327,9 @@ async function checkPayment(showError=true) {
       return saved;
     });
     if(!active())return;
+    if(latest.orderId!==id)throw new Error('订单信息不一致，请核对原订单。');
     finish(latest);
-    if(!contract.value&&latest.type!=='POINT_RECHARGE') {
+    if(latest.status==='PENDING_PAY' && !processing.value && !quote.value && latest.type!=='POINT_RECHARGE') {
       const snapshot=await getContractOrder(id,lifetime.signal).catch(()=>null);
       if(active()&&snapshot)contract.value=snapshot;
     }
@@ -325,8 +341,9 @@ async function checkPayment(showError=true) {
   } finally { busy.value=false;schedulePoll(); }
 }
 function agree() { if(!agreed.value&&canAgree.value){agreed.value=true;if(!covered.value)void prepare();} }
-async function prepare() {
+async function prepare(issuePage=false) {
   if(retired.value||previewOnly.value||!agreed.value||busy.value||canceling.value||!active())return;
+  if(issuePage && (!order.value || (!pagePayReady.value && !expired.value)))return;
   busy.value=true;error.value='';
   try {
     let original=order.value;
@@ -345,17 +362,23 @@ async function prepare() {
     }
     finish(latest);
     if(latest.status!=='PENDING_PAY'||processing.value)return;
-    const result=await prepareCheckout(latest.orderId,lifetime.signal,acceptVersion.value);
+    // A signed Page Pay link can remain payable even when Alipay has no trade yet.
+    // Record consent now, but only issue a subscription link on an explicit pay click.
+    const deferPagePay=scan.value && !recharge.value && !covered.value && !issuePage;
+    const result=await prepareCheckout(latest.orderId,lifetime.signal,acceptVersion.value,deferPagePay);
     if(!active())return;
     if(result.order.orderId!==original.orderId || result.order.payableFen!==original.payableFen) {
       clearCredential();error.value='支付信息与原订单不一致，请核对原订单。';return;
     }
-    if(result.payment)issuedChannel.value=result.payment.channel;
+    if(result.pagePayReady)issuedChannel.value='ALIPAY';
+    else if(result.payment)issuedChannel.value=result.payment.channel;
     finish(result.order,!!result.payment && !result.confirming);
     if(result.order.status!=='PENDING_PAY'||processing.value)return;
     phase.value=result.confirming?'confirming':'waiting';
     clearCredential();pollCount=0;
     if(result.confirming||expired.value)return;
+    pagePayReady.value=!!result.pagePayReady || (deferPagePay && result.payment?.channel==='ALIPAY');
+    if(pagePayReady.value)return;
     payment.value=result.payment??undefined;
     frameUrl.value=alipayFrameUrl(payment.value,result.alipayQrUrl,result.order.payableFen) ?? '';
     const raw=mobileAlipay.value;
@@ -376,24 +399,44 @@ function toggleCancel() {
   canceling.value=!canceling.value;
   error.value='';
   if(canceling.value) {
+    // The server locks and rechecks the actual attempt on close, including other tabs.
+    if(pagePayReady.value && checked.value && order.value)return;
     checked.value=false;
     void checkPayment();
   } else schedulePoll();
 }
 async function cancelOrder() {
   if(!order.value||!canceling.value||!checked.value||processing.value||busy.value||!active())return;
+  const current=order.value;
+  const started=performance.now();
   busy.value=true;error.value='';
   try {
-    const current=order.value;
     const result=await (current.type==='POINT_RECHARGE'?closeRecharge(current.orderId):closeOrder(current.orderId));
-    if(active())finish(result);
+    if(!active())return;
+    if(result.orderId!==current.orderId)throw new Error('订单信息不一致，请核对原订单。');
+    finish(result);
+    // Only hand off a persisted cancellation to the parent. A valid issued link
+    // must never be treated as closed just because the browser deadline elapsed.
+    if(processing.value && current.type!=='POINT_RECHARGE') {
+      backgroundTimer=window.setTimeout(()=>{
+        if(active() && processing.value)emit('close');
+      },Math.max(0,SUBSCRIPTION_CANCEL_WAIT_MS-(performance.now()-started)));
+    }
   } catch(failure) {
     if(active()) {
       checked.value=false;
-      error.value=requestFailure(failure).message;
+      const problem=requestFailure(failure);
+      if(current.type!=='POINT_RECHARGE' && problem.kind==='UNCERTAIN') {
+        clearCredential();
+        cancelUncertain.value=true;
+      } else error.value=problem.message;
     }
   }
-  finally { busy.value=false;schedulePoll(); }
+  finally {
+    busy.value=false;
+    if(cancelUncertain.value && active())void checkPayment(false);
+    else schedulePoll();
+  }
 }
 async function completeMock() {
   const current=payment.value;
@@ -412,6 +455,7 @@ onMounted(()=>{
 });
 onBeforeUnmount(()=>{
   lifetime.abort();
+  window.clearTimeout(backgroundTimer);
   window.clearTimeout(pollTimer);
   window.clearTimeout(expiryTimer);
 });
