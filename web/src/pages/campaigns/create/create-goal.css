@@ -1009,7 +1009,7 @@ input[type=search]::-webkit-search-cancel-button,input[type=search]::-webkit-sea
   font-size: 12px;
   line-height: 1.7;
 }
-.est__warning,.est__placeholder {
+.est__placeholder {
   display: flex;
   align-items: flex-start;
   gap: 5px;
@@ -1017,13 +1017,6 @@ input[type=search]::-webkit-search-cancel-button,input[type=search]::-webkit-sea
   color: rgb(var(--c-text-3));
   font-size: 13px;
   line-height: 1.8;
-}
-.est__warning svg {
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  margin-top: 4px;
-  color: #faad14;
 }
 .dur {
   display: flex;
