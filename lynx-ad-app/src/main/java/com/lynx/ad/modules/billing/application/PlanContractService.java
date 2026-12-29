@@ -287,7 +287,8 @@ public class PlanContractService {
     }
 
     public Sku activeSku(TenantId tenant) {
-        var c=contractAt(tenant.value(),now());return c==null||!"ACTIVE".equals(c.status)?null:c.sku;
+        var c=contractAt(tenant.value(),now());
+        return c==null||!"ACTIVE".equals(c.status)?null:withAccountCapacity(c.sku);
     }
 
     public boolean hasOpenContract(String tenant) {
@@ -493,7 +494,7 @@ public class PlanContractService {
         return count("""
                 SELECT COUNT(*) FROM ad_account_binding WHERE tenant_id=? AND status IN
                   ('ACTIVE','REVIEW_REQUIRED','MEMBER_SUSPENDED','RELEASING','HANDOFF_PENDING')
-                """,tenant)<=sku.accounts()&&count("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND status='ACTIVE'",tenant)<=1
+                """,tenant)<=accountCapacity(sku.code(),sku.accounts())&&count("SELECT COUNT(*) FROM tenant_member WHERE tenant_id=? AND status='ACTIVE'",tenant)<=1
                 &&count("SELECT COUNT(*) FROM client_space WHERE tenant_id=?",tenant)<=sku.spaces();
     }
     private void requireCapacity(String tenant,Sku sku) {
@@ -592,7 +593,8 @@ public class PlanContractService {
         if(c==null)return null;
         boolean scheduledChange=c.granted==0&&List.of("SCHEDULED","BLOCKED_CAPACITY").contains(c.status)
                 &&count("SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=? AND id=? AND action='NEXT'",c.tenant,c.id)==1;
-        return new ContractView(c.sku,c.term,c.start,c.end,c.nextGrant,c.granted,c.status,c.id,scheduledChange);
+        var sku = "ENDED".equals(c.status) ? c.sku : withAccountCapacity(c.sku);
+        return new ContractView(sku,c.term,c.start,c.end,c.nextGrant,c.granted,c.status,c.id,scheduledChange);
     }
     private QuoteRow quoteRow(String tenant,String id) {
         return jdbc.query("SELECT * FROM billing_contract_quote WHERE id=? AND tenant_id=?",this::mapQuote,id,tenant).stream().findFirst()

@@ -89,9 +89,11 @@ class AccountLegalProfileIT extends AbstractContainerIT {
     @Test void plansUsePrdQuotas() throws Exception {
         var a=TenantAuthSupport.onboard(mvc,json,"13900008904","配额企业");
         var items=call("GET","/api/v1/billing/plans",null,a.token()).path("data").path("items");
-        assertEquals(1,items.get(0).path("adAccountLimit").asInt());
-        assertEquals(3,items.get(1).path("adAccountLimit").asInt());
-        assertEquals(10,items.get(2).path("adAccountLimit").asInt());
+        int[] expected={5,10,20};
+        for (int i=0;i<expected.length;i++) {
+            assertEquals(expected[i],items.get(i).path("adAccountLimit").asInt());
+            assertEquals(expected[i]+" 个广告账户",items.get(i).path("benefits").get(0).asText());
+        }
     }
     @Test void oldMemberSessionCannotReadPrivateLegalData() throws Exception {
         var a=TenantAuthSupport.onboard(mvc,json,"13900008905","成员权限企业");

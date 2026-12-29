@@ -39,7 +39,7 @@ class AccountLimitIT extends AbstractContainerIT {
     private ObjectMapper mapper;
 
     @Test
-    void freeAuthorizationHasOneSlotAndPaidProfessionalRetainsThreeAccountQuota() throws Exception {
+    void freeAuthorizationHasOneSlotAndPaidProfessionalGetsTen() throws Exception {
         String token = BillingItSupport.onboard(mvc, mapper, "13904000012");
         var scope = new TenantId(BillingItSupport.tenantId(mapper,mvc,token));
         assertEquals(0,entitlements.adAccountLimit(scope));
@@ -62,9 +62,10 @@ class AccountLimitIT extends AbstractContainerIT {
         assertEquals(1206,BillingItSupport.json(mapper,mvc,MockMvcRequestBuilders.post("/api/v1/identity/oauth/accounts/mock-bind")
                 .header("Authorization","Bearer "+token)).path("code").asInt());
         com.lynx.ad.application.billing.BillingFlowHelper.subscribeAndPay(mvc,mapper,token,"PROFESSIONAL");
-        assertEquals(3,entitlements.adAccountLimit(new com.lynx.ad.common.domain.Ids.TenantId(tenant)));
+        assertEquals(10,entitlements.adAccountLimit(new TenantId(tenant)));
+        assertEquals(10,entitlements.requireAuthorization(scope));
         // The demo binder uses a fixed advertiser ID; distinct isolated fixtures exercise the quota guard.
-        for(int i=2;i<=3;i++) jdbc.update("INSERT INTO oauth_account(id,tenant_id,platform,advertiser_id,account_name,access_token_enc,status) SELECT ?,tenant_id,platform,?,account_name,access_token_enc,status FROM oauth_account WHERE id=?",java.util.UUID.randomUUID().toString(),"quota-fixture-"+i,account);
+        for(int i=2;i<=10;i++) jdbc.update("INSERT INTO oauth_account(id,tenant_id,platform,advertiser_id,account_name,access_token_enc,status) SELECT ?,tenant_id,platform,?,account_name,access_token_enc,status FROM oauth_account WHERE id=?",java.util.UUID.randomUUID().toString(),"quota-fixture-"+i,account);
         JsonNode second = BillingItSupport.json(
                 mapper,
                 mvc,

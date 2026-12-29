@@ -178,22 +178,24 @@ public class SubscriptionQueryService {
         } else {
             action = "DOWNGRADE";
         }
+        int capacity = ContractCatalog.accountCapacity(plan.code(), plan.adAccountLimit());
         return new PlanItemView(
                 plan.code().name(),
                 plan.name(),
                 plan.listPriceFen(),
                 MoneyYuan.ofFen(plan.listPriceFen()),
-                plan.adAccountLimit(),
+                capacity,
                 workspacePricing.isEnabled() ? workspacePricing.points(plan.code().name()) : 0,
                 plan.suitableFor(),
-                benefits(plan.benefits()),
+                benefits(plan.benefits(), capacity),
                 isCurrent,
                 action);
     }
 
-    static List<String> benefits(List<String> previous) {
+    private static List<String> benefits(List<String> previous, int capacity) {
         var result = new java.util.LinkedHashSet<String>();
         for (String line : previous) {
+            if (line.matches("[0-9]+\\s*个广告账户")) line = capacity + " 个广告账户";
             if (line.contains("商品分析") || line.contains("智能分析") || line.contains("商品深度分析")
                     || line.contains("分析报告") || line.contains("分析次数") || line.matches(".*[0-9]+\\s*次.*分析.*")) continue;
             result.add(switch (line) {

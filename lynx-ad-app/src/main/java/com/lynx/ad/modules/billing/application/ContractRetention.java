@@ -36,13 +36,13 @@ public class ContractRetention {
                 },tenant);
         var spaces=jdbc.query("SELECT id,name,is_default FROM client_space WHERE tenant_id=? ORDER BY is_default DESC,name,id",
                 (r,i)->new Item(r.getString(1),r.getString(2),r.getBoolean(3),null,null),tenant);
-        return new Options(target,accounts,spaces,saved);
+        return new Options(ContractCatalog.withAccountCapacity(target),accounts,spaces,saved);
     }
 
     String validate(String tenant,Sku sku,Choice choice) {
         if(choice==null)throw new BizException(409,"请先选择保留的千川账户");
         var o=options(tenant,sku,null);
-        var a=selected(choice.accounts,o.accounts,sku.accounts(),"广告账户");
+        var a=selected(choice.accounts,o.accounts,o.target.accounts(),"广告账户");
         var s=selected(choice.spaces,o.spaces,sku.spaces(),"客户空间");
         for(var item:o.accounts)if(a.contains(item.id)
                 && item.spaceId!=null&&!s.contains(item.spaceId))

@@ -71,6 +71,26 @@ public final class ContractCatalog {
     }
     public static List<Sku> items(){return SKUS;}
     public static Sku find(PlanCode code){return SKUS.stream().filter(s->s.code==code).findFirst().orElse(null);}
+
+    // Expand just the live account entitlement, not the signed price, points or other benefits.
+    static int accountCapacity(PlanCode code, int included) {
+        Sku tier = switch (code) {
+            case BASIC, P1 -> find(PlanCode.P1);
+            case PROFESSIONAL, P2 -> find(PlanCode.P2);
+            case FLAGSHIP, P3 -> find(PlanCode.P3);
+            default -> null;
+        };
+        return tier == null ? included : Math.max(included, tier.accounts());
+    }
+
+    static Sku withAccountCapacity(Sku sku) {
+        int capacity = accountCapacity(sku.code, sku.accounts);
+        if (capacity == sku.accounts) return sku;
+        return new Sku(sku.code, sku.name, sku.series, sku.rank, sku.standardMonthFen, sku.monthFen,
+                sku.yearFen, sku.annualBps, sku.monthlyPoints, capacity, sku.spaces, sku.monitoring,
+                sku.version, sku.termsVersion);
+    }
+
     static Sku require(String raw) {
         try {
             var sku=find(PlanCode.parse(raw));if(sku!=null)return sku;

@@ -2,7 +2,6 @@ package com.lynx.ad.modules.billing.application;
 
 import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.modules.billing.api.dto.TrialVo;
-import com.lynx.ad.modules.billing.domain.model.BillingPlan;
 import com.lynx.ad.modules.billing.domain.model.PlanCode;
 import com.lynx.ad.modules.billing.domain.model.Subscription;
 import com.lynx.ad.modules.billing.domain.port.PlanRepository;
@@ -94,6 +93,7 @@ public class EntitlementQueryService {
     }
 
     private int legacyAccountLimit(PlanCode code) {
-        return planRepository.findByCode(code).map(BillingPlan::adAccountLimit).orElse(1);
+        return planRepository.findByCode(code)
+                .map(plan -> ContractCatalog.accountCapacity(code, plan.adAccountLimit())).orElse(1);
     }
 }

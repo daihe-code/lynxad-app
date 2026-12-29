@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.common.exception.BizException;
 import com.lynx.ad.modules.billing.domain.model.BillingOrder;
+import com.lynx.ad.modules.billing.domain.model.PlanCode;
 import com.lynx.ad.modules.billing.domain.port.OrderRepository;
 import com.lynx.ad.modules.billing.domain.port.SubscriptionRepository;
 import com.lynx.ad.modules.tenant.application.PersonalAccountScope;
@@ -93,6 +94,30 @@ class ImmediatePlanSwitchTest {
         service.verifyPaymentOrder(o);
         return o;
     }
+    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
+    void earlierContractGetsCapacityWithoutRewritingItsSignedBenefits(String mode) throws Exception {
+        setup(mode);
+        existing("P2",Term.MONTH);
+        var original=new Sku(PlanCode.P2,"专业版","PERSONAL",3,
+                249900,249900,0,0,30000,2,1,false,"historical","old-terms");
+        String snapshot=json.writeValueAsString(original);
+        db.update("UPDATE billing_contract SET sku_json=? WHERE id='old'",snapshot);
+        var current=service.state(tenant,false).current().sku();
+        assertEquals(10,current.accounts());
+        assertEquals(current,service.activeSku(tenant));
+        assertEquals(249900,current.monthFen());
+        assertEquals(30000,current.monthlyPoints());
+        assertFalse(current.monitoring());
+        assertEquals("old-terms",current.termsVersion());
+        db.update("INSERT INTO ad_account_binding VALUES('c','t','t','ACTIVE',1,null)");
+        var retention=new ContractRetention(db,json);
+        var choice=new ContractRetention.Choice(List.of("a","b","c"),List.of("t"));
+        assertEquals(current,retention.options("t",original,null).target());
+        assertEquals(choice,retention.decode(retention.validate("t",original,choice)));
+        assertEquals(snapshot,db.queryForObject("SELECT sku_json FROM billing_contract WHERE id='old'",String.class));
+        verifyNoInteractions(wallet);
+    }
+
     @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
     void annualDowngradeConvertsOnlyFutureMonthsAndPausesLocally(String mode) throws Exception {
         setup(mode);
