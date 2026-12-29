@@ -66,6 +66,8 @@ public class PaymentCommandService {
         checkoutTx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
     @org.springframework.beans.factory.annotation.Autowired private CheckoutRules checkoutRules;
+    @org.springframework.beans.factory.annotation.Autowired private org.springframework.context.ApplicationEventPublisher events;
+    record CancellationRequested(TenantId tenant, String orderId) {}
     public static final String CASHIER_AGREEMENT="cashier-v1";
     private record Cashier(String payment,String mode,int amount,Instant expires,String code,Instant codeIssued) {
         // Only our explicit pre-signing state proves no external page exists. Null timestamps alone
@@ -266,7 +268,7 @@ public class PaymentCommandService {
             String nonce=channel==PayChannel.MOCK?mockPaymentAdapter.expectedNonce(paymentId,order.payableFen(),tenant.value()):null;
             payment=new BillingPayment(paymentId,tenant,id,channel,PaymentStatus.CREATED,order.payableFen(),null,nonce,now,null);
             mode=checkoutMode(channel,deferPagePay);
-            expires=checkoutExpiry(order,now);
+            expires=checkoutExpiry(order,channel,now);
             paymentRepository.save(payment);
         } else {
             mode=switch(payment.channel()) { case ALIPAY -> "LEGACY_ALI"; case WECHAT -> "LEGACY_WX"; default -> "NATIVE"; };
@@ -286,8 +288,9 @@ public class PaymentCommandService {
         return deferPagePay ? "ALIPAY_READY" : "ALIPAY_PAGE";
     }
 
-    private Instant checkoutExpiry(BillingOrder order,Instant now) {
-        var expires=now.plusSeconds(1800);
+    private Instant checkoutExpiry(BillingOrder order,PayChannel channel,Instant now) {
+        // Only new attempts use this window. Resume an issued link with its persisted deadline.
+        var expires=now.plus(channel==PayChannel.ALIPAY ? 5 : 30,java.time.temporal.ChronoUnit.MINUTES);
         if(contractOrder(order)) {
             var quote=contracts.orderStatus(order.tenantId(),order.id());
             if(quote==null||!quote.expiresAt().isAfter(now.plusSeconds(65)))
@@ -306,7 +309,7 @@ public class PaymentCommandService {
         boolean expired=cashier.expires!=null&&!cashier.expires.isAfter(Instant.now());
         if(!expired&&progress!=ChannelProgress.ATTEMPT_CLOSED)return null;
         requirePayable(order); // In particular, do not extend an expired subscription quote.
-        Instant now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS),expires=checkoutExpiry(order,now);
+        Instant now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS),expires=checkoutExpiry(order,payment.channel(),now);
         if(progress!=ChannelProgress.ATTEMPT_CLOSED) {
             if(channelClose(payment))markAttemptClosed(payment);
             else {
@@ -600,9 +603,9 @@ public class PaymentCommandService {
         }
     }
 
-    /** Commit the owner's intent before contacting the gateway. A timeout must not lose the request. */
+    /** Never wait for a gateway on the owner's cancellation request. */
     public OrderView requestCancellation(TenantId tenant, String id, boolean recharge) {
-        var accepted = checkoutTx.execute(tx -> {
+        return checkoutTx.execute(tx -> {
             var order = lockCheckoutOrder(tenant,id);
             if (recharge != (order.type() == OrderType.POINT_RECHARGE)) throw new BizException(1604,"订单不存在");
             if (order.status() == OrderStatus.PENDING_PAY && !order.cancellationRequested()) {
@@ -613,17 +616,17 @@ public class PaymentCommandService {
                     // The same order lock guards URL issuance. Close and release the pending slot
                     // in this transaction, without a gateway call or a background reconciliation.
                     closeAlipay(order,payment);
-                } else orderRepository.save(order);
+                } else if (payment == null || payment.channel() == PayChannel.MOCK) {
+                    // No external credential. Retain the legacy conflict and receipt checks.
+                    return cancelPending(order);
+                } else {
+                    orderRepository.save(order);
+                    events.publishEvent(new CancellationRequested(tenant, id));
+                    return OrderView.from(order, cashier == null ? null : cashier.expires);
+                }
             }
             return OrderView.from(order);
         });
-        if (!accepted.cancellationRequested()) return accepted;
-        try {
-            return checkoutTx.execute(tx -> close(tenant,id,recharge));
-        } catch (BizException ex) {
-            if (ex.code() != 1610) throw ex;
-            return accepted; // Worker will reconcile the original payment, never sign a new one.
-        }
     }
 
     private BillingPayment validateCancellation(BillingOrder order,Cashier cashier) {

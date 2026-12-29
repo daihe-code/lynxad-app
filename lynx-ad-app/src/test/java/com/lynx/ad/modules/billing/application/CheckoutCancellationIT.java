@@ -61,6 +61,7 @@ class CheckoutCancellationIT extends AbstractContainerIT {
         assertEquals(1604,request(post(close),other.token,Map.of()).path("code").asInt());
         assertFalse(ok(request(get(BASE+"/orders/pending"),owner.token,null)).path("cancellationRequested").asBoolean());
         assertTrue(ok(request(post(close),owner.token,Map.of())).path("cancellationRequested").asBoolean());
+        verify(alipay,timeout(5000)).query(attempt); // No browser check or scheduled tick is needed.
         assertTrue(ok(request(get(BASE+"/orders/pending"),owner.token,null)).path("cancellationRequested").asBoolean());
         assertFalse(ok(request(post(prepare),owner.token,consent)).hasNonNull("payment"));
         assertEquals("CANCEL_PENDING",ok(request(get(BASE+"/bills/history"),owner.token,null)).at("/items/0/status").asText());
@@ -94,6 +95,7 @@ class CheckoutCancellationIT extends AbstractContainerIT {
                 .thenReturn(new AlipayPaymentAdapter.Trade(attempt,Status.PAID,"cancel-race-"+attempt,12000));
         String close=BASE+"/points/orders/"+id+"/close";
         assertTrue(ok(request(post(close),f.token,null)).path("cancellationRequested").asBoolean());
+        verify(alipay,timeout(5000)).query(attempt);
         assertTrue(ok(request(get(BASE+"/points/orders/pending"),f.token,null)).path("cancellationRequested").asBoolean());
         worker.tick();
         worker.tick();

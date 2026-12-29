@@ -106,7 +106,7 @@ import { useQueryClient } from '@tanstack/vue-query';
 import { createRecharge, getRechargeCatalog, type OrderView, type RechargeCatalog, type RechargeOption } from '@/features/billing/billingApi';
 import type { CheckoutPurchase } from '@/features/billing/checkoutApi';
 import AccountModal from './AccountModal.vue';
-import { useCancellationRefresh } from '@/features/billing/useCancellationRefresh';
+import { provideCancellationRecovery, useCancellationRefresh } from '@/features/billing/useCancellationRefresh';
 import UnifiedCheckout from '@/pages/subscription/UnifiedCheckout.vue';
 
 const options=ref<RechargeOption[]>([]),order=ref<OrderView>(),selected=ref('');
@@ -139,6 +139,7 @@ function rememberOrder(updated:OrderView){
   if(updated.status==='PENDING_PAY')order.value=updated;
   if(updated.cancellationRequested)emit('ordered',updated);
 }
+if(!props.embedded)provideCancellationRecovery(rememberOrder,orderTerminal);
 useCancellationRefresh(()=>!checkoutMode.value && order.value?.cancellationRequested ? order.value.orderId : undefined,orderTerminal);
 function orderTerminal(updated:OrderView){
   if(order.value?.orderId===updated.orderId)order.value=undefined;

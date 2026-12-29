@@ -359,7 +359,7 @@ import PointBatchDetails from '@/pages/accounts/PointBatchDetails.vue';
 import PaymentBills from './PaymentBills.vue';
 import PaymentResult from './PaymentResult.vue';
 import UnifiedCheckout from './UnifiedCheckout.vue';
-import { useCancellationRefresh } from '@/features/billing/useCancellationRefresh';
+import { provideCancellationRecovery, useCancellationRefresh } from '@/features/billing/useCancellationRefresh';
 import RetentionPicker from './RetentionPicker.vue';
 
 const user=useUserStore(),route=useRoute(),router=useRouter();
@@ -617,6 +617,7 @@ function rememberOrder(order:OrderView){
   else if(order.cancellationRequested)cancellingRecharge.value=order.orderId;
   if(order.cancellationRequested)billRefresh.value++;
 }
+provideCancellationRecovery(rememberOrder,orderTerminal);
 useCancellationRefresh(()=>canManage.value && !checkoutOrder.value && !selectedPlan.value && pendingOrder.value?.cancellationRequested
   ? pendingOrder.value.orderId : undefined,orderTerminal);
 useCancellationRefresh(()=>canManage.value && !rechargeOpen.value ? cancellingRecharge.value : undefined,orderTerminal);

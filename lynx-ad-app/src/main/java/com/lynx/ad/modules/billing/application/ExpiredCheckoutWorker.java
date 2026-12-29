@@ -3,11 +3,16 @@ package com.lynx.ad.modules.billing.application;
 import com.lynx.ad.common.domain.Ids.TenantId;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 /** Reconcile explicit cancellations and expired subscription quotes even after the browser closes. Each order is rechecked in its own transaction. */
 @Component
@@ -15,12 +20,28 @@ public class ExpiredCheckoutWorker {
     private static final Logger log=LoggerFactory.getLogger(ExpiredCheckoutWorker.class);
     private final JdbcTemplate jdbc;
     private final PaymentCommandService payments;
+    private final ThreadPoolExecutor cancellations = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(64), Thread.ofPlatform().daemon().name("checkout-cancel-", 0).factory());
     private record Candidate(TenantId tenant,String id) {}
     private String cursor="";
 
     public ExpiredCheckoutWorker(JdbcTemplate jdbc, PaymentCommandService payments) {
         this.jdbc=jdbc;
         this.payments=payments;
+        cancellations.allowCoreThreadTimeOut(true);
+    }
+
+    @jakarta.annotation.PreDestroy
+    void shutdown() { cancellations.shutdown(); }
+
+    // The database flag is the durable queue. Only wake the worker once the order lock is released.
+    @TransactionalEventListener
+    public void onCancellation(PaymentCommandService.CancellationRequested event) {
+        try {
+            cancellations.execute(() -> reconcile(new Candidate(event.tenant(),event.orderId())));
+        } catch (RejectedExecutionException full) {
+            log.warn("Checkout worker busy; scheduled reconciliation will pick up order {}", event.orderId());
+        }
     }
 
     @Scheduled(initialDelayString="${lynx.ad.billing.checkout-expiry-poll-ms:60000}",
@@ -41,12 +62,14 @@ public class ExpiredCheckoutWorker {
                 """,(r,i)->new Candidate(new TenantId(r.getString(1)),r.getString(2)),cursor,now,now);
         // A persistently unavailable channel must not block the next batch.
         cursor=due.size()==20 ? due.getLast().id() : "";
-        for(var order:due) {
-            try {
-                payments.reconcileCheckout(order.tenant(),order.id());
-            } catch(RuntimeException ex) {
-                log.warn("Deferred checkout verification for order {} ({})",order.id(),ex.getClass().getSimpleName());
-            }
+        due.forEach(this::reconcile);
+    }
+
+    private void reconcile(Candidate order) {
+        try {
+            payments.reconcileCheckout(order.tenant(),order.id());
+        } catch(RuntimeException ex) {
+            log.warn("Deferred checkout verification for order {} ({})",order.id(),ex.getClass().getSimpleName());
         }
     }
 }

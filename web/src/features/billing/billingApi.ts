@@ -103,9 +103,11 @@ export function getPendingOrder() {
   return apiGet<OrderView | null>("/api/v1/billing/orders/pending");
 }
 
+// A timed-out POST may have committed. The cashier reconciles it by ID, never by resubmitting.
+const cancellationRequest = { timeout: 3000, headers: { 'X-Quiet-Request': 'true' } };
 export function closeOrder(orderId: string) {
   return apiPost<OrderView>(`/api/v1/billing/orders/${encodeURIComponent(orderId)}/close`, {},
-    { headers: { 'X-Quiet-Request': 'true' } });
+    cancellationRequest);
 }
 
 export function createPayment(orderId: string) {
@@ -209,6 +211,4 @@ export const getRechargeCatalog = () => apiGet<RechargeCatalog>('/api/v1/billing
 export const createRecharge = (code: string, key: string) =>
   apiPost<OrderView>('/api/v1/billing/points/orders', { code }, { headers: { 'Idempotency-Key': key } });
 export const rechargeStatus = (id: string) => apiGet<OrderView>(`/api/v1/billing/points/orders/${encodeURIComponent(id)}`);
-export const closeRecharge = (id: string) => apiPost<OrderView>(`/api/v1/billing/points/orders/${encodeURIComponent(id)}/close`, {}, {
-  headers: { 'X-Quiet-Request': 'true' },
-});
+export const closeRecharge = (id: string) => apiPost<OrderView>(`/api/v1/billing/points/orders/${encodeURIComponent(id)}/close`, {}, cancellationRequest);
