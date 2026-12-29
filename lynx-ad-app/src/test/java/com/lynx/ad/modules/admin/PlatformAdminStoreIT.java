@@ -208,7 +208,9 @@ class PlatformAdminStoreIT {
         var trial = change("u1", toTrial);
         var updated = queries.detail("u1");
         assertEquals("TRIAL_START", trial.type());
-        assertEquals("TRIAL", updated.user().packageStatus());
+        assertEquals("EXPIRED", updated.user().packageStatus());
+        assertEquals("TRIAL", updated.trial().status());
+        assertNull(updated.trial().planCode());
         assertEquals("EXPIRED", updated.subscription().status());
         assertEquals(Duration.ofDays(3), Duration.between(updated.trial().startedAt(), updated.trial().expiresAt()));
         assertEquals(5000, availablePoints());
@@ -321,7 +323,9 @@ class PlatformAdminStoreIT {
         var logs=queries.logins("u1",null,null,null,null,1,20);assertEquals(2,logs.total());assertEquals(1,queries.logins("u1",null,"FAILURE",null,null,1,20).total());assertEquals(1,queries.detail("u1").user().loginCount());assertTrue(logs.records().stream().allMatch(l->"127.0.0.1".equals(l.ip())));assertFalse(logs.toString().contains(token));
     }
     @Test void adminQueriesFilterAndPaginateWithoutExposingPasswordHash()throws Exception {
-        assertEquals(2,queries.users(null,"TRIAL",1,20).total());assertEquals(1,queries.users("测试公司",null,1,20).total());assertEquals(1,queries.users(null,null,2,1).records().size());
+        assertEquals(2,queries.users(null,"NONE",1,20).total());
+        assertEquals(0,queries.users(null,"TRIAL",1,20).total());
+        assertEquals(1,queries.users("测试公司",null,1,20).total());assertEquals(1,queries.users(null,null,2,1).records().size());
         assertEquals(0,queries.users("' OR 1=1 --",null,1,20).total());assertThrows(BizException.class,()->queries.users(null,null,0,20));assertThrows(BizException.class,()->queries.users(null,null,1,101));
         assertFalse(json.findAndRegisterModules().writeValueAsString(queries.detail("u1")).contains("password_hash"));
         assertThrows(BizException.class,()->queries.logins(null,null,null,LocalDate.now(),LocalDate.now().minusDays(1),1,20));

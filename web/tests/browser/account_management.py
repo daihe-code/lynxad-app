@@ -26,6 +26,11 @@ def overview_checks(browser):
         expect(panel.locator('.av4-grid .av4-card')).to_have_count(2)
         metrics = panel.locator('.overview-metrics > div')
         expect(metrics.nth(0).locator('strong')).to_have_text('专业版' if paid else '未开通')
+        if not paid:
+            expect(panel.locator('.overview-heading .av4-badge')).to_have_text(
+                '免费授权已到期' if case == 'expired' else '未开通套餐')
+            expect(page.locator('body')).not_to_contain_text('试用中')
+            expect(page.locator('body')).not_to_contain_text('专业版')
         used = 2 if case == 'existing' else int(linked)
         expect(metrics.nth(1).locator('strong')).to_have_text(f"{used} / {10 if paid else 1} 个")
         expect(metrics.nth(2).locator('strong')).to_have_text('810,637 积分' if paid else '—')
@@ -39,7 +44,6 @@ def overview_checks(browser):
         expected = dict(new='可免费授权 1 个', connected='已授权 1 个', subscribed='服务已开通', ready='投放准备已完成')
         expect(panel.locator('.overview-guidance')).to_contain_text(expected[case])
         if not paid:
-            expect(panel.locator('.overview-heading .av4-badge')).to_have_text('未开通套餐')
             expect(page.locator('.account-v4__service .av4-badge, .account-header-status')).to_have_count(0)
             expect(metrics.nth(0).locator('a')).to_have_attribute('href', '/subscription')
         for width in (1280, 390):
@@ -282,6 +286,11 @@ def setup(browser, paid=True, full=False, expired=False, trial=None, unbound=Fal
     summary = dict(name='测试服务', accountsUsed=len(bindings), accountLimit=2 if full else 10, availablePoints=32620)
     if overview_case:
         me.update(nickname='用户', tenantName='我的工作空间')
+        if not paid:
+            # The registration trial exists independently of a purchased subscription.
+            me.update(displayPlanCode='NONE', displayPlanName='无有效套餐',
+                      trialActive=overview_case != 'expired', remainingTrialDays=0 if overview_case == 'expired' else 3,
+                      trialStatusLabel='试用已结束' if overview_case == 'expired' else '试用中')
         if overview_case != 'existing':
             bindings = bindings[:1]
         for index, binding in enumerate(bindings):

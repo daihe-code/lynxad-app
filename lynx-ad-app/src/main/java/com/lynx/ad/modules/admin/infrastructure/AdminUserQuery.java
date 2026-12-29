@@ -26,7 +26,7 @@ public class AdminUserQuery {
     public record LoginRow(String id,String userId,String phone,String nickname,String method,String result,String failureReason,String ip,String userAgent,Instant createdAt) {}
     public record Adjustment(String requestId,String actorName,String userId,String tenantId,String type,String planCode,int days,Instant beforeEnd,Instant afterEnd,String reason,Instant createdAt) {}
     public record AdminAudit(String id,String actorName,String action,String result,String userId,String tenantId,String description,String ip,String userAgent,Instant createdAt) {}
-    public record Overview(long users,long accounts,long activePackages,long activeTrials,long todayLogins,long selfClosedUsers) {}
+    public record Overview(long users,long accounts,long activePackages,long unopenedPackages,long todayLogins,long selfClosedUsers) {}
     // Admin deletion also sets DELETED. Only a completed self-closure is a lifecycle record.
     private static final String USER_SOURCE = """
              FROM sys_user u
@@ -40,30 +40,27 @@ public class AdminUserQuery {
                 AND m.tenant_id IN (%s)
              LEFT JOIN sys_tenant t ON t.id=m.tenant_id AND t.status='ACTIVE'
              LEFT JOIN billing_subscription s ON s.tenant_id=t.id
-             LEFT JOIN billing_trial b ON b.tenant_id=t.id
             """.formatted(com.lynx.ad.modules.tenant.application.PersonalAccountScope.PERSONAL_IDS);
     private static final String FORMER_ACCOUNTS = """
              FROM tenant_member fm JOIN sys_tenant ft ON ft.id=fm.tenant_id
              WHERE fm.status='REMOVED'
             """;
-    private static final String STATUS="CASE WHEN s.status IN ('ACTIVE','PENDING_DOWNGRADE') AND s.period_end>? THEN 'ACTIVE' WHEN b.expires_at>? THEN 'TRIAL' WHEN s.tenant_id IS NOT NULL OR b.tenant_id IS NOT NULL THEN 'EXPIRED' ELSE 'NONE' END";
+    // Registration creates a billing_trial row, not a subscription. Use one status for the list, detail and filter.
+    private static final String STATUS="CASE WHEN s.tenant_id IS NULL THEN 'NONE' WHEN s.status IN ('ACTIVE','PENDING_DOWNGRADE') AND s.period_end>CURRENT_TIMESTAMP THEN 'ACTIVE' ELSE 'EXPIRED' END";
     private static final String SELECT = """
             SELECT u.id,COALESCE(c.closed_phone,u.phone) AS phone,CASE WHEN c.id IS NOT NULL THEN 'SELF_CLOSED' ELSE u.status END AS status,
                    c.created_at AS closure_started_at,c.updated_at AS closed_at,u.created_at AS registered_at,
                    CASE WHEN u.password_hash IS NOT NULL AND u.password_hash<>'' THEN 1 ELSE 0 END AS has_password,
                    p.nickname,p.email,p.company_name,p.industry,t.id AS tenant_id,t.name AS tenant_name,
-                   m.member_role,s.plan_code,s.status AS sub_status,s.period_end,b.expires_at AS trial_end,
+                   m.member_role,s.plan_code,s.period_end,%s AS package_status,
                    (SELECT MAX(l.created_at) FROM user_login_record l WHERE l.user_id=u.id AND l.result='SUCCESS') AS last_login,
                    (SELECT COUNT(*) FROM user_login_record l WHERE l.user_id=u.id AND l.result='SUCCESS') AS login_count
-            """;
+            """.formatted(STATUS);
     private UserRow row(ResultSet r)throws SQLException {
-        Instant now=Instant.now(),paid=instant(r,"period_end"),trial=instant(r,"trial_end");
-        boolean activePaid=paid!=null&&paid.isAfter(now)&&List.of("ACTIVE","PENDING_DOWNGRADE").contains(Objects.toString(r.getString("sub_status"),""));
-        boolean activeTrial=!activePaid&&trial!=null&&trial.isAfter(now);
-        String kind=activePaid?"SUBSCRIPTION":activeTrial?"TRIAL":paid!=null?"SUBSCRIPTION":trial!=null?"TRIAL":"NONE";
+        String status=r.getString("package_status");
         return new UserRow(r.getString("id"),r.getString("phone"),r.getString("nickname"),r.getString("email"),r.getString("status"),instant(r,"registered_at"),r.getBoolean("has_password"),
-            r.getString("company_name"),r.getString("industry"),r.getString("tenant_id"),r.getString("tenant_name"),r.getString("member_role"),kind,activePaid?"ACTIVE":activeTrial?"TRIAL":!"NONE".equals(kind)?"EXPIRED":"NONE",
-            "SUBSCRIPTION".equals(kind)?r.getString("plan_code"):"TRIAL".equals(kind)?"PROFESSIONAL":null,"SUBSCRIPTION".equals(kind)?paid:trial,instant(r,"last_login"),r.getLong("login_count"),
+            r.getString("company_name"),r.getString("industry"),r.getString("tenant_id"),r.getString("tenant_name"),r.getString("member_role"),"NONE".equals(status)?"NONE":"SUBSCRIPTION",status,
+            r.getString("plan_code"),instant(r,"period_end"),instant(r,"last_login"),r.getLong("login_count"),
             instant(r,"closure_started_at"),instant(r,"closed_at"));
     }
     public Page<UserRow> users(String q,String state,int page,int size) {
@@ -89,8 +86,7 @@ public class AdminUserQuery {
         if(state!=null&&!state.isBlank()){
             if(!List.of("ACTIVE","TRIAL","EXPIRED","NONE").contains(state))throw new BizException(1904,"套餐状态不正确");
             where.append(" AND c.id IS NULL AND (").append(STATUS).append(")=?");
-            var now=ts(Instant.now());
-            Collections.addAll(args,now,now,state);
+            args.add(state);
         }
         long total=jdbc.queryForObject("SELECT COUNT(*)"+JOIN+where,Long.class,args.toArray());args.add(size);args.add((page-1)*size);
         return new Page<>(jdbc.query(SELECT+JOIN+where+" ORDER BY u.created_at DESC,u.id,t.id LIMIT ? OFFSET ?",(r,n)->row(r),args.toArray()),total,page,size);
@@ -108,7 +104,7 @@ public class AdminUserQuery {
         String tenant=user.tenantId();Package subscription=null,trial=null;long members=0,ads=0,plans=0;
         if(tenant!=null){
             subscription=jdbc.query("SELECT * FROM billing_subscription WHERE tenant_id=?",(r,n)->new Package(r.getString("plan_code"),r.getString("status"),instant(r,"period_start"),instant(r,"period_end"),r.getBoolean("auto_renew"),r.getString("pay_method"),r.getString("next_plan_code"),instant(r,"updated_at"),r.getInt("paid_fen_this_period")>0),tenant).stream().findFirst().orElse(null);
-            trial=jdbc.query("SELECT * FROM billing_trial WHERE tenant_id=?",(r,n)->new Package("PROFESSIONAL",r.getTimestamp("expires_at").toInstant().isAfter(Instant.now())?"TRIAL":"EXPIRED",instant(r,"started_at"),instant(r,"expires_at"),null,null,null,null,false),tenant).stream().findFirst().orElse(null);
+            trial=jdbc.query("SELECT * FROM billing_trial WHERE tenant_id=?",(r,n)->new Package(null,r.getTimestamp("expires_at").toInstant().isAfter(Instant.now())?"TRIAL":"EXPIRED",instant(r,"started_at"),instant(r,"expires_at"),null,null,null,null,false),tenant).stream().findFirst().orElse(null);
             members=count("tenant_member",tenant);ads=count("oauth_account",tenant);plans=count("ad_plan",tenant);
         }
         List<FormerAccount> former = user.closedAt()==null ? List.of() : jdbc.query(
@@ -121,7 +117,7 @@ public class AdminUserQuery {
         var now=Instant.now();var today=LocalDate.now(ZoneId.of("Asia/Shanghai")).atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant();
         return new Overview(jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE status<>'DELETED'",Long.class),jdbc.queryForObject("SELECT COUNT(*) FROM sys_tenant WHERE status<>'DELETED'",Long.class),
             jdbc.queryForObject("SELECT COUNT(*) FROM billing_subscription WHERE status IN ('ACTIVE','PENDING_DOWNGRADE') AND period_end>?",Long.class,ts(now)),
-            jdbc.queryForObject("SELECT COUNT(*) FROM billing_trial b JOIN sys_tenant t ON t.id=b.tenant_id WHERE t.status<>'DELETED' AND b.expires_at>? AND NOT EXISTS (SELECT 1 FROM billing_subscription s WHERE s.tenant_id=b.tenant_id AND s.status IN ('ACTIVE','PENDING_DOWNGRADE') AND s.period_end>?)",Long.class,ts(now),ts(now)),
+            jdbc.queryForObject("SELECT COUNT(*)"+JOIN+" WHERE u.status<>'DELETED' AND s.tenant_id IS NULL",Long.class),
             jdbc.queryForObject("SELECT COUNT(*) FROM user_login_record WHERE result='SUCCESS' AND created_at>=?",Long.class,ts(today)),
             jdbc.queryForObject("SELECT COUNT(*)"+USER_SOURCE+" WHERE c.id IS NOT NULL",Long.class));
     }

@@ -17,9 +17,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
 class AdminClosureHistoryTest {
-    @ParameterizedTest
-    @ValueSource(strings={"PostgreSQL","MySQL"})
-    void onlyCompletedSelfClosuresAreVisibleAndHistoricalMembershipsStayReadOnly(String mode) {
+    private JdbcTemplate database(String mode) {
         var jdbc=new JdbcTemplate(new DriverManagerDataSource(
                 "jdbc:h2:mem:closure_"+UUID.randomUUID()+";MODE="+mode+";DB_CLOSE_DELAY=-1","sa",""));
         jdbc.execute("""
@@ -61,6 +59,48 @@ class AdminClosureHistoryTest {
         String dir="MySQL".equals(mode) ? "migration-mysql" : "migration";
         new ResourceDatabasePopulator(new ClassPathResource("db/"+dir+"/V94__release_self_closed_phone.sql"))
                 .execute(jdbc.getDataSource());
+        return jdbc;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"PostgreSQL","MySQL"})
+    void registrationTrialNeverBecomesASubscriptionOrAnExpiredPlan(String mode) {
+        var jdbc=database(mode);
+        jdbc.execute("""
+                ALTER TABLE billing_trial ADD started_at TIMESTAMP;
+                CREATE TABLE ad_plan(tenant_id VARCHAR);
+                CREATE TABLE oauth_account(tenant_id VARCHAR);
+                INSERT INTO tenant_member VALUES ('pending','one','ACTIVE','OWNER');
+                """);
+        var query=new AdminUserQuery(jdbc);
+        for(String state : new String[]{"TRIAL","EXPIRED"}) {
+            var detail=query.detail("pending");
+            assertEquals(state,detail.trial().status());
+            assertNull(detail.trial().planCode());
+            assertNull(detail.subscription());
+            var user=detail.user();
+            assertEquals("NONE",user.packageStatus());
+            assertEquals("NONE",user.packageType());
+            assertNull(user.planCode());
+            assertNull(user.expiresAt());
+            assertEquals(user,query.users("pending","NONE",1,20).records().getFirst());
+            assertEquals(2,query.overview().unopenedPackages());
+            assertEquals(0,query.users(null,"EXPIRED",1,20).total());
+            jdbc.update("UPDATE billing_trial SET expires_at=TIMESTAMP '2000-01-01 00:00:00'");
+        }
+        jdbc.update("INSERT INTO billing_subscription VALUES ('one','ACTIVE','P0',TIMESTAMP '2099-01-01 00:00:00')");
+        assertEquals("P0",query.users(null,"ACTIVE",1,20).records().getFirst().planCode());
+        assertEquals(1,query.overview().unopenedPackages());
+        jdbc.update("UPDATE billing_subscription SET plan_code='PROFESSIONAL',period_end=TIMESTAMP '2000-01-01 00:00:00'");
+        jdbc.update("UPDATE billing_trial SET expires_at=TIMESTAMP '2099-01-01 00:00:00'");
+        assertEquals("PROFESSIONAL",query.users(null,"EXPIRED",1,20).records().getFirst().planCode());
+        assertEquals(1,query.users(null,"NONE",1,20).total());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"PostgreSQL","MySQL"})
+    void onlyCompletedSelfClosuresAreVisibleAndHistoricalMembershipsStayReadOnly(String mode) {
+        var jdbc=database(mode);
         assertNull(jdbc.queryForObject("SELECT phone FROM sys_user WHERE id='closed'",String.class));
         assertEquals(3,jdbc.queryForObject("SELECT COUNT(phone) FROM sys_user",Integer.class));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(closed_phone) FROM account_closure",Integer.class));

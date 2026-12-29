@@ -45,7 +45,18 @@
             </template>
           </el-table-column>
           <el-table-column label="公司 / 拾个向账户" min-width="220"><template #default="{row}">{{ row.companyName || '未填写公司' }}<small v-if="row.status === 'SELF_CLOSED'">已解除账户关联</small><small v-else>{{ [row.tenantName || '尚未创建拾个向账户', workspaceAccountLabel(row.memberRole)].filter(Boolean).join(' · ') }}</small></template></el-table-column>
-          <el-table-column label="套餐与到期时间" min-width="230"><template #default="{row}"><span v-if="row.status === 'SELF_CLOSED'">—</span><template v-else><el-tag :type="row.packageStatus === 'ACTIVE' ? 'success' : row.packageStatus === 'TRIAL' ? 'primary' : 'info'">{{ packageStates[row.packageStatus] || row.packageStatus }}</el-tag><span class="plan-name">{{ row.planCode ? plans[row.planCode] : '' }}</span><small>{{ time(row.expiresAt) }}</small></template></template></el-table-column>
+          <el-table-column label="套餐与到期时间" min-width="230">
+            <template #default="{row}">
+              <span v-if="row.status === 'SELF_CLOSED'">—</span>
+              <template v-else>
+                <el-tag :type="row.packageStatus === 'ACTIVE' ? 'success' : 'info'">{{ packageStates[packageState(row)] }}</el-tag>
+                <template v-if="packageState(row) !== 'NONE'">
+                  <span class="plan-name">{{ planName(row.planCode) }}</span>
+                  <small>{{ time(row.expiresAt) }}</small>
+                </template>
+              </template>
+            </template>
+          </el-table-column>
           <el-table-column label="注册 / 注销时间" min-width="185"><template #default="{row}">{{ time(row.registeredAt) }}<small v-if="row.closedAt">注销：{{ time(row.closedAt) }}</small></template></el-table-column>
           <el-table-column label="最近成功登录" min-width="185"><template #default="{row}">{{ time(row.lastLoginAt) }}<small>成功登录 {{ row.loginCount }} 次</small></template></el-table-column>
           <el-table-column label="操作" :min-width="accountStatus === 'SELF_CLOSED' ? 140 : 380" fixed="right">
@@ -64,7 +75,7 @@
           </el-table-column>
         </el-table>
         <el-table v-else-if="tab === 'logins'" :data="logins.records" v-loading="loading" empty-text="暂无登录记录"><el-table-column label="用户" min-width="180"><template #default="{row}">{{ row.nickname || '—' }}<small>{{ row.phone || '未识别手机号' }}</small></template></el-table-column><el-table-column label="登录时间（北京时间）" min-width="205"><template #default="{row}">{{ time(row.createdAt) }}</template></el-table-column><el-table-column label="登录方式" min-width="110"><template #default="{row}">{{ loginMethods[row.method] || row.method }}</template></el-table-column><el-table-column label="结果" min-width="110"><template #default="{row}"><el-tag :type="row.result === 'SUCCESS' ? 'success' : 'danger'">{{ row.result === 'SUCCESS' ? '成功' : '失败' }}</el-tag></template></el-table-column><el-table-column prop="ip" label="来源 IP" min-width="150" /><el-table-column prop="userAgent" label="浏览器 / 设备信息" min-width="260" show-overflow-tooltip /><el-table-column prop="failureReason" label="说明" min-width="220" /></el-table>
-        <el-table v-else-if="tab === 'adjustments'" :data="adjustments.records" v-loading="loading" empty-text="暂无套餐调整记录"><el-table-column label="操作时间" min-width="185"><template #default="{row}">{{ time(row.createdAt) }}</template></el-table-column><el-table-column prop="actorName" label="操作管理员" min-width="145" /><el-table-column label="影响用户 / 账户" min-width="260"><template #default="{row}">{{ row.userId }}<small>拾个向账户：{{ row.tenantId }}</small></template></el-table-column><el-table-column label="套餐 / 操作" min-width="170"><template #default="{row}">{{ row.type === 'TRIAL' ? '试用期' : plans[row.planCode] }}<small>{{ adjustmentAction(row) }}</small></template></el-table-column><el-table-column label="原到期 → 新到期" min-width="250"><template #default="{row}">{{ time(row.beforeEnd) }}<small>→ {{ time(row.afterEnd) }}</small></template></el-table-column><el-table-column prop="reason" label="操作原因" min-width="240" /></el-table>
+        <el-table v-else-if="tab === 'adjustments'" :data="adjustments.records" v-loading="loading" empty-text="暂无套餐调整记录"><el-table-column label="操作时间" min-width="185"><template #default="{row}">{{ time(row.createdAt) }}</template></el-table-column><el-table-column prop="actorName" label="操作管理员" min-width="145" /><el-table-column label="影响用户 / 账户" min-width="260"><template #default="{row}">{{ row.userId }}<small>拾个向账户：{{ row.tenantId }}</small></template></el-table-column><el-table-column label="套餐 / 操作" min-width="170"><template #default="{row}">{{ row.type === 'TRIAL' || row.type === 'TRIAL_START' ? '试用期' : planName(row.planCode) }}<small>{{ adjustmentAction(row) }}</small></template></el-table-column><el-table-column label="原到期 → 新到期" min-width="250"><template #default="{row}">{{ time(row.beforeEnd) }}<small>→ {{ time(row.afterEnd) }}</small></template></el-table-column><el-table-column prop="reason" label="操作原因" min-width="240" /></el-table>
         <el-table v-else-if="tab === 'audit'" :data="audit.records" v-loading="loading" empty-text="暂无管理员操作记录"><el-table-column label="时间" min-width="185"><template #default="{row}">{{ time(row.createdAt) }}</template></el-table-column><el-table-column prop="actorName" label="管理员" min-width="145" /><el-table-column label="操作" min-width="160"><template #default="{row}">{{ actions[row.action] || row.action }}</template></el-table-column><el-table-column label="结果" min-width="100"><template #default="{row}"><el-tag :type="row.result === 'SUCCESS' ? 'success' : 'danger'">{{ row.result === 'SUCCESS' ? '成功' : '失败' }}</el-tag></template></el-table-column><el-table-column label="说明" min-width="320"><template #default="{row}">{{ row.description }}<small v-if="row.action === 'POINT_ADJUST' && row.tenantId">拾个向账户 {{ row.tenantId }} · 用户 {{ row.userId }}</small></template></el-table-column><el-table-column prop="ip" label="来源 IP" min-width="150" /></el-table>
         <el-pagination v-if="!['qualifications','blacklist','finance','refunds'].includes(tab)" class="admin-pagination" background layout="total, prev, pager, next" :total="total" :page-size="20" v-model:current-page="page" :disabled="loading" @current-change="load" />
       </section>
@@ -98,10 +109,21 @@
           </el-descriptions>
         </template>
         <template v-else>
-          <h3>拾个向账户与套餐</h3><el-descriptions :column="2" border><el-descriptions-item label="拾个向账户">{{ detail.user.tenantName || '尚未创建' }}</el-descriptions-item><el-descriptions-item label="广告账户">{{ detail.adAccounts }} 个</el-descriptions-item><el-descriptions-item label="投放计划">{{ detail.adPlans }} 条</el-descriptions-item><el-descriptions-item label="当前套餐">{{ packageStates[detail.user.packageStatus] }} · {{ detail.user.planCode ? plans[detail.user.planCode] : '—' }}</el-descriptions-item><el-descriptions-item label="当前到期时间">{{ time(detail.user.expiresAt) }}</el-descriptions-item><el-descriptions-item label="付费 / 人工开通套餐">{{ detail.subscription ? plans[detail.subscription.planCode] : '尚未开通' }}</el-descriptions-item><el-descriptions-item label="套餐原到期时间">{{ time(detail.subscription?.expiresAt) }}</el-descriptions-item><el-descriptions-item label="自动续费">{{ detail.subscription ? detail.subscription.autoRenew ? '开启' : '关闭' : '—' }}</el-descriptions-item><el-descriptions-item label="开通来源">{{ payMethods[detail.subscription?.payMethod || ''] || detail.subscription?.payMethod || '—' }}</el-descriptions-item><el-descriptions-item label="试用期开始">{{ time(detail.trial?.startedAt) }}</el-descriptions-item><el-descriptions-item label="试用期到期">{{ time(detail.trial?.expiresAt) }}</el-descriptions-item></el-descriptions>
+          <h3>拾个向账户与套餐</h3>
+          <el-descriptions :column="2" border>
+            <el-descriptions-item label="拾个向账户">{{ detail.user.tenantName || '尚未创建' }}</el-descriptions-item>
+            <el-descriptions-item label="广告账户">{{ detail.adAccounts }} 个</el-descriptions-item>
+            <el-descriptions-item label="投放计划">{{ detail.adPlans }} 条</el-descriptions-item>
+            <el-descriptions-item label="当前套餐">{{ currentPackage(detail.user) }}</el-descriptions-item>
+            <template v-if="detail.subscription">
+              <el-descriptions-item label="套餐到期时间">{{ time(detail.subscription.expiresAt) }}</el-descriptions-item>
+              <el-descriptions-item label="自动续费">{{ detail.subscription.autoRenew ? '开启' : '关闭' }}</el-descriptions-item>
+              <el-descriptions-item label="开通来源">{{ payMethods[detail.subscription.payMethod || ''] || detail.subscription.payMethod || '—' }}</el-descriptions-item>
+            </template>
+          </el-descriptions>
         </template>
         <h3>最近登录记录 <el-button link type="primary" @click="showUserRecords('logins', detail.user)">查看全部登录记录</el-button></h3><el-table :data="detailLogins.records" empty-text="该用户暂无登录记录"><el-table-column label="时间" min-width="190"><template #default="{row}">{{ time(row.createdAt) }}</template></el-table-column><el-table-column label="方式" min-width="105"><template #default="{row}">{{ loginMethods[row.method] }}</template></el-table-column><el-table-column label="结果" min-width="90"><template #default="{row}">{{ row.result === 'SUCCESS' ? '成功' : '失败' }}</template></el-table-column><el-table-column prop="ip" label="来源 IP" min-width="130" /><el-table-column prop="userAgent" label="浏览器 / 设备" min-width="230" show-overflow-tooltip /></el-table>
-        <h3>账户套餐调整记录 <el-button link type="primary" @click="showUserRecords('adjustments', detail.user)">查看全部调整记录</el-button></h3><el-table :data="detailAdjustments.records" empty-text="该账户暂无套餐调整记录"><el-table-column prop="actorName" label="管理员" min-width="120" /><el-table-column label="套餐 / 操作" min-width="160"><template #default="{row}">{{ row.type === 'TRIAL' ? '试用期' : plans[row.planCode] }} <small>{{ adjustmentAction(row) }}</small></template></el-table-column><el-table-column label="调整后到期" min-width="185"><template #default="{row}">{{ time(row.afterEnd) }}</template></el-table-column><el-table-column prop="reason" label="原因" min-width="210" /></el-table>
+        <h3>账户套餐调整记录 <el-button link type="primary" @click="showUserRecords('adjustments', detail.user)">查看全部调整记录</el-button></h3><el-table :data="detailAdjustments.records" empty-text="该账户暂无套餐调整记录"><el-table-column prop="actorName" label="管理员" min-width="120" /><el-table-column label="套餐 / 操作" min-width="160"><template #default="{row}">{{ row.type === 'TRIAL' || row.type === 'TRIAL_START' ? '试用期' : planName(row.planCode) }} <small>{{ adjustmentAction(row) }}</small></template></el-table-column><el-table-column label="调整后到期" min-width="185"><template #default="{row}">{{ time(row.afterEnd) }}</template></el-table-column><el-table-column prop="reason" label="原因" min-width="210" /></el-table>
       </template></div>
     </el-drawer>
     <PointAdjustmentDialog v-if="pointsTarget" :target="pointsTarget" @close="pointsTarget = undefined" />
@@ -119,17 +141,17 @@
         <p>{{ packageTarget.user.tenantName || packageTarget.user.tenantId }} · {{ packageTarget.user.phone }}</p>
         <el-form label-position="top" @submit.prevent="savePackageChange">
           <el-form-item label="当前套餐">
-            {{ packageStates[packageTarget.user.packageStatus] }} {{ plans[packageTarget.user.planCode || ''] || '' }}
+            {{ currentPackage(packageTarget.user) }}
           </el-form-item>
-          <el-form-item label="用户状态" required>
+          <el-form-item label="调整方式" required>
             <el-radio-group v-model="targetMode" :disabled="changingPackage">
-              <el-radio value="SUBSCRIPTION">正式用户</el-radio>
-              <el-radio value="TRIAL" :disabled="trialBlocked">试用中</el-radio>
+              <el-radio value="SUBSCRIPTION">设置套餐</el-radio>
+              <el-radio value="TRIAL" :disabled="trialBlocked || onTrial">设置试用</el-radio>
             </el-radio-group>
             <p v-if="trialBlocked" class="note">已付款套餐到期后可设为试用。</p>
           </el-form-item>
-          <el-form-item v-if="targetMode === 'TRIAL'" label="试用套餐">
-            专业版 · 3 天
+          <el-form-item v-if="targetMode === 'TRIAL'" label="试用时长">
+            3 天
           </el-form-item>
           <el-form-item v-else label="目标套餐" required>
             <el-select v-model="targetPlan" placeholder="请选择套餐" :disabled="changingPackage">
@@ -201,7 +223,16 @@ import PointLedgerTable from '@/components/PointLedgerTable.vue';
 const router=useRouter();
 const plans:Record<string,string>={BASIC:'基础版',PROFESSIONAL:'专业版',FLAGSHIP:'旗舰版'};
 const accountStates:Record<string,string>={ACTIVE:'正常',BLOCKED:'已拉黑',SELF_CLOSED:'自主注销'};
-const packageStates:Record<string,string>={ACTIVE:'正式用户',TRIAL:'试用中',EXPIRED:'已到期',NONE:'尚未开通'};
+const planNames:Record<string,string>={...plans,P0:'体验版',P1:'入门版',P2:'专业版',P3:'高阶版'};
+const planName=(code?:string)=>code ? planNames[code] || code : '';
+const packageStates={ACTIVE:'正式用户',EXPIRED:'已到期',NONE:'未开通套餐'};
+function packageState(user:AdminUser) {
+  return user.packageStatus==='ACTIVE'||user.packageStatus==='EXPIRED' ? user.packageStatus : 'NONE';
+}
+function currentPackage(user:AdminUser) {
+  const state=packageState(user);
+  return state==='NONE' ? packageStates.NONE : [packageStates[state],planName(user.planCode)].filter(Boolean).join(' · ');
+}
 const payMethods:Record<string,string>={WECHAT:'微信支付',ADMIN:'管理员人工开通'};
 const loginMethods:Record<string,string>={PASSWORD:'密码登录',SMS:'短信登录',LEGACY:'历史登录'};
 const actions:Record<string,string>={LOGIN:'管理员登录',LOGOUT:'管理员退出',PASSWORD_CHANGE:'修改管理员密码',PACKAGE_EXTEND:'手动延长套餐',PACKAGE_CHANGE:'修改套餐',QUALIFICATION_REVIEW:'企业资质人工审核',PHONE_BLOCK:'添加黑名单',PHONE_UNBLOCK:'解除拉黑',USER_DELETE:'删除账户'};
@@ -216,7 +247,7 @@ actions.REFUND_EXECUTE = '发起原路退款';
 actions.REFUND_RECHECK = '重新核对原退款单';
 actions.ORDER_SUPPORT_ACTION = '处理订单售后工单';
 actions.ORDER_SUPPORT_EXECUTE = '执行已审批售后补偿';
-const overviewCards:{key:keyof AdminOverview;label:string}[]=[{key:'users',label:'在册用户'},{key:'selfClosedUsers',label:'自主注销'},{key:'accounts',label:'拾个向账户'},{key:'activePackages',label:'生效套餐'},{key:'activeTrials',label:'试用中账户'},{key:'todayLogins',label:'今日成功登录'}];
+const overviewCards:{key:keyof AdminOverview;label:string}[]=[{key:'users',label:'在册用户'},{key:'selfClosedUsers',label:'自主注销'},{key:'accounts',label:'拾个向账户'},{key:'activePackages',label:'生效套餐'},{key:'unopenedPackages',label:'未开通套餐'},{key:'todayLogins',label:'今日成功登录'}];
 const blank=<T,>():AdminPage<T>=>({records:[],total:0,pageNum:1,pageSize:20});
 const overview=ref<AdminOverview>(),users=ref(blank<AdminUser>()),logins=ref(blank<AdminLoginLog>()),adjustments=ref(blank<PackageAdjustment>()),audit=ref(blank<AdminAudit>());
 const pointsTarget = ref<AdminUser>();
@@ -290,7 +321,7 @@ const packageTarget = ref<AdminUserDetail>(), targetPlan = ref(''), targetDays =
 const targetMode = ref<ChangePackage['mode']>('SUBSCRIPTION');
 const changeReason = ref(''), changeError = ref(''), changeRequestId = ref('');
 const hasActivePackage = computed(() => packageTarget.value?.user.packageStatus === 'ACTIVE');
-const onTrial = computed(() => packageTarget.value?.user.packageStatus === 'TRIAL');
+const onTrial = computed(() => !hasActivePackage.value && packageTarget.value?.trial?.status === 'TRIAL');
 const trialBlocked = computed(() => hasActivePackage.value && packageTarget.value?.subscription?.paidThisPeriod === true);
 const canChangePackage = computed(() => !!packageTarget.value?.user.tenantId && changeReason.value.trim().length >= 2
   && (targetMode.value === 'TRIAL'
@@ -306,7 +337,7 @@ async function openPackageChange(user: AdminUser) {
   try {
     const target = await getAdminUser(user.id, user.tenantId);
     packageTarget.value = target;
-    targetMode.value = target.user.packageStatus === 'TRIAL' ? 'TRIAL' : 'SUBSCRIPTION';
+    targetMode.value = 'SUBSCRIPTION';
     targetPlan.value = target.user.planCode ?? '';
     targetDays.value = 30;
     changeReason.value = '';
@@ -343,7 +374,7 @@ const extensionOpen=ref(false),extensionTarget=ref<AdminUserDetail>(),openingExt
 const expectedEnd=computed(()=>extensionType.value==='TRIAL'?extensionTarget.value?.trial?.expiresAt||null:extensionTarget.value?.subscription?.expiresAt||null);
 const previewEnd=computed(()=>extensionTarget.value?new Date(Math.max(Date.now(),expectedEnd.value?Date.parse(expectedEnd.value):0)+(days.value||0)*86400000).toISOString():null);
 watch([extensionType,planCode,days,reason],()=>{requestId.value=crypto.randomUUID();});
-async function openExtend(id:string){if(openingExtension.value||extending.value)return;openingExtension.value=true;try{const value=await getAdminUser(id);if(!value.user.tenantId){ElMessage.warning('该用户尚未创建拾个向账户');return;}extensionTarget.value=value;extensionType.value=value.user.packageType==='TRIAL'?'TRIAL':'SUBSCRIPTION';planCode.value=value.subscription?.planCode||'PROFESSIONAL';days.value=30;reason.value='';extendError.value='';requestId.value=crypto.randomUUID();extensionOpen.value=true;}catch(e){ElMessage.error(msg(e));}finally{openingExtension.value=false;}}
+async function openExtend(id:string){if(openingExtension.value||extending.value)return;openingExtension.value=true;try{const value=await getAdminUser(id);if(!value.user.tenantId){ElMessage.warning('该用户尚未创建拾个向账户');return;}extensionTarget.value=value;extensionType.value=value.trial && value.user.packageStatus!=='ACTIVE' && (!value.subscription || value.trial.status==='TRIAL')?'TRIAL':'SUBSCRIPTION';planCode.value=value.subscription?.planCode||'PROFESSIONAL';days.value=30;reason.value='';extendError.value='';requestId.value=crypto.randomUUID();extensionOpen.value=true;}catch(e){ElMessage.error(msg(e));}finally{openingExtension.value=false;}}
 async function confirmExtension(){if(extending.value||!extensionTarget.value||reason.value.trim().length<2||!days.value)return;const id=extensionTarget.value.user.id;extending.value=true;extendError.value='';try{await extendPackage(id,{requestId:requestId.value,type:extensionType.value,planCode:extensionType.value==='SUBSCRIPTION'?planCode.value:undefined,days:days.value,expectedEnd:expectedEnd.value,reason:reason.value.trim()});extensionOpen.value=false;ElMessage.success('套餐已延长，操作记录已保存');await load();if(selectedId.value===id)await loadDetail(id);}catch(e){extendError.value=msg(e);}finally{extending.value=false;}}
 const loggingOut=ref(false);
 async function logout(){loggingOut.value=true;try{await adminLogout();}catch{}finally{loggingOut.value=false;await router.replace('/admin/login');}}
