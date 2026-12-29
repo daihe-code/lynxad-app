@@ -3,7 +3,7 @@
     <header class="topbar" :class="{ 'campaign-list-topbar': showAdvertisingAccount }">
       <div class="topbar-inner">
       <div class="left">
-        <router-link :to="usesReferenceHeader ? '/' : '/campaigns'" class="brand">
+        <router-link :to="usesReferenceHeader ? '/' : '/campaigns'" class="brand" aria-label="拾个向">
           <img src="/shigexiang-logo.svg" alt="" width="32" height="32">
           <span class="brand-name">拾个向</span>
         </router-link>
@@ -16,7 +16,7 @@
       </div>
       <div class="right">
         <button v-if="usesReferenceHeader" class="nav-toggle" type="button" :aria-label="navOpen ? '收起导航' : '展开导航'" aria-controls="app-navigation" :aria-expanded="navOpen" @click="navOpen = !navOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg></button>
-        <AdvertisingAccountPicker v-if="showAdvertisingAccount" />
+        <AdvertisingAccountPicker v-if="showAdvertisingAccount" :campaign="route.path === '/campaigns'" />
         <span v-if="isAccount && user.me && !user.me.subscriptionPlanCode && !user.paidAccess" class="account-header-status">未开通套餐</span>
         <NotificationCenter v-if="businessWriteRole && user.me" :key="user.inboxScope" :scope="user.inboxScope" />
         <UserMenu />
@@ -188,6 +188,9 @@ const active = computed(() => {
   .reference-header .campaign-list-topbar .topbar-inner { padding: 0 12px; }
   .reference-header .campaign-list-topbar :deep(.user-menu-name) { display: none; }
   .reference-header .campaign-list-topbar :deep(.user-menu-trigger) { padding-right: 4px; }
+}
+@media (max-width: 374px) {
+  .reference-header .campaign-list-topbar .brand-name { display: none; }
 }
 @media (min-width: 1024px) {
   .subscription-header .topbar { height: 76px; }

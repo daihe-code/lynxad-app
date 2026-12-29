@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
-import { listAccounts, type AccountVo } from '@/features/identity/oauthApi';
+import { hasQianchuanAuthorization, listAccounts, type AccountVo } from '@/features/identity/oauthApi';
 import { campaignAccountPreferenceKey, resolveCampaignAccount, resolveCampaignAweme } from '@/features/delivery/campaignAccountPreference';
 import { recalledDraftAccount } from '@/features/delivery/creationDraftCache';
 import { useUserStore } from './user';
@@ -10,6 +10,13 @@ export const useAdvertisingAccountsStore = defineStore('advertisingAccounts', ()
   const accounts = ref<AccountVo[]>([]), accountId = ref(''), ready = ref(false), loading = ref(false), error = ref('');
   const preferenceKey = computed(() => campaignAccountPreferenceKey(user.me?.tenantId, user.me?.userId));
   const selectedAccount = computed(() => accounts.value.find(account => account.accountId === accountId.value));
+  const campaignSetup = computed(() => {
+    if (!ready.value || loading.value || error.value || user.me?.memberRole !== 'OWNER' || !user.authorizationAccess) return null;
+    if (hasQianchuanAuthorization(accounts.value)) return user.paidAccess ? null : 'connected';
+    if (user.paidAccess) return 'subscribed';
+    return user.me.qianchuanAccess?.status === 'ACTIVE' ? 'reconnect' : 'new';
+  });
+  const needsAuthorization = computed(() => !!campaignSetup.value && campaignSetup.value !== 'connected');
   const selectedAwemeId = computed(() => {
     let remembered: string | undefined;
     try {
@@ -32,7 +39,8 @@ export const useAdvertisingAccountsStore = defineStore('advertisingAccounts', ()
         const result = await listAccounts();
         if (request !== version) return;
         const available = result.filter(account => account.platform === 'QIANCHUAN' && account.credentialSource !== 'MOCK');
-        let remembered: string | null = ready.value ? accountId.value : null;
+        // An empty picker before the first binding is not an explicit "all accounts" choice.
+        let remembered: string | null = ready.value && accounts.value.length ? accountId.value : null;
         if (!ready.value) { try { remembered = localStorage.getItem(key); } catch { /* In-memory selection remains usable without storage. */ } }
         accounts.value = available;
         accountId.value = resolveCampaignAccount(available, user.me?.userId, remembered);
@@ -47,5 +55,5 @@ export const useAdvertisingAccountsStore = defineStore('advertisingAccounts', ()
     accountId.value = value;
     try { if (preferenceKey.value) localStorage.setItem(preferenceKey.value, value); } catch { /* Keep this session's selection when storage is unavailable. */ }
   }
-  return { accounts, accountId, selectedAccount, selectedAwemeId, ready, loading, error, preferenceKey, load, selectAccount };
+  return { accounts, accountId, selectedAccount, selectedAwemeId, campaignSetup, needsAuthorization, ready, loading, error, preferenceKey, load, selectAccount };
 });

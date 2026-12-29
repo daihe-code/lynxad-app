@@ -3,7 +3,7 @@
     <template #reference>
       <article class="metric" :class="tone" tabindex="0" :aria-label="`${column.label}，查看趋势`" @mouseenter="enterCard" @mouseleave="leaveCard" @focus="focusCard" @blur="blurCard" @keydown.esc.stop="close" @keydown.enter.prevent="showChart">
         <div class="metric-heading"><el-tooltip :content="column.description" :trigger="['hover', 'focus']" :show-after="200" :enterable="false" effect="light" placement="top-start" popper-class="campaign-metric-tooltip"><span class="metric-label" tabindex="0" @mouseenter="explain" @mouseleave="endExplain" @focus="explain" @blur="endExplain">{{ column.label }}</span></el-tooltip><el-icon aria-hidden="true"><TrendCharts /></el-icon></div>
-        <div class="metric-value"><strong>{{ metricText(value, column.kind) }}</strong><span @mouseenter="explain" @mouseleave="endExplain"><MetricDelta v-bind="metricDelta({ comparison }, column)" :label="column.label" :lower-is-better="column.key === 'cost' || column.kind === 'rate'" compact /></span></div>
+        <div class="metric-value"><strong>{{ metricText(value, column.kind) }}</strong><span v-if="value != null" @mouseenter="explain" @mouseleave="endExplain"><MetricDelta v-bind="metricDelta({ comparison }, column)" :label="column.label" :lower-is-better="column.key === 'cost' || column.kind === 'rate'" compact /></span></div>
       </article>
     </template>
     <div @mouseenter="keepOpen" @mouseleave="leavePopup" @focusin="focusPopup" @focusout="blurPopup" @keydown.esc.stop="close"><CampaignMetricTrend :column="column" :points="trend?.points || []" :time-dimension="trend?.timeDimension" :range="range" :loading="loading" :error="error" :warning="trend?.warning" @retry="$emit('requestTrend', true)" /></div>
