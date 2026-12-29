@@ -16,7 +16,6 @@
             <video controlslist="nodownload" @contextmenu.prevent v-if="material?.type === 'VIDEO' && playbackUrl" ref="videoElement" :key="videoSource" :src="playbackUrl" :poster="posterUrl" :muted="muted" playsinline preload="metadata" aria-label="投放视频" @click="toggleVideo" @loadedmetadata="videoMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="videoError" />
             <img @contextmenu.prevent v-else-if="imageUrl" :key="selection()" :src="imageUrl" :alt="material?.type === 'IMAGE' ? '商品卡图片预览' : `图文第 ${imageIndex + 1} 张图片`" @load="imageMetadata" @error="imageError" />
             <p v-else class="preview-empty"><b v-if="!material && product" class="preview-empty__product">当前商品：{{ product.name }}</b>{{ material ? material.status === 'PROCESSING' ? '素材正在登记，完成后自动显示预览' : '该素材尚无可预览的文件，请重新检查素材' : product ? '当前商品在此分类下暂无素材。可切换商品或素材类型查看已有结果，也可通过“新增素材”补齐。' : '选择素材或标题查看预览' }}</p>
-            <button v-if="material?.type === 'VIDEO' && material.previewUrl && !playing" type="button" class="feed-play" :disabled="playPending" aria-label="播放视频" @click="toggleVideo"><FeedPreviewIcon name="play" solid /><span v-if="playPending">加载中…</span></button>
             <button v-if="landscape && material?.type === 'VIDEO' && material.previewUrl" class="feed-fullscreen" type="button" @click="fullscreen"><FeedPreviewIcon name="fullscreen" />全屏观看</button>
             <span v-if="material && material.type !== 'VIDEO'" class="feed-format">{{ material.type === 'CAROUSEL' ? `${imageIndex + 1} / ${material.imageUrls?.length || 1}` : '商品卡' }}</span>
             <template v-if="(material?.imageUrls?.length || 0) > 1">
@@ -25,6 +24,7 @@
             </template>
           </div>
           <div v-if="material" class="feed-actions">
+            <button v-if="material.type === 'VIDEO' && material.previewUrl" type="button" class="feed-play" :disabled="playPending" :aria-label="playing ? '暂停播放' : '播放视频'" @click="toggleVideo"><ReferenceIcon :name="playing ? 'pause' : 'play'" /><span v-if="playPending">加载中</span></button>
             <span class="feed-avatar"><img v-if="account?.avatar && !avatarBroken" :src="account.avatar" alt="抖音号头像" @error="avatarBroken = true" /><span v-else>{{ accountName.slice(0, 1) }}</span><i aria-hidden="true">+</i></span>
             <button type="button" :class="{ 'is-liked': liked }" :aria-pressed="liked" aria-label="点赞预览" @click="liked = !liked"><FeedPreviewIcon name="heart" solid /><span>点赞</span></button>
             <button type="button" aria-label="评论预览" @click="panel = 'comments'"><FeedPreviewIcon name="comment-fill" /><span>评论</span></button>

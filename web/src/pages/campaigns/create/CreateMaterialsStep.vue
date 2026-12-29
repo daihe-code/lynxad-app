@@ -46,7 +46,7 @@
             <div ref="materialList" class="matlist" role="list">
               <div v-for="m in visible" :key="m.id" class="matrow" :class="{ 'matrow--active': active?.id === m.id }">
                 <button class="material-select" type="button" :aria-pressed="active?.id === m.id" @click="selectedId = m.id">
-                  <span class="matrow__thumb"><img v-if="thumbnail(m) && !brokenThumbnails[m.id]" :src="thumbnail(m)" alt="" @load="imageMetadata(m.id, $event)" @error="brokenThumbnails[m.id] = true" /><ReferenceIcon v-else :name="m.type === 'VIDEO' ? 'video' : m.type === 'IMAGE' ? 'image' : 'article'" /></span>
+                  <span class="matrow__thumb" :class="{ 'matrow__thumb--video': m.type === 'VIDEO' }"><img v-if="thumbnail(m) && !brokenThumbnails[m.id]" :src="thumbnail(m)" alt="" @load="imageMetadata(m.id, $event)" @error="brokenThumbnails[m.id] = true" /><ReferenceIcon v-else :name="m.type === 'VIDEO' ? 'video' : m.type === 'IMAGE' ? 'image' : 'article'" /></span>
                   <span class="matrow__body">
                     <span class="matrow__title" :title="m.displayName || m.title">{{ m.displayName || m.title }}</span>
                     <span class="matrow__meta">
@@ -641,6 +641,7 @@ watch(productId, () => { selectedId.value = ''; const first = materials.value[0]
 .creative-workspace .matrow__meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; line-height: 1.35; }
 .material-time { font-variant-numeric: tabular-nums; }
 .matrow__thumb img { width: 100%; height: 100%; object-fit: cover; }
+.matrow__thumb--video img { object-fit: contain; background: #eef0f8; }
 .matrow__thumb svg { width: 23px; height: 23px; color: #8588a5; }
 .material-outcome { margin: 12px 0 20px; color: #8588a5; font-size: 13px; line-height: 1.7; }
 .material-status { display: block; margin-top: 5px; color: #8588a5; font-size: 11px; line-height: 1.5; }

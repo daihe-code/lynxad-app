@@ -11,12 +11,9 @@
     <article class="placement-ad">
       <h3 v-if="platform === 'toutiao'">{{ copy }}</h3>
       <div class="placement-media" :class="{ 'placement-media--video':material?.type === 'VIDEO', 'placement-media--portrait': (platform === 'toutiao' || platform === 'xigua') && portrait }" :style="platform === 'pangolin' ? { aspectRatio: mediaAspectRatio } : undefined">
-        <video controlslist="nodownload" @contextmenu.prevent v-if="material?.type === 'VIDEO' && playbackUrl" ref="videoElement" :key="platform + ':' + material.id + ':' + playbackUrl" :src="playbackUrl" :poster="posterUrl" :muted="muted" :controls="platform !== 'xigua' && ((platform !== 'toutiao' && platform !== 'pangolin') || playing)" playsinline preload="metadata" @click="platform === 'xigua' && toggleMedia()" @loadedmetadata="videoMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="recoverPreview($event, '视频暂时无法播放')" />
+        <video controlslist="nodownload" @contextmenu.prevent v-if="material?.type === 'VIDEO' && playbackUrl" ref="videoElement" :key="platform + ':' + material.id + ':' + playbackUrl" :src="playbackUrl" :poster="posterUrl" :muted="muted" aria-label="投放视频" playsinline preload="metadata" @click="toggleMedia" @loadedmetadata="videoMetadata" @timeupdate="updateTime" @play="playing = true" @pause="playing = false" @ended="playing = false" @error="recoverPreview($event, '视频暂时无法播放')" />
         <img @contextmenu.prevent v-else-if="imageUrl" :key="scope()" :src="imageUrl" :alt="material?.type === 'IMAGE' ? '商品卡图片' : '图文图片'" @load="imageMetadata" @error="recoverPreview($event, '图片暂时无法加载')" />
         <p v-else class="placement-empty">选择素材查看预览</p>
-        <button v-if="platform === 'toutiao' && material?.type === 'VIDEO' && material.previewUrl && !playing" class="toutiao-play" type="button" aria-label="播放视频" @click="playVideo"><svg viewBox="0 0 40 48" aria-hidden="true"><path d="M5 2a3 3 0 0 0-5 2v40a3 3 0 0 0 5 2l33-20a2.5 2.5 0 0 0 0-4Z" fill="currentColor" /></svg></button>
-        <button v-if="platform === 'pangolin' && material?.type === 'VIDEO' && material.previewUrl && !playing" class="pangolin-play" type="button" aria-label="播放视频" @click="playVideo"><svg viewBox="0 0 40 48" aria-hidden="true"><path d="M5 2a3 3 0 0 0-5 2v40a3 3 0 0 0 5 2l33-20a2.5 2.5 0 0 0 0-4Z" fill="currentColor" /></svg></button>
-        <button v-if="platform === 'xigua' && material?.type === 'VIDEO' && material.previewUrl && !playing" class="xigua-play" type="button" :disabled="playPending" aria-label="播放视频" @click="toggleMedia"><FeedPreviewIcon name="play" solid /></button>
         <template v-if="platform === 'pangolin' && material"><span class="pangolin-ad-mark" aria-hidden="true"><ReferenceIcon name="plat-pangolin" />广告</span><span class="pangolin-close" aria-hidden="true">×</span></template>
         <span v-if="material && platform === 'huoshan'" class="placement-format">{{ material.type === 'VIDEO' ? '视频' : material.type === 'IMAGE' ? '商品卡' : '图文' }}</span>
         <div v-if="images.length > 1 && material?.type !== 'VIDEO'" class="placement-gallery"><button :disabled="index === 0" aria-label="上一张图片" @click="index--">‹</button><span>{{ index+1 }}/{{ images.length }}</span><button :disabled="index >= images.length-1" aria-label="下一张图片" @click="index++">›</button></div>
@@ -39,7 +36,7 @@
     <nav v-else-if="platform === 'huoshan'" class="placement-bottom" aria-hidden="true">首页　同城　消息　我</nav>
     <p v-if="error" class="placement-error" role="alert">{{ error }}</p>
   </section>
-  <div v-if="platform === 'xigua' && hasPlayableMedia" class="xigua-controls"><div><button type="button" :disabled="playPending" :aria-label="playing ? '暂停播放' : material?.type === 'VIDEO' ? '播放视频' : '播放图文配音'" @click="toggleMedia"><ReferenceIcon :name="playing ? 'pause' : 'play'" /></button><span>{{ formatTime(currentTime) }} / {{ formatTime(duration) }}</span><button type="button" :aria-label="muted ? '开启声音' : '静音'" :aria-pressed="muted" @click="muted = !muted"><FeedPreviewIcon :name="muted ? 'muted' : 'volume'" /></button></div><input type="range" :min="0" :max="duration || 1" :value="currentTime" :disabled="!duration" step="0.1" aria-label="播放进度" @input="seek" /></div>
+  <div v-if="hasPlayableMedia && (platform === 'xigua' || material?.type === 'VIDEO')" class="placement-controls"><div><button type="button" :disabled="playPending" :aria-label="playing ? '暂停播放' : material?.type === 'VIDEO' ? '播放视频' : '播放图文配音'" @click="toggleMedia"><ReferenceIcon :name="playing ? 'pause' : 'play'" /></button><span>{{ formatTime(currentTime) }} / {{ formatTime(duration) }}</span><button type="button" :aria-label="muted ? '开启声音' : '静音'" :aria-pressed="muted" @click="muted = !muted"><FeedPreviewIcon :name="muted ? 'muted' : 'volume'" /></button></div><input type="range" :min="0" :max="duration || 1" :value="currentTime" :disabled="!duration" step="0.1" aria-label="播放进度" @input="seek" /></div>
   <p v-if="platform === 'toutiao' || platform === 'huoshan'" class="placement-note">{{ name }}展示位置示意；实际样式、裁切和投放位置以媒体平台为准。</p>
 </template>
 <script setup lang="ts">
@@ -102,7 +99,6 @@ function formatTime(value:number){const seconds=Math.floor(value||0);return `${M
 function seek(event:Event){if(activeMedia.value&&duration.value)activeMedia.value.currentTime=Number((event.target as HTMLInputElement).value);}
 async function toggleMedia(){const media=activeMedia.value;if(!media||playPending.value)return;if(!media.paused){media.pause();return;}error.value='';playPending.value=true;try{await media.play();}catch(cause){if(activeMedia.value===media&&!(cause instanceof DOMException&&cause.name==='AbortError'))error.value='素材暂时无法播放';}finally{if(activeMedia.value===media)playPending.value=false;}}
 function imageMetadata(event:Event){const image=event.target as HTMLImageElement;retries.delete(image);mediaSize.value={width:image.naturalWidth,height:image.naturalHeight};}
-async function playVideo(){const video=videoElement.value;if(!video)return;try{await video.play();}catch{if(videoElement.value===video)error.value='视频暂时无法播放';}}
 </script>
 <style scoped>
 .placement audio{display:block;width:100%;margin-top:10px}
@@ -131,9 +127,7 @@ async function playVideo(){const video=videoElement.value;if(!video)return;try{a
 .placement--toutiao .placement-media{background:#f3f3f5;border-radius:6px}
 .placement--toutiao .placement-media--portrait{width:148px;max-width:55%;aspect-ratio:3/4}
 .placement--toutiao .placement-media--portrait :is(video,img){position:absolute;inset:0;width:100%;height:100%;max-height:none;aspect-ratio:auto;object-fit:cover}
-.toutiao-play{position:absolute;inset:0;display:grid;place-items:center;width:100%;height:100%;border:0;background:transparent;color:#fff;cursor:pointer}
-.toutiao-play svg{width:37px;height:45px;filter:drop-shadow(0 1px 3px #0003)}
-.toutiao-play:focus-visible{outline:2px solid #575cf6;outline-offset:-3px}
+.placement--toutiao .placement-media--portrait video{object-fit:contain}
 .toutiao-byline{display:flex;gap:6px;margin-top:9px;color:#93969f;font-size:10px;line-height:16px}
 .placement--pangolin{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-height:0;padding:14px 12px;border:0;border-radius:6px;background:#f2f3f5;font-family:Arial,'Microsoft YaHei',sans-serif}
 .placement--pangolin .placement-ad,.pangolin-placeholder{min-width:0;margin:0;padding:12px;background:#fff;border-radius:2px}
@@ -142,9 +136,6 @@ async function playVideo(){const video=videoElement.value;if(!video)return;try{a
 .placement--pangolin h3{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-height:32px;margin:4px 0 0;font-size:11px;line-height:16px;font-weight:400;color:#666}
 .pangolin-placeholder__media{aspect-ratio:9/16;background:#f5f5f8}
 .pangolin-placeholder__title{height:18px;margin-top:8px;background:#f5f5f8}
-.pangolin-play{position:absolute;inset:0;display:grid;place-items:center;width:100%;height:100%;padding:0;border:0;background:transparent;color:#fff;cursor:pointer}
-.pangolin-play svg{width:40px;max-width:45%;height:48px;filter:drop-shadow(0 1px 3px #0003)}
-.pangolin-play:focus-visible{outline:2px solid #575cf6;outline-offset:-3px}
 .pangolin-ad-mark{position:absolute;left:4px;top:4px;display:flex;align-items:center;gap:2px;color:#fff;font-size:8px;line-height:12px;text-shadow:0 1px 3px #0009;pointer-events:none}
 .pangolin-ad-mark svg{width:12px;height:12px}
 .pangolin-close{position:absolute;right:4px;top:5px;width:11px;height:11px;border-radius:50%;background:#0004;color:#fff;font-size:11px;line-height:10px;text-align:center;pointer-events:none}
@@ -166,10 +157,11 @@ async function playVideo(){const video=videoElement.value;if(!video)return;try{a
 .placement--xigua .placement-ad{position:absolute;inset:0 0 44px;margin:0;padding:0;background:#000}
 .placement--xigua .placement-media{position:absolute;inset:0;border-radius:0;background:#000}
 .placement--xigua .placement-media :is(video,img){position:absolute;inset:0;width:100%;height:100%;max-height:none;aspect-ratio:auto;object-fit:contain}
-.placement--xigua .placement-media--portrait video{object-fit:cover}
-.xigua-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;width:62px;height:62px;padding:0;border:0;background:transparent;color:#fff;filter:drop-shadow(0 1px 3px #0003);cursor:pointer}
-.xigua-play svg{width:52px;height:52px}
-.xigua-play:focus-visible,.xigua-controls button:focus-visible,.xigua-controls input:focus-visible{outline:2px solid #a5a0ff;outline-offset:2px}
+.placement--xigua .placement-media--video{inset:98px 44px 98px 0;overflow:visible}
+.placement--huoshan .placement-media--video{margin-right:36px}
+.placement--huoshan .placement-media--video .placement-format{display:none}
+.placement .placement-media--video{background:#141419}
+.placement-controls button:focus-visible,.placement-controls input:focus-visible{outline:2px solid #a5a0ff;outline-offset:2px}
 .xigua-social{position:absolute;right:12px;top:49%;bottom:44px;display:flex;flex-direction:column;justify-content:space-between;align-items:center;color:#fff;pointer-events:none;filter:drop-shadow(0 1px 2px #0003)}
 .xigua-social svg{width:23px;height:23px}
 .xigua-social svg:last-child{width:21px;height:16px}
@@ -187,10 +179,10 @@ async function playVideo(){const video=videoElement.value;if(!video)return;try{a
 .placement--xigua audio{display:none}
 .placement--xigua .placement-empty{position:absolute;inset:25% 0 auto;margin:0;padding:30px 16px;color:#d5d7e5}
 .placement--xigua .placement-error{position:absolute;z-index:3;inset:108px 10px auto;margin:0;padding:8px;border-radius:4px;background:#fff3f3}
-.xigua-controls{margin-top:10px;color:#59657d}
-.xigua-controls>div{display:flex;align-items:center;gap:7px}
-.xigua-controls button{display:grid;place-items:center;width:22px;height:22px;padding:0;border:0;background:transparent;color:inherit;cursor:pointer}
-.xigua-controls svg{width:16px;height:16px}
-.xigua-controls span{flex:1;font-size:11px}
-.xigua-controls input{display:block;width:100%;height:12px;margin:3px 0 0;padding:0;accent-color:#575cf6;cursor:pointer;border:0;box-shadow:none;background:transparent}
+.placement-controls{margin-top:10px;color:#59657d}
+.placement-controls>div{display:flex;align-items:center;gap:7px}
+.placement-controls button{display:grid;place-items:center;width:22px;height:22px;padding:0;border:0;background:transparent;color:inherit;cursor:pointer}
+.placement-controls svg{width:16px;height:16px}
+.placement-controls span{flex:1;font-size:11px}
+.placement-controls input{display:block;width:100%;height:12px;margin:3px 0 0;padding:0;accent-color:#575cf6;cursor:pointer;border:0;box-shadow:none;background:transparent}
 </style>

@@ -17,7 +17,7 @@
         <button v-for="item in items" :key="item.id" type="button" class="remake-product"
           :aria-pressed="selected?.id === item.id" :disabled="disabled" @click="emit('pick', item)">
           <span class="remake-video-cover">
-            <AssetThumbnail :item="item" />
+            <AssetThumbnail :item="item" fit="contain" />
             <small v-if="item.durationSec">{{ duration(item.durationSec) }}</small>
           </span>
           <span class="remake-product-meta">
