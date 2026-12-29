@@ -134,10 +134,10 @@ export function discardDraft(id: string) {
 }
 
 export interface PlanFilters { keyword?: string; status?: string; platform?: string; bidType?: string; createdWithin?: number | null; accountId?: string; sortField?: string; descending?: boolean; startDate?: string; endDate?: string; refreshStatistics?: boolean; metricTemplate?: PlanMetricTemplate }
-export function listPlans(pageNum = 1, pageSize = 20, filters: PlanFilters = {}, signal?: AbortSignal) {
+export function listPlans(pageNum = 1, pageSize = 20, filters: PlanFilters = {}, signal?: AbortSignal, quiet = false) {
   return apiGet<PageResult<PlanListVo>>("/api/v1/delivery/plans", {
     params: { pageNum, pageSize, ...filters }, timeout: 120000, signal,
-    ...(signal ? { headers: { 'X-Quiet-Request': 'true' } } : {}),
+    ...(signal || quiet ? { headers: { 'X-Quiet-Request': 'true' } } : {}),
   });
 }
 export interface CampaignStatisticsTrend {
@@ -153,7 +153,7 @@ export function getCampaignTrend(filters: PlanFilters) {
 }
 
 export function syncPlans(accountId?: string) {
-  return apiPost<{ accounts: { accountId: string; plans: number; warnings: string[] }[]; completedAt: string }>("/api/v1/delivery/plans/sync", undefined, { params: { accountId }, timeout: 120000 });
+  return apiPost<{ accounts: { accountId: string; plans: number; warnings: string[] }[]; completedAt: string }>("/api/v1/delivery/plans/sync", undefined, { params: { accountId }, timeout: 120000, headers: { 'X-Quiet-Request': 'true' } });
 }
 export function syncPlanDetail(id: string, quiet = false) { return apiPost<PlanVo>(`/api/v1/delivery/plans/${id}/sync-detail`, undefined, { timeout: 60000, ...(quiet ? { headers: { 'X-Quiet-Request': 'true' } } : {}) }); }
 export function refreshPlanAudit(id:string){return apiPost<PlanVo>(`/api/v1/delivery/plans/${id}/audit-refresh`,undefined,{timeout:60000,headers:{'X-Quiet-Request':'true'}});}

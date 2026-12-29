@@ -3,9 +3,9 @@
     <el-icon aria-hidden="true"><Plus /></el-icon>授权广告账户
   </router-link>
   <el-tooltip v-else-if="!campaign || scope.ready" content="广告账户" :trigger="['hover', 'focus']" :show-after="200" placement="bottom">
-    <span class="campaign-account-trigger" :class="{ connected: campaign && scope.campaignSetup === 'connected' }">
+    <span class="campaign-account-trigger" :class="{ connected: campaign && scope.selectedAccount }">
       <el-select :model-value="scope.accountId" class="campaign-account-select" placeholder="全部广告账户" aria-label="广告账户" popper-class="campaign-dropdown campaign-account-dropdown" :fit-input-width="false" placement="bottom-end" :loading="scope.loading" :disabled="!scope.ready" @change="scope.selectAccount">
-        <template v-if="scope.selectedAccount && !(campaign && scope.campaignSetup === 'connected')" #prefix><span class="campaign-account-avatar campaign-account-avatar--selected" aria-hidden="true">{{ scope.selectedAccount.accountName.slice(0, 1) }}</span></template>
+        <template v-if="scope.selectedAccount && !campaign" #prefix><span class="campaign-account-avatar campaign-account-avatar--selected" aria-hidden="true">{{ scope.selectedAccount.accountName.slice(0, 1) }}</span></template>
         <el-option label="全部广告账户" value="" />
         <el-option v-for="account in scope.accounts" :key="account.accountId" :label="account.accountName" :value="account.accountId">
           <div class="campaign-account-option"><span class="campaign-account-avatar" aria-hidden="true">{{ account.accountName.slice(0, 1) }}</span><span class="campaign-account-details"><strong>{{ account.accountName }}</strong><small>千川ID：{{ account.advertiserId }}</small></span></div>

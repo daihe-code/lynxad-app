@@ -9,14 +9,19 @@
         <el-button class="square-button" :loading="syncing || (readOnlyRole && loading)" aria-label="刷新数据" @click="readOnlyRole ? load() : syncRemote()"><el-icon v-if="!syncing && !(readOnlyRole && loading)"><Refresh /></el-icon></el-button>
       </div>
     </div>
-    <CampaignSetupBanner v-if="campaignSetup" :key="campaignSetup" :mode="campaignSetup" />
+    <CampaignSetupBanner v-if="bannerMode" :key="bannerMode" :mode="bannerMode" @create="startCreate" />
     <el-alert v-else-if="!user.authorizationAccess" class="trial-alert" type="warning" show-icon :closable="false" :title="user.authorizationHint" />
-    <el-alert v-if="loadFailed && records.length" type="warning" :closable="false" title="列表加载失败，当前保留上次加载的数据，请重试" /><el-alert v-if="syncWarning" type="warning" show-icon :closable="false" :title="syncWarning" />
+    <el-alert v-if="loadIssue === 'data' && records.length" type="warning" :closable="false" title="列表加载失败，当前保留上次加载的数据，请重试" />
+    <el-alert v-if="syncWarning && !needsReauth && (records.length || !syncIssue)" type="warning" show-icon :closable="false" :title="syncWarning" />
     <section class="panel overview" aria-labelledby="overview-title" v-loading="summaryLoading && !setupEmpty">
       <div class="section-heading">
         <div class="overview-heading">
           <h2 id="overview-title">广告投放数据概览</h2>
-          <span v-if="needsAuthorization || showSync" role="status"><el-icon><InfoFilled /></el-icon>{{ needsAuthorization ? '授权广告账户后即可查看投放数据' : '正在同步千川投放数据' }}</span>
+          <span v-if="overviewHint" role="status">
+            <el-icon><InfoFilled /></el-icon>
+            <router-link v-if="needsReauth && records.length" to="/authorization">{{ overviewHint }}</router-link>
+            <template v-else>{{ overviewHint }}</template>
+          </span>
         </div>
         <el-dropdown trigger="click" placement="bottom-end" popper-class="campaign-template-menu" @command="selectMetricTemplate">
           <el-button class="template-trigger" :loading="metricTemplate !== displayedMetricTemplate && loading" aria-label="切换指标模板"><el-icon><Operation /></el-icon>{{ metricTemplates[displayedMetricTemplate].label }}<el-icon><ArrowDown /></el-icon></el-button>
@@ -123,24 +128,40 @@
               </td>
               <td v-for="column in metricColumns" :key="column.field" class="number-cell"><strong :class="{ 'roi-good': column.kind === 'roi' && (row[column.field] ?? 0) > 0 }">{{ column.field === 'costYuan' && row.qcPlanId && row.costYuan == null ? '未同步' : metricText(row[column.field], column.kind, true) }}</strong><small v-if="column.field === 'costYuan' && row.historicalMetrics && row.statisticsDate" class="statistics-date">{{ row.statisticsDate }} 数据</small><small v-else-if="column.field === 'costYuan' && row.costYuan != null && usageStatus(row) === '仅已同步部分'" class="statistics-date">仅已同步部分</small><div v-if="(row[column.field] != null || row.comparison) && !row.historicalMetrics" class="metric-change-line"><MetricDelta v-bind="metricDelta(row, column)" :label="column.label" /></div></td>
             </tr>
-            <tr v-if="!pagedRows.length && !loading && !setupEmpty"><td :colspan="tableColumns.length" class="empty-state"><el-icon><Search /></el-icon><p>{{ loadFailed ? '计划加载失败，请刷新重试' : keyword || status || deliveryPlatform || bidType || createdWithin ? '没有符合条件的投放计划' : '暂无投放计划' }}</p></td></tr>
           </tbody>
         </table>
       </div>
       <div v-if="setupEmpty" class="setup-empty" role="status">
         <span><img src="/shigexiang-logo.svg" alt="" width="28" height="28"></span>
-        <template v-if="needsAuthorization">
+        <template v-if="needsReauth">
+          <strong>广告账户授权已失效</strong>
+          <p>重新授权后即可继续查看和管理投放计划</p>
+          <router-link to="/authorization">重新授权 →</router-link>
+        </template>
+        <template v-else-if="dataFailed">
+          <strong>暂时无法获取投放计划</strong>
+          <p>请稍后重试</p>
+          <button type="button" @click="retryPlans">重新加载</button>
+        </template>
+        <template v-else-if="needsAuthorization">
           <strong>尚未授权广告账户</strong>
           <p>授权后即可同步已有的千川投放计划</p>
           <router-link to="/authorization">去授权账户 →</router-link>
         </template>
-        <template v-else>
+        <template v-else-if="showSync">
           <strong>正在同步你的投放计划</strong>
           <p>同步完成后将自动展示，请稍候。</p>
         </template>
+        <template v-else-if="keyword || status || deliveryPlatform || bidType || createdWithin">
+          <strong>没有符合条件的投放计划</strong>
+          <p>请尝试调整搜索内容或筛选条件</p>
+          <button type="button" @click="resetFilters">重置筛选 →</button>
+        </template>
+        <strong v-else>暂无投放计划</strong>
       </div>
       <div class="pager"><span>共 {{ total }} 条记录</span><el-pagination background layout="prev, pager, next, jumper" :total="total" :page-size="pageSize" v-model:current-page="pageNum" /></div>
     </section>
+    <CampaignCreateDialog v-if="createMode" v-model="createOpen" :mode="createMode" />
     <CampaignOperationDialog v-model="operationOpen" :kind="operationKind" :plan="operationPlan" @saved="load" />
     <CampaignPlanActionDialog v-model="confirmOpen" :plan="confirmPlan" :action="confirmPlan?.status === 'DELIVERING' ? 'pause' : 'restore'" :as-transfer="confirmMode === 'switch'" :resume-for-transfer="confirmMode === 'resume-for-transfer'" :busy="!!actingId" :blocked-reason="confirmPlan?.status === 'PAUSED' ? restoreBlockedReason : ''" :verification="restorePending" :error="restoreError" @confirm="confirmAction" @verify="verifyRestore" />
     <CampaignPlanActionDialog v-model="deleteOpen" :plan="deleteTarget" action="delete" :busy="!!deletingId" @confirm="confirmDelete" />
@@ -169,6 +190,8 @@ import { promptPurchase } from '@/features/billing/purchasePrompt';
 import { ElMessage, type CascaderInstance } from 'element-plus';
 import { ArrowDown, Calendar, Check, DataAnalysis, Download, EditPen, Filter, InfoFilled, Operation, Plus, Refresh, Search, Sort, Switch } from '@element-plus/icons-vue';
 import CampaignSetupBanner from './components/CampaignSetupBanner.vue';
+import CampaignCreateDialog from './components/CampaignCreateDialog.vue';
+import { hasQianchuanAuthorization } from '@/features/identity/oauthApi';
 import PlanContentSummary from './components/PlanContentSummary.vue';
 import CampaignOperationDialog from './components/CampaignOperationDialog.vue';
 import CampaignPlanActionDialog from './components/CampaignPlanActionDialog.vue';
@@ -217,15 +240,28 @@ function setInsightsTab(tab: string) {
 }
 function setInsightsRange(range: StatisticsRange) { void router.replace({ query: { ...route.query, planStart: range[0], planEnd: range[1] } }); }
 function startCreate() {
+  if (createMode.value) { createOpen.value = true; return; }
   if (!user.paidAccess) return promptPurchase(router, '创建投放计划');
   wizard.reset();
   void router.push('/campaigns/create');
 }
-const loading = ref(false), summaryLoading = ref(false), loadFailed = ref(false);
+type PlanIssue = 'authorization' | 'data';
+function planIssue(cause: unknown): PlanIssue {
+  return requestFailure(cause).kind === 'AUTHORIZATION' ? 'authorization' : 'data';
+}
+const loading = ref(false), summaryLoading = ref(false), initializing = ref(true);
+const loadIssue = ref<PlanIssue>(), syncIssue = ref<PlanIssue>();
 const syncingAccount = ref<string>();
 const syncing = computed(() => syncingAccount.value !== undefined);
 const syncWarning = ref(''), total = ref(0);
-const { accounts, accountId, campaignSetup, needsAuthorization } = storeToRefs(useAdvertisingAccountsStore());
+const accountStore = useAdvertisingAccountsStore();
+const { accounts, accountId, campaignSetup, needsAuthorization, authorizationExpired, selectedAccount } = storeToRefs(accountStore);
+const needsReauth = computed(() => authorizationExpired.value || (user.authorizationAccess &&
+  (loadIssue.value === 'authorization' || syncIssue.value === 'authorization')));
+const dataFailed = computed(() => !!accountStore.error || loadIssue.value === 'data' || syncIssue.value === 'data');
+const createOpen = ref(false);
+const createMode = computed(() => needsReauth.value ? (user.paidAccess ? 'subscribed' : 'reconnect') : campaignSetup.value);
+watch(createMode, () => { createOpen.value = false; });
 const keyword = ref(''), status = ref(''), bidType = ref('');
 const statusPicker = ref<CascaderInstance>();
 function closeStatusFilter() { statusPicker.value?.togglePopperVisible(false); }
@@ -235,8 +271,33 @@ function selectStatusLabel(option: PlanStatusOption, event: MouseEvent) {
 }
 const filtersExpanded = ref(false), deliveryPlatform = ref('ALL'), createdWithin = ref<number | null>(null);
 const records = ref<PlanListVo[]>([]);
-const showSync = computed(() => syncingAccount.value === accountId.value && campaignSetup.value === 'connected' && !syncWarning.value);
-const setupEmpty = computed(() => !records.value.length && !loadFailed.value && (needsAuthorization.value || showSync.value));
+const showSync = computed(() => syncingAccount.value === accountId.value && !syncWarning.value && !records.value.length);
+const setupEmpty = computed(() => !records.value.length && (!loading.value || needsAuthorization.value || showSync.value || needsReauth.value));
+const overviewHint = computed(() => {
+  if (needsReauth.value) return '账户授权已失效，请重新授权';
+  if (dataFailed.value) return '数据获取失败，请重试';
+  if (needsAuthorization.value) return '授权广告账户后即可查看投放数据';
+  return showSync.value ? '正在同步千川投放数据' : '';
+});
+const hasSeenPlans = ref(false);
+const bannerMode = computed(() => {
+  if (needsReauth.value || dataFailed.value) return null;
+  if (campaignSetup.value) return campaignSetup.value;
+  if (initializing.value || !displayedFilters.value || hasSeenPlans.value || syncWarning.value || !user.paidAccess || user.me?.memberRole !== 'OWNER') return null;
+  return hasQianchuanAuthorization(selectedAccount.value ? [selectedAccount.value] : accounts.value) ? 'ready' : null;
+});
+function resetFilters() {
+  keyword.value = status.value = deliveryPlatform.value = bidType.value = '';
+  createdWithin.value = null;
+  filtersExpanded.value = false;
+  pageNum.value = 1;
+}
+async function retryPlans() {
+  if (accountStore.error) await accountStore.load();
+  if (accountStore.error || unmounted) return;
+  if (syncIssue.value) await syncRemote(false);
+  else await load();
+}
 const optimizationStatuses = ref<Record<string, PlanOptimizationStatus>>({});
 const optimizationLoading = ref(false), optimizationFailed = ref(false);
 let optimizationRevision = 0;
@@ -407,7 +468,7 @@ function scheduleAutoRefresh() {
   if (!unmounted) autoRefreshTimer = setTimeout(refreshInBackground, AUTO_REFRESH_MS);
 }
 async function refreshInBackground() {
-  if (document.visibilityState !== 'visible' || syncing.value || resizingColumn.value ||
+  if (document.visibilityState !== 'visible' || syncing.value || createOpen.value || resizingColumn.value ||
       actingId.value || transferringId.value || deletingId.value || operationOpen.value ||
       confirmOpen.value || deleteOpen.value || quickReportOpen.value || insightsPlanId.value || optimizationPlanId.value) {
     scheduleAutoRefresh();
@@ -420,6 +481,15 @@ async function refreshInBackground() {
 }
 watch([keyword, status, deliveryPlatform, bidType, createdWithin, pageSize, accountId, sortField, sortDescending, statisticsRange, metricTemplate], () => { pageNum.value = 1; scheduleLoad(); });
 watch(pageNum, scheduleLoad);
+watch(accountId, () => {
+  loadIssue.value = syncIssue.value = undefined;
+  syncWarning.value = '';
+  loading.value = true;
+  displayedFilters.value = undefined;
+  clearCampaignTrend(false);
+  records.value = []; total.value = 0; summary.value = undefined;
+  hasSeenPlans.value = false;
+});
 watch(() => user.paidAccess, paid => {
   if (paid) return;
   operationOpen.value = confirmOpen.value = deleteOpen.value = quickReportOpen.value = false;
@@ -445,10 +515,10 @@ async function load(refreshStatistics = false, signal?: AbortSignal) {
   const isCurrent = () => version === requestVersion && !signal?.aborted;
   const requestedTemplate = metricTemplate.value;
   const filters = queryFilters();
-  if (!signal) { loading.value = true; summaryLoading.value = true; loadFailed.value = false; }
+  if (!signal) { loading.value = true; summaryLoading.value = true; }
   const plansTask = (async () => {
     try {
-      const result = await listPlans(pageNum.value, pageSize.value, { ...filters, refreshStatistics }, signal);
+      const result = await listPlans(pageNum.value, pageSize.value, { ...filters, refreshStatistics }, signal, true);
       if (!isCurrent()) return;
       if ((result.metricTemplate || 'PAYMENT') !== requestedTemplate) throw new Error('指标模板与报表不匹配');
       if (!displayedFilters.value || campaignTrendScope(displayedFilters.value) !== campaignTrendScope(filters) || refreshStatistics) clearCampaignTrend(refreshStatistics);
@@ -456,7 +526,8 @@ async function load(refreshStatistics = false, signal?: AbortSignal) {
       records.value = result.records; total.value = result.total; summary.value = result.summary;
       bindingPeriods.value = result.bindingPeriods || {};
       incompleteBindings.value = result.incompleteBindings || [];
-      loadFailed.value = false;
+      loadIssue.value = undefined;
+      if (result.total > 0) hasSeenPlans.value = true;
       displayedMetricTemplate.value = requestedTemplate;
       try { if (templateStorageKey.value) localStorage.setItem(templateStorageKey.value, requestedTemplate); } catch { /* Storage is optional. */ }
       if (result.statisticsRange) displayedRange.value = [result.statisticsRange.startDate, result.statisticsRange.endDate];
@@ -464,7 +535,7 @@ async function load(refreshStatistics = false, signal?: AbortSignal) {
         const statusesTask = loadOptimizationStatuses(result.records, signal);
         if (signal) await statusesTask;
       }
-    } catch { if (isCurrent() && !signal) loadFailed.value = true; }
+    } catch (cause) { if (isCurrent() && !signal) loadIssue.value = planIssue(cause); }
     finally { if (isCurrent() && !signal) { loading.value = false; summaryLoading.value = false; } }
   })();
   const alertsTask = (async () => {
@@ -481,15 +552,29 @@ async function load(refreshStatistics = false, signal?: AbortSignal) {
 function queryFilters() { return { keyword: keyword.value, status: status.value, platform: deliveryPlatform.value, bidType: bidType.value, createdWithin: createdWithin.value, accountId: accountId.value, sortField: sortField.value, descending: sortDescending.value, startDate: statisticsRange.value[0], endDate: statisticsRange.value[1], metricTemplate: metricTemplate.value }; }
 async function syncRemote(notify = true) {
   if (syncing.value) return;
-  if (!user.authorizationAccess || needsAuthorization.value) return load();
-  syncingAccount.value = accountId.value;
+  if (!user.authorizationAccess || needsAuthorization.value || authorizationExpired.value) return load();
+  const requestedAccount = accountId.value;
+  syncingAccount.value = requestedAccount;
+  syncIssue.value = undefined;
   syncWarning.value = '';
   try {
-    const result = await syncPlans(accountId.value || undefined);
+    const result = await syncPlans(requestedAccount || undefined);
+    if (unmounted || accountId.value !== requestedAccount) return;
+    // A partial failure in the all-accounts view must not hide other shops' plans.
+    const scope = result.accounts.filter(a => !requestedAccount || a.accountId === requestedAccount);
+    if (scope.length && scope.every(a => a.warnings.some(w => /授权已?失效|重新授权/.test(w)))) {
+      syncIssue.value = 'authorization';
+    } else if (scope.length && scope.every(a => a.warnings.some(w => w.startsWith('计划同步：')))) {
+      syncIssue.value = 'data';
+    }
     syncWarning.value = result.accounts.flatMap(a => a.warnings.map(w => `${accounts.value.find(x => x.accountId === a.accountId)?.accountName || a.accountId}：${w}`)).join('；');
     if (notify && !syncWarning.value) ElMessage.success(result.accounts.length ? '账户计划已同步' : '没有可同步的有效授权账户');
     await load(true);
-  } catch { syncWarning.value = '千川同步失败，已保留最近同步的计划，请稍后刷新重试。'; }
+  } catch (cause) {
+    if (unmounted || accountId.value !== requestedAccount) return;
+    syncIssue.value = planIssue(cause);
+    syncWarning.value = '千川同步失败，已保留最近同步的计划，请稍后刷新重试。';
+  }
   finally { syncingAccount.value = undefined; }
 }
 async function onAct(row: PlanListVo, mode: ConfirmMode = 'normal', knownContext?: PlanTransferContext) {
@@ -668,7 +753,8 @@ onMounted(async () => {
   await nextTick();
   clearTimeout(loadTimer);
   await load();
-  if (!unmounted && !readOnlyRole.value && accounts.value.some(a => a.status === 'ACTIVE')) await syncRemote(false);
+  if (!unmounted && !loadIssue.value && !readOnlyRole.value && accounts.value.some(a => a.status === 'ACTIVE')) await syncRemote(false);
+  initializing.value = false;
 });
 </script>
 
@@ -682,11 +768,12 @@ onMounted(async () => {
 .setup-table col:nth-child(6) { width: 6%; }
 .setup-table col:nth-child(8), .setup-table col:nth-child(9) { width: 12%; }
 .setup-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 172px; padding: 12px 8px; box-sizing: border-box; text-align: center; background: #fafaff; border-bottom: 1px solid #eeeff9; color: #696e90; font-size: 14px; line-height: 21px; }
-.setup-empty span { display: grid; place-items: center; height: 48px; width: 48px; border-radius: 15px; background: #eeedff; }
+.setup-empty span { display: grid; place-items: center; height: 42px; width: 42px; border-radius: 14px; background: #eeedff; }
+.setup-empty img { width: 24px; height: 24px; }
 .setup-empty strong { margin-top: 4px; font-size: 16px; line-height: 24px; color: #1a1b2e; }
 .setup-empty p { margin: 0; }
-.setup-empty a { margin-top: 3px; color: #514df1; font-weight: 600; text-decoration: none; }
-.setup-empty a:hover { text-decoration: underline; }
+.setup-empty :is(a, button) { margin-top: 3px; color: #514df1; font: inherit; font-weight: 600; text-decoration: none; border: 0; padding: 0; background: transparent; cursor: pointer; }
+.setup-empty :is(a, button):hover { text-decoration: underline; }
 .plan-table th { position: relative; }
 .column-resizer { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; z-index: 2; cursor: col-resize; touch-action: none; outline: none; }
 .plan-table th:last-child > .column-resizer { right: 0; }
@@ -752,7 +839,6 @@ td { vertical-align: top; border-bottom: 1px solid #f0eff5; padding: 18px 8px; f
 .schedule-cell { color: #9b97ad; font-size: 11px; line-height: 19px; }.schedule-cell small { display: block; color: #b4b0c1; font-size: 10px; }.number-cell { color: #504c65; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }.number-cell small { color: #aba6ba; font-size: 10px; font-weight: 400; }.number-cell.roi-good { color: #46ad77; }
 .tools-cell button, .actions-cell button, .actions-cell a { display: flex; align-items: center; justify-content: space-between; color: #8e83df; background: none; border: 0; padding: 0; font-size: 11px; line-height: 20px; cursor: pointer; }.tools-cell button { width: 85px; color: #9995ad; }.tools-cell button span { color: #a897ed; font-size: 14px; }.tools-cell button:hover, .actions-cell a:hover, .actions-cell button:hover { color: #575cf6; }.tools-cell button:disabled, .tools-cell button:disabled span, .actions-cell button:disabled { color: #ccc8d9; cursor: not-allowed; }.actions-cell { padding-left: 14px; }.muted { color: #b0acbd; }
 .pager { justify-content: flex-end; gap: 18px; margin-top: 20px; color: #aaa5ba; font-size: 11px; }.pager :deep(.el-pagination) { font-size: 12px; --el-pagination-button-width: 30px; --el-pagination-button-height: 30px; }.pager :deep(.el-pagination button), .pager :deep(.el-pager li) { background: #fff; border: 1px solid #e9e6f3; border-radius: 6px; font-size: 12px; font-weight: 400; }.pager :deep(.el-pager li.is-active) { color: #575cf6; background: #f3f0ff; border-color: #d0c7ff; }.pager :deep(.el-pagination__jump) { margin-left: 8px; color: #aaa5ba; font-size: 11px; }
-.empty-state { height: 180px; text-align: center; vertical-align: middle; color: #7c7f99; }.empty-state > .el-icon { font-size: 26px; color: #b7baf1; }.empty-state p { margin: 8px; }
 /* Match the reference typography, including native controls and secondary text. */
 .campaign-page { color: #4e5069; }
 h1 { font-weight: 700; color: #1a1b2e; }h2 { color: #1a1b2e; }
