@@ -95,7 +95,8 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
 
 def check_preview(page, width, expired):
     preview = page.locator(".remake-preview-dialog")
-    detail = page.locator(".remake-preview-detail")
+    example = page.locator(".remake-preview-detail")
+    detail = page.locator(".asset-subscription-dialog")
     if expired:
         page.goto("https://local.test/creatives?remakeTask=" + FAILED_TASK_ID)
     else:
@@ -111,11 +112,11 @@ def check_preview(page, width, expired):
     assert preview.bounding_box()["width"] <= min(880, width - 28)
     assert preview.locator(".el-dialog__body").evaluate("el => el.scrollWidth <= el.clientWidth")
     preview.get_by_role("button", name="查看复刻示例").click()
-    expect(detail).to_contain_text("蜜桃气泡水 · 复刻示意")
-    expect(detail.locator(".photo")).to_have_count(3)
+    expect(example).to_contain_text("蜜桃气泡水 · 复刻示意")
+    expect(example.locator(".photo")).to_have_count(3)
     page.screenshot(path=OUT / f"example-{width}.png", animations="disabled")
-    detail.get_by_role("button", name="返回").click()
-    expect(detail).not_to_be_visible()
+    example.get_by_role("button", name="返回").click()
+    expect(example).not_to_be_visible()
     for action in ("选用示例视频", "从素材库选择", "粘贴链接", "点击选择或拖入参考视频", "2 选择目标商品", "3 确认生成"):
         preview.get_by_role("button", name=action).click()
         expect(detail).to_contain_text("开通服务套餐，继续爆款复刻")
@@ -205,7 +206,7 @@ def check(browser, width, height, preserve=False, card=False,
             expect(page.locator(".remake-dialog")).to_have_count(0)
             expect(page.locator(".remake-preview-dialog").get_by_role("button", name="下一步")).to_be_disabled()
             page.get_by_role("button", name="从素材库选择").click()
-            expect(page.locator(".remake-preview-detail")).to_contain_text("开通服务套餐，继续爆款复刻")
+            expect(page.locator(".asset-subscription-dialog")).to_contain_text("开通服务套餐，继续爆款复刻")
             assert not errors and not submissions, errors
             print("Verified expiry while open", flush=True)
             return

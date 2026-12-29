@@ -43,7 +43,8 @@
       </div>
     </div>
     <AppFooter />
-    <AssetModal v-if="modal" :kind="modal" :item="current" :library-type="type" :account-id="accountId || undefined" @close="closeModal" @switch="switchModal" @changed="reload('refresh')" />
+    <AssetSubscriptionDialog v-model="uploadOffer" feature="upload" />
+    <AssetModal v-if="modal" :kind="modal" :item="current" :library-type="type" :account-id="accountId || undefined" @close="closeModal" @switch="modal = $event" @changed="reload('refresh')" />
     <AssetDeleteDialog v-if="deleteItems.length" :items="deleteItems" :busy="deleting" :error="deleteError" @close="closeDelete" @confirm="confirmDelete" />
     <VideoRemakeDialog v-if="remakeOpen && user.paidAccess" :key="remakeTask" :initial-task="remakeTask" @close="closeRemake" @saved="refreshAfterLibraryChange" />
     <RemakePreviewDialog v-else-if="remakeOpen" @close="closeRemake" />
@@ -54,7 +55,6 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { storeToRefs } from 'pinia';
 import { useUserStore } from '@/stores/user';
-import { promptPurchase } from '@/features/billing/purchasePrompt';
 import { useRoute, useRouter } from 'vue-router';
 import { useAdvertisingAccountsStore } from '@/stores/advertisingAccounts';
 import { ElMessage } from "element-plus";
@@ -63,6 +63,7 @@ import { deleteLibraryItems, listLibraryFull, type LibraryItemVo, type LibraryRe
 import AssetIcon from "./AssetIcon.vue";
 import AssetCard from "./AssetCard.vue";
 import AssetModal from "./AssetModal.vue";
+import AssetSubscriptionDialog from './AssetSubscriptionDialog.vue';
 import AssetDeleteDialog from './AssetDeleteDialog.vue';
 import VideoRemakeDialog from './VideoRemakeDialog.vue';
 import RemakePreviewDialog from './RemakePreviewDialog.vue';
@@ -82,6 +83,7 @@ const range = ref<[string, string] | null>(null), draftRange = ref<[string, stri
 const { accountId } = storeToRefs(useAdvertisingAccountsStore());
 const calendarOpen = ref(false), dateError = ref("");
 const remakeOpen = ref(false);
+const uploadOffer = ref(false);
 const route = useRoute(), router = useRouter();
 const remakeTask = computed(() => {
   const id = route.query.remakeTask;
@@ -175,13 +177,16 @@ async function tabKey(event: KeyboardEvent, key: AssetType) {
   event.preventDefault(); pickTab(tabs[next]!.key); await nextTick(); document.getElementById(`asset-tab-${tabs[next]!.key}`)?.focus();
 }
 watch(() => user.paidAccess, paid => {
+  if (paid) uploadOffer.value = false;
   if (!paid && modal.value === 'upload') void closeModal();
 });
 function openModal(kind: Modal, item?: LibraryItemVo) {
-  if (kind === 'upload' && !user.paidAccess) return promptPurchase(router, '上传素材');
-  previousFocus = document.activeElement as HTMLElement; current.value = item || null; modal.value = kind; }
-function switchModal(kind: Modal) {
-  if (kind === 'upload' && !user.paidAccess) return promptPurchase(router, '上传素材');
+  if (kind === 'upload' && !user.paidAccess) {
+    uploadOffer.value = true;
+    return;
+  }
+  previousFocus = document.activeElement as HTMLElement;
+  current.value = item || null;
   modal.value = kind;
 }
 async function closeModal() { modal.value = null; current.value = null; await nextTick(); if (previousFocus?.isConnected) previousFocus.focus(); }

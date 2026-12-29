@@ -115,15 +115,67 @@ def trial_checks(browser):
             expect(page.locator('.el-message-box')).to_contain_text('购买或续订套餐')
             page.get_by_text('暂不购买', exact=True).click()
             expect(page.locator('.el-message-box')).to_be_hidden()
-        for button in ('创建投放计划','盯盘优化','调控工具','计划操作'):
+        if state == 'ACTIVE':
+            page.get_by_role('button', name='创建投放计划').click()
+            expect(page.locator('.campaign-create-check')).to_contain_text('开通服务套餐，继续创建投放计划')
+            page.get_by_text('暂时不开通', exact=True).click()
+        else:
+            check('创建投放计划')
+        for button in ('盯盘优化','调控工具','计划操作'):
             check(button)
         page.goto('https://local.test/campaigns/create')
         expect(page).to_have_url('https://local.test/campaigns')
         page.goto('https://local.test/creatives')
-        check('上传素材')
-        check('爆款复刻')
+        page.get_by_role('button', name='上传素材').click()
+        expect(page.locator('.asset-subscription-dialog')).to_contain_text('开通服务套餐，上传和管理素材')
+        page.get_by_text('暂不开通', exact=True).click()
+        page.get_by_role('button', name='爆款复刻').click()
+        expect(page.locator('.remake-preview-dialog').get_by_role('button', name='下一步')).to_be_disabled()
         assert not errors and all(path.endswith('/plans/sync') and state=='ACTIVE' for _,path in writes), (errors,writes)
         page.close()
+
+def upload_checks(browser):
+    for state, width in [('new', 1280), ('expired', 320), ('paid', 1280)]:
+        page, errors, writes = setup(browser, paid=state != 'new', expired=state == 'expired')
+        page.set_viewport_size(dict(width=width, height=800))
+        page.on('filechooser', lambda _: errors.append('Unexpected file chooser'))
+        page.goto('https://local.test/creatives')
+        offer = page.locator('.asset-subscription-dialog')
+        upload = page.get_by_role('button', name='上传素材', exact=True)
+        for tab, title in [('VIDEO', '上传视频'), ('IMAGE', '上传图片'), ('CAROUSEL', '上传图文')]:
+            page.locator('#asset-tab-' + tab).click()
+            upload.click()
+            if state == 'paid':
+                expect(page.locator('#asset-modal-title')).to_have_text(title)
+                expect(offer).not_to_be_visible()
+                page.keyboard.press('Escape')
+                expect(page.locator('#asset-modal-title')).to_have_count(0)
+                continue
+            expect(offer.locator('h2')).to_have_text('开通服务套餐，上传和管理素材')
+            expect(offer).to_contain_text('将已有的视频、图片和图文保存到素材库，创建投放计划时可直接选用。')
+            expect(offer).to_contain_text('还可使用套餐内的 AI 素材生成与爆款复刻服务。')
+            expect(page.locator('input[type=file], .el-message-box')).to_have_count(0)
+            expect(offer.get_by_role('link', name='查看服务套餐')).to_have_attribute('href', '/subscription')
+            if tab == 'VIDEO':
+                if OUT:
+                    OUT.mkdir(exist_ok=True, parents=True)
+                    page.screenshot(path=OUT / f'upload-{width}.png', animations='disabled')
+                assert offer.bounding_box()['width'] <= min(412, width - 28)
+                assert offer.locator('.el-dialog__body').evaluate('el => el.scrollWidth <= el.clientWidth')
+                offer.get_by_role('button', name='暂不开通').click()
+            elif tab == 'IMAGE':
+                offer.locator('.el-dialog__headerbtn').click()
+            else:
+                page.keyboard.press('Escape')
+            expect(offer).not_to_be_visible()
+            expect(page.locator('#asset-tab-' + tab)).to_have_attribute('aria-selected', 'true')
+        assert not errors and not writes, (errors, writes)
+        if state != 'paid':
+            upload.click()
+            offer.get_by_role('link', name='查看服务套餐').click()
+            page.wait_for_url('https://local.test/subscription')
+        page.close()
+
 
 def setup(browser, paid=True, full=False, expired=False, trial=None):
     role='OWNER'
@@ -277,6 +329,7 @@ def owner_checks(browser):
 if __name__ == '__main__':
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.getenv('BROWSER_EXECUTABLE'))
+        upload_checks(browser)
         responsive_checks(browser)
         binding_checks(browser)
         trial_checks(browser)
