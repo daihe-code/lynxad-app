@@ -546,7 +546,9 @@ class AlipayPageCheckoutTest {
         db.execute("CREATE TABLE billing_order (id VARCHAR, tenant_id VARCHAR, status VARCHAR, paid_at TIMESTAMP, type VARCHAR,cancellation_requested_at TIMESTAMP, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
         db.execute("CREATE TABLE billing_payment (order_id VARCHAR, tenant_id VARCHAR, status VARCHAR)");
         db.execute("ALTER TABLE billing_contract_quote ADD status VARCHAR DEFAULT 'AWAITING_PAYMENT'");
-        db.execute("ALTER TABLE billing_contract_quote ADD expires_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP");
+        db.execute("ALTER TABLE billing_contract_quote ADD expires_at TIMESTAMP");
+        // Both the worker query and the mocked contract must see the same deadline as the cashier.
+        db.update("UPDATE billing_contract_quote SET expires_at=(SELECT expires_at FROM billing_checkout WHERE order_id=?) WHERE id=?",id,id);
         db.update("INSERT INTO sys_tenant VALUES (?,'ACTIVE')",tenant.value());
         db.update("INSERT INTO billing_order VALUES (?,?,'PENDING_PAY',NULL,'FIRST_SUBSCRIBE',NULL,CURRENT_TIMESTAMP)",id,tenant.value());
     }
