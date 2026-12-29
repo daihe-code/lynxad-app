@@ -518,6 +518,26 @@ class AccountInitializationTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
+    void overviewPlanFlagOnlyUsesThisOwnersBoundAccountsInThisTenant(String mode) throws Exception {
+        database(mode);
+        jwt.memberships(context.getBean(WorkspaceAccess.class));
+        var owner = jwt.parse(login("13900008828").path("token").asText());
+        var tenant = owner.tenantId().orElseThrow().value();
+        TenantContext.set(owner);
+        for (var id : List.of("a", "b", "other")) {
+            jdbc.update("INSERT INTO ad_account_binding(id,tenant_id,bound_user_id,status) VALUES(?,?,?,'ACTIVE')",
+                    id, tenant, id.equals("other") ? "another-user" : owner.userId().value());
+            jdbc.update("INSERT INTO oauth_account(id,tenant_id,platform,advertiser_id,status) VALUES(?,?,'QIANCHUAN',?,'ACTIVE')",
+                    id, tenant, id);
+        }
+        var query = new WorkspaceQueryService(jdbc,context.getBean(WorkspaceAccess.class),null,null,null);
+        jdbc.update("INSERT INTO ad_plan(tenant_id,oauth_account_id,status) VALUES('foreign','a','RUNNING'),(?,'b','DRAFT')", tenant);
+        var flags = new java.util.HashMap<String,Object>();
+        query.bindings().forEach(row -> flags.put((String)row.get("id"), row.get("has_plans")));
+        assertEquals(java.util.Map.of("a",0,"b",1), flags);
+    }
+
+    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
     void accountPlansAreReadOnlyAndScopedToTheCurrentRoleAndTenant(String mode) throws Exception {
         database(mode);
         jwt.memberships(context.getBean(WorkspaceAccess.class));

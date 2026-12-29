@@ -1,5 +1,6 @@
 export function accountServiceName(workspace?: string, nickname?: string) {
   const name = nickname?.trim();
+  if (name === '用户' || name === '新用户' || (!name && workspace === '我的工作空间')) return '我的个人服务';
   if (name) return `${name}的个人服务`;
   return workspace?.trim() || '个人服务';
 }

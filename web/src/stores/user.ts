@@ -56,6 +56,7 @@ export const useUserStore = defineStore("user", () => {
     return (current.subscriptionStatus === 'ACTIVE' || current.subscriptionStatus === 'PENDING_DOWNGRADE')
       && Date.parse(current.periodEnd || '') <= clock.value;
   });
+  const subscriptionUnopened = computed(() => !paidAccess.value && !subscriptionExpired.value && !me.value?.subscriptionPlanCode);
   const authorizationAccess = computed(() => {
     const auth = me.value?.qianchuanAccess;
     return paidAccess.value || auth?.status === 'ELIGIBLE' ||
@@ -159,6 +160,7 @@ export const useUserStore = defineStore("user", () => {
     trialActive,
     paidAccess,
     subscriptionExpired,
+    subscriptionUnopened,
     authorizationAccess,
     authorizationHint,
     loginBySms,

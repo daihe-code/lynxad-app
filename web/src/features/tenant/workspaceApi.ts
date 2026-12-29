@@ -6,6 +6,7 @@ export interface ClientSpace { id: string; name: string; is_default: boolean }
 export interface Wallet { available: number; frozen: number; consumed: number }
 export interface WorkspaceOverview extends Workspace { accountLimit: number; accountsUsed: number; clientSpaces: ClientSpace[]; wallet?: Wallet; availablePoints?: number }
 export interface AccountBinding {
+  has_plans?: 0 | 1;
   binding_version: number; account_role?: string; authorized_at?: string; grant_expired?: number; holder_deleted?: number;
   id: string; bound_user_id: string; client_space_id: string; status: string; advertiser_id: string; account_name: string; authorization_status: string; authorization_paths: number; reusable_at?: string; platform?: string }
 const base = '/api/v1/tenant/workspaces';

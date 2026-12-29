@@ -12,6 +12,65 @@ OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 START, END = "2025-01-01T00:00:00Z", "2099-01-01T00:00:00Z"
 
 
+def overview_checks(browser):
+    for case in ('new', 'connected', 'subscribed', 'ready', 'existing', 'invalid', 'expired'):
+        paid = case not in ('new', 'connected', 'expired')
+        linked = case not in ('new', 'subscribed')
+        trial = 'ACTIVE' if case == 'connected' else 'EXPIRED' if case == 'expired' else None
+        page, errors, writes = setup(browser, paid=paid, trial=trial, unbound=not linked, overview_case=case)
+        page.set_viewport_size(dict(width=1280, height=768))
+        visit(page, 'workspace', '账户概览')
+        panel = page.locator('.overview')
+        expect(panel.locator('.overview-name')).to_have_text('我的个人服务')
+        expect(panel.locator('.el-loading-mask')).to_be_hidden()
+        expect(panel.locator('.av4-grid .av4-card')).to_have_count(2)
+        metrics = panel.locator('.overview-metrics > div')
+        expect(metrics.nth(0).locator('strong')).to_have_text('专业版' if paid else '未开通')
+        used = 2 if case == 'existing' else int(linked)
+        expect(metrics.nth(1).locator('strong')).to_have_text(f"{used} / {10 if paid else 1} 个")
+        expect(metrics.nth(2).locator('strong')).to_have_text('810,637 积分' if paid else '—')
+        expect(panel.get_by_text('已授权', exact=True)).to_have_count(used if case not in ('expired', 'invalid') else 0)
+        expect(panel.locator('a[href="/campaigns/create"]')).to_have_count(int(case == 'ready'))
+        if case in ('invalid', 'expired', 'existing'):
+            expect(panel).to_contain_text(dict(invalid='待重新授权', expired='免费授权已到期', existing='共用个人服务积分')[case])
+            expect(panel.locator('.av4-button--primary')).to_have_count(0)
+            page.close()
+            continue
+        expected = dict(new='可免费授权 1 个', connected='已授权 1 个', subscribed='服务已开通', ready='投放准备已完成')
+        expect(panel.locator('.overview-guidance')).to_contain_text(expected[case])
+        if not paid:
+            expect(panel.locator('.overview-heading .av4-badge')).to_have_text('未开通套餐')
+            expect(page.locator('.account-v4__service .av4-badge, .account-header-status')).to_have_count(0)
+            expect(metrics.nth(0).locator('a')).to_have_attribute('href', '/subscription')
+        for width in (1280, 390):
+            page.set_viewport_size(dict(width=width, height=768))
+            shot(page, f'overview-{case}-{width}')
+        page.set_viewport_size(dict(width=1280, height=768))
+        if not linked:
+            expect(panel.locator('.av4-button--primary')).to_have_text('授权广告账户')
+            expect(metrics.nth(1).locator('a')).to_have_attribute('href', '/authorization')
+            panel.get_by_role('button', name='千川账户开通指引').click()
+            expect(page.get_by_role('dialog')).to_contain_text('请先在巨量千川完成开户')
+            page.keyboard.press('Escape')
+            if case == 'new':
+                panel.get_by_text('查看积分规则').click()
+                expect(page.get_by_role('dialog')).to_contain_text('积分使用说明')
+                page.keyboard.press('Escape')
+                page.go_back()
+                expect(panel.locator('.overview-empty')).to_be_visible()
+            panel.locator('.av4-button--primary').click()
+            page.wait_for_url('https://local.test/authorization')
+        elif case == 'connected':
+            expect(panel.locator('.av4-button--primary')).to_have_text('查看服务套餐')
+            panel.locator('.av4-button--primary').click()
+            page.wait_for_url('https://local.test/subscription')
+        else:
+            panel.get_by_text('创建投放计划 →').click()
+            page.wait_for_url('https://local.test/campaigns/create')
+        assert not errors and not writes, (case, errors, writes)
+        page.close()
+
+
 def edge_checks(browser):
     page, errors, writes = setup(browser, expired=True)
     visit(page, 'workspace', '账户概览')
@@ -201,7 +260,7 @@ def upload_checks(browser):
         page.close()
 
 
-def setup(browser, paid=True, full=False, expired=False, trial=None, unbound=False):
+def setup(browser, paid=True, full=False, expired=False, trial=None, unbound=False, overview_case=None):
     role='OWNER'
     page = browser.new_page(reduced_motion="reduce", viewport={"width": 1280, "height": 900})
     page.set_default_timeout(3900)
@@ -221,8 +280,19 @@ def setup(browser, paid=True, full=False, expired=False, trial=None, unbound=Fal
                      authorized_at=START, binding_version=1)
                 for i, r in enumerate([role,role] if paid else [role])] if (paid or trial) and not unbound else []
     summary = dict(name='测试服务', accountsUsed=len(bindings), accountLimit=2 if full else 10, availablePoints=32620)
+    if overview_case:
+        me.update(nickname='用户', tenantName='我的工作空间')
+        if overview_case != 'existing':
+            bindings = bindings[:1]
+        for index, binding in enumerate(bindings):
+            binding.update(account_name='示例店铺', platform='QIANCHUAN', grant_expired=int(overview_case == 'invalid'),
+                           has_plans=int(overview_case == 'existing' and index == 1))
+        summary.update(name=me['tenantName'], accountLimit=10 if paid else 1, accountsUsed=len(bindings),
+                       wallet=dict(available=810637 if paid else 0))
     oauth = [dict(accountId=a['id'], accountName=a['account_name'], platform='QIANCHUAN', status='ACTIVE',
                   advertiserId=a['advertiser_id'], authorizedByUserId=a['bound_user_id'], awemes=[]) for a in bindings]
+    if overview_case == 'ready':
+        oauth[0]['awemes'] = [dict(awemeId='shop', name='示例抖音号', type='SHOP', isPrimary=True)]
 
     def offline(route):
         req = route.request
@@ -246,6 +316,14 @@ def setup(browser, paid=True, full=False, expired=False, trial=None, unbound=Fal
             value = summary
         elif path.endswith('/current/accounts'):
             value = bindings
+        elif path.endswith('/subscription'):
+            value = dict(hasPaidSubscription=False, status='NONE')
+        elif path.endswith('/contracts/catalog'):
+            value = []
+        elif path.endswith('/contracts'):
+            value = dict(trialEligible=True, current=None)
+        elif path.endswith('/orders/pending'):
+            value = None
         elif path.endswith('/oauth/accounts'):
             value = oauth
         elif path.endswith('/closure-preview'):
@@ -354,6 +432,11 @@ def owner_checks(browser):
 if __name__ == '__main__':
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.getenv('BROWSER_EXECUTABLE'))
+        overview_checks(browser)
+        if '--overview-only' in sys.argv:
+            browser.close()
+            print("Account overview browser checks passed")
+            sys.exit(0)
         upload_checks(browser)
         responsive_checks(browser)
         binding_checks(browser)

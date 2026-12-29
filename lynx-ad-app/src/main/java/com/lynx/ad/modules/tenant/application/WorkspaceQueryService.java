@@ -61,6 +61,9 @@ public class WorkspaceQueryService {
                     WHERE s.tenant_id=a.tenant_id AND s.grant_id=a.grant_id
                     ORDER BY s.created_at DESC,s.id DESC LIMIT 1) AS discovery_catalog,
                 a.platform,a.advertiser_id,a.account_name,a.status AS authorization_status,a.authorized_at,
+                CASE WHEN b.status <> 'RELEASED' AND EXISTS (
+                    SELECT 1 FROM ad_plan p WHERE p.tenant_id=b.tenant_id AND p.oauth_account_id=b.id
+                ) THEN 1 ELSE 0 END AS has_plans,
                 CASE WHEN a.refresh_expires_at <= CURRENT_TIMESTAMP THEN 1 ELSE 0 END AS grant_expired,
                 CASE WHEN EXISTS (SELECT 1 FROM sys_user u WHERE u.id=b.bound_user_id AND u.status='DELETED')
                     THEN 1 ELSE 0 END AS holder_deleted,

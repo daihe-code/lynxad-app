@@ -6,9 +6,13 @@ const states: Record<string,string> = {
   RELEASING: '解绑保护期', RELEASED: '已解绑',
 };
 
+export function hasActiveGrant(row: AccountBinding) {
+  return row.status === 'ACTIVE' && row.authorization_status === 'ACTIVE' && !row.grant_expired;
+}
+
 export function serviceState(row:AccountBinding) {
   if (row.status !== 'ACTIVE') return states[row.status] ?? '待核验';
-  return row.authorization_status === 'ACTIVE' && !row.grant_expired ? '服务中' : '待重新授权';
+  return hasActiveGrant(row) ? '服务中' : '待重新授权';
 }
 
 export function accountPath(row:Pick<AccountBinding,'platform'|'account_role'>) {

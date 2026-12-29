@@ -5,6 +5,8 @@ import { accountNavigationForRole } from '../src/features/tenant/accountNavigati
 
 test('个人服务显示本人昵称，昵称缺失时保留服务名', () => {
   assert.equal(accountServiceName('旧服务名', ' Sherry '), 'Sherry的个人服务');
+  assert.equal(accountServiceName('我的工作空间', '用户'), '我的个人服务');
+  assert.equal(accountServiceName('我的工作空间', null), '我的个人服务');
   assert.equal(accountServiceName('原服务名', ' '), '原服务名');
   assert.equal(accountServiceName(), '个人服务');
 });

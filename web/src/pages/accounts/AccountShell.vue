@@ -12,7 +12,7 @@
           <div v-if="user.me" class="account-v4__service">
             <strong>{{ accountServiceName(user.me.tenantName, user.me.nickname) }}</strong>
             <small>仅本人使用</small>
-            <span v-if="user.me.displayPlanName || active!=='billing'" class="av4-badge">{{ active==='billing' || user.paidAccess ? user.me.displayPlanName : unopened?'未开通套餐':'套餐已到期' }}</span>
+            <span v-if="planBadge" class="av4-badge">{{ planBadge }}</span>
           </div>
         </slot>
         <div v-if="active==='billing'" class="subscription-aside-help"><span aria-hidden="true">✧</span>小灵和你一起<br>把投放这件事做好</div>
@@ -44,20 +44,34 @@ const props = defineProps<{
     description?: string;
 }>();
 const user = useUserStore();
-const unopened = computed(() => !user.paidAccess && !user.me?.subscriptionPlanCode);
+const planBadge = computed(() => {
+  if (props.active === 'billing' || user.paidAccess) return user.me?.displayPlanName;
+  if (!user.subscriptionUnopened) return '套餐已到期';
+  return props.active === 'workspace' ? '' : '未开通套餐';
+});
 const menus = computed(() => accountNavigationForRole(user.me?.memberRole));
 const sideItems = computed(() => menus.value.filter(item => item.sidebar));
 const current = computed(() => menus.value.find(item => item.key === props.active));
 const subtitle = computed(() => {
-  if (unopened.value && props.active==='workspace') return '查看服务开通状态，选择适合的套餐。';
   if (!user.paidAccess && props.active==='oauth') return user.authorizationHint;
-  if (unopened.value && props.active==='logs') return '仅展示当前服务真实发生的操作。';
+  if (user.subscriptionUnopened && props.active==='logs') return '仅展示当前服务真实发生的操作。';
   return current.value?.description;
 });
 </script>
 <style scoped>
 .acct-head--actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
 .account-reference .account-v4__service .av4-badge { border: 1px solid var(--av4-selected); background: var(--av4-card); color: var(--av4-muted); }
+@media (min-width: 1024px) and (max-width: 1450px) {
+  .acct--overview.account-reference .acct-side { padding: 26px 10px; }
+  .acct--overview .acct-side__ic { width: 34px; height: 34px; }
+  .acct--overview .acct-side__brand { padding: 0 8px 15px; }
+  .acct--overview .acct-menu__i { font-size: 13px; min-height: 38px; padding: 8px 12px; }
+  .acct--overview .acct-main { padding: 28px 0 33px; }
+  .account-reference.acct--overview.account-v4 .acct-wrap { padding-inline: 35px; }
+  .acct--overview .acct-head__h { font-size: 22px; }
+  .acct--overview .acct-head__d { font-size: 12px; }
+  .acct--overview :deep(.app-footer__inner) { max-width: 996px; padding-block: 19px; font-size: 12px; }
+}
 @media (max-width: 639px) {
   .acct--overview .acct-menu { padding-inline: 12px; }
   .acct--overview .acct-menu__i { padding-inline: 4px; font-size: 13px; gap: 6px; }

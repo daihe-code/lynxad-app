@@ -11,12 +11,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import AccountShell from "@/pages/accounts/AccountShell.vue";
 import { useUserStore } from "@/stores/user";
 import SubscriptionBilling from "./SubscriptionBilling.vue";
 const user = useUserStore();
+const route = useRoute(), router = useRouter();
 const billingRules = ref(false);
+watch(() => route.hash, hash => { billingRules.value = hash === '#points-rules'; }, { immediate: true });
+watch(billingRules, open => {
+  if (!open && route.hash === '#points-rules') void router.replace({ query: route.query, hash: '' });
+});
 const billing = ref<InstanceType<typeof SubscriptionBilling>>();
 </script>
 

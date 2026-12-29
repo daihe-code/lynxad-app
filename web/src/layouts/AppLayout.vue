@@ -1,6 +1,6 @@
 <template>
   <div class="app-shell" :class="{ 'campaign-shell': route.path === '/campaigns' || isReference, 'create-shell': isCreate, 'asset-shell': isAsset, 'account-shell': isAccount, 'account-reference-header': route.path === '/accounts', 'subscription-header': route.path === '/subscription', 'reference-content': isReference, 'reference-header': usesReferenceHeader }">
-    <header class="topbar" :class="{ 'campaign-list-topbar': showAdvertisingAccount }">
+    <header class="topbar" :class="{ 'campaign-list-topbar': showAdvertisingAccount, 'overview-topbar': isOverview }">
       <div class="topbar-inner">
       <div class="left">
         <router-link :to="usesReferenceHeader ? '/' : '/campaigns'" class="brand" aria-label="拾个向">
@@ -17,7 +17,7 @@
       <div class="right">
         <button v-if="usesReferenceHeader" class="nav-toggle" type="button" :aria-label="navOpen ? '收起导航' : '展开导航'" aria-controls="app-navigation" :aria-expanded="navOpen" @click="navOpen = !navOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg></button>
         <AdvertisingAccountPicker v-if="showAdvertisingAccount" :campaign="route.path === '/campaigns'" />
-        <span v-if="isAccount && user.me && !user.me.subscriptionPlanCode && !user.paidAccess" class="account-header-status">未开通套餐</span>
+        <span v-if="isAccount && !isOverview && user.me && user.subscriptionUnopened" class="account-header-status">未开通套餐</span>
         <NotificationCenter v-if="businessWriteRole && user.me" :key="user.inboxScope" :scope="user.inboxScope" />
         <UserMenu />
       </div>
@@ -56,6 +56,7 @@ watch([showAdvertisingAccount, () => advertisingAccounts.preferenceKey], ([visib
 const isCreate = computed(() => route.path === "/campaigns/create");
 const isAsset = computed(() => route.path === "/creatives");
 const isAccount = computed(() => route.path === "/accounts" || route.path.startsWith("/subscription"));
+const isOverview = computed(() => route.path === '/accounts' && (!route.query.tab || route.query.tab === 'workspace'));
 const isReference = computed(() => isCreate.value || isAsset.value || isAccount.value || route.path.startsWith('/campaigns/') || route.path.startsWith('/authorization') || route.path === '/oauth/callback' || route.path === '/analytics');
 // Navigation styling is shared independently of each page’s content layout.
 const usesReferenceHeader = computed(() => isReference.value || route.path.startsWith("/campaigns"));
@@ -196,9 +197,9 @@ const active = computed(() => {
   .subscription-header .topbar { height: 76px; }
   .subscription-header :deep(.el-menu-item) { font-size: 14px; font-weight: 600; }
   .subscription-header :deep(.el-menu-item.is-active::after) { bottom: -23px; }
-  .account-reference-header .topbar { height: 72px; }
+  .account-reference-header .topbar:not(.overview-topbar) { height: 72px; }
   .account-reference-header :deep(.el-menu) { gap: 10px; }
   .account-reference-header :deep(.el-menu-item) { font-weight: 600; }
-  .account-reference-header :deep(.el-menu-item.is-active::after) { bottom: -21px; }
+  .account-reference-header .topbar:not(.overview-topbar) :deep(.el-menu-item.is-active::after) { bottom: -21px; }
 }
 </style>
