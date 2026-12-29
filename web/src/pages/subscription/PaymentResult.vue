@@ -84,6 +84,7 @@ const contractMessage=computed(()=>{
     case 'REVIEW_REQUIRED':return '款项已确认，原订单待核对，请勿重复付款。';
     case 'BLOCKED_CAPACITY':return '现有资源超过目标方案容量，调整后再开通。';
     case 'SCHEDULED':return `下期方案已预约，${date(contract.value.startsAt)}生效，当前权益不变。`;
+    case 'CREDITED':return '该笔续费已折抵新套餐，不再单独生效或发放积分。';
     default:return '';
   }
 });

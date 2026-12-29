@@ -57,6 +57,13 @@ public class ScheduledPlanCancellation {
             throw new BizException(403,"只有工作空间所有者可以撤销下期方案");
         var previous=progress(tenant,id);
         if(previous!=null)return previous;
+        // Do not refund the source of an in-flight switch while a cashier can still collect the difference.
+        if(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM billing_contract_quote q JOIN billing_order o ON o.id=q.id AND o.tenant_id=q.tenant_id
+                WHERE q.tenant_id=? AND q.action='SWITCH'
+                  AND (o.status='PENDING_PAY' OR q.status IN ('PAYMENT_RECORDED','REVIEW_REQUIRED','REFUND_LOCKED'))
+                """,Integer.class,scope)>0)
+            throw new BizException(409,"有套餐变更订单待处理，请先核对或取消变更订单");
         var now=Instant.now();
         var at=Timestamp.from(now);
         if(jdbc.update("""

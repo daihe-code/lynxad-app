@@ -58,7 +58,7 @@ public class PlanContractService {
     }
     public record ContractView(Sku sku,Term term,Instant startsAt,Instant endsAt,Instant nextGrantAt,
                                int monthsGranted,String status,String id,boolean scheduledChange) {}
-    public record State(ContractView current,ContractView next,Quote outstanding,boolean trialEligible) {}
+    public record State(ContractView current,ContractView next,Quote outstanding,boolean trialEligible,boolean renewalCreditable) {}
     private record QuoteRow(Quote view,String tenant,String source,Integer anchor,boolean monthlyBatches,String teamOwner,String retentionJson) {}
     private record Contract(String id,String tenant,Sku sku,Term term,int annualBps,int anchor,Instant start,Instant end,
                             String status,int granted,Instant nextGrant,long version,int cash,String method,boolean monthlyBatches) {}
@@ -94,8 +94,10 @@ public class PlanContractService {
             requirePersonal(tenant);
             if(!accountScope.owns(tenant.value(),actor))throw new BizException(403,"仅所有者可以购买");
             Instant now=now();
-            requireNoPaidChangePending(tenant);
             Source source=source(tenant,now);
+            boolean switching=source.contract!=null && (source.contract.term!=term||source.contract.sku.code()!=requested.code());
+            RenewalCredit renewal=switching?renewalCredit(source.contract,now):null;
+            requireNoPaidChangePending(tenant,renewal);
             boolean trial=requested.code()==PlanCode.P0;
             if(trial!=(term==Term.TRIAL))throw new BizException(1601,"体验版仅限一次购买 7 天");
             if(trial&&(source.end()!=null||!offers.available(actor,tenant.value(),PurchaseOffers.TRIAL,now)))
@@ -118,11 +120,11 @@ public class PlanContractService {
             Conversion conversion=null;
             if(source.end()!=null) {
                 Contract active=source.contract;
-                if(active!=null&&(active.term!=term||active.sku.code()!=sku.code())) {
+                if(switching) {
                     action=Action.SWITCH;
                     int started=fullMonths(active.start,active.anchor,now)+1;
                     expires=earlier(expires,earlier(active.end,monthBoundary(active.start,active.anchor,started)));
-                    conversion=conversion(active,sku,term,now);
+                    conversion=conversion(active,sku,term,now,renewal);
                     amount=conversion.due();
                 } else {
                     action=Action.NEXT;
@@ -174,7 +176,7 @@ public class PlanContractService {
             if(!q.sku.termsVersion().equals(acceptedTerms))throw new BizException(400,"请先同意本次报价的订阅协议");
             var now=now();
             requireValidCheckout(row,tenant,now);
-            requireNoPaidChangePending(tenant);
+            requireNoPaidChangePending(tenant,q.conversion==null?null:q.conversion.renewal());
             orders.findPendingPay(tenant).ifPresent(o->{throw new BizException(1602,"请先处理原待支付订单");});
             verifyPlannedCapacity(row);
             var from=source(tenant,now).code();
@@ -271,7 +273,8 @@ public class PlanContractService {
                 """,this::mapQuote,tenant.value()).stream().findFirst().map(QuoteRow::view).orElse(null):null;
         return new State(view(current),view(next),outstanding,
                 includeOrder&&actor!=null&&current==null&&next==null&&!accountScope.isShared(tenant.value())
-                    &&offers.available(actor,tenant.value(),PurchaseOffers.TRIAL,asOf));
+                    &&offers.available(actor,tenant.value(),PurchaseOffers.TRIAL,asOf),
+                includeOrder&&current!=null&&next!=null&&outstanding==null&&renewalCredit(current,asOf)!=null);
     }
 
     public Quote orderStatus(TenantId tenant,String id) {
@@ -378,6 +381,7 @@ public class PlanContractService {
             // Settle earned batches through the paid instant. Never claw them back or
             // grant an unstarted month that was converted to the replacement plan.
             grantThrough(active,paid,asOf);
+            if(q.conversion.renewal()!=null)consumeRenewal(row.tenant,q.conversion.renewal(),asOf);
             if(row.retentionJson!=null)retention.applySwitch(tenant.value(),q.sku,row.retentionJson);
             requireCapacity(tenant.value(),q.sku);
             if(jdbc.update("""
@@ -479,7 +483,7 @@ public class PlanContractService {
         if(!now.isBefore(q.view.expiresAt)||!q.source.equals(source(tenant,now).key()))
             throw new BizException(409,"套餐报价已过期或权益已变化，请关闭未付款订单后重新报价");
     }
-    private void requireNoPaidChangePending(TenantId tenant) {
+    private void requireNoPaidChangePending(TenantId tenant,RenewalCredit renewal) {
         if(count("""
                 SELECT COUNT(*) FROM billing_approved_refund r
                 LEFT JOIN billing_contract_quote q ON q.id=r.order_id AND q.tenant_id=r.tenant_id
@@ -488,7 +492,8 @@ public class PlanContractService {
         if(count("""
                 SELECT COUNT(*) FROM billing_contract_quote WHERE tenant_id=?
                 AND status IN ('PAYMENT_RECORDED','SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED','REFUND_LOCKED','CANCEL_REQUESTED')
-                """,tenant.value())>0)throw new BizException(409,"已有生效中的付款或下期方案，请先核对原订单");
+                AND NOT (status='SCHEDULED' AND id=?)
+                """,tenant.value(),renewal==null?"":renewal.orderId())>0)throw new BizException(409,"已有生效中的付款或下期方案，请先核对原订单");
     }
     private boolean fits(String tenant,Sku sku) {
         return count("""
@@ -510,13 +515,52 @@ public class PlanContractService {
         if(row.retentionJson==null)requireCapacity(row.tenant,row.view.sku);
         else retention.validate(row.tenant,row.view.sku,retention.decode(row.retentionJson));
     }
-    private Conversion conversion(Contract c,Sku target,Term term,Instant at) {
+    // Only one future term can be booked. Bind its identity, version and actual receipt
+    // into the signed conversion snapshot, then re-read it at checkout and fulfillment.
+    private RenewalCredit renewalCredit(Contract active,Instant at) {
+        if(!"ACTIVE".equals(active.status)||!active.end.isAfter(at))return null;
+        var eligible=jdbc.query("""
+                SELECT c.* FROM billing_contract c
+                JOIN billing_contract_quote q ON q.id=c.id AND q.tenant_id=c.tenant_id
+                JOIN billing_order o ON o.id=c.id AND o.tenant_id=c.tenant_id
+                JOIN billing_payment_receipt r ON r.primary_order_id=c.id AND r.order_id=c.id AND r.tenant_id=c.tenant_id
+                WHERE c.tenant_id=? AND c.status='SCHEDULED' AND c.starts_at=? AND c.months_granted=0
+                  AND q.action='NEXT' AND q.status='SCHEDULED' AND q.term=c.term AND c.term IN ('MONTH','YEAR')
+                  AND q.new_team_owner_id IS NULL AND q.fulfilled_team_id IS NULL
+                  AND q.coverage_start=c.starts_at AND q.coverage_end=c.ends_at
+                  AND o.status='PAID' AND o.paid_at IS NOT NULL AND o.payable_fen=c.paid_fen
+                  AND c.paid_fen>0 AND q.amount_fen=c.paid_fen AND r.amount_fen=c.paid_fen
+                  AND r.status IN ('RECORDED','FULFILLED') AND r.refund_id IS NULL AND r.refunded_at IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM billing_approved_refund f WHERE f.tenant_id=c.tenant_id
+                      AND f.order_id=c.id AND (f.active_payment_id IS NOT NULL OR f.status='SUCCEEDED'))
+                """,this::mapContract,active.tenant,ts(active.end));
+        if(eligible.size()!=1)return null;
+        var next=eligible.getFirst();
+        if(next.sku.code().teamPlan()||!coverageEnd(next.start,next.anchor,next.term).equals(next.end))return null;
+        return new RenewalCredit(next.id,next.version,next.term.months,next.cash);
+    }
+
+    private void consumeRenewal(String tenant,RenewalCredit renewal,Instant asOf) {
+        // Shares the workspace lock and transaction with replacement and first-month grants.
+        if(jdbc.update("""
+                UPDATE billing_contract_quote SET status='CREDITED'
+                WHERE tenant_id=? AND id=? AND action='NEXT' AND status='SCHEDULED' AND amount_fen=?
+                """,tenant,renewal.orderId(),renewal.creditFen())!=1 || jdbc.update("""
+                UPDATE billing_contract SET status='CREDITED',next_grant_at=NULL,version=version+1
+                WHERE tenant_id=? AND id=? AND status='SCHEDULED' AND version=? AND paid_fen=?
+                  AND months_granted=0 AND starts_at>?
+                """,tenant,renewal.orderId(),renewal.version(),renewal.creditFen(),ts(asOf))!=1)
+            throw new BizException(409,"预约续订已变化，请核对原订单");
+    }
+
+    private Conversion conversion(Contract c,Sku target,Term term,Instant at,RenewalCredit renewal) {
         int unused=Math.max(0,fullMonths(c.start,c.anchor,c.end)-fullMonths(c.start,c.anchor,at)-1);
-        return convert(c.sku,c.term,unused,target,term);
+        return convert(c.sku,c.term,unused,target,term,renewal);
     }
     private boolean validSwitch(QuoteRow row,Contract active,Instant at) {
         Quote q=row.view;
-        if(!conversion(active,q.sku,q.term,at).equals(q.conversion)||q.amountFen!=q.conversion.due())return false;
+        if(!conversion(active,q.sku,q.term,at,renewalCredit(active,at)).equals(q.conversion)
+                ||q.amountFen!=q.conversion.due())return false;
         if(row.retentionJson==null)return fits(row.tenant,q.sku)&&active.sku.rank()<=q.sku.rank();
         return retention.canApply(row.tenant,q.sku,row.retentionJson);
     }

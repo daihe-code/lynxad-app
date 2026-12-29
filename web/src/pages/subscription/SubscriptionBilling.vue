@@ -114,6 +114,7 @@
       </header>
       <div v-if="agreement.next || agreement.outstanding" class="subscription-notice" role="status">
         <p v-if="agreement.next">已支付下期方案：{{ agreement.next.sku.name }} · {{ termLabel(agreement.next.term) }} · {{ agreement.next.status === 'BLOCKED_CAPACITY' ? '容量待调整，尚未开通' : date(agreement.next.startsAt) + ' 生效' }}</p>
+        <p v-if="agreement.renewalCreditable">现在变更套餐或付费周期，未生效的续费将按实付金额折抵。</p>
         <div v-if="canManage && agreement.next?.scheduledChange" class="subscription-links">
           <button class="link-act" :disabled="!!manageBusy" @click="editScheduledRetention">调整保留名单</button>
           <button v-if="canCancelNext"
@@ -393,6 +394,8 @@ const currentStatus=computed(() => hasCurrentSubscription.value ? '使用中' : 
 const showCurrentDetails=ref(false),cancelDetails=ref(false);
 watch(showCurrentDetails,()=>{cancelDetails.value=false;});
 const canCancelNext=computed(()=>agreement.value.next?.scheduledChange &&
+  !(agreement.value.renewalCreditable && pendingOrder.value && pendingOrder.value.type!=='POINT_RECHARGE') &&
+  agreement.value.outstanding?.action!=='SWITCH' &&
   (agreement.value.next.status==='BLOCKED_CAPACITY'||Date.parse(agreement.value.next.startsAt)>Date.now()));
 const canStopRenew=computed(()=>!agreement.value.current && sub.value?.payMethod!=='ALIPAY' && sub.value?.autoRenew);
 const currentDisplayPrice=computed(()=>agreement.value.current
@@ -578,7 +581,9 @@ function onPlan(p:ContractSku,cycle=term.value){
       note:canTopUp.value?'可继续使用当前权益，或按需增购积分。':'可以选择正式套餐，查看对应的价格与权益。'};
     return;
   }
-  if(agreement.value.next||agreement.value.outstanding){
+  const { current, next, outstanding, renewalCreditable } = agreement.value;
+  const switching = current && (current.sku.code !== p.code || current.term !== cycle);
+  if(outstanding || (next && !(switching && renewalCreditable))){
     choice.value={...target,kind:'pending',title:'已有下期方案或待核对订单',description:'请先核对当前订单',
       note:'请在套餐列表上方查看下期安排或订单进度，避免重复支付。'};
     return;

@@ -15,7 +15,16 @@
     <dt>生效时间</dt><dd>{{ conversion ? (quote.amountFen ? '支付成功' : '确认抵扣')+'后立即生效，重新计算期限' : next ? time(quote.startsAt).slice(0,16)+' 起，当前合同不变' : '付款成功并开通后' }}</dd>
     <template v-if="conversion">
       <dt>新套餐价格</dt><dd>{{ formatPlanPrice(conversion.priceFen) }} / {{ annual ? '年' : '月' }}</dd>
-      <dt>旧套餐折抵</dt><dd>{{ conversion.unusedMonths }} 个未开始的整月，共 {{ formatPlanPrice(conversion.creditFen) }}</dd>
+      <template v-if="conversion.renewal">
+        <template v-if="conversion.unusedMonths > conversion.renewal.months">
+          <dt>本期折抵</dt><dd>{{ conversion.unusedMonths - conversion.renewal.months }} 个未开始的整月，{{ formatPlanPrice(conversion.creditFen - conversion.renewal.creditFen) }}</dd>
+        </template>
+        <dt>续费折抵</dt><dd>已付未生效 {{ conversion.renewal.months }} 个月，{{ formatPlanPrice(conversion.renewal.creditFen) }}</dd>
+        <dt>合计折抵</dt><dd>{{ formatPlanPrice(conversion.creditFen) }}</dd>
+      </template>
+      <template v-else>
+        <dt>旧套餐折抵</dt><dd>{{ conversion.unusedMonths }} 个未开始的整月，共 {{ formatPlanPrice(conversion.creditFen) }}</dd>
+      </template>
       <template v-if="conversion.creditFen > conversion.priceFen">
         <dt>余款延长服务</dt>
         <dd>{{ formatPlanPrice(conversion.creditFen-conversion.priceFen) }} 折为 {{ conversion.extraMonths }} 个整月<span v-if="conversion.remainderFen">及下一个服务月的 {{ (conversion.remainderFen*100/conversion.monthlyFen).toFixed(2) }}%</span></dd>
@@ -50,6 +59,7 @@
         <dd v-else>按{{ next ? '下期生效日' : '开通日' }}起算一个自然月，套餐积分在该服务月有效。</dd>
       </template>
       <dt>素材使用范围</dt><dd>拾个向生成素材不支持下载，可在产品支持范围内使用、投放；自行上传素材可下载。</dd>
+      <template v-if="conversion?.renewal"><dt>预约续订</dt><dd>变更成功后，已折抵的续费订单不再单独生效或发放积分。</dd></template>
       <dt>广告费用</dt><dd>套餐不含广告投放费用，由广告平台另行收取。</dd>
       <dt>{{ trial ? '体验退款' : annual ? '提前取消' : '退款规则' }}</dt>
       <dd v-if="trial">体验购买后普通取消不退款；法定及平台未履约例外保留。</dd>

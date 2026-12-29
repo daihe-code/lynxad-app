@@ -10,9 +10,12 @@ export interface ContractSku {
 }
 export interface ContractQuote {
   id: string; sku: ContractSku; term: ContractTerm; action: 'START'|'UPGRADE'|'NEXT'|'SWITCH';
-  conversion?: { unusedMonths:number; creditFen:number; priceFen:number; extraMonths:number; remainderFen:number; monthlyFen:number };
+  conversion?: {
+    unusedMonths:number; creditFen:number; priceFen:number; extraMonths:number; remainderFen:number; monthlyFen:number;
+    renewal?: { orderId: string; version: number; months: number; creditFen: number } | null;
+  };
   amountFen: number; bonusPoints: number; startsAt?: string; endsAt?: string; expiresAt: string;
-  status: 'QUOTE'|'AWAITING_PAYMENT'|'PAYMENT_RECORDED'|'SCHEDULED'|'FULFILLED'|'REVIEW_REQUIRED'|'BLOCKED_CAPACITY'|'CANCEL_REQUESTED'|'REFUND_LOCKED'|'REFUNDED';
+  status: 'QUOTE'|'AWAITING_PAYMENT'|'PAYMENT_RECORDED'|'SCHEDULED'|'CREDITED'|'FULFILLED'|'REVIEW_REQUIRED'|'BLOCKED_CAPACITY'|'CANCEL_REQUESTED'|'REFUND_LOCKED'|'REFUNDED';
 }
 export interface SubscriptionContract {
   sku: ContractSku; term: ContractTerm; startsAt: string; endsAt: string; nextGrantAt?: string;
@@ -25,7 +28,7 @@ export interface ScheduledCancellation {
   orderId: string; requestedAt: string;
   status: 'PENDING'|'APPROVED'|'REJECTED'|'STALE'|'REFUND_PROCESSING'|'REFUND_REVIEW'|'REFUNDED';
 }
-export interface ContractState { trialEligible?: boolean; current?: SubscriptionContract; next?: SubscriptionContract; outstanding?: ContractQuote }
+export interface ContractState { trialEligible?: boolean; current?: SubscriptionContract; next?: SubscriptionContract; outstanding?: ContractQuote; renewalCreditable?: boolean }
 const root = '/api/v1/billing/contracts';
 const quiet = { headers: { 'X-Quiet-Request': 'true' } };
 export const listContractSkus = () => apiGet<ContractSku[]>(root + '/catalog');

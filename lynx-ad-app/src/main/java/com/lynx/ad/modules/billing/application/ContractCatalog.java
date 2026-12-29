@@ -27,8 +27,9 @@ public final class ContractCatalog {
     public record Sku(PlanCode code,String name,String series,int rank,int standardMonthFen,int monthFen,int yearFen,int annualBps,
                       long monthlyPoints,int accounts,int spaces,boolean monitoring,String version,String termsVersion) {}
     public record Upgrade(int amountFen,long bonusPoints) {}
+    public record RenewalCredit(String orderId, long version, int months, int creditFen) {}
     public record Conversion(int unusedMonths, int creditFen, int priceFen, int extraMonths,
-                             int remainderFen, int monthlyFen) {
+                             int remainderFen, int monthlyFen, RenewalCredit renewal) {
         int due() { return Math.max(0, priceFen-creditFen); }
         Instant end(Instant start, Term term) {
             int day=anchor(start), n=term.months+extraMonths;
@@ -47,16 +48,21 @@ public final class ContractCatalog {
                 java.time.YearMonth.from(end.atZone(ZONE))));
         return n>0 && monthBoundary(start,day,n).isAfter(end) ? n-1 : Math.max(n,0);
     }
-    static Conversion convert(Sku old, Term prior, int unused, Sku target, Term term) {
+    static Conversion convert(Sku old, Term prior, int unused, Sku target, Term term, RenewalCredit renewal) {
         if (term==Term.TRIAL || unused<0 || prior==Term.TRIAL && unused!=0)
             throw new BizException(409,"请核对原套餐服务周期");
         if (unused>0 && (!VERSION.equals(old.version) || prior==Term.YEAR && old.yearFen%12!=0))
             throw new BizException(409,"历史套餐的实付单价需要人工核对");
         int credit=Math.multiplyExact(unused,prior==Term.YEAR?annualUnit(old):old.monthFen);
+        // An unstarted renewal has its own paid price, independent of the active term's discounts.
+        if (renewal!=null) {
+            unused=Math.addExact(unused,renewal.months);
+            credit=Math.addExact(credit,renewal.creditFen);
+        }
         int unit=term==Term.YEAR?annualUnit(target):target.monthFen;
         int price=term==Term.YEAR?target.yearFen:target.monthFen;
         int excess=Math.max(0,credit-price);
-        return new Conversion(unused,credit,price,excess/unit,excess%unit,unit);
+        return new Conversion(unused,credit,price,excess/unit,excess%unit,unit,renewal);
     }
     private static final List<Sku> SKUS=List.of(
             sku(PlanCode.P0,"PERSONAL",1,9900,9900,7500,2,1,true),

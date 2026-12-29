@@ -46,9 +46,12 @@ class ImmediatePlanSwitchTest {
         db.execute("ALTER TABLE billing_contract ADD monthly_point_batches BOOLEAN");
         for(String col:List.of("monthly_point_batches BOOLEAN","retention_json VARCHAR","new_team_owner_id VARCHAR","fulfilled_team_id VARCHAR"))
             db.execute("ALTER TABLE billing_contract_quote ADD "+col);
-        db.execute("CREATE TABLE billing_order(id VARCHAR PRIMARY KEY,status VARCHAR,paid_at TIMESTAMP WITH TIME ZONE)");
-        db.execute("CREATE TABLE billing_approved_refund(tenant_id VARCHAR,order_id VARCHAR,kind VARCHAR,active_payment_id VARCHAR)");
-        db.execute("CREATE TABLE billing_payment_receipt(tenant_id VARCHAR,primary_order_id VARCHAR,channel VARCHAR)");
+        db.execute("CREATE TABLE billing_order(id VARCHAR PRIMARY KEY,status VARCHAR,paid_at TIMESTAMP WITH TIME ZONE,tenant_id VARCHAR,payable_fen INT)");
+        db.execute("CREATE TABLE billing_approved_refund(tenant_id VARCHAR,order_id VARCHAR,kind VARCHAR,active_payment_id VARCHAR,status VARCHAR)");
+        db.execute("""
+                CREATE TABLE billing_payment_receipt(tenant_id VARCHAR,primary_order_id VARCHAR,channel VARCHAR,order_id VARCHAR,
+                  amount_fen INT,status VARCHAR,refund_id VARCHAR,refunded_at TIMESTAMP)
+                """);
         db.execute("CREATE TABLE tenant_member(tenant_id VARCHAR,status VARCHAR)");
         db.execute("CREATE TABLE client_space(id VARCHAR,tenant_id VARCHAR,name VARCHAR,is_default BOOLEAN)");
         db.execute("CREATE TABLE ad_account_binding(id VARCHAR,tenant_id VARCHAR,client_space_id VARCHAR,status VARCHAR,binding_version INT,updated_at TIMESTAMP)");
@@ -68,7 +71,7 @@ class ImmediatePlanSwitchTest {
         when(repo.findById(eq(tenant),anyString())).thenAnswer(i->Optional.ofNullable(orders.get(i.getArgument(1,String.class))));
         doAnswer(i->{
             BillingOrder o=i.getArgument(0);
-            if(orders.put(o.id(),o)==null)db.update("INSERT INTO billing_order VALUES(?,'PENDING_PAY',null)",o.id());
+            if(orders.put(o.id(),o)==null)db.update("INSERT INTO billing_order VALUES(?,'PENDING_PAY',null,'t',?)",o.id(),o.payableFen());
             else db.update("UPDATE billing_order SET status='PAID',paid_at=? WHERE id=?",Timestamp.from(o.paidAt()),o.id());
             return null;
         }).when(repo).save(any());
@@ -93,6 +96,24 @@ class ImmediatePlanSwitchTest {
         var o=orders.get(q.id());
         service.verifyPaymentOrder(o);
         return o;
+    }
+
+    Instant recordCash(BillingOrder order){
+        var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        order.markPaid(at);
+        db.update("UPDATE billing_order SET status='PAID',paid_at=? WHERE id=?",Timestamp.from(at),order.id());
+        db.update("INSERT INTO billing_payment_receipt VALUES('t',?,'ALIPAY',?,?,'RECORDED',null,null)",
+                order.id(),order.id(),order.payableFen());
+        service.paymentRecorded(order,false);
+        return at;
+    }
+
+    String renew(Term term) {
+        var q=quote("P2",term,null);
+        assertEquals(PlanContractService.Action.NEXT,q.action());
+        service.fulfill(tenant,recordCash(checkout(q)));
+        assertEquals("SCHEDULED",service.orderStatus(tenant,q.id()).status());
+        return q.id();
     }
     @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
     void earlierContractGetsCapacityWithoutRewritingItsSignedBenefits(String mode) throws Exception {
@@ -124,7 +145,7 @@ class ImmediatePlanSwitchTest {
         existing("P2",Term.YEAR);
         var q=quote("P1",Term.MONTH,keep);
         assertEquals(0,q.amountFen());
-        assertEquals(new Conversion(11,1869065,89900,19,71065,89900),q.conversion());
+        assertEquals(new Conversion(11,1869065,89900,19,71065,89900,null),q.conversion());
         var o=checkout(q);
         service.settleCredit(o,"owner",new CheckoutRules.Evidence(TERMS_VERSION,"rules","quote"));
         assertEquals("FULFILLED",service.orderStatus(tenant,q.id()).status());
@@ -145,6 +166,124 @@ class ImmediatePlanSwitchTest {
         verify(wallet,times(21)).creditServiceMonth(any(),any(),any(),any(),any());
         verify(wallet).creditServiceMonth(eq("t"),eq("contract-month:"+o.id()+":21"),
                 eq(BigDecimal.valueOf(20000L*71065/89900)),eq(q.conversion().end(start,Term.MONTH)),eq(last));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
+    void paidMonthlyRenewalOffsetsAnnualPriceButNeverActivatesOrGrantsAgain(String mode) throws Exception {
+        setup(mode);
+        existing("P2",Term.MONTH);
+        var id=renew(Term.MONTH);
+        var before=service.state(tenant,true);
+        assertTrue(before.renewalCreditable());
+        assertThrows(BizException.class,()->quote("P2",Term.MONTH,null));
+        var q=quote("P2",Term.YEAR,null);
+        assertEquals(new RenewalCredit(id,1,1,199900),q.conversion().renewal());
+        assertEquals(1,q.conversion().unusedMonths());
+        assertEquals(2038980,q.conversion().priceFen());
+        assertEquals(1839080,q.amountFen());
+        var order=checkout(q);
+        assertEquals(q.amountFen(),order.payableFen());
+        assertEquals("SCHEDULED",service.orderStatus(tenant,id).status());
+        verifyNoInteractions(wallet);
+        var paid=recordCash(order);
+        service.fulfill(tenant,paid);
+        service.fulfill(tenant,paid);
+        assertEquals("CREDITED",service.orderStatus(tenant,id).status());
+        assertNull(service.state(tenant,true).next());
+        assertEquals(q.id(),service.state(tenant,true).current().id());
+        service.fulfill(tenant,before.next().startsAt());
+        assertEquals(0,db.queryForObject("SELECT months_granted FROM billing_contract WHERE id=?",Integer.class,id));
+        verify(wallet).creditServiceMonth("t","contract-month:"+q.id()+":1",BigDecimal.valueOf(96000),
+                monthBoundary(paid,anchor(paid),1),paid);
+        verifyNoMoreInteractions(wallet);
+        assertNull(quote("P2",Term.MONTH,null).conversion().renewal());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
+    void annualRenewalAndRemainingMonthsExtendMonthlyPlanAfterConsent(String mode) throws Exception {
+        setup(mode);
+        existing("P2",Term.YEAR);
+        var id=renew(Term.YEAR);
+        var q=quote("P2",Term.MONTH,null);
+        assertEquals(0,q.amountFen());
+        assertEquals(23,q.conversion().unusedMonths());
+        assertEquals(23*169915,q.conversion().creditFen());
+        assertEquals(new RenewalCredit(id,1,12,2038980),q.conversion().renewal());
+        assertEquals(18,q.conversion().extraMonths());
+        var order=checkout(q);
+        assertEquals("SCHEDULED",service.orderStatus(tenant,id).status());
+        service.settleCredit(order,"owner",new CheckoutRules.Evidence(TERMS_VERSION,"rules","quote"));
+        assertEquals("CREDITED",service.orderStatus(tenant,id).status());
+        assertEquals(q.conversion().end(order.paidAt(),Term.MONTH),service.state(tenant,true).current().endsAt());
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM billing_payment_receipt",Integer.class));
+    }
+
+    @Test void staleQuoteAndConcurrentCancellationCannotSpendTheSameRenewal() throws Exception {
+        setup("PostgreSQL");
+        existing("P2",Term.MONTH);
+        var before=quote("P2",Term.YEAR,null);
+        var id=renew(Term.MONTH);
+        assertThrows(BizException.class,()->checkout(before));
+        var order=checkout(quote("P2",Term.YEAR,null));
+        var workspace=mock(WorkspaceFoundation.class);
+        var scope=mock(PersonalAccountScope.class);
+        when(workspace.lockForDispatch("t")).thenReturn(true);
+        when(scope.owns("t","owner")).thenReturn(true);
+        var cancellation=spy(new ScheduledPlanCancellation(db,json,workspace,scope,mock(RefundQuoteQuery.class)));
+        doReturn(null).when(cancellation).progress(tenant,UUID.fromString(id));
+        var error=assertThrows(BizException.class,()->cancellation.request(tenant,UUID.fromString(id),"owner"));
+        assertTrue(error.getMessage().contains("变更订单"));
+        db.update("UPDATE billing_order SET status='CLOSED' WHERE id=?",order.id());
+        assertEquals(id,quote("P2",Term.YEAR,null).conversion().renewal().orderId());
+        assertEquals("SCHEDULED",service.orderStatus(tenant,id).status());
+        verifyNoInteractions(wallet);
+    }
+
+    @Test void failedFirstGrantRollsBackBothContractsAndRetryConsumesRenewalOnce() throws Exception {
+        setup("MySQL");
+        existing("P2",Term.MONTH);
+        var id=renew(Term.MONTH);
+        var order=checkout(quote("P2",Term.YEAR,null));
+        var paid=recordCash(order);
+        doThrow(new IllegalStateException("wallet unavailable")).doNothing().when(wallet)
+                .creditServiceMonth(eq("t"),eq("contract-month:"+order.id()+":1"),any(),any(),any());
+        assertThrows(IllegalStateException.class,()->service.fulfill(tenant,paid));
+        assertEquals("old",service.state(tenant,true).current().id());
+        assertEquals("SCHEDULED",service.orderStatus(tenant,id).status());
+        assertEquals("PAYMENT_RECORDED",service.orderStatus(tenant,order.id()).status());
+        service.fulfill(tenant,paid);
+        assertEquals("CREDITED",service.orderStatus(tenant,id).status());
+        assertEquals(order.id(),service.state(tenant,true).current().id());
+    }
+
+    @Test void invalidReceiptOrRefundCannotBeCredited() throws Exception {
+        setup("PostgreSQL");
+        existing("P2",Term.MONTH);
+        var id=renew(Term.MONTH);
+        var q=quote("P2",Term.YEAR,null);
+        db.update("UPDATE billing_payment_receipt SET amount_fen=1");
+        assertFalse(service.state(tenant,true).renewalCreditable());
+        assertThrows(BizException.class,()->checkout(q));
+        assertThrows(BizException.class,()->quote("P2",Term.YEAR,null));
+        db.update("UPDATE billing_payment_receipt SET amount_fen=199900,refund_id='refund'");
+        assertThrows(BizException.class,()->quote("P2",Term.YEAR,null));
+        assertEquals("SCHEDULED",service.orderStatus(tenant,id).status());
+        verifyNoInteractions(wallet);
+    }
+
+    @Test void changedRenewalBlocksPaymentAndLateReceiptsDoNotDisplaceEitherContract() throws Exception {
+        setup("MySQL");
+        existing("P2",Term.MONTH);
+        var id=renew(Term.MONTH);
+        var order=checkout(quote("P3",Term.MONTH,null));
+        assertEquals(400000,order.payableFen());
+        db.update("UPDATE billing_contract SET version=version+1 WHERE id=?",id);
+        assertThrows(BizException.class,()->service.verifyPaymentOrder(order));
+        service.fulfill(tenant,recordCash(order));
+        assertEquals("REVIEW_REQUIRED",service.orderStatus(tenant,order.id()).status());
+        assertEquals("SCHEDULED",service.orderStatus(tenant,id).status());
+        assertEquals("old",service.state(tenant,false).current().id());
+        verifyNoInteractions(wallet);
     }
 
     @Test void annualToAnnualAndMonthEndArePricedByServiceMonth() throws Exception {
@@ -183,11 +322,7 @@ class ImmediatePlanSwitchTest {
         assertEquals("SWITCH",q.action().name());
         assertEquals(0,q.conversion().creditFen());
         var order=checkout(q);
-        var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
-        order.markPaid(at);
-        db.update("UPDATE billing_order SET status='PAID',paid_at=?",Timestamp.from(at));
-        db.update("INSERT INTO billing_payment_receipt VALUES('t',?,'ALIPAY')",order.id());
-        service.paymentRecorded(order,false);
+        var at=recordCash(order);
         service.fulfill(tenant,at);
         service.fulfill(tenant,at);
         verify(wallet).creditServiceMonth("t","contract-month:"+q.id()+":1",BigDecimal.valueOf(20000),monthBoundary(at,anchor(at),1),at);

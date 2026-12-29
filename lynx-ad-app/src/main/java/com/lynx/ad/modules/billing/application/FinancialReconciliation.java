@@ -192,6 +192,7 @@ public class FinancialReconciliation {
             }
             if ("NEXT".equals(order.action)&&order.monthsGranted==0
                     && (("CANCEL_REQUESTED".equals(order.quoteStatus)&&"CANCEL_REQUESTED".equals(order.contractStatus))
+                        ||("CREDITED".equals(order.quoteStatus)&&"CREDITED".equals(order.contractStatus))
                         ||("REFUNDED".equals(order.quoteStatus)&&"REFUNDED".equals(order.contractStatus))))return;
             if ("SCHEDULED".equals(order.quoteStatus) && !"UPGRADE".equals(order.action) && "SCHEDULED".equals(order.contractStatus)
                     && order.starts != null && !overdue(order.starts)) return;
@@ -293,7 +294,7 @@ public class FinancialReconciliation {
             var order = order(r.tenant, r.order);
             if (order == null) {
                 add(line, Issue.ORDER_NOT_FOUND, r, p, "没有找到退款对应的原订单", null, null);
-            } else if ("FULFILLED".equals(order.quoteStatus)
+            } else if ("FULFILLED".equals(order.quoteStatus) || "CREDITED".equals(order.quoteStatus)
                     || ("POINT_RECHARGE".equals(order.type) && credit(order, "recharge:" + order.id) != null)) {
                 add(line, Issue.REFUND_WITH_FULFILLMENT, r, p, "原单退款与已履约记录同时存在，需核对权益", null, null);
             } else if (order.action == null && !"POINT_RECHARGE".equals(order.type)) {

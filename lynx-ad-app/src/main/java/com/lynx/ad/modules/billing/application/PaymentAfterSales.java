@@ -321,7 +321,7 @@ public class PaymentAfterSales {
                 WHERE r.tenant_id=? AND r.primary_order_id IS NOT NULL AND o.id<>?
                   AND (CASE WHEN o.type='POINT_RECHARGE' THEN 1 ELSE 0 END)=?
                   AND r.status IN ('RECORDED','REVIEW','REFUND_QUEUED','REFUND_PROCESSING','REFUND_REVIEW')
-                  AND (q.status IS NULL OR q.status NOT IN ('FULFILLED','SCHEDULED','REFUNDED'))
+                  AND (q.status IS NULL OR q.status NOT IN ('FULFILLED','CREDITED','SCHEDULED','REFUNDED'))
                 """,order.tenantId().value(),order.id(),order.type()==OrderType.POINT_RECHARGE?1:0)>0)
             throw new BizException(1603,"有已付款的同类原订单待处理，请先核对原订单，不要重复付款");
     }
@@ -344,7 +344,7 @@ public class PaymentAfterSales {
         var quote=contracts.orderStatus(tenant,order.id());
         if(quote==null)return "REVIEW";
         return switch(quote.status()) {
-            case "FULFILLED" -> "FULFILLED";
+            case "FULFILLED","CREDITED" -> "FULFILLED";
             case "SCHEDULED" -> "SCHEDULED";
             case "CANCEL_REQUESTED","REFUNDED" -> quote.status();
             case "REVIEW_REQUIRED","BLOCKED_CAPACITY" -> "REVIEW";

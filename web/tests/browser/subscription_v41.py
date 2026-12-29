@@ -33,7 +33,7 @@ EXPECTED={
     70:'886,101',71:'专业版',72:'确认套餐变更',73:'付款码已过期',74:'待结算，未扣分',75:'¥1,599.00',76:'¥5,999.00',77:'购买 28,800 积分',78:'剩余 04:',
     79:'暂时无法显示付款码',80:'暂时无法显示付款码',81:'支付成功',82:'支付宝暂不可用',83:'请使用支付宝扫码支付',
     84:'原订单号：existing',85:'原订单号：existing',86:'订单已关闭',
-    87:'积分消耗记录',88:'积分消耗记录',89:'抵扣成功'
+    87:'积分消耗记录',88:'积分消耗记录',89:'抵扣成功',90:'¥18,390.80'
 }
 NOW = "2026-12-20T01:00:00Z"
 END = "2031-01-20T01:00:00Z"
@@ -145,6 +145,10 @@ def fixture(p, req, scene, mode):
     if p.endswith('/subscription'):return dict(hasPaidSubscription=active,planName=plan['name'],planCode=code if active else None,
         remainingDays=7 if scene==23 else 21,periodStart=NOW,periodEnd=END,status='ACTIVE' if active else 'NONE')
     if p.endswith('/contracts/catalog'):return plans
+    if scene==90 and p.endswith(('/contracts','/contracts/refresh')):
+        return dict(renewalCreditable=True,
+                    current=dict(sku=plan,term='MONTH',startsAt=NOW,endsAt=END,monthsGranted=1,status='ACTIVE',id='c'),
+                    next=dict(sku=plan,term='MONTH',startsAt=END,endsAt='2031-02-20T01:00:00Z',monthsGranted=0,status='SCHEDULED',id='renewal',scheduledChange=True))
     if p.endswith(('/contracts','/contracts/refresh')):return dict(trialEligible=not active,workspaceSeries=plan['series'],
         current=dict(sku=plan,term='TRIAL' if code=='P0' else 'YEAR' if scene==89 else 'MONTH',startsAt=NOW,endsAt=END,monthsGranted=1,status='ACTIVE',id='c') if active else None)
     if p.endswith('/orders/pending'):return None
@@ -152,6 +156,12 @@ def fixture(p, req, scene, mode):
         q=req.post_data_json
         target=next(x for x in plans if x['code']==q['planCode'])
         mode['price']=target['yearFen' if q['term']=='YEAR' else 'monthFen']
+        if scene==90:
+            mode['price']=1839080
+            return dict(id='offer',sku=target,term=q['term'],action='SWITCH',amountFen=1839080,bonusPoints=0,
+                        conversion=dict(creditFen=199900,unusedMonths=1,extraMonths=0,remainderFen=0,monthlyFen=169915,priceFen=2038980,
+                                        renewal=dict(orderId='renewal',version=1,months=1,creditFen=199900)),
+                        expiresAt=END,status='QUOTE')
         if scene==89:
             mode['price']=0
             return dict(id='offer',sku=target,term=q['term'],action='SWITCH',amountFen=0,bonusPoints=0,
@@ -453,6 +463,14 @@ def run(browser,n,cancel_after_issue=False):
             with page.expect_request(lambda req:'/invoices/applications?' in req.url) as reset:
                 app.get_by_text('重置',exact=True).click()
             assert 'status=' not in reset.value.url and 'search=' not in reset.value.url
+        if n==90:
+            page.locator('.subscription-selectors').get_by_text('包年',exact=True).click()
+            click('选择专业版')
+            facts=page.locator('.cashier-facts').inner_text()
+            assert all(t in facts for t in ('续费折抵','¥1,999.00','合计折抵','原有积分有效期不变'))
+            assert '不再单独生效' in page.locator('.cashier-notice').inner_text()
+            assert page.locator('.cashier-amount').inner_text()=='¥18,390.80'
+            assert not any(p.endswith(('/checkout','/prepare')) for p in calls)
         if n==89:
             click('选择入门版')
             items=page.locator('.retention-picker input[type=checkbox]')
