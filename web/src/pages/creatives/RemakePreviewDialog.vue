@@ -54,11 +54,14 @@
     <AssetSubscriptionDialog v-model="offerOpen" feature="remake" />
     <el-dialog v-model="exampleOpen" append-to-body align-center destroy-on-close
       class="remake-preview-detail" modal-class="remake-preview-mask"
-      title="蜜桃气泡水 · 复刻示意" width="min(530px, calc(100vw - 28px))">
+      title="蜜桃气泡水 · 复刻示意" width="min(412px, calc(100vw - 28px))">
+      <template #header="{ titleId }">
+        <h2 :id="titleId" class="example-heading"><AssetIcon name="sparkle" />蜜桃气泡水 · 复刻示意</h2>
+      </template>
       <div class="example-detail">
-        <WelcomePreview kind="drink" expanded />
-        <p>借鉴柠檬饮料的冰块、果片与气泡飞溅构图，突出蜜桃气泡水的清爽口感。图片为设计示意。</p>
-        <button type="button" @click="exampleOpen = false">返回</button>
+        <p>借鉴参考创意的冰块与气泡构图，突出目标饮料的清爽口感。</p>
+        <WelcomePreview kind="drink" strip />
+        <button type="button" @click="exampleOpen = false">返回复刻流程</button>
       </div>
     </el-dialog>
   </el-dialog>
@@ -106,7 +109,8 @@ function useSample() {
   min-height: 0; overflow: auto; font-size: 13px; line-height: 21px; color: var(--secondary);
 }
 :global(.remake-preview-detail .el-dialog__header) { margin: 0; padding: 21px 46px 15px 21px; }
-:global(.remake-preview-detail .el-dialog__title) { color: var(--ink); font-size: 16px; font-weight: 700; line-height: 24px; }
+.example-heading { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--ink); font-size: 16px; font-weight: 700; line-height: 24px; }
+.example-heading svg { flex: none; box-sizing: border-box; width: 36px; height: 36px; padding: 7px; border-radius: 11px; color: #8944fa; background: #f3ebff; }
 .workspace { padding: 16px 21px 21px; background: #f7f8ff; }
 h3, p, ol { margin: 0; }
 h3 { color: var(--ink); font-size: 14px; font-weight: 700; line-height: 22px; }
@@ -144,9 +148,9 @@ ol + h3 + p { margin: 15px 0 11px; }
 .example { display: block; width: 100%; margin: 14px 0; padding-bottom: 13px; border-bottom: 1px solid var(--border); color: var(--secondary); font-weight: 400; cursor: zoom-in; }
 .example + h3 { margin-bottom: 2px; }
 .note { margin-top: 12px; }
-.example-detail { padding: 0 21px 21px; text-align: center; }
-.example-detail p { margin: 14px 0 18px; text-wrap: balance; }
-.example-detail button { min-width: 110px; border: 1px solid var(--accent); border-radius: 8px; line-height: 34px; }
+.example-detail { padding: 0 21px 21px; }
+.example-detail p { margin-bottom: 14px; }
+.example-detail button { display: block; margin: 13px 0 0 auto; padding: 0 15px; color: #404667; border: 1px solid var(--border); border-radius: 8px; line-height: 34px; }
 @media (max-width: 740px) {
   .workspace { padding: 12px; }
   .upload > span { padding: 0 5px; text-wrap: balance; }

@@ -37,7 +37,7 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
                              dict(awemeId="shop", name="已选抖音号", isPrimary=False)])]
     if path.endswith("/creative/library"):
         return dict(items=[], tabCounts=dict(video=0, image=0, carousel=0),
-                    statusCounts=dict(all=0), pageInfo=dict(page=1, total=0), qianchuanBound=True)
+                    statusCounts=dict(all=0, used=0, unused=0, reviewing=0, rejected=0), pageInfo=dict(page=1, total=0), qianchuanBound=True)
     if path.endswith("/products"):
         params = parse_qs(urlparse(request.url).query)
         assert params["accountId"] == ["binding"] and params["awemeId"] == ["shop"], params
@@ -113,10 +113,19 @@ def check_preview(page, width, expired):
     assert preview.locator(".el-dialog__body").evaluate("el => el.scrollWidth <= el.clientWidth")
     preview.get_by_role("button", name="查看复刻示例").click()
     expect(example).to_contain_text("蜜桃气泡水 · 复刻示意")
-    expect(example.locator(".photo")).to_have_count(3)
+    expect(example).to_contain_text("借鉴参考创意的冰块与气泡构图，突出目标饮料的清爽口感。")
+    expect(example.locator(".strip .photo")).to_have_text(["参考创意", "目标商品", "复刻示意"])
+    assert example.bounding_box()["width"] <= min(412, width - 28)
+    assert example.locator(".el-dialog__body").evaluate("el => el.scrollWidth <= el.clientWidth")
     page.screenshot(path=OUT / f"example-{width}.png", animations="disabled")
-    example.get_by_role("button", name="返回").click()
+    example.get_by_role("button", name="返回复刻流程", exact=True).click()
     expect(example).not_to_be_visible()
+    expect(preview).to_be_visible()
+    preview.get_by_role("button", name="放大查看蜜桃气泡水复刻示例").click()
+    expect(example).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(example).not_to_be_visible()
+    expect(preview.get_by_role("button", name="下一步")).to_be_disabled()
     for action in ("选用示例视频", "从素材库选择", "粘贴链接", "点击选择或拖入参考视频", "2 选择目标商品", "3 确认生成"):
         preview.get_by_role("button", name=action).click()
         expect(detail).to_contain_text("开通服务套餐，继续爆款复刻")
@@ -174,6 +183,8 @@ def check(browser, width, height, preserve=False, card=False,
                 data.update(subscriptionStatus="NONE" if preview == "new" else "ACTIVE", periodEnd="2021-01-01")
             if preview == "new" and path.endswith("/oauth/accounts"):
                 data = []
+            if preview == "new" and path.endswith("/creative/library"):
+                data["qianchuanBound"] = False
             if preview and path.endswith("/subscription"):
                 data = dict(hasPaidSubscription=False, status="NONE")
             if preview and path.endswith("/contracts"):
@@ -207,6 +218,13 @@ def check(browser, width, height, preserve=False, card=False,
             expect(page.locator(".remake-preview-dialog").get_by_role("button", name="下一步")).to_be_disabled()
             page.get_by_role("button", name="从素材库选择").click()
             expect(page.locator(".asset-subscription-dialog")).to_contain_text("开通服务套餐，继续爆款复刻")
+            page.get_by_role("button", name="暂不开通").click()
+            expect(page.locator(".asset-subscription-dialog")).not_to_be_visible()
+            page.locator(".remake-preview-dialog .el-dialog__headerbtn").click()
+            expect(page.locator(".remake-preview-dialog")).not_to_be_visible()
+            page.get_by_role("button", name="上传素材", exact=True).click()
+            expect(page.locator(".asset-subscription-dialog")).to_contain_text("服务套餐已到期")
+            expect(page.locator("input[type=file]")).to_have_count(0)
             assert not errors and not submissions, errors
             print("Verified expiry while open", flush=True)
             return

@@ -127,23 +127,47 @@ def trial_checks(browser):
         expect(page).to_have_url('https://local.test/campaigns')
         page.goto('https://local.test/creatives')
         page.get_by_role('button', name='上传素材').click()
-        expect(page.locator('.asset-subscription-dialog')).to_contain_text('开通服务套餐，上传和管理素材')
-        page.get_by_text('暂不开通', exact=True).click()
+        renewal = state == 'SUBSCRIPTION_ENDED'
+        expect(page.locator('.asset-subscription-dialog')).to_contain_text('服务套餐已到期' if renewal else '开通服务套餐，上传和管理素材')
+        page.get_by_text('暂不续订' if renewal else '暂不开通', exact=True).click()
         page.get_by_role('button', name='爆款复刻').click()
         expect(page.locator('.remake-preview-dialog').get_by_role('button', name='下一步')).to_be_disabled()
         assert not errors and all(path.endswith('/plans/sync') and state=='ACTIVE' for _,path in writes), (errors,writes)
         page.close()
 
 def upload_checks(browser):
-    for state, width in [('new', 1280), ('expired', 320), ('paid', 1280)]:
-        page, errors, writes = setup(browser, paid=state != 'new', expired=state == 'expired')
+    for state, width in [('new', 1280), ('expired', 1280), ('expired', 320), ('paid', 1280)]:
+        renewal = state == 'expired'
+        plans = '查看续订方案' if renewal else '查看服务套餐'
+        page, errors, writes = setup(browser, paid=state != 'new', expired=renewal, unbound=state != 'paid')
         page.set_viewport_size(dict(width=width, height=800))
         page.on('filechooser', lambda _: errors.append('Unexpected file chooser'))
         page.goto('https://local.test/creatives')
         offer = page.locator('.asset-subscription-dialog')
         upload = page.get_by_role('button', name='上传素材', exact=True)
+        empty = page.locator('#asset-results .nodata')
+        expect(empty).to_contain_text('上传已有视频，或用爆款复刻为自己的商品制作新视频。')
+        if state == 'paid':
+            expect(page.locator('.asset-authorization, .authorize-account')).to_have_count(0)
+        else:
+            expect(page.locator('.authorize-account')).to_have_attribute('href', '/authorization')
+            expect(page.locator('.asset-authorization a')).to_have_attribute('href', '/authorization')
+            expect(page.locator('.asset-authorization')).to_contain_text('尚未授权千川广告账户，当前仅展示保存在拾个向的素材。')
+        if state == 'new':
+            if OUT:
+                OUT.mkdir(exist_ok=True, parents=True)
+                page.screenshot(path=OUT / f'empty-{width}.png', animations='disabled')
+            search = page.get_by_role('searchbox')
+            search.fill('筛选')
+            expect(empty).to_contain_text('没有匹配的素材')
+            search.clear()
+            expect(empty).to_contain_text('还没有视频素材')
+            page.locator('.ac-chip').nth(1).click()
+            expect(empty).to_contain_text('没有匹配的素材')
+            page.locator('.ac-chip').first.click()
         for tab, title in [('VIDEO', '上传视频'), ('IMAGE', '上传图片'), ('CAROUSEL', '上传图文')]:
             page.locator('#asset-tab-' + tab).click()
+            expect(empty.locator('.nodata__t')).to_have_text('还没有' + title[2:] + '素材')
             upload.click()
             if state == 'paid':
                 expect(page.locator('#asset-modal-title')).to_have_text(title)
@@ -151,18 +175,18 @@ def upload_checks(browser):
                 page.keyboard.press('Escape')
                 expect(page.locator('#asset-modal-title')).to_have_count(0)
                 continue
-            expect(offer.locator('h2')).to_have_text('开通服务套餐，上传和管理素材')
-            expect(offer).to_contain_text('将已有的视频、图片和图文保存到素材库，创建投放计划时可直接选用。')
+            expect(offer.locator('h2')).to_have_text('服务套餐已到期' if renewal else '开通服务套餐，上传和管理素材')
+            expect(offer).to_contain_text('续订服务后，即可继续上传素材。' if renewal else '将已有的视频、图片和图文保存到素材库，创建投放计划时可直接选用。')
             expect(offer).to_contain_text('还可使用套餐内的 AI 素材生成与爆款复刻服务。')
             expect(page.locator('input[type=file], .el-message-box')).to_have_count(0)
-            expect(offer.get_by_role('link', name='查看服务套餐')).to_have_attribute('href', '/subscription')
+            expect(offer.get_by_role('link', name=plans)).to_have_attribute('href', '/subscription')
             if tab == 'VIDEO':
                 if OUT:
                     OUT.mkdir(exist_ok=True, parents=True)
-                    page.screenshot(path=OUT / f'upload-{width}.png', animations='disabled')
+                    page.screenshot(path=OUT / f'upload-{state}-{width}.png', animations='disabled')
                 assert offer.bounding_box()['width'] <= min(412, width - 28)
                 assert offer.locator('.el-dialog__body').evaluate('el => el.scrollWidth <= el.clientWidth')
-                offer.get_by_role('button', name='暂不开通').click()
+                offer.get_by_role('button', name='暂不续订' if renewal else '暂不开通').click()
             elif tab == 'IMAGE':
                 offer.locator('.el-dialog__headerbtn').click()
             else:
@@ -172,12 +196,12 @@ def upload_checks(browser):
         assert not errors and not writes, (errors, writes)
         if state != 'paid':
             upload.click()
-            offer.get_by_role('link', name='查看服务套餐').click()
+            offer.get_by_role('link', name=plans).click()
             page.wait_for_url('https://local.test/subscription')
         page.close()
 
 
-def setup(browser, paid=True, full=False, expired=False, trial=None):
+def setup(browser, paid=True, full=False, expired=False, trial=None, unbound=False):
     role='OWNER'
     page = browser.new_page(reduced_motion="reduce", viewport={"width": 1280, "height": 900})
     page.set_default_timeout(3900)
@@ -195,7 +219,7 @@ def setup(browser, paid=True, full=False, expired=False, trial=None):
     bindings = [dict(id=f"account-{i}", account_name=f'店铺{i}', advertiser_id=str(9007199254740993+i),
                      bound_user_id=r, account_role='ADVERTISER', status='ACTIVE', authorization_status='ACTIVE',
                      authorized_at=START, binding_version=1)
-                for i, r in enumerate([role,role] if paid else [role])] if paid or trial else []
+                for i, r in enumerate([role,role] if paid else [role])] if (paid or trial) and not unbound else []
     summary = dict(name='测试服务', accountsUsed=len(bindings), accountLimit=2 if full else 10, availablePoints=32620)
     oauth = [dict(accountId=a['id'], accountName=a['account_name'], platform='QIANCHUAN', status='ACTIVE',
                   advertiserId=a['advertiser_id'], authorizedByUserId=a['bound_user_id'], awemes=[]) for a in bindings]
@@ -243,8 +267,9 @@ def setup(browser, paid=True, full=False, expired=False, trial=None):
         elif path.endswith('/notifications'):
             value = []
         elif path.endswith('/creative/library'):
-            value = dict(items=[],tabCounts=dict(video=0,image=0,carousel=0),statusCounts=dict(all=0),
-                         pageInfo=dict(page=1,total=0),qianchuanBound=True)
+            value = dict(items=[],tabCounts=dict(video=0,image=0,carousel=0),
+                         statusCounts=dict(all=0,used=0,unused=0,reviewing=0,rejected=0),
+                         pageInfo=dict(page=1,total=0),qianchuanBound=bool(bindings))
         elif path.endswith('/plans/sync'):
             value = dict(accounts=[])
         elif path.endswith('/plans'):

@@ -10,8 +10,8 @@
     <p>{{ copy.description }}</p>
     <div class="benefit"><AssetIcon name="info-line" />{{ copy.note }}</div>
     <div class="actions">
-      <button type="button" @click="open = false">暂不开通</button>
-      <router-link to="/subscription">查看服务套餐</router-link>
+      <button type="button" :class="{ renewal }" @click="open = false">{{ renewal ? '暂不续订' : '暂不开通' }}</button>
+      <router-link to="/subscription">{{ renewal ? '查看续订方案' : '查看服务套餐' }}</router-link>
     </div>
   </el-dialog>
 </template>
@@ -34,9 +34,13 @@ const offers = {
     note: '生成视频将消耗积分，提交前可查看预计用量。',
   },
 };
-const props = defineProps<{ feature: keyof typeof offers }>();
+const props = defineProps<{ feature: keyof typeof offers; renewal?: boolean }>();
 const open = defineModel<boolean>({ required: true });
-const copy = computed(() => offers[props.feature]);
+const copy = computed(() => props.renewal ? {
+  ...offers.upload,
+  title: '服务套餐已到期',
+  description: '续订服务后，即可继续上传素材。',
+} : offers[props.feature]);
 </script>
 
 <style scoped>
@@ -73,6 +77,8 @@ button, a {
 }
 a { background: var(--accent); color: #fff; border-color: transparent; }
 button:hover { background: #f6f7fc; }
+button.renewal { background: #f6f7fc; border-color: #d7daec; }
+button.renewal:hover { background: #ebeef7; }
 a:hover { background: #4348db; }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

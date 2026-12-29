@@ -1,6 +1,6 @@
 <template>
   <div class="asset-center">
-    <div class="ad-main mg-main">
+    <div class="ad-main mg-main" :class="{ 'empty-library': emptyLibrary }">
       <div class="container-page">
         <div class="mg-title">
           <div class="mg-title__l"><h1 class="mg-title__h">素材中心</h1><span class="mg-title__bar" aria-hidden="true"></span><span class="mg-title__tag"><AssetIcon name="mountain" />抖音·巨量千川</span></div>
@@ -24,7 +24,10 @@
               </div>
             </div>
             <div class="ac-batch" :data-on="picked.size > 0"><label class="check"><input class="checkbox" type="checkbox" aria-label="全选本页素材" :checked="allPicked" :indeterminate="somePicked && !allPicked" :disabled="!data.items.length || loading || deleting" @change="pickAll" /><span class="check__label">全选本页</span></label><span class="ac-batch__n">已选 <b>{{ picked.size }}</b> 项素材</span><span class="ac-batch__hint">勾选素材后即可批量删除</span><div class="ac-batch__ops"><button class="ltool__btn ltool__btn--danger" type="button" :disabled="!picked.size || loading || deleting" @click="openDelete"><AssetIcon name="trash" />批量删除</button></div></div>
-            <p v-if="!data.qianchuanBound" class="asset-notice">尚未绑定巨量千川账户，当前展示本平台素材。<router-link to="/accounts?tab=oauth">前往绑定</router-link></p>
+            <p v-if="!data.qianchuanBound" class="asset-notice asset-authorization">
+              <AssetIcon name="info-line" />
+              <span>尚未授权千川广告账户，当前仅展示保存在拾个向的素材。<router-link to="/authorization">去授权账户 →</router-link></span>
+            </p>
             <p v-if="data.platformWarning" class="asset-notice">{{ data.platformWarning }}</p>
             <p v-if="failMsg" class="asset-notice asset-notice--error" role="alert">{{ failMsg }} <button type="button" @click="reload('refresh')">重试</button></p>
             <div id="asset-results" class="ac-grid" role="tabpanel" :aria-labelledby="`asset-tab-${type}`">
@@ -33,7 +36,11 @@
                 <div v-for="n in 8" :key="n" class="asset-card-skeleton" aria-hidden="true"><div></div><span></span><span></span><span></span></div>
               </template>
               <template v-else>
-              <div v-if="!data.items.length" class="nodata" style="grid-column: 1 / -1" role="status"><span class="nodata__ic"><AssetIcon name="search" /></span><p class="nodata__t">{{ loading ? '正在加载素材' : failMsg ? '素材加载失败' : '没有匹配的素材' }}</p><p class="nodata__d">{{ loading ? '请稍候…' : '试着换个关键词或放宽筛选条件；也可以在新建计划时让拾个向按商品信息智能生成素材。' }}</p></div>
+              <div v-if="!data.items.length" class="nodata" role="status">
+                <span class="nodata__ic"><AssetIcon :name="emptyState.icon" /></span>
+                <p class="nodata__t">{{ emptyState.title }}</p>
+                <p v-if="emptyState.detail" class="nodata__d">{{ emptyState.detail }}</p>
+              </div>
               <AssetCard v-for="(item, index) in data.items" :key="item.id" :item="item" :tone="index % 8" :picked="picked.has(item.id)" :busy="loading" @pick="pickOne(item.id)" @preview="openModal('preview', item)" @detail="openModal('detail', item)" />
               </template>
             </div>
@@ -43,7 +50,7 @@
       </div>
     </div>
     <AppFooter />
-    <AssetSubscriptionDialog v-model="uploadOffer" feature="upload" />
+    <AssetSubscriptionDialog v-model="uploadOffer" feature="upload" :renewal="user.subscriptionExpired" />
     <AssetModal v-if="modal" :kind="modal" :item="current" :library-type="type" :account-id="accountId || undefined" @close="closeModal" @switch="modal = $event" @changed="reload('refresh')" />
     <AssetDeleteDialog v-if="deleteItems.length" :items="deleteItems" :busy="deleting" :error="deleteError" @close="closeDelete" @confirm="confirmDelete" />
     <VideoRemakeDialog v-if="remakeOpen && user.paidAccess" :key="remakeTask" :initial-task="remakeTask" @close="closeRemake" @saved="refreshAfterLibraryChange" />
@@ -72,7 +79,11 @@ import { uploadRows, reviewPending } from '@/features/creative/assetUploads';
 type AssetType = LibraryItemVo["type"];
 type Status = "ALL" | "USED" | "UNUSED" | "REVIEWING" | "REJECTED";
 type Modal = "upload" | "detail" | "preview";
-const tabs = [{ key: "VIDEO", label: "视频库", icon: "video", count: "video" }, { key: "IMAGE", label: "图片库", icon: "image", count: "image" }, { key: "CAROUSEL", label: "图文库", icon: "note", count: "carousel" }] as const;
+const tabs = [
+  { key: "VIDEO", label: "视频库", icon: "video", count: "video", title: "还没有视频素材", detail: "上传已有视频，或用爆款复刻为自己的商品制作新视频。" },
+  { key: "IMAGE", label: "图片库", icon: "image", count: "image", title: "还没有图片素材", detail: "上传已有图片，创建投放计划时可直接选用。" },
+  { key: "CAROUSEL", label: "图文库", icon: "note", count: "carousel", title: "还没有图文素材", detail: "上传已有图文，创建投放计划时可直接选用。" },
+] as const;
 const statuses = [{ key: "ALL", label: "全部", count: "all" }, { key: "USED", label: "已使用", count: "used" }, { key: "UNUSED", label: "未使用", count: "unused" }, { key: "REVIEWING", label: "审核中", count: "reviewing" }, { key: "REJECTED", label: "审核未通过", count: "rejected" }] as const;
 function defaultRange(days = 7): [string, string] {
   const end = new Date(), start = new Date(); start.setDate(end.getDate() - days + 1);
@@ -106,6 +117,14 @@ const queryParams = computed(() => ({ type: type.value, platform: 'QIANCHUAN', a
   from: range.value?.[0], to: range.value?.[1], status: status.value, q: q.value.trim(), page: page.value, pageSize: 8 }));
 const queryKey = computed(() => JSON.stringify(queryParams.value));
 const switching = computed(() => loading.value && displayKey.value !== queryKey.value);
+const emptyLibrary = computed(() => !data.value.qianchuanBound && tabs.every(tab => data.value.tabCounts[tab.count] === 0));
+const emptyState = computed(() => {
+  if (loading.value) return { icon: 'refresh', title: '正在加载素材', detail: '请稍候…' };
+  if (failMsg.value) return { icon: 'info-line', title: '素材加载失败', detail: '' };
+  const tab = tabs.find(t => t.key === type.value);
+  if (tab && !q.value.trim() && !range.value && status.value === 'ALL' && data.value.tabCounts[tab.count] === 0) return tab;
+  return { icon: 'search', title: '没有匹配的素材', detail: '试着换个关键词或放宽筛选条件。' };
+});
 const queryCache = new Map<string, { data: LibraryResponse; at: number }>();
 let cacheOwner = localStorage.getItem('lynx.token');
 const totalPages = computed(() => Math.max(1, Math.ceil(data.value.pageInfo.total / 8)));
@@ -227,6 +246,29 @@ onUnmounted(() => { alive = false; ++requestId; activeQuery?.abort(); queryCache
 .asset-notice { margin-top: 14px; padding: 10px 14px; border-radius: 10px; background: #f7f8fe; font-size: 13px; }
 .asset-notice a, .asset-notice button { color: #4348db; }
 .asset-notice--error { color: #e5484d; background: #fff4f4; }
+.asset-authorization {
+  display: flex; align-items: center; gap: 7px; margin-top: 12px; padding: 9px 12px;
+  color: #545b85; background: #f1f3ff; border-radius: 7px; font-size: 12px; line-height: 19px;
+}
+.asset-authorization svg { width: 16px; height: 16px; flex: none; }
+.asset-authorization a { display: inline-block; margin-left: 8px; color: #514df1; font-weight: 600; white-space: nowrap; }
+.asset-center .nodata { grid-column: 1 / -1; padding: 62px 12px; }
+.asset-center .nodata__ic { width: 48px; height: 48px; }
+@media (min-width: 1024px) {
+  .asset-center .empty-library { padding-top: 15px; }
+  .empty-library .container-page { max-width: 1008px; }
+  .empty-library .mg-title__h { font-size: 21px; }
+  .empty-library .mg-panel { margin-top: 19px; border-radius: 21px; }
+  .empty-library .mg-panel__pad { padding: 26px 34px 19px; }
+  .empty-library .ac-bar { margin-top: 18px; gap: 12px 8px; }
+  .empty-library .lsearch { width: 258px; }
+  .empty-library :is(.mg-range, .mg-ibtn, .lsearch__input, .btn-create) { height: 36px; border-radius: 8px; }
+  .empty-library .ac-chip { height: 30px; padding: 0 10px; gap: 3px; font-size: 12px; }
+  .empty-library .asset-create-actions { width: 100%; justify-content: flex-end; }
+  .empty-library .btn-create { padding: 0 16px; font-size: 13px; }
+  .empty-library .ac-batch { margin-top: 16px; padding: 10px 15px; border-radius: 11px; }
+  .empty-library .ltool__btn { height: 31px; }
+}
 .asset-control-spinner { animation:asset-spin .8s linear infinite; }
 .ac-chip__n { display:inline-grid; place-items:center; min-width:1.5ch; }
 .ac-chip__n > svg { width:12px; height:12px; }

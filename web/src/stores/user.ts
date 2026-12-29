@@ -48,6 +48,14 @@ export const useUserStore = defineStore("user", () => {
   window.addEventListener('focus', refreshClock);
   onScopeDispose(() => window.removeEventListener('focus', refreshClock));
   const paidAccess = computed(() => workspaceUseAllowed(me.value, clock.value));
+  const subscriptionExpired = computed(() => {
+    const current = me.value;
+    if (!current || paidAccess.value) return false;
+    // Free authorization has its own EXPIRED state; it is not a lapsed subscription.
+    if (current.qianchuanAccess?.status === 'SUBSCRIPTION_ENDED' || current.subscriptionStatus === 'EXPIRED') return true;
+    return (current.subscriptionStatus === 'ACTIVE' || current.subscriptionStatus === 'PENDING_DOWNGRADE')
+      && Date.parse(current.periodEnd || '') <= clock.value;
+  });
   const authorizationAccess = computed(() => {
     const auth = me.value?.qianchuanAccess;
     return paidAccess.value || auth?.status === 'ELIGIBLE' ||
@@ -150,6 +158,7 @@ export const useUserStore = defineStore("user", () => {
     demoMode,
     trialActive,
     paidAccess,
+    subscriptionExpired,
     authorizationAccess,
     authorizationHint,
     loginBySms,

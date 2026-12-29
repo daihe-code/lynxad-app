@@ -1,8 +1,8 @@
 <template>
-  <router-link v-if="campaign && scope.needsAuthorization" class="authorize-account" to="/authorization">
+  <router-link v-if="campaign ? scope.needsAuthorization : scope.ready && !scope.error && !scope.accounts.length" class="authorize-account" to="/authorization">
     <el-icon aria-hidden="true"><Plus /></el-icon>授权广告账户
   </router-link>
-  <el-tooltip v-else-if="!campaign || scope.ready" content="广告账户" :trigger="['hover', 'focus']" :show-after="200" placement="bottom">
+  <el-tooltip v-else-if="scope.ready" content="广告账户" :trigger="['hover', 'focus']" :show-after="200" placement="bottom">
     <span class="campaign-account-trigger" :class="{ connected: campaign && scope.selectedAccount }">
       <el-select :model-value="scope.accountId" class="campaign-account-select" placeholder="全部广告账户" aria-label="广告账户" popper-class="campaign-dropdown campaign-account-dropdown" :fit-input-width="false" placement="bottom-end" :loading="scope.loading" :disabled="!scope.ready" @change="scope.selectAccount">
         <template v-if="scope.selectedAccount && !campaign" #prefix><span class="campaign-account-avatar campaign-account-avatar--selected" aria-hidden="true">{{ scope.selectedAccount.accountName.slice(0, 1) }}</span></template>
