@@ -112,7 +112,7 @@ public class PlanContractService {
                 if(keep!=null)throw new BizException(409,"仅降级需要选择保留的账户");
                 requireCapacity(tenant.value(),sku);
             }
-            Instant start=null,end=null,expires=now.plusSeconds(600);
+            Instant start=null,end=null,expires=now.plus(PaymentCommandService.PAYMENT_WINDOW).truncatedTo(ChronoUnit.SECONDS);
             int amount=term==Term.YEAR?sku.yearFen():sku.monthFen();
             long bonus=0;
             Integer day=null;
@@ -204,6 +204,14 @@ public class PlanContractService {
     }
 
     boolean recordReceipt(BillingOrder order,boolean afterClose) {
+        if(afterClose && order.cancellationRequestedAt()!=null) {
+            // The money is real, but this voided quote can never be fulfilled or consume an offer.
+            boolean voided=jdbc.update("""
+                    UPDATE billing_contract_quote SET status='VOID_REVIEW' WHERE id=? AND tenant_id=? AND status='AWAITING_PAYMENT'
+                    """,order.id(),order.tenantId().value())==1;
+            if(voided && offers!=null)offers.releaseVoided(order.id());
+            return voided;
+        }
         if(offers!=null&&!order.planCode().teamPlan())offers.redeem(order.id());
         return jdbc.update("""
                 UPDATE billing_contract_quote SET status=? WHERE id=? AND tenant_id=? AND status='AWAITING_PAYMENT'
@@ -242,8 +250,8 @@ public class PlanContractService {
                   AND (months_granted>0 OR status NOT IN ('SCHEDULED','BLOCKED_CAPACITY','REVIEW_REQUIRED'))
                 """,tenant.value(),id)>0)return false;
         if(jdbc.update("""
-                UPDATE billing_contract_quote SET status='REFUND_LOCKED' WHERE id=? AND tenant_id=?
-                  AND status IN ('PAYMENT_RECORDED','REVIEW_REQUIRED','BLOCKED_CAPACITY')
+                UPDATE billing_contract_quote SET status=CASE WHEN status='VOID_REVIEW' THEN 'VOID_REFUND' ELSE 'REFUND_LOCKED' END
+                  WHERE id=? AND tenant_id=? AND status IN ('PAYMENT_RECORDED','REVIEW_REQUIRED','BLOCKED_CAPACITY','VOID_REVIEW')
                 """,id,tenant.value())!=1)return false;
         jdbc.update("""
                 UPDATE billing_contract SET status='REFUND_LOCKED',next_grant_at=NULL WHERE id=? AND tenant_id=?
@@ -253,7 +261,7 @@ public class PlanContractService {
     }
 
     void markRefunded(TenantId tenant,String id) {
-        jdbc.update("UPDATE billing_contract_quote SET status='REFUNDED' WHERE id=? AND tenant_id=? AND status='REFUND_LOCKED'",id,tenant.value());
+        jdbc.update("UPDATE billing_contract_quote SET status='REFUNDED' WHERE id=? AND tenant_id=? AND status IN ('REFUND_LOCKED','VOID_REFUND')",id,tenant.value());
         jdbc.update("UPDATE billing_contract SET status='REFUNDED' WHERE id=? AND tenant_id=? AND status='REFUND_LOCKED'",id,tenant.value());
     }
 

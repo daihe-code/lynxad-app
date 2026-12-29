@@ -34,7 +34,7 @@ public class ExpiredCheckoutWorker {
     @jakarta.annotation.PreDestroy
     void shutdown() { cancellations.shutdown(); }
 
-    // The database flag is the durable queue. Only wake the worker once the order lock is released.
+    // A closed order with an unfinished payment is durable. Wake only after commit.
     @TransactionalEventListener
     public void onCancellation(PaymentCommandService.CancellationRequested event) {
         try {
@@ -53,13 +53,19 @@ public class ExpiredCheckoutWorker {
                 JOIN sys_tenant t ON t.id=o.tenant_id AND t.status='ACTIVE'
                 LEFT JOIN billing_contract_quote q ON q.tenant_id=o.tenant_id AND q.id=o.id
                 LEFT JOIN billing_checkout c ON c.tenant_id=o.tenant_id AND c.order_id=o.id
-                WHERE o.status='PENDING_PAY' AND o.paid_at IS NULL AND o.id>?
-                  AND (o.cancellation_requested_at IS NOT NULL OR (
-                    o.type<>'POINT_RECHARGE' AND q.status='AWAITING_PAYMENT' AND q.expires_at<=?
-                    AND (c.expires_at<=? OR (c.order_id IS NULL AND NOT EXISTS
-                        (SELECT 1 FROM billing_payment p WHERE p.tenant_id=o.tenant_id AND p.order_id=o.id)))))
+                WHERE o.paid_at IS NULL AND o.id>? AND (
+                  (o.status='CLOSED' AND o.cancellation_requested_at IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM billing_payment p WHERE p.tenant_id=o.tenant_id AND p.order_id=o.id AND p.status='CREATED'))
+                  OR (o.status='PENDING_PAY' AND o.cancellation_requested_at IS NOT NULL)
+                  OR (o.status='PENDING_PAY' AND
+                    ((o.type='POINT_RECHARGE' AND o.created_at<=?) OR
+                     (o.type<>'POINT_RECHARGE' AND q.status='AWAITING_PAYMENT' AND q.expires_at<=?))
+                    AND (c.expires_at<=? OR (c.order_id IS NULL AND NOT EXISTS (
+                        SELECT 1 FROM billing_payment p WHERE p.tenant_id=o.tenant_id AND p.order_id=o.id))))
+                )
                 ORDER BY o.id LIMIT 20
-                """,(r,i)->new Candidate(new TenantId(r.getString(1)),r.getString(2)),cursor,now,now);
+                """,(r,i)->new Candidate(new TenantId(r.getString(1)),r.getString(2)),cursor,
+                Timestamp.from(now.toInstant().minus(PaymentCommandService.PAYMENT_WINDOW)),now,now);
         // A persistently unavailable channel must not block the next batch.
         cursor=due.size()==20 ? due.getLast().id() : "";
         due.forEach(this::reconcile);

@@ -215,6 +215,7 @@ public class PaymentAfterSales {
             if(receipt==null||receipt.refund!=null) return false;
             String state=state(tenant,order,receipt);
             if(!List.of("RECORDED","REVIEW").contains(state)||("REVIEW".equals(state)&&!manual))return false;
+            if("LATE_CLOSED".equals(receipt.kind) && order.cancellationRequestedAt()!=null)return false;
             if(retiredPurchase(order)||hasSuccessor(order)) {
                 setState(receipt.payment,"REVIEW");
                 if(contract(order))contracts.holdRecovery(tenant,id);
@@ -319,6 +320,7 @@ public class PaymentAfterSales {
                 SELECT COUNT(*) FROM billing_payment_receipt r JOIN billing_order o ON o.id=r.order_id
                   LEFT JOIN billing_contract_quote q ON q.id=o.id
                 WHERE r.tenant_id=? AND r.primary_order_id IS NOT NULL AND o.id<>?
+                  AND NOT (r.kind='LATE_CLOSED' AND o.cancellation_requested_at IS NOT NULL)
                   AND (CASE WHEN o.type='POINT_RECHARGE' THEN 1 ELSE 0 END)=?
                   AND r.status IN ('RECORDED','REVIEW','REFUND_QUEUED','REFUND_PROCESSING','REFUND_REVIEW')
                   AND (q.status IS NULL OR q.status NOT IN ('FULFILLED','CREDITED','SCHEDULED','REFUNDED'))

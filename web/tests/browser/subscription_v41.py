@@ -25,15 +25,15 @@ EXPECTED={
     32:'确认自动扣分预算',33:'原票号 BLUE-1',34:'积分到账状态待核对',35:'确认下期方案',
     36:'原订单支付信息暂不可用',37:'请使用支付宝扫码支付',
     38:'个人高阶版 · 下期报价',39:'个人服务',40:'原订单号：original',41:'套餐权益',42:'高阶版',43:'确认下期方案',
-    44:'订单已关闭',45:'订单已关闭',46:'订单已关闭',47:'支付成功',48:'订单已关闭',49:'订单已关闭',
-    50:'选择适合你的服务方案',51:'取消处理中',52:'订单已关闭',53:'确认取消',
+    44:'选择适合你的服务方案',45:'订单已关闭',46:'订单已关闭',47:'支付成功',48:'订单已关闭',49:'订单已关闭',
+    50:'选择适合你的服务方案',51:'取消处理中',52:'积分消耗记录',53:'确认取消',
     54:'关联订单：order',55:'20 秒商品视频',56:'历史测试抬头',57:'积分详情',58:'查看账单与发票',
     59:'确认套餐变更',60:'确认套餐变更',61:'个人服务',62:'当前没有自动续费',63:'生成中',64:'查看原因并重试',
     65:'查看进度',66:'增购需要有效正式订阅',67:'当前可用积分已用完',68:'订阅已到期',69:'确认到期取消',
-    70:'886,101',71:'专业版',72:'确认套餐变更',73:'付款码已过期',74:'待结算，未扣分',75:'¥1,599.00',76:'¥5,999.00',77:'购买 28,800 积分',78:'剩余 04:',
+    70:'886,101',71:'专业版',72:'确认套餐变更',73:'付款码已过期',74:'待结算，未扣分',75:'¥1,599.00',76:'¥5,999.00',77:'购买 28,800 积分',78:'请使用支付宝扫码支付',
     79:'暂时无法显示付款码',80:'暂时无法显示付款码',81:'支付成功',82:'支付宝暂不可用',83:'请使用支付宝扫码支付',
-    84:'原订单号：existing',85:'原订单号：existing',86:'订单已关闭',
-    87:'积分消耗记录',88:'积分消耗记录',89:'抵扣成功',90:'¥18,390.80',91:'支付成功',92:'订单已关闭',93:'订单已关闭',
+    84:'原订单号：existing',85:'原订单号：existing',86:'选择适合你的服务方案',
+    87:'积分消耗记录',88:'积分消耗记录',89:'抵扣成功',90:'¥18,390.80',91:'支付成功',92:'选择适合你的服务方案',93:'选择适合你的服务方案',
     94:'原订单号：original',95:'选择适合你的服务方案'
 }
 NOW = "2026-12-20T01:00:00Z"
@@ -186,8 +186,8 @@ def fixture(p, req, scene, mode):
                     startsAt=NOW,endsAt=END,
                     expiresAt=END,status='QUOTE')
     recharge = scene in (11,12,20,21,34,73,77,78)
-    if p.endswith('/points/orders'):mode['price']=(1200 if scene==12 else 360)*100
-    order=dict(orderId='order',status='PENDING_PAY',type='POINT_RECHARGE' if recharge else 'SUBSCRIPTION',
+    if p.endswith('/points/orders'):mode['price']=int(req.post_data_json['code'].split('_')[1])*100
+    order=dict(orderId='replacement' if mode.get('voided') else 'order',status='PENDING_PAY',type='POINT_RECHARGE' if recharge else 'SUBSCRIPTION',
                planCode='TOPUP_360_V41' if recharge else 'P2',payableFen=mode.get('price',0),payableYuan=mode.get('price',0)/100)
     if scene in (73,78) and p.endswith(('/check-payment','/prepare')):
         if p.endswith('/prepare') and not req.post_data_json['deferPagePay']:
@@ -195,11 +195,13 @@ def fixture(p, req, scene, mode):
             mode['deadline']=(datetime.now(timezone.utc)+timedelta(seconds=2 if mode['codes']==1 else 295)).isoformat()
         if mode.get('deadline'):order['paymentExpiresAt']=mode['deadline']
     if scene in (*PAGE_PAY,7,8,9,12,75,76,77,79,80,81,83):
-        order['paymentExpiresAt']=mode.setdefault('expires',(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat())
+        order['paymentExpiresAt']=mode.setdefault('expires',(datetime.now(timezone.utc)+timedelta(minutes=15)).isoformat())
     if scene==81 and mode.get('loads') and p.endswith('/check-payment'):
         return dict(order,status='PAID')
     if p.endswith(('/checkout','/check-payment','/points/orders')):return order
     if scene in PAGE_PAY and p.endswith('/close'):
+        mode.update(voided=True,codes=2)
+        mode.pop('expires',None)
         return dict(order,status='CLOSED')
     if p.endswith('/prepare'):
         if scene==89:return dict(order=dict(order,status='PAID'),payment=None,confirming=False)
@@ -581,7 +583,7 @@ def run(browser,n,cancel_after_issue=False):
             page.locator('.cashier-agreement input').check()
             page.locator('.cashier-alipay a').wait_for()
             click('取消原订单')
-            page.get_by_text('原付款凭证仍待核对',exact=False).wait_for()
+            page.get_by_text('取消后可重新下单',exact=False).wait_for()
             page.get_by_role('button',name='确认取消',exact=True).wait_for()
             assert not page.locator('.cashier-alipay a').count()
             page.get_by_text('订单已关闭').wait_for()
@@ -667,6 +669,7 @@ def run(browser,n,cancel_after_issue=False):
                     page.locator('.cashier-error').wait_for()
                     assert not page.get_by_text('确认取消',exact=True).count()
                     click('核对支付结果')
+            if n in (44,86,92,93):page.locator('.cashier').wait_for(state='hidden')
             page.get_by_text(EXPECTED[n],exact=False).last.wait_for()
             assert sum(p.endswith('/close') for p in calls)==(0 if n==46 else 1)
             assert mode['saved']>=1
@@ -751,6 +754,7 @@ def run(browser,n,cancel_after_issue=False):
                 page.locator('.cashier-code iframe').wait_for()
                 assert_complete_qr(page)
                 assert mode['prepare']==[False,False]
+                assert page.locator('.cashier-code [role=timer] b').inner_text().startswith('04:')
             assert sum(p.endswith('/points/orders') for p in calls)==1
         if n==25:
             click('管理订阅')
@@ -819,26 +823,33 @@ def run(browser,n,cancel_after_issue=False):
         if n==37:page.locator('.cashier-code img').wait_for()
         if n in (7,8,9,12,75,76,77):page.locator('.cashier-code iframe').wait_for()
         if n in PAGE_PAY:
+            timer=page.locator('.cashier-code [role=timer] b')
+            assert timer.inner_text().startswith(('15:', '14:'))
             if cancel_after_issue:
                 checks=sum(p.endswith('/check-payment') for p in calls)
                 click('取消原订单')
                 click('确认取消')
-                page.get_by_text('订单已关闭',exact=True).wait_for()
+                page.locator('.cashier').wait_for(state='hidden')
                 assert mode['prepare']==[False]
                 assert sum(p.endswith('/check-payment') for p in calls)==checks
                 assert not page.get_by_text('取消处理中',exact=True).count()
                 assert not page.locator('.account-pending-order, .cashier-alipay').count()
                 expected='/points/orders/order/close' if n==11 else '/billing/orders/order/close'
                 assert [p.endswith(expected) for p in calls if p.endswith('/close')]==[True]
-                page.get_by_role('button',name='关闭',exact=True).last.click()
-                page.locator('.cashier').wait_for(state='hidden')
                 if n==11:
                     page.locator('.subscription-page-links').get_by_role('button',name='增购积分',exact=True).click()
+                    page.locator('.options .el-radio').first.click()
                 else:
-                    page.locator('[data-plan='+product[n]+'] button').click()
+                    page.locator('[data-plan='+('P1' if n==6 else product[n])+'] button').click()
                 page.locator('.cashier-agreement input').wait_for()
                 assert not page.locator('.cashier-agreement input').is_checked()
                 assert mode['prepare']==[False]
+                if n in (6,11):
+                    page.locator('.cashier-agreement input').check()
+                    page.locator('.cashier-code iframe').wait_for()
+                    assert mode['prepare']==[False,False] and mode['price']==(12000 if n==11 else 79900)
+                    assert '/replacement/prepare' in next(p for p in reversed(calls) if p.endswith('/prepare'))
+                    assert sum(p.endswith('/orders/order/check-payment') for p in calls)==checks
             else:
                 assert len(page.context.pages)==1 and mode['loads']==1
                 assert page.locator('.cashier-code iframe').get_attribute('src')==mode['frame']
@@ -848,7 +859,8 @@ def run(browser,n,cancel_after_issue=False):
                 popup.value.close()
                 click('核对支付结果')
                 assert mode['prepare']==[False]
-            if sum(p.endswith(('/checkout','/points/orders')) for p in calls)!=1:errors.append('duplicate order')
+            expected_orders=2 if cancel_after_issue and n in (6,11) else 1
+            if sum(p.endswith(('/checkout','/points/orders')) for p in calls)!=expected_orders:errors.append('unexpected order count')
         if n==36 and page.locator('.cashier-alipay a').count():errors.append('untrusted gateway')
         page.wait_for_timeout(360)
     except Exception as e:errors.append(str(e)[:96])

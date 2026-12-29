@@ -39,6 +39,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class PaymentCommandService {
 
+    static final java.time.Duration PAYMENT_WINDOW=java.time.Duration.ofMinutes(15);
+
     private static final DateTimeFormatter CHECKOUT_TIME = DateTimeFormatter.ofPattern("M月d日 HH:mm:ss")
             .withZone(ZoneId.of("Asia/Shanghai"));
 
@@ -242,6 +244,7 @@ public class PaymentCommandService {
         requirePersonalProduct(order);
         var evidence=checkoutRules.evidence(order,agreement);
         var existingCashier=cashier(order);
+        if(expireOrder(order,existingCashier))return checkoutView(order,null,null,false);
         if(existingCashier!=null && evidence.rules()!=null && billingJdbc.queryForObject("""
                 SELECT COUNT(*) FROM billing_checkout WHERE order_id=? AND tenant_id=? AND rules_digest=? AND quote_digest=?
                 """,Integer.class,id,tenant.value(),evidence.rules(),evidence.quote())!=1)
@@ -268,7 +271,7 @@ public class PaymentCommandService {
             String nonce=channel==PayChannel.MOCK?mockPaymentAdapter.expectedNonce(paymentId,order.payableFen(),tenant.value()):null;
             payment=new BillingPayment(paymentId,tenant,id,channel,PaymentStatus.CREATED,order.payableFen(),null,nonce,now,null);
             mode=checkoutMode(channel,deferPagePay);
-            expires=checkoutExpiry(order,channel,now);
+            expires=checkoutExpiry(order,now);
             paymentRepository.save(payment);
         } else {
             mode=switch(payment.channel()) { case ALIPAY -> "LEGACY_ALI"; case WECHAT -> "LEGACY_WX"; default -> "NATIVE"; };
@@ -288,15 +291,15 @@ public class PaymentCommandService {
         return deferPagePay ? "ALIPAY_READY" : "ALIPAY_PAGE";
     }
 
-    private Instant checkoutExpiry(BillingOrder order,PayChannel channel,Instant now) {
+    private Instant checkoutExpiry(BillingOrder order,Instant now) {
         // Only new attempts use this window. Resume an issued link with its persisted deadline.
-        var expires=now.plus(channel==PayChannel.ALIPAY ? 5 : 30,java.time.temporal.ChronoUnit.MINUTES);
+        var expires=order.createdAt().plus(PAYMENT_WINDOW).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
         if(contractOrder(order)) {
             var quote=contracts.orderStatus(order.tenantId(),order.id());
-            if(quote==null||!quote.expiresAt().isAfter(now.plusSeconds(65)))
-                throw new BizException(409,"原报价即将过期，请先处理未付款订单再重新报价");
+            if(quote==null)throw new BizException(409,"原报价已失效，请重新报价");
             if(quote.expiresAt().isBefore(expires))expires=quote.expiresAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
         }
+        if(!expires.isAfter(now.plusSeconds(65)))throw new BizException(409,"订单即将到期，请取消后重新下单");
         return expires;
     }
 
@@ -309,7 +312,7 @@ public class PaymentCommandService {
         boolean expired=cashier.expires!=null&&!cashier.expires.isAfter(Instant.now());
         if(!expired&&progress!=ChannelProgress.ATTEMPT_CLOSED)return null;
         requirePayable(order); // In particular, do not extend an expired subscription quote.
-        Instant now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS),expires=checkoutExpiry(order,payment.channel(),now);
+        Instant now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS),expires=checkoutExpiry(order,now);
         if(progress!=ChannelProgress.ATTEMPT_CLOSED) {
             if(channelClose(payment))markAttemptClosed(payment);
             else {
@@ -527,14 +530,18 @@ public class PaymentCommandService {
         if (contractOrder(order)) contracts.verifyPaymentOrder(order);
     }
 
-    // A top-up has a renewable payment attempt, not a subscription quote deadline.
-    private boolean expireSubscription(BillingOrder order,Cashier cashier) {
-        if(!contractOrder(order) || order.status()!=OrderStatus.PENDING_PAY) return false;
+    private boolean expireOrder(BillingOrder order,Cashier cashier) {
+        if(order.status()!=OrderStatus.PENDING_PAY) return false;
         var now=Instant.now();
         if(cashier!=null && (cashier.expires==null || cashier.expires.isAfter(now))) return false;
-        var quote=contracts.orderStatus(order.tenantId(),order.id());
-        if(quote==null || !"AWAITING_PAYMENT".equals(quote.status()) || quote.expiresAt().isAfter(now)
-                || quote.amountFen()!=order.payableFen()) return false;
+        if(order.type()==OrderType.POINT_RECHARGE) {
+            if(order.createdAt().plus(PAYMENT_WINDOW).truncatedTo(java.time.temporal.ChronoUnit.SECONDS).isAfter(now))return false;
+        } else {
+            if(!contractOrder(order))return false;
+            var quote=contracts.orderStatus(order.tenantId(),order.id());
+            if(quote==null || !"AWAITING_PAYMENT".equals(quote.status()) || quote.expiresAt().isAfter(now)
+                    || quote.amountFen()!=order.payableFen()) return false;
+        }
         if(cashier!=null) {
             // Recheck the current attempt under the same locks as an explicit cancellation and a callback.
             closeCashier(order,cashier);
@@ -547,15 +554,55 @@ public class PaymentCommandService {
         return true;
     }
 
-    @Transactional
+    private record VoidedAttempt(BillingPayment payment,Instant expires) {}
+
     void reconcileCheckout(TenantId tenant,String id) {
-        if(!foundation.lockForDispatch(tenant.value()))return;
-        orderRepository.findByIdForUpdate(tenant,id)
-                .filter(o -> o.status()==OrderStatus.PENDING_PAY)
-                .ifPresent(o -> {
-                    if(o.cancellationRequested())cancelPending(o);
-                    else expireSubscription(o,cashier(o));
-                });
+        var attempt=checkoutTx.execute(tx -> {
+            if(!foundation.lockForDispatch(tenant.value()))return null;
+            var order=orderRepository.findByIdForUpdate(tenant,id).orElse(null);
+            if(order==null || order.status()==OrderStatus.PAID)return null;
+            if(order.cancellationRequested())cancelPending(order); // Pre-cutover requests.
+            else if(order.status()==OrderStatus.PENDING_PAY)expireOrder(order,cashier(order));
+            else if(order.status()==OrderStatus.CLOSED && order.cancellationRequestedAt()!=null) {
+                var cashier=cashier(order);
+                var payment=validateCancellation(order,cashier);
+                if(payment!=null && payment.status()==PaymentStatus.CREATED)
+                    return new VoidedAttempt(payment,cashier==null?null:cashier.expires);
+            }
+            return null;
+        });
+        if(attempt!=null)closeVoidedAttempt(tenant,id,attempt);
+    }
+
+    // No workspace/order locks during gateway I/O. A callback can win while we wait;
+    // re-read under the settlement lock before recording either outcome.
+    private void closeVoidedAttempt(TenantId tenant,String id,VoidedAttempt attempt) {
+        var payment=attempt.payment();
+        var ali=payment.channel()==PayChannel.ALIPAY?alipay.query(payment.id()):null;
+        var wx=payment.channel()==PayChannel.WECHAT?wechat.queryPayment(payment.id()):null;
+        var now=Instant.now();
+        if(ali!=null) {
+            if(!payment.id().equals(ali.paymentId()))throw new BizException(1609,"支付单与订单不一致");
+            if(ali.status()==null)return;
+            if(ali.status()==AlipayPaymentAdapter.Status.NOT_FOUND &&
+                    (attempt.expires()==null ? !alipay.expired(payment,now) : attempt.expires().isAfter(now)))return;
+            if(ali.status()==AlipayPaymentAdapter.Status.WAITING && !channelClose(payment))return;
+        } else if(wx!=null) {
+            if(wx.state()==null || wx.state()==WechatPaymentAdapter.TradeState.USER_PAYING)return;
+            if(wx.state()==WechatPaymentAdapter.TradeState.NOT_FOUND &&
+                    (attempt.expires()==null || attempt.expires().isAfter(now)))return;
+            if(wx.state()==WechatPaymentAdapter.TradeState.OPEN && !channelClose(payment))return;
+        } else return; // Missing gateway response is not evidence of closure.
+        checkoutTx.executeWithoutResult(tx -> {
+            foundation.lockForSettlement(tenant.value());
+            var order=orderRepository.findByIdForUpdate(tenant,id).orElseThrow();
+            if(order.status()!=OrderStatus.CLOSED || order.cancellationRequestedAt()==null)return;
+            var current=paymentRepository.findById(tenant,payment.id()).orElseThrow();
+            if(current.status()!=PaymentStatus.CREATED || !current.orderId().equals(id))return;
+            if(ali!=null && ali.status()==AlipayPaymentAdapter.Status.PAID)applyAlipayTrade(order,current,ali);
+            else if(wx!=null && wx.state()==WechatPaymentAdapter.TradeState.PAID)applyWechatTrade(order,current,wx);
+            else markAttemptClosed(current);
+        });
     }
 
     @Transactional
@@ -567,7 +614,7 @@ public class PaymentCommandService {
         if (order.status() == OrderStatus.PENDING_PAY) {
             var cashier=cashier(order);
             if(order.cancellationRequested())return cancelPending(order);
-            if(expireSubscription(order,cashier))return OrderView.from(order);
+            if(expireOrder(order,cashier))return OrderView.from(order);
             if(cashier!=null) {
                 var payment=cashierPayment(order,cashier);
                 var progress=inspectCheckout(order,payment,cashier);
@@ -620,9 +667,12 @@ public class PaymentCommandService {
                     // No external credential. Retain the legacy conflict and receipt checks.
                     return cancelPending(order);
                 } else {
+                    // Release the business slot and any unredeemed offer now. The payment ID
+                    // remains durable for background close and for any late, verified receipt.
+                    order.close();
                     orderRepository.save(order);
                     events.publishEvent(new CancellationRequested(tenant, id));
-                    return OrderView.from(order, cashier == null ? null : cashier.expires);
+                    return OrderView.from(order);
                 }
             }
             return OrderView.from(order);
@@ -862,7 +912,8 @@ public class PaymentCommandService {
             return;
         }
         if (order.status() == OrderStatus.PAID) return;
-        boolean paidAfterClose=order.status()==OrderStatus.CLOSED&&contractOrder(order);
+        boolean voided=order.status()==OrderStatus.CLOSED&&order.cancellationRequestedAt()!=null;
+        boolean paidAfterClose=order.status()==OrderStatus.CLOSED&&(contractOrder(order)||voided);
         if (order.status() != OrderStatus.PENDING_PAY&&!paidAfterClose) {
             throw new BizException(1603, "订单已关闭，请核对支付结果");
         }
@@ -878,6 +929,7 @@ public class PaymentCommandService {
             billingJdbc.update("UPDATE workspace_termination SET reviewed_at=NULL,review_reference=NULL WHERE tenant_id=?",order.tenantId().value());
             return;
         }
+        if(voided)return; // No automatic delivery even without the after-sales adapter.
         if(contractOrder(order)) {
             contracts.paymentRecorded(order,paidAfterClose);  // Never let a fulfillment retry re-charge the customer.
             return;

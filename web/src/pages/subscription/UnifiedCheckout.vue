@@ -64,7 +64,7 @@
           <template v-if="submittingCancel">正在提交取消请求…</template>
           <template v-else-if="busy">正在核对原订单…</template>
           <template v-else-if="!checked">请先核对原订单状态。</template>
-          <template v-else>{{ order?.cancellationNotice ? '原付款凭证仍待核对。确认取消后，系统会持续核对并自动关单，已付款订单不会取消。' : '取消前会再次核对渠道。已收款的订单不会被取消。' }}</template>
+          <template v-else>取消后可重新下单，请勿再使用原付款码或付款链接。</template>
         </div>
         <div v-else-if="phase==='confirming'" class="cashier-info" role="status">渠道正在确认付款，请勿重复支付。</div>
         <div v-else-if="active() && (frameUrl || qr) && !expired" ref="codeArea" class="cashier-code">
@@ -74,12 +74,13 @@
               sandbox="allow-scripts allow-forms allow-same-origin" />
           </div>
           <img v-else :src="qr" width="188" height="188" alt="支付宝付款码" />
-          <p>请使用支付宝扫码支付<span v-if="countdown"> · 剩余 <b>{{ countdown }}</b></span></p>
+          <p>请使用支付宝扫码支付<span v-if="countdown" role="timer" class="cashier-countdown" :class="{urgent: countdown.startsWith('00:')}">剩余 <b>{{ countdown }}</b></span></p>
           <a v-if="alipayPage" :href="alipayPage" target="_blank" rel="noopener noreferrer">无法扫码？去支付宝付款</a>
           <a v-if="mobileAlipay" :href="mobileAlipay" target="_blank" rel="noopener noreferrer">在支付宝中打开</a>
         </div>
         <div v-else-if="alipayPage && !expired" class="cashier-info cashier-alipay">
           <small>暂时无法显示付款码，请使用原订单继续付款</small>
+          <span v-if="countdown" role="timer" class="cashier-countdown" :class="{urgent: countdown.startsWith('00:')}">剩余 <b>{{ countdown }}</b></span>
           <a class="cashier-link btn-modal-primary" :href="alipayPage" target="_blank" rel="noopener noreferrer">去支付宝付款</a>
         </div>
         <div v-else-if="payment?.mockReady && !expired" class="cashier-info">
@@ -230,8 +231,9 @@ const expiryLabel=computed(()=>{
     timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false,
   }).format(deadline);
 });
+const alipayPage=computed(()=>active() ? alipayGatewayUrl(payment.value) : undefined);
 const countdown=ref('');
-watch([()=>frameUrl.value || qr.value,()=>order.value?.paymentExpiresAt],([code,deadline],_,onCleanup)=>{
+watch([()=>frameUrl.value || qr.value || alipayPage.value,()=>order.value?.paymentExpiresAt],([code,deadline],_,onCleanup)=>{
   countdown.value='';
   const until=Date.parse(deadline ?? '');
   if(!code || !Number.isFinite(until))return;
@@ -243,7 +245,6 @@ watch([()=>frameUrl.value || qr.value,()=>order.value?.paymentExpiresAt],([code,
   const timer=window.setInterval(tick,1000);
   onCleanup(()=>window.clearInterval(timer));
 });
-const alipayPage=computed(()=>active() ? alipayGatewayUrl(payment.value) : undefined);
 const mobileAlipay=computed(()=>{
   if(payment.value?.channel!=='ALIPAY'||!payment.value.codeUrl)return;
   try {
@@ -270,6 +271,7 @@ function clearCredential() {
 }
 function finish(next:OrderView, issued=false) {
   const wasProcessing=processing.value;
+  const cancelled=next.status==='CLOSED' && (submittingCancel.value || cancelUncertain.value);
   if(next.status!=='PENDING_PAY' || next.cancellationRequested)cancelUncertain.value=false;
   order.value=next;
   checked.value=true;
@@ -279,6 +281,7 @@ function finish(next:OrderView, issued=false) {
     clearCredential();expired.value=false;
     phase.value=next.status==='PAID'?'paid':'closed';
     emit('terminal',next);
+    if(cancelled)emit('close');
     void verifyCredit(next);
     return;
   }
@@ -500,7 +503,9 @@ onBeforeUnmount(()=>{
 .alipay-frame iframe { display:block; max-width:100%; border:0; }
 .cashier-code a { font-size:11px; }
 .cashier-code p { margin:9px 0 4px; font-size:11px; color:var(--dialog-muted); }
-.cashier-code b { color:var(--av4-brand); font-variant-numeric:tabular-nums; }
+.cashier-countdown { display:inline-flex; align-items:center; gap:5px; margin-left:8px; padding:3px 9px; font-size:12px; line-height:20px; border-radius:8px; background:var(--av4-selected); color:var(--av4-brand); }
+.cashier-countdown b { font-size:16px; font-variant-numeric:tabular-nums; }
+.cashier-countdown.urgent { color:var(--av4-danger); background:color-mix(in srgb,var(--av4-danger) 9%,var(--av4-card)); }
 .cashier-error { margin:12px 20px; color:var(--av4-danger); }
 .cashier-link { display:inline-flex; align-items:center; justify-content:center; text-decoration:none; }
 .jump-payment { display:none; }

@@ -29,11 +29,14 @@ public class PurchaseOffers {
     }
     boolean available(String actor,String tenant,String campaign,Instant now){
         if(actor==null)return false;
-        // Historical receipts count even after refund or self-closure. A paid trial is not a formal purchase.
+        // A late receipt on a voided quote never delivered an offer. Normal purchases still
+        // count after refund or self-closure. A paid trial is not a formal purchase.
         var previous=jdbc.queryForObject("""
                 SELECT COUNT(*) FROM billing_order o LEFT JOIN billing_checkout k ON k.order_id=o.id
                 LEFT JOIN billing_contract_quote q ON q.id=o.id
                 WHERE o.type<>'POINT_RECHARGE' AND o.paid_at IS NOT NULL
+                  AND NOT (o.cancellation_requested_at IS NOT NULL
+                           AND COALESCE(q.status,'') IN ('VOID_REVIEW','VOID_REFUND','REFUNDED'))
                   AND (k.actor_user_id=? OR q.buyer_id=? OR q.new_team_owner_id=? OR o.tenant_id=?
                        OR EXISTS (SELECT 1 FROM account_closure c JOIN sys_user u ON u.phone=c.closed_phone
                             WHERE c.status='COMPLETED' AND c.user_id=k.actor_user_id AND u.id=?))
@@ -72,6 +75,9 @@ public class PurchaseOffers {
                 AND (q.offer_campaign IS NULL OR (c.actor_id=q.buyer_id AND c.redeemed_at IS NULL))
                 """,String.class,tenant,id,actor);
         if(valid.isEmpty())throw new BizException(409,"购买人或优惠资格已变化，请重新报价");
+    }
+    void releaseVoided(String id){
+        jdbc.update("DELETE FROM billing_offer_claim WHERE quote_id=? AND redeemed_at IS NULL",id);
     }
     void redeem(String id){
         jdbc.update("UPDATE billing_offer_claim SET redeemed_at=? WHERE quote_id=? AND redeemed_at IS NULL",Timestamp.from(Instant.now()),id);

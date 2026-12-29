@@ -43,7 +43,7 @@ class CheckoutCancellationIT extends AbstractContainerIT {
     @Autowired ExpiredCheckoutWorker worker;
     @Autowired PointWalletService wallet;
 
-    @Test void cancellationPersistsUntilWorkerClosesTheOriginalAttempt() throws Exception {
+    @Test void replacementCanPayWhileTheOldGatewayAttemptIsUnresolved() throws Exception {
         var owner=fixture("13900009758");
         var other=fixture("13900009759");
         String id=checkout(owner,quote(owner,"P3","MONTH"));
@@ -60,11 +60,15 @@ class CheckoutCancellationIT extends AbstractContainerIT {
         String close=BASE+"/orders/"+id+"/close";
         assertEquals(1604,request(post(close),other.token,Map.of()).path("code").asInt());
         assertFalse(ok(request(get(BASE+"/orders/pending"),owner.token,null)).path("cancellationRequested").asBoolean());
-        assertTrue(ok(request(post(close),owner.token,Map.of())).path("cancellationRequested").asBoolean());
+        assertEquals("CLOSED",ok(request(post(close),owner.token,Map.of())).path("status").asText());
         verify(alipay,timeout(5000)).query(attempt); // No browser check or scheduled tick is needed.
-        assertTrue(ok(request(get(BASE+"/orders/pending"),owner.token,null)).path("cancellationRequested").asBoolean());
+        assertFalse(ok(request(get(BASE+"/orders/pending"),owner.token,null)).hasNonNull("orderId"));
         assertFalse(ok(request(post(prepare),owner.token,consent)).hasNonNull("payment"));
-        assertEquals("CANCEL_PENDING",ok(request(get(BASE+"/bills/history"),owner.token,null)).at("/items/0/status").asText());
+        assertEquals("CLOSED",ok(request(get(BASE+"/bills/history"),owner.token,null)).at("/items/0/status").asText());
+        var replacement=checkout(owner,quote(owner,"P2","MONTH"));
+        assertNotEquals(id,replacement);
+        assertTrue(ok(request(post(BASE+"/checkout/orders/"+replacement+"/prepare"),owner.token,consent)).hasNonNull("payment"));
+        verify(alipay,times(1)).query(attempt);
         worker.tick();
         verify(alipay,never()).close(anyString());
         when(alipay.query(attempt)).thenReturn(new AlipayPaymentAdapter.Trade(attempt,Status.WAITING,null,null));
@@ -73,10 +77,10 @@ class CheckoutCancellationIT extends AbstractContainerIT {
         worker.tick();
         verify(alipay).close(attempt);
         assertEquals("CLOSED",ok(request(post(close),owner.token,Map.of())).path("status").asText());
-        assertNotEquals(id,checkout(owner,quote(owner,"P2","MONTH")));
+        assertEquals(replacement,ok(request(get(BASE+"/orders/pending"),owner.token,null)).path("orderId").asText());
     }
 
-    @Test void topUpTimeoutIsRetriedWithoutQuoteAndConcurrentPaymentWins() throws Exception {
+    @Test void voidedTopUpIsReconciledWithoutCreditingOrBlockingTheReplacement() throws Exception {
         var f=fixture("13900009760");
         var rules=ok(request(get(BASE+"/checkout/rules"),f.token,null));
         var consent=Map.of("version",rules.path("version").asText()+":"+rules.path("digest").asText());
@@ -94,16 +98,20 @@ class CheckoutCancellationIT extends AbstractContainerIT {
         when(alipay.query(attempt)).thenThrow(new com.lynx.ad.common.exception.BizException(1610,"查询超时"))
                 .thenReturn(new AlipayPaymentAdapter.Trade(attempt,Status.PAID,"cancel-race-"+attempt,12000));
         String close=BASE+"/points/orders/"+id+"/close";
-        assertTrue(ok(request(post(close),f.token,null)).path("cancellationRequested").asBoolean());
+        assertEquals("CLOSED",ok(request(post(close),f.token,null)).path("status").asText());
         verify(alipay,timeout(5000)).query(attempt);
-        assertTrue(ok(request(get(BASE+"/points/orders/pending"),f.token,null)).path("cancellationRequested").asBoolean());
+        assertFalse(ok(request(get(BASE+"/points/orders/pending"),f.token,null)).hasNonNull("orderId"));
+        var replacement=ok(request(post(BASE+"/points/orders").header("Idempotency-Key","replacement-recharge"),
+                f.token,Map.of("code","TOPUP_360_V41"))).path("orderId").asText();
         worker.tick();
         worker.tick();
         var paid=ok(request(post(close),f.token,null));
         assertEquals("PAID",paid.path("status").asText());
         assertFalse(paid.path("cancellationRequested").asBoolean());
         verify(alipay,never()).close(attempt);
-        assertEquals(initial+9600,wallet.balance(f.tenant.value()).available().longValueExact());
+        assertEquals(initial,wallet.balance(f.tenant.value()).available().longValueExact());
+        assertEquals("REVIEW",ok(request(post(BASE+"/orders/"+id+"/after-sales/reconcile"),f.token,null)).path("fulfillment").asText());
+        assertTrue(ok(request(post(BASE+"/checkout/orders/"+replacement+"/prepare"),f.token,consent)).hasNonNull("payment"));
     }
 
     private record Fixture(TenantId tenant,String token){}

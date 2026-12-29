@@ -36,7 +36,7 @@ class AlipayPageCheckoutTest {
     private final TenantId tenant = new TenantId("workspace");
     private final String id = UUID.randomUUID().toString();
     private final String attempt = "ali_" + id.replace("-", "");
-    private final Instant deadline = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusSeconds(500);
+    private final Instant deadline = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusSeconds(1100);
     private final OrderRepository orders = mock(OrderRepository.class);
     private final PaymentRepository payments = mock(PaymentRepository.class);
     private final WorkspaceAccess access = mock(WorkspaceAccess.class);
@@ -88,12 +88,16 @@ class AlipayPageCheckoutTest {
     }
 
     private void configure(String action) {
+        configure(action, Instant.now().truncatedTo(ChronoUnit.SECONDS));
+    }
+
+    private void configure(String action, Instant created) {
         boolean topUp = action.equals("TOPUP");
         OrderType type = topUp ? OrderType.POINT_RECHARGE
                 : action.equals("UPGRADE") ? OrderType.UPGRADE : OrderType.FIRST_SUBSCRIBE;
         int amount = topUp ? 12000 : 79900;
         var order = new BillingOrder(id, tenant, PlanCode.P1, null, type, OrderStatus.PENDING_PAY,
-                amount, amount, null, Instant.now(), null);
+                amount, amount, null, created, null);
         when(orders.findByIdForUpdate(tenant,id)).thenReturn(Optional.of(order));
         if (topUp) {
             db.update("INSERT INTO workspace_point_order VALUES (?,?, 'TOPUP_120_V41',9600,12,?)",
@@ -152,8 +156,8 @@ class AlipayPageCheckoutTest {
         when(alipay.query(attempt)).thenReturn(new AlipayPaymentAdapter.Trade(attempt,Status.WAITING,null,null));
         when(alipay.close(attempt)).thenReturn(true);
         clearInvocations(alipay);
-        assertTrue(service.requestCancellation(tenant,id,recharge).cancellationRequested());
-        assertTrue(service.requestCancellation(tenant,id,recharge).cancellationRequested());
+        assertEquals("CLOSED",service.requestCancellation(tenant,id,recharge).status());
+        assertEquals("CLOSED",service.requestCancellation(tenant,id,recharge).status());
         verifyNoInteractions(alipay);
         verify(events).publishEvent(new PaymentCommandService.CancellationRequested(tenant,id));
         reconcile();
@@ -186,15 +190,16 @@ class AlipayPageCheckoutTest {
             assertTrue(signing.await(5,TimeUnit.SECONDS));
             var cancel=pool.submit(()->service.requestCancellation(tenant,id,true));
             assertEquals(attempt,pay.get(8,TimeUnit.SECONDS).payment().paymentId());
-            assertTrue(cancel.get(8,TimeUnit.SECONDS).cancellationRequested());
+            assertEquals("CLOSED",cancel.get(8,TimeUnit.SECONDS).status());
         }
         assertNull(service.prepareCheckout(tenant,id,agreement,false).payment());
         when(alipay.query(attempt)).thenReturn(new AlipayPaymentAdapter.Trade(attempt,Status.PAID,"race",12000));
+        reconcile();
         assertEquals("PAID",service.check(tenant,id).status());
         assertEquals("PAID",service.requestCancellation(tenant,id,true).status());
         verify(alipay).checkoutUrl(any(),anyString(),eq(true),any(Instant.class));
         verify(alipay,never()).close(anyString());
-        verify(points).settle(any());
+        verify(points,never()).settle(any());
     }
 
     @Test
@@ -232,8 +237,8 @@ class AlipayPageCheckoutTest {
         var retry = service.prepareCheckout(tenant,id,agreement);
         assertEquals(first.payment(),retry.payment());
         assertEquals(first.order().paymentExpiresAt(),retry.order().paymentExpiresAt());
-        var created=payments.findById(tenant,attempt).orElseThrow().createdAt();
-        assertEquals(created.plus(5,ChronoUnit.MINUTES),first.order().paymentExpiresAt());
+        var created=orders.findByIdForUpdate(tenant,id).orElseThrow().createdAt();
+        assertEquals(created.plus(15,ChronoUnit.MINUTES),first.order().paymentExpiresAt());
         boolean topUp = action.equals("TOPUP");
         if(topUp)verify(points,atLeastOnce()).requireRechargeSubscription(tenant);
         else {
@@ -267,9 +272,9 @@ class AlipayPageCheckoutTest {
         db.update("UPDATE billing_checkout SET expires_at=?",java.sql.Timestamp.from(previous));
         assertEquals(previous,service.prepareCheckout(tenant,id,agreement).order().paymentExpiresAt());
         verify(alipay).checkoutUrl(any(),anyString(),eq(true),eq(previous));
-        assertEquals(previous,service.requestCancellation(tenant,id,true).paymentExpiresAt());
+        assertEquals("CLOSED",service.requestCancellation(tenant,id,true).status());
         reconcile();
-        assertTrue(service.requestCancellation(tenant,id,true).cancellationRequested());
+        assertEquals(PaymentStatus.CREATED,payments.findById(tenant,attempt).orElseThrow().status());
         verify(alipay,never()).close(anyString());
     }
 
@@ -364,15 +369,19 @@ class AlipayPageCheckoutTest {
         boolean recharge=action.equals("TOPUP");
         service.prepareCheckout(tenant,id,agreement);
         var pending=service.requestCancellation(tenant,id,recharge);
-        assertEquals("PENDING_PAY",pending.status());
-        assertTrue(pending.cancellationRequested());
-        assertTrue(service.requestCancellation(tenant,id,recharge).cancellationRequested());
+        assertEquals("CLOSED",pending.status());
+        assertFalse(pending.cancellationRequested());
+        assertEquals("CLOSED",service.requestCancellation(tenant,id,recharge).status());
+        reconcile();
+        assertEquals(PaymentStatus.CREATED,payments.findById(tenant,attempt).orElseThrow().status());
         verify(orders,times(1)).save(any());
         assertNull(service.prepareCheckout(tenant,id,agreement).payment());
         verify(alipay,times(1)).checkoutUrl(any(),anyString(),anyBoolean(),any(Instant.class));
         verify(alipay,never()).close(anyString());
 
         db.update("UPDATE billing_checkout SET expires_at=?",java.sql.Timestamp.from(Instant.now().minusSeconds(5)));
+        reconcile();
+        assertEquals(PaymentStatus.FAILED,payments.findById(tenant,attempt).orElseThrow().status());
         assertEquals("CLOSED",service.check(tenant,id).status());
         assertFalse(service.requestCancellation(tenant,id,recharge).cancellationRequested());
     }
@@ -427,7 +436,7 @@ class AlipayPageCheckoutTest {
         assertTrue(checked.paymentExpired());
         assertEquals(expired,checked.paymentExpiresAt());
         assertEquals(checked,service.check(tenant,id));
-        assertTrue(service.requestCancellation(tenant,id,true).cancellationRequested());
+        assertEquals("CLOSED",service.requestCancellation(tenant,id,true).status());
         reconcile();
         assertEquals("CLOSED",service.requestCancellation(tenant,id,true).status());
         verify(alipay).checkoutUrl(any(),anyString(),anyBoolean(),any(Instant.class));
@@ -457,6 +466,7 @@ class AlipayPageCheckoutTest {
         var querying=new CountDownLatch(1);
         var release=new CountDownLatch(1);
         when(alipay.query(attempt)).thenAnswer(call -> {
+            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
             querying.countDown();
             assertTrue(release.await(5,TimeUnit.SECONDS));
             return new AlipayPaymentAdapter.Trade(attempt,Status.WAITING,null,null);
@@ -474,7 +484,7 @@ class AlipayPageCheckoutTest {
             });
             try {
                 transaction.executeWithoutResult(tx -> {
-                    assertTrue(service.requestCancellation(tenant,id,false).cancellationRequested());
+                    assertEquals("CLOSED",service.requestCancellation(tenant,id,false).status());
                     verify(foundation,never()).lockForDispatch(anyString());
                 });
                 assertTrue(querying.await(3,TimeUnit.SECONDS));
@@ -482,7 +492,8 @@ class AlipayPageCheckoutTest {
             } finally {
                 release.countDown();
             }
-            verify(orders,timeout(3000).times(2)).save(any());
+            verify(payments,timeout(3000).times(2)).save(any());
+            verify(orders).save(any());
             verify(alipay).close(attempt);
             verify(foundation).lockForDispatch(tenant.value());
         }
@@ -530,6 +541,16 @@ class AlipayPageCheckoutTest {
         verifyNoInteractions(alipay);
     }
 
+    private void prepareWorkerTables() {
+        db.execute("CREATE TABLE sys_tenant (id VARCHAR, status VARCHAR)");
+        db.execute("CREATE TABLE billing_order (id VARCHAR, tenant_id VARCHAR, status VARCHAR, paid_at TIMESTAMP, type VARCHAR,cancellation_requested_at TIMESTAMP, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
+        db.execute("CREATE TABLE billing_payment (order_id VARCHAR, tenant_id VARCHAR, status VARCHAR)");
+        db.execute("ALTER TABLE billing_contract_quote ADD status VARCHAR DEFAULT 'AWAITING_PAYMENT'");
+        db.execute("ALTER TABLE billing_contract_quote ADD expires_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP");
+        db.update("INSERT INTO sys_tenant VALUES (?,'ACTIVE')",tenant.value());
+        db.update("INSERT INTO billing_order VALUES (?,?,'PENDING_PAY',NULL,'FIRST_SUBSCRIBE',NULL,CURRENT_TIMESTAMP)",id,tenant.value());
+    }
+
     @Test
     void expiryJobRechecksUnderLockAndRetriesUnknownOutcome() {
         configure("START");
@@ -538,13 +559,7 @@ class AlipayPageCheckoutTest {
         var foundation=mock(com.lynx.ad.modules.tenant.application.WorkspaceFoundation.class);
         ReflectionTestUtils.setField(service,"foundation",foundation);
         when(foundation.lockForDispatch(tenant.value())).thenReturn(true);
-        db.execute("CREATE TABLE sys_tenant (id VARCHAR, status VARCHAR)");
-        db.execute("CREATE TABLE billing_order (id VARCHAR, tenant_id VARCHAR, status VARCHAR, paid_at TIMESTAMP, type VARCHAR,cancellation_requested_at TIMESTAMP)");
-        db.execute("CREATE TABLE billing_payment (order_id VARCHAR, tenant_id VARCHAR)");
-        db.execute("ALTER TABLE billing_contract_quote ADD status VARCHAR DEFAULT 'AWAITING_PAYMENT'");
-        db.execute("ALTER TABLE billing_contract_quote ADD expires_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP");
-        db.update("INSERT INTO sys_tenant VALUES (?,'ACTIVE')",tenant.value());
-        db.update("INSERT INTO billing_order VALUES (?,?,'PENDING_PAY',NULL,'FIRST_SUBSCRIBE',NULL)",id,tenant.value());
+        prepareWorkerTables();
         var worker=new ExpiredCheckoutWorker(db,service);
         when(alipay.query(attempt)).thenThrow(new BizException(1610,"查询超时"))
                 .thenReturn(new AlipayPaymentAdapter.Trade(attempt,Status.NOT_FOUND,null,null));
@@ -553,6 +568,37 @@ class AlipayPageCheckoutTest {
         worker.tick();
         verify(orders).save(argThat(o->o.status()==OrderStatus.CLOSED));
         verify(foundation,times(2)).lockForDispatch(tenant.value());
+    }
+
+    @Test
+    void scheduledWorkerFindsVoidedAttemptAfterRestartAndRetriesWithoutReopeningOrder() {
+        configure("TOPUP");
+        service.prepareCheckout(tenant,id,agreement);
+        assertEquals("CLOSED",service.requestCancellation(tenant,id,true).status());
+        var foundation=mock(com.lynx.ad.modules.tenant.application.WorkspaceFoundation.class);
+        ReflectionTestUtils.setField(service,"foundation",foundation);
+        when(foundation.lockForDispatch(tenant.value())).thenReturn(true);
+        prepareWorkerTables();
+        db.update("UPDATE billing_order SET type='POINT_RECHARGE',status='CLOSED',cancellation_requested_at=CURRENT_TIMESTAMP");
+        db.update("INSERT INTO billing_payment VALUES (?,?,'CREATED')",id,tenant.value());
+        when(alipay.query(attempt)).thenThrow(new BizException(1610,"查询超时"))
+                .thenReturn(new AlipayPaymentAdapter.Trade(attempt,Status.WAITING,null,null));
+        when(alipay.close(attempt)).thenReturn(true);
+        var worker=new ExpiredCheckoutWorker(db,service);
+        worker.tick();
+        assertEquals(PaymentStatus.CREATED,payments.findById(tenant,attempt).orElseThrow().status());
+        worker.tick();
+        verify(alipay).close(attempt);
+        assertEquals(PaymentStatus.FAILED,payments.findById(tenant,attempt).orElseThrow().status());
+        assertEquals("CLOSED",service.check(tenant,id).status());
+    }
+
+    @Test
+    void expiredTopUpWithoutCodeCannotStartAnotherFifteenMinuteWindow() {
+        configure("TOPUP",Instant.now().minusSeconds(901));
+        assertEquals("CLOSED",service.prepareCheckout(tenant,id,agreement).order().status());
+        verifyNoInteractions(alipay);
+        verify(payments,never()).save(any());
     }
 
     @Test
@@ -569,7 +615,7 @@ class AlipayPageCheckoutTest {
         assertEquals("ALIPAY_PAGE",db.queryForObject("SELECT mode FROM billing_checkout WHERE order_id=?",String.class,id));
         var payment=payments.findById(tenant,renewed.payment().paymentId()).orElseThrow();
         assertEquals(id,payment.orderId());
-        assertEquals(payment.createdAt().plus(5,ChronoUnit.MINUTES),renewed.order().paymentExpiresAt());
+        assertEquals(orders.findByIdForUpdate(tenant,id).orElseThrow().createdAt().plus(15,ChronoUnit.MINUTES),renewed.order().paymentExpiresAt());
     }
 
     @Test

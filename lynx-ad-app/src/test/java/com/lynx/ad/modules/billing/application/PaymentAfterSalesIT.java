@@ -110,7 +110,7 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
         assertEquals("PAID",orderStatus(order));
     }
 
-    @Test void latePaymentCanRestoreTheStillValidOriginalQuoteWithoutStartingAnotherPurchase() throws Exception {
+    @Test void voidedPurchaseCannotBeRestoredByALateReceiptOrRecheck() throws Exception {
         var f=owner("13900009721");
         var id=planOrder(f,"P1");
         var pay=checkout(f,id);
@@ -119,14 +119,16 @@ class PaymentAfterSalesIT extends AbstractContainerIT {
         assertEquals("LATE_CLOSED",details(f,id).at("/cases/0/kind").asText());
         assertEquals("REVIEW",details(f,id).path("fulfillment").asText());
         assertEquals(0,balance(f));
-        assertEquals("FULFILLED",reconcile(f,id).path("fulfillment").asText());
-        assertEquals("FULFILLED",reconcile(f,id).path("fulfillment").asText());
+        assertEquals("REVIEW",reconcile(f,id).path("fulfillment").asText());
+        assertTrue(details(f,id).at("/cases/0/canRequestRefund").asBoolean());
         complete(f,pay);
-        assertEquals(20000,balance(f));
-        assertEquals(1,scalar("SELECT COUNT(*) FROM billing_contract WHERE tenant_id=?",f.tenant.value()));
+        assertEquals(0,balance(f));
+        assertEquals(0,scalar("SELECT COUNT(*) FROM billing_contract WHERE tenant_id=?",f.tenant.value()));
         assertEquals(1,scalar("SELECT COUNT(*) FROM billing_payment WHERE order_id=?",id));
         assertEquals(79900,scalar("SELECT payable_fen FROM billing_order WHERE id=?",id));
-        assertFalse(details(f,id).at("/cases/0/canRequestRefund").asBoolean());
+        var replacement=activate(f,"P2");
+        assertNotEquals(id,replacement);
+        assertEquals(96000,balance(f));
     }
 
     @Test void supersededClosedPaymentRefundDoesNotOverwriteReplacementOrReopenOnCallback() throws Exception {
