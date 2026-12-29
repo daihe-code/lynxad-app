@@ -1,94 +1,146 @@
 <template>
   <div class="welcome-page">
     <header class="welcome-header">
-      <div class="welcome-header__inner">
-        <router-link to="/" class="welcome-brand" aria-label="拾个向 · 返回首页">
-          <img src="/shigexiang-logo.svg" alt="" width="32" height="32">
-          <span>拾个向</span>
-        </router-link>
-        <UserMenu fallback-name="新用户" />
-      </div>
+      <router-link to="/" class="welcome-brand" aria-label="拾个向 · 返回首页">
+        <img src="/shigexiang-logo.svg" alt="" width="28" height="28">
+        拾个向
+      </router-link>
+      <button type="button" class="text-action skip" :disabled="busy" @click="continueTo('/campaigns')">
+        暂时跳过，进入工作台 <span aria-hidden="true">→</span>
+      </button>
+      <UserMenu fallback-name="新用户" />
     </header>
 
     <main class="welcome-content" aria-labelledby="welcome-title">
-      <section class="welcome-introduction">
-        <p class="welcome-eyebrow">注册成功 · 欢迎加入拾个向</p>
-        <div class="welcome-mark" aria-hidden="true"><img src="/shigexiang-logo.svg" alt="" width="58" height="58"></div>
-        <h1 id="welcome-title">你好，我是小灵<span>你的智能广告投放专家</span></h1>
-        <p class="welcome-intro">我会帮你推荐投放商品、生成广告素材，持续关注投放表现，发现异常及时提醒，<br class="desktop-break">让日常投放更省心。</p>
-        <p class="welcome-assurance">预算和目标由你决定，关键操作先请你确认，处理过程随时可查。</p>
-        <p class="welcome-support">当前支持：巨量千川 · 商品全域投放</p>
+      <div class="greeting">
+        <img src="/shigexiang-logo.svg" alt="" width="36" height="36">
+        你好，我是小灵
+      </div>
+      <h1 id="welcome-title">你的 <span>AI 广告投放团队</span>已就位</h1>
+      <p class="intro">帮你做素材、学爆款、盯投放，让你更专注生意</p>
+      <p class="support">巨量引擎·巨量千川 <span>｜</span> 商品全域投放 · 直播全域投放</p>
+
+      <section class="examples" aria-label="功能示例">
+        <article v-for="item in examples" :key="item.kind">
+          <WelcomePreview class="thumbnail" :kind="item.kind" />
+          <h2>{{ item.title }}</h2>
+          <p>{{ item.summary }}</p>
+          <button type="button" class="text-action" aria-haspopup="dialog" @click="show(item)">
+            {{ item.action }} <span aria-hidden="true">→</span>
+          </button>
+        </article>
       </section>
 
-      <section class="welcome-start" aria-labelledby="welcome-steps-title">
-        <h2 id="welcome-steps-title">跟着这 3 步，开始第一次投放</h2>
-        <ol class="welcome-steps">
-          <li v-for="(step, index) in steps" :key="step.title" class="welcome-step" :class="{ 'welcome-step--current': index === 0 }" :aria-current="index === 0 ? 'step' : undefined">
-            <span v-if="index === 0" class="welcome-step__badge">当前步骤</span>
-            <div class="welcome-step__heading">
-              <span class="welcome-step__icon" aria-hidden="true"><component :is="step.icon" /></span>
-              <div><span class="welcome-step__number">0{{ index + 1 }}</span><h3>{{ step.title }}</h3></div>
-            </div>
-            <p>{{ step.description }}</p>
-            <ArrowRight v-if="index < steps.length - 1" class="welcome-step__arrow" aria-hidden="true" />
+      <section class="preparation" aria-labelledby="start-title" :aria-busy="busy">
+        <h2 id="start-title">开始你的第一次投放</h2>
+        <ol class="steps">
+          <li v-for="(step, index) in steps" :key="step" :aria-current="index === 0 ? 'step' : undefined">
+            <span>{{ index + 1 }}</span>{{ step }}
           </li>
         </ol>
-      </section>
-
-      <div class="welcome-actions" :aria-busy="busy">
-        <p v-if="error" class="welcome-error" role="alert">{{ error }}</p>
-        <button class="welcome-primary" type="button" :disabled="busy" @click="continueTo('/authorization')">
-          {{ busy ? '正在保存…' : '先授权广告账户' }}<ArrowRight aria-hidden="true" />
-        </button>
-        <button class="welcome-skip" type="button" :disabled="busy" @click="continueTo('/campaigns')">暂时跳过，进入工作台</button>
-      </div>
-
-      <aside class="welcome-note" aria-label="授权说明">
-        <span class="welcome-note__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v6c0 4.2 3.1 7.4 7.5 9 4.4-1.6 7.5-4.8 7.5-9V6L12 3Z"/><path d="m8.5 12 2.3 2.3 4.7-4.6"/></svg></span>
-        <p><strong>授权不会立即启动广告投放。</strong><span>你将在千川官方页面完成授权，无需向我提供账号密码。首次发布投放前，我会请你确认。</span></p>
-      </aside>
-
-      <details class="welcome-guide">
-        <summary>还没有千川广告账户？<span>查看开通指引</span></summary>
-        <div class="welcome-guide__content">
-          <h2>开通与授权步骤</h2>
-          <ol>
-            <li>先在巨量千川开通广告账户，按平台要求完善主体资料。</li>
-            <li>确认你使用的账号拥有相应广告账户的管理权限。</li>
-            <li>返回本页点击“先授权广告账户”，按千川官方页面提示完成授权。</li>
-          </ol>
+        <p>完成以下两项准备即可创建计划，顺序不限</p>
+        <div class="choices">
+          <section>
+            <div>
+              <h3>授权广告账户 <span>推荐先做</span></h3>
+              <p>可免费授权 1 个千川账户</p>
+              <p>官方API接入，无需密码，不会启动广告</p>
+            </div>
+            <button type="button" class="action primary" :disabled="busy" @click="continueTo('/authorization')">去授权账户</button>
+          </section>
+          <section>
+            <div>
+              <h3>选择服务套餐</h3>
+              <p>开通素材生成、复刻与盯盘服务</p>
+              <p>可先购买，稍后授权广告账户</p>
+            </div>
+            <button type="button" class="action" :disabled="busy" @click="continueTo('/subscription')">查看服务套餐</button>
+          </section>
         </div>
-      </details>
+      </section>
+      <p class="guide">
+        还没有千川广告账户？
+        <button type="button" class="text-action" aria-haspopup="dialog" @click="show(guide)">
+          查看开通指引 <span aria-hidden="true">→</span>
+        </button>
+      </p>
     </main>
-    <footer class="welcome-footer">© 2026 拾个向</footer>
+
+    <dialog ref="dialog" aria-labelledby="detail-title" aria-describedby="detail-text"
+            @click.self="dialog?.close()" @close="detail = null">
+      <div v-if="detail" class="detail">
+        <h2 id="detail-title">{{ detail.heading }}</h2>
+        <WelcomePreview v-if="detail.kind" :kind="detail.kind" expanded />
+        <p id="detail-text">{{ detail.description }}</p>
+        <button type="button" class="action" autofocus @click="dialog?.close()">返回</button>
+      </div>
+    </dialog>
   </div>
 </template>
+
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { ArrowRight, Document, Histogram, Link } from '@element-plus/icons-vue';
+import { ElMessage } from 'element-plus';
+import { ApiRequestError } from '@/api/apiErrors';
 import UserMenu from '@/layouts/UserMenu.vue';
 import { useUserStore } from '@/stores/user';
+import WelcomePreview from './WelcomePreview.vue';
+
 const user = useUserStore(), router = useRouter();
-const busy = ref(false), error = ref('');
-const steps = [
-  { title: '授权广告账户', icon: Link, description: '先接入你的巨量千川账户，我才能同步商品和投放数据，为后续分析与管理做准备。' },
-  { title: '创建投放计划', icon: Document, description: '选定商品，确认预算和目标，再由我准备投放素材与计划，交给你确认。' },
-  { title: '查看投放与提醒', icon: Histogram, description: '计划上线后，我会持续盯盘、提供优化建议，需要你决定时及时提醒。' },
-];
+const busy = ref(false);
+const steps = ['投放准备', '创建计划', '跟踪优化'];
+const examples = [
+  {
+    kind: 'dress', title: '智能素材生成', action: '查看生成效果',
+    summary: '一款商品，批量生成视频、商品卡和图文。',
+    heading: '碎花连衣裙 · 素材示意',
+    description: '用上身照展示连衣裙版型，用转身镜头展示裙摆。图片为设计示意。',
+  },
+  {
+    kind: 'drink', title: '爆款复刻', action: '查看复刻示例',
+    summary: '借鉴参考视频的创意和节奏，适配你的商品。',
+    heading: '蜜桃气泡水 · 复刻示意',
+    description: '借鉴柠檬饮料的冰块、果片与气泡飞溅构图，突出蜜桃气泡水的清爽口感。图片为设计示意。',
+  },
+  {
+    kind: 'monitor', title: '智能盯盘优化', action: '查看盯盘过程',
+    summary: '跟踪消耗与 ROI，识别风险和增长机会。',
+    heading: '消耗保护 · 模拟场景',
+    description: '当日消耗达到 400 元时提醒，达到 480 元并核实后按授权暂停。选择仅提醒时，等待你确认。实际执行时间受数据回传影响。',
+  },
+] as const;
+const guide = {
+  kind: null, heading: '开通指引',
+  description: '请先在巨量千川完成开户，再返回本页授权。也可以暂时跳过，先浏览工作台。',
+};
+type Detail = typeof examples[number] | typeof guide;
+const detail = ref<Detail | null>(null);
+const dialog = ref<HTMLDialogElement>();
+
+async function show(item: Detail) {
+  detail.value = item;
+  await nextTick();
+  dialog.value?.showModal();
+}
+
 let previousTitle = '';
 onMounted(() => { previousTitle = document.title; document.title = '欢迎加入拾个向'; });
 onUnmounted(() => { document.title = previousTitle; });
 
-async function continueTo(path: '/authorization' | '/campaigns') {
+async function continueTo(path: '/authorization' | '/subscription' | '/campaigns') {
   if (busy.value) return;
   busy.value = true;
-  error.value = '';
   try {
-    await user.finishWelcome();
+    if (!user.welcomeAcknowledged) await user.finishWelcome();
+    if (!user.welcomeAcknowledged) {
+      ElMessage.error('引导状态暂未保存，请重试。');
+      return;
+    }
     await router.replace(path);
-  } catch {
-    error.value = '引导状态暂未保存，请重试。';
+  } catch (error) {
+    if (error instanceof ApiRequestError) error.notifyOnce(ElMessage.error);
+    else ElMessage.error('页面暂时无法打开，请重试。');
   } finally {
     busy.value = false;
   }
