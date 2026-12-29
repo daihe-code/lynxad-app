@@ -2,6 +2,7 @@
 import os
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -92,11 +93,68 @@ def fixture(path, request, submissions, fallback_supported, empty_photo):
     return []
 
 
+def check_preview(page, width, expired):
+    preview = page.locator(".remake-preview-dialog")
+    detail = page.locator(".remake-preview-detail")
+    if expired:
+        page.goto("https://local.test/creatives?remakeTask=" + FAILED_TASK_ID)
+    else:
+        page.goto("https://local.test/creatives")
+        page.get_by_role("button", name="爆款复刻").click()
+    expect(preview).to_be_visible()
+    expect(preview.locator("input, .remake-submit")).to_have_count(0)
+    expect(page.locator(".el-message-box, .remake-dialog")).to_have_count(0)
+    expect(preview.get_by_role("button", name="下一步")).to_be_disabled()
+    expect(preview.locator(".notice a")).to_have_attribute("href", "/subscription")
+    expect(preview.locator(".photo")).to_have_count(3)
+    page.screenshot(path=OUT / f"preview-{width}.png", animations="disabled")
+    assert preview.bounding_box()["width"] <= min(880, width - 28)
+    assert preview.locator(".el-dialog__body").evaluate("el => el.scrollWidth <= el.clientWidth")
+    preview.get_by_role("button", name="查看复刻示例").click()
+    expect(detail).to_contain_text("蜜桃气泡水 · 复刻示意")
+    expect(detail.locator(".photo")).to_have_count(3)
+    page.screenshot(path=OUT / f"example-{width}.png", animations="disabled")
+    detail.get_by_role("button", name="返回").click()
+    expect(detail).not_to_be_visible()
+    for action in ("选用示例视频", "从素材库选择", "粘贴链接", "点击选择或拖入参考视频", "2 选择目标商品", "3 确认生成"):
+        preview.get_by_role("button", name=action).click()
+        expect(detail).to_contain_text("开通服务套餐，继续爆款复刻")
+        expect(detail).to_contain_text("生成视频将消耗积分，提交前可查看预计用量")
+        if action == "选用示例视频":
+            page.screenshot(path=OUT / f"offer-{width}.png", animations="disabled")
+            assert detail.locator(".el-dialog__body").evaluate("el => el.scrollWidth <= el.clientWidth")
+        detail.get_by_role("button", name="暂不开通").click()
+        expect(detail).not_to_be_visible()
+        expect(preview.get_by_role("button", name="下一步")).to_be_disabled()
+        if action == "选用示例视频":
+            expect(preview).to_contain_text("仅演示")
+            preview.get_by_role("button", name="重新选择").click()
+    preview.locator(".drop-zone").dispatch_event("drop")
+    expect(detail).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(detail).not_to_be_visible()
+    expect(preview).to_be_visible()
+    preview.locator(".el-dialog__headerbtn").click()
+    expect(preview).not_to_be_visible()
+    expect(page).to_have_url("https://local.test/creatives")
+    page.get_by_role("button", name="爆款复刻").click()
+    if expired:
+        preview.locator(".notice a").click()
+    else:
+        preview.get_by_role("button", name="本地上传").click()
+        detail.get_by_role("link", name="查看服务套餐").click()
+    page.wait_for_url("https://local.test/subscription")
+
+
 def check(browser, width, height, preserve=False, card=False,
-          fallback_supported=True, opt_out=False, empty_photo=False):
+          fallback_supported=True, opt_out=False, empty_photo=False, preview=None):
     page = browser.new_page(viewport=dict(width=width, height=height), service_workers="block")
     page.set_default_timeout(5000)
     submissions, errors = [], []
+    before_expiry = preview == "boundary"
+    if before_expiry:
+        page.clock.install(time=datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc))
+    page.on("filechooser", lambda _: errors.append("Unexpected file chooser"))
 
     def route(r):
         parsed = urlparse(r.request.url)
@@ -104,7 +162,21 @@ def check(browser, width, height, preserve=False, card=False,
             return r.abort()
         path = parsed.path
         if "/api/" in path:
+            paid_setup = before_expiry and path.endswith(("/video-remakes/capability", "/products"))
+            if preview and not paid_setup and ("/video-remakes" in path or "/uploads" in path or path.endswith("/products")):
+                errors.append(path)
+                return r.abort()
             data = fixture(path, r.request, submissions, fallback_supported, empty_photo)
+            if preview == "boundary" and path.endswith("/me"):
+                data.update(periodEnd="2026-12-29T12:00:30Z")
+            elif preview and path.endswith("/me"):
+                data.update(subscriptionStatus="NONE" if preview == "new" else "ACTIVE", periodEnd="2021-01-01")
+            if preview == "new" and path.endswith("/oauth/accounts"):
+                data = []
+            if preview and path.endswith("/subscription"):
+                data = dict(hasPaidSubscription=False, status="NONE")
+            if preview and path.endswith("/contracts"):
+                data = dict(trialEligible=True, current=None)
             return r.fulfill(json=dict(code=0, data=data))
         if path == "/product.svg":
             return r.fulfill(content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#9191dd" d="M16 4Q24 16 32 4L47 12 42 22 36 19V44H12V19L6 22 1 12Z"/></svg>')
@@ -123,6 +195,25 @@ def check(browser, width, height, preserve=False, card=False,
     }""")
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
+        if preview == "boundary":
+            page.goto("https://local.test/creatives")
+            with page.expect_response("**/products?*"):
+                page.get_by_role("button", name="爆款复刻").click()
+            expect(page.locator(".remake-dialog .remake-source-switch")).to_be_visible()
+            before_expiry = False
+            page.clock.fast_forward(32000)
+            expect(page.locator(".remake-dialog")).to_have_count(0)
+            expect(page.locator(".remake-preview-dialog").get_by_role("button", name="下一步")).to_be_disabled()
+            page.get_by_role("button", name="从素材库选择").click()
+            expect(page.locator(".remake-preview-detail")).to_contain_text("开通服务套餐，继续爆款复刻")
+            assert not errors and not submissions, errors
+            print("Verified expiry while open", flush=True)
+            return
+        if preview:
+            check_preview(page, width, preview == "expired")
+            assert not errors and not submissions, errors
+            print("Verified preview", preview, width, flush=True)
+            return
         page.goto("https://local.test/creatives")
         if width == 1440:
             picker = page.locator(".campaign-account-select")
@@ -410,6 +501,12 @@ def check(browser, width, height, preserve=False, card=False,
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(headless=True, executable_path=os.getenv("BROWSER_EXECUTABLE"))
+    check(browser, 1280, 800, preview="new")
+    check(browser, 320, 680, preview="expired")
+    check(browser, 390, 844, preview="boundary")
+    if "--preview-only" in sys.argv:
+        browser.close()
+        sys.exit(0)
     check(browser, 1280, 720, card=True, empty_photo=True)
     check(browser, 390, 844, card=True)
     check(browser, 414, 896, card=True, opt_out=True, empty_photo=True)

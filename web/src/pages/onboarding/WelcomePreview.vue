@@ -7,7 +7,7 @@
       <li><time>14:22</time>已按授权暂停计划</li>
     </ol>
   </div>
-  <div v-else class="preview photos" :class="[kind, { expanded }]">
+  <div v-else class="preview photos" :class="[kind, { expanded, strip }]">
     <template v-for="([label, subject], index) in frames[kind]" :key="label">
       <span v-if="index === 1" aria-hidden="true">{{ kind === 'drink' ? '+' : '→' }}</span>
       <span v-if="index === 2 && kind === 'drink'" aria-hidden="true">→</span>
@@ -31,7 +31,7 @@ const frames = {
     ['复刻示意', '蜜桃气泡水和飞溅的冰块、果片与气泡'],
   ],
 };
-defineProps<{ kind: keyof typeof frames | 'monitor'; expanded?: boolean }>();
+defineProps<{ kind: keyof typeof frames | 'monitor'; expanded?: boolean; strip?: boolean }>();
 </script>
 
 <style scoped>
@@ -79,6 +79,12 @@ defineProps<{ kind: keyof typeof frames | 'monitor'; expanded?: boolean }>();
   border-radius: 4px;
   white-space: nowrap;
 }
+.photos.strip { height: auto; padding: 0 0 24px; background: transparent; border-radius: 0; }
+.strip > span { display: none; }
+.strip .photo { position: relative; width: calc(100% / 3); box-shadow: none; border: 0; border-radius: 0; padding: 0; }
+.strip .photo:first-of-type { border-radius: 9px 0 0 9px; }
+.strip .photo:last-of-type { border-radius: 0 9px 9px 0; margin: 0; }
+.strip .photo span { position: absolute; top: calc(100% + 6px); background: transparent; color: inherit; font-size: 11px; }
 .monitor {
   flex-direction: column;
   padding: 0 18px;
