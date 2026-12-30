@@ -346,18 +346,28 @@ def check_selection(page,n,calls):
         return
     check_plan_quotes(page,card,selected,n,calls)
 
-# A non-payable 200px QR with document margins. A zero-margin text fixture cannot detect clipping.
+# The embedded gateway draws its 200px code at the top left, not at the center of a larger viewport.
 QR_PAGE="""<!doctype html><style>
-html { display:grid; place-items:center; min-height:100% }
-body { margin:8px; padding:8px }
+body { margin:0 }
 svg { display:block }
 </style>""" + subprocess.check_output(['node','-e',
     "require('qrcode').toString('offline checkout fixture only',{type:'svg',width:200,margin:0}).then(s=>process.stdout.write(s))"
 ],cwd=DIST.parent,text=True)
 
+def assert_qr_layout(page):
+    assert page.locator('.alipay-frame').evaluate("""frame=>{
+        const code=frame.firstElementChild;
+        const outer=frame.getBoundingClientRect(), inner=code.getBoundingClientRect();
+        const gaps=[inner.left-outer.left, outer.right-inner.right, inner.top-outer.top, outer.bottom-inner.bottom];
+        return frame.offsetWidth===232 && frame.offsetHeight===232 &&
+          code.offsetWidth===200 && code.offsetHeight===200 &&
+          gaps.every(gap=>Math.abs(gap-16)<0.5);
+    }"""), 'Expected a centered 200px QR with 16px on each side'
+
 def assert_complete_qr(page):
     code=page.frame_locator('.cashier-code iframe').locator('svg')
     code.wait_for()
+    assert_qr_layout(page)
     # Check actual edges and document dimensions, not just scrollbar visibility.
     assert code.evaluate("""svg=>{
         const r=svg.getBoundingClientRect(), doc=document.scrollingElement;
@@ -872,7 +882,9 @@ def run(browser,n,cancel_after_issue=False):
             assert '20秒视频' not in page.locator('.dialog-facts.usage').inner_text()
             assert page.locator('.point-timeline li').count()==3
             assert page.locator('.point-breakdown').count()==0
-        if n==37:page.locator('.cashier-code img').wait_for()
+        if n==37:
+            page.locator('.cashier-code img').wait_for()
+            assert_qr_layout(page)
         if n in (7,8,9,12,75,76,77):page.locator('.cashier-code iframe').wait_for()
         if n in PAGE_PAY:
             timer=page.locator('.cashier-code [role=timer] b')

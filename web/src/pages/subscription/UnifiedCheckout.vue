@@ -72,12 +72,12 @@
         </div>
         <div v-else-if="phase==='confirming'" class="cashier-info" role="status">渠道正在确认付款，请勿重复支付。</div>
         <div v-else-if="active() && (frameUrl || qr) && !expired" ref="codeArea" class="cashier-code">
-          <div v-if="frameUrl" class="alipay-frame">
-            <!-- The signed width is the QR itself. The Alipay document also needs room for its margins. -->
-            <iframe :src="frameUrl" title="支付宝付款码" width="248" height="248" scrolling="no" referrerpolicy="no-referrer"
+          <div class="alipay-frame">
+            <!-- Alipay draws at the viewport origin. Keep the white margin outside the signed 200px QR. -->
+            <iframe v-if="frameUrl" :src="frameUrl" title="支付宝付款码" width="200" height="200" scrolling="no" referrerpolicy="no-referrer"
               sandbox="allow-scripts allow-forms allow-same-origin" />
+            <img v-else :src="qr" width="200" height="200" alt="支付宝付款码" />
           </div>
-          <img v-else :src="qr" width="188" height="188" alt="支付宝付款码" />
           <p>请使用支付宝扫码支付<span v-if="countdown" role="timer" class="cashier-countdown" :class="{urgent: countdown.startsWith('00:')}">剩余 <b>{{ countdown }}</b></span></p>
           <a v-if="alipayPage" :href="alipayPage" target="_blank" rel="noopener noreferrer">无法扫码？去支付宝付款</a>
           <a v-if="mobileAlipay" :href="mobileAlipay" target="_blank" rel="noopener noreferrer">在支付宝中打开</a>
@@ -406,7 +406,7 @@ async function prepare() {
     frameUrl.value=alipayFrameUrl(payment.value,result.alipayQrUrl,result.order.payableFen) ?? '';
     const raw=mobileAlipay.value;
     if(raw&&!expired.value) {
-      const data=await (await import('qrcode')).toDataURL(raw,{width:256,margin:1});
+      const data=await (await import('qrcode')).toDataURL(raw,{width:200,margin:0});
       if(active()&&!expired.value)qr.value=data;
     }
     if(payment.value&&!payment.value.mockReady&&!qr.value&&!alipayPage.value&&!expired.value){
@@ -520,13 +520,12 @@ onBeforeUnmount(()=>{
 .cashier a:not(.btn-modal-primary) { color:var(--av4-brand); }
 .cashier-trust { margin-top:12px; }
 /* Reserve the same space for the prompt + deadline as for the QR + scan links. */
-.cashier-payment { --code-area:306px; --deadline-row:30px; }
+.cashier-payment { --code-area:286px; --deadline-row:30px; }
 .cashier-info:has(+ .cashier-expiry) { min-height:calc(var(--code-area) - var(--deadline-row)); }
 .cashier-expiry { min-height:var(--deadline-row); display:grid; place-items:center; }
 .cashier-code { min-height:var(--code-area); scroll-margin-top:clamp(0px,100dvh - 560px,128px); }
-.cashier-code img { display:block; margin:0 auto 6px; width:216px; max-width:100%; height:auto; border-radius:13px; border:1px solid var(--av4-line); padding:16px; background:white; }
-.alipay-frame { display:grid; place-items:center; margin:auto; width:min(252px,100%); padding:1px; background:white; border:1px solid var(--av4-line); border-radius:13px; }
-.alipay-frame iframe { display:block; max-width:100%; border:0; }
+.alipay-frame { display:grid; place-items:center; margin:auto; width:min(232px,100%); aspect-ratio:1; background:white; box-shadow:inset 0 0 0 1px var(--av4-line); border-radius:13px; }
+.alipay-frame :is(iframe,img) { display:block; border:0; }
 .cashier-code a { font-size:11px; }
 .cashier-code p { margin:9px 0 4px; font-size:11px; color:var(--dialog-muted); }
 .cashier-countdown { display:inline-flex; align-items:center; gap:5px; margin-left:8px; padding:3px 9px; font-size:12px; line-height:20px; border-radius:8px; background:var(--av4-selected); color:var(--av4-brand); }
