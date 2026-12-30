@@ -423,7 +423,7 @@
           </div>
 
           <nav class="flex flex-wrap items-center gap-x-8 gap-y-3" aria-label="页脚导航">
-            <router-link class="text-[14px] text-white/90 transition-colors hover:text-white" to="/#faq" @click="menuOpen = false">帮助中心</router-link>
+            <router-link class="text-[14px] text-white/90 transition-colors hover:text-white" to="/legal/terms">用户服务协议</router-link>
             <router-link class="text-[14px] text-white/90 transition-colors hover:text-white" to="/legal/privacy">隐私政策</router-link>
             <a class="text-[14px] text-white/90 transition-colors hover:text-white" href="#" @click.prevent="openContact">联系我们</a>
           </nav>

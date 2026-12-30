@@ -3,7 +3,7 @@
     <div class="app-footer__inner">
       <p>© 2026 拾个向 · {{ BRAND_TAGLINE }}</p>
       <nav aria-label="页脚导航">
-        <router-link to="/#faq">帮助中心</router-link>
+        <router-link to="/legal/terms">用户服务协议</router-link>
         <router-link to="/legal/guide">服务指南</router-link>
         <router-link to="/legal/privacy">隐私政策</router-link>
       </nav>

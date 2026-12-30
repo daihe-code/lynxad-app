@@ -452,14 +452,13 @@ def run(browser,n,cancel_after_issue=False):
     def click(t):page.get_by_text(t,exact=True).first.click()
     try:
         if n in (5,26):
-            for name in ('terms','privacy'):
-                page.goto('https://local.test/legal/'+name)
-                check_document(page.locator('.legal-document'), Path(f'src/pages/legal/{name}.md').read_text(encoding='utf-8'))
-            page.goto('https://local.test/subscription')
             footer = page.get_by_role('navigation', name='页脚导航')
-            footer.get_by_role('link', name='服务指南', exact=True).click()
-            page.wait_for_url('https://local.test/legal/guide')
-            check_document(page.locator('.legal-document'), Path('src/pages/legal/guide.md').read_text(encoding='utf-8'))
+            for path, label, name in [('/', '用户服务协议', 'terms'), ('/subscription', '用户服务协议', 'terms'),
+                                      ('/', '隐私政策', 'privacy'), ('/subscription', '服务指南', 'guide')]:
+                page.goto('https://local.test'+path)
+                footer.get_by_role('link', name=label, exact=True).click()
+                page.wait_for_url('https://local.test/legal/'+name)
+                check_document(page.locator('.legal-document'), Path(f'src/pages/legal/{name}.md').read_text(encoding='utf-8'))
         params='?plan='+product[n] if n in (36,37,49) else '?source=test'
         if n in (87,88):
             check_overview_points(page)
