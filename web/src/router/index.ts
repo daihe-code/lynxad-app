@@ -39,6 +39,7 @@ const router = createRouter({
     { path: "/onboarding", redirect: "/welcome" },
     { path: "/welcome", component: () => import("@/pages/onboarding/Welcome.vue"), meta: { auth: true } },
     { path: "/legal/terms", component: () => import("@/pages/legal/Terms.vue"), meta: { public: true } },
+    { path: "/legal/guide", component: () => import("@/pages/legal/ServiceGuide.vue"), meta: { public: true } },
     { path: "/legal/privacy", component: () => import("@/pages/legal/Privacy.vue"), meta: { public: true } },
     {
       path: "/campaigns",
