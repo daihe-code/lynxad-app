@@ -11,11 +11,12 @@ assert (DIST/'index.html').is_file(), "Run npm run build first"
 FAILED=[]
 resources=Path(__file__).resolve().parents[3]/'lynx-ad-app/src/main/resources'
 terms=yaml.safe_load((resources/'billing/subscription-terms-personal.yml').read_text(encoding='utf-8'))['lynx']['ad']['billing']
-digest=yaml.safe_load((resources/'application.yml').read_text(encoding='utf-8'))['lynx']['ad']['billing']['personal-rules-digest']
-rules=dict(version='subscription-terms-v4.3-p',digest=digest,service=terms['personal-service-terms'],refund=terms['personal-refund-terms'],points=terms['personal-point-terms'])
+billing=yaml.safe_load((resources/'application.yml').read_text(encoding='utf-8'))['lynx']['ad']['billing']
+digest=billing['personal-rules-digest']
+rules=dict(version='subscription-terms-v4.4-p',digest=digest,service=terms['personal-service-terms'],refund=terms['personal-refund-terms'])
+prior_rules=dict(rules,version='subscription-terms-v4.3-p',digest=billing['v43-personal-rules-digest'],points=terms['personal-point-terms'])
 assert all('暂不提供团队协作' in rules[k] for k in ('service','refund'))
-assert not any(word in rules['points'] for word in ("团队","成员","跨系列"))
-assert hashlib.sha256('\n'.join(rules[k] for k in ('version','service','refund','points')).encode()).hexdigest()==digest
+assert hashlib.sha256('\n'.join(rules[k] for k in ('version','service','refund')).encode()).hexdigest()==digest
 EXPECTED={
     1:'个人服务',2:'包年一次支付',3:'选择入门版',4:'包年一次支付',5:'¥799.00',6:'¥1,599.00',7:'¥20,389.80',
     8:'¥4,999.00',9:'¥99.00',10:'勾选协议后自动显示付款码',11:'购买 28,800 积分',12:'购买 96,000 积分',
@@ -230,7 +231,7 @@ def fixture(p, req, scene, mode):
                     quoted='2600',reserved='2600',released='200',requested=dict(video_second=20),rateVersion='cny-004-v4.1',
                     items=[dict(unit='video_second',quantity=20,unitPoints='120',points='2400')],
                     batches=[dict(batchId='monthly',source='SUBSCRIPTION',expiresAt=END,held='0',charged='2400',expiredReturn='0',repayment=False)])
-    if p.endswith('/checkout/rules'):return dict(rules,channel='WECHAT' if scene==82 else 'ALIPAY')
+    if p.endswith('/checkout/rules'):return dict(prior_rules if scene==84 else rules,channel='WECHAT' if scene==82 else 'ALIPAY')
     if p.endswith('/recharge-catalog'):return dict(availability='AVAILABLE',options=[dict(code='TOPUP_'+str(n)+'_V41',priceFen=n*100,points=n*80,validityMonths=12) for n in (120,360,1200)])
     if p.endswith('/points/summary'):return dict(scope='TENANT',held='2600',used='2400',snapshotAt=NOW,earliestExpiry=END)
     if p.endswith('/workflow-budgets'):return [dict(perTaskCap=10,scope='选品 · 智能组合推荐',workflow='RECOMMENDATION',month='2026-12',enabled=True,limitPoints=0,held=0,spent=0,revision=0,tariff='local')]
@@ -368,6 +369,17 @@ def assert_complete_qr(page):
         return r.left>=panel.left && r.top>=panel.top && r.right<=panel.right && r.bottom<=panel.bottom &&
           (panel.height<440 || amount.top>=panel.top);
     }"""), 'QR not fully visible in checkout'
+
+def check_payment_buttons(page):
+    footer=page.locator('.checkout-modal .modal__foot')
+    assert footer.get_by_role('button').all_inner_texts()==['关闭','核对支付结果','取消原订单']
+    assert footer.evaluate("""el=>{
+        const [close,check,cancel]=Array.from(el.querySelectorAll('button'),b=>b.getBoundingClientRect());
+        const box=el.getBoundingClientRect();
+        return Math.abs(check.top-cancel.top)<1 && close.right<check.left
+            && cancel.left>check.right && cancel.left-check.right<=12
+            && box.right-cancel.right<=32 && cancel.right<=innerWidth;
+    }"""), 'payment buttons not grouped on the right'
 
 def check_document(article, source):
     article.locator('h1').wait_for()
@@ -644,6 +656,11 @@ def run(browser,n,cancel_after_issue=False):
             assert not any(p.endswith(('/prepare','/checkout','/points/orders','/close')) for p in calls)
             assert consent.is_enabled() and not consent.is_checked()
             assert page.get_by_role('button',name='取消原订单',exact=True).is_enabled()
+            if n==84:
+                click('《付费服务协议》')
+                assert page.locator('.legacy-appendix').text_content()==prior_rules['points']
+                page.locator('.el-dialog__headerbtn').click()
+                assert not consent.is_checked()
         if n in (50,51,52,95):
             if n==52:
                 page.locator('.billing-tabs').get_by_text('积分明细').click()
@@ -731,18 +748,17 @@ def run(browser,n,cancel_after_issue=False):
             if n in (19,33):click('发票管理')
             if n==33:page.get_by_role('button',name='查看详情',exact=True).last.click()
         if n in (5,10,26):
-            for key,title in [('service','付费服务协议'),('refund','订阅与退款规则'),('points','积分使用规则')]:
+            assert page.locator('.cashier-agreement button').all_inner_texts()==['《付费服务协议》','《订阅与退款规则》']
+            for key,title in [('service','付费服务协议'),('refund','订阅与退款规则')]:
                 click('《'+title+'》')
                 dialog=page.get_by_role('dialog',name=title,exact=True)
                 dialog.wait_for()
-                if key == 'points':
-                    assert rules[key] in dialog.text_content(), 'incorrect point terms'
+                check_document(dialog.locator('.legal-document'), rules[key])
+                assert not dialog.locator('.legacy-appendix').count()
+                if key == 'refund':
+                    assert dialog.locator('tbody tr').count() == 4
                 else:
-                    check_document(dialog.locator('.legal-document'), rules[key])
-                    if key == 'refund':
-                        assert dialog.locator('tbody tr').count() == 4
-                    else:
-                        assert dialog.locator('a[href^="https:"]').get_attribute('href') == 'https://qianchuan.jinritemai.com/'
+                    assert dialog.locator('a[href^="https:"]').get_attribute('href') == 'https://qianchuan.jinritemai.com/'
                 dialog.locator('.el-dialog__headerbtn').click()
                 dialog.wait_for(state='hidden')
             if page.locator('.cashier-agreement input').is_checked():errors.append('implicit consent')
@@ -757,6 +773,7 @@ def run(browser,n,cancel_after_issue=False):
             consent.click()  # A successful response can unmount the checkbox immediately.
             if n not in (20,21,34,36,37,79,80):
                 assert_complete_qr(page)
+                if n in (*PAGE_PAY,8,83):check_payment_buttons(page)
                 assert mode['prepare']==[False] and mode['loads']==1
                 assert not page.get_by_role('button',name='显示付款码',exact=True).count()
         if n in (79,80):

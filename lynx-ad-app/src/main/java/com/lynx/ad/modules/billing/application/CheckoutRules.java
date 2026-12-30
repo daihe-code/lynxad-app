@@ -15,6 +15,7 @@ public class CheckoutRules {
     private record Snapshot(String value, String version){}
     private final JdbcTemplate db;
     private final Published published;
+    private final Published v43Personal;
     private final Published v42Personal;
     private final Published previous;
     private final Published personal;
@@ -23,19 +24,22 @@ public class CheckoutRules {
     @Autowired
     public CheckoutRules(JdbcTemplate db, Environment config){
         this.db=db;
-        published=load(config, ContractCatalog.TERMS_VERSION, "personal-", "personal-rules-digest");
-        v42Personal=load(config, ContractCatalog.V42_PERSONAL_TERMS, "v42-personal-", "v42-personal-rules-digest");
-        previous=load(config, ContractCatalog.PREVIOUS_TERMS_VERSION, "", "v41-rules-digest");
-        personal=load(config, ContractCatalog.PERSONAL_TERMS, "legacy-personal-", "legacy-personal-rules-digest");
+        // v4.4 uses the same two texts as v4.3, without the separate points document.
+        published=load(config, ContractCatalog.TERMS_VERSION, "personal-", "personal-rules-digest", false);
+        v43Personal=load(config, ContractCatalog.V43_PERSONAL_TERMS, "personal-", "v43-personal-rules-digest", true);
+        v42Personal=load(config, ContractCatalog.V42_PERSONAL_TERMS, "v42-personal-", "v42-personal-rules-digest", true);
+        previous=load(config, ContractCatalog.PREVIOUS_TERMS_VERSION, "", "v41-rules-digest", true);
+        personal=load(config, ContractCatalog.PERSONAL_TERMS, "legacy-personal-", "legacy-personal-rules-digest", true);
     }
 
-    private static Published load(Environment config,String version,String prefix,String digestKey){
+    private static Published load(Environment config,String version,String prefix,String digestKey,boolean separatePoints){
         String root="lynx.ad.billing.";
         String service=config.getProperty(root+prefix+"service-terms","");
         String refund=config.getProperty(root+prefix+"refund-terms","");
-        String points=config.getProperty(root+prefix+"point-terms","");
-        String digest=PurchaseOffers.digest(String.join("\n",version,service,refund,points));
-        return !service.isBlank()&&!refund.isBlank()&&!points.isBlank()&&digest.equals(config.getProperty(root+digestKey))
+        String points=separatePoints ? config.getProperty(root+prefix+"point-terms","") : null;
+        String body=String.join("\n",version,service,refund);
+        String digest=PurchaseOffers.digest(separatePoints ? body+"\n"+points : body);
+        return !service.isBlank()&&!refund.isBlank()&&(!separatePoints||!points.isBlank())&&digest.equals(config.getProperty(root+digestKey))
                 ?new Published(version,digest,service,refund,points)
                 :new Published(version,null,null,null,null);
     }
@@ -53,6 +57,7 @@ public class CheckoutRules {
     private Published applicable(Snapshot snapshot){
         if(snapshot==null)return new Published(PaymentCommandService.CASHIER_AGREEMENT,null,null,null,null);
         if(published.version.equals(snapshot.version))return published;
+        if(v43Personal.version.equals(snapshot.version))return v43Personal;
         if(v42Personal.version.equals(snapshot.version))return v42Personal;
         if(personal.version.equals(snapshot.version))return personal;
         if(previous.version.equals(snapshot.version))return previous;

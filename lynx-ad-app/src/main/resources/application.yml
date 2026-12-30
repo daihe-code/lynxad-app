@@ -53,10 +53,11 @@ lynx:
   delivery:
   ad:
     billing:
-      # Reviewed version and three verbatim bodies. Missing or modified terms must block new checkout.
+      # Each version covers exactly the documents presented for acceptance.
       legacy-personal-rules-digest: "558d2699383dcb01adf9d54552f7dee114bcbcb1a7bdcdc84745733c5f8f7132"
       v42-personal-rules-digest: "2bbff83251f23593aa3e574ae21e3f587da3bdbc50634b45f460df1edb8f5f27"
-      personal-rules-digest: "7d8e85fcd50eade7b32fe283274b18863a4e55e7537dd974aca1d3f76d092a2c"
+      v43-personal-rules-digest: "7d8e85fcd50eade7b32fe283274b18863a4e55e7537dd974aca1d3f76d092a2c"
+      personal-rules-digest: "19a639a6d2f207c7e0081fa4005107ecd0a37888123952d6856497df4bf10070"
       v41-rules-digest: "3f2c8b753249ba74c53eac7d75a7a153822841124ba10f6b80605f643be974a7"
       approved-refund-wechat-mch-id: ${LYNXAD_APPROVED_REFUND_WECHAT_MCH_ID:}
       approved-refund-alipay-seller-id: ${LYNXAD_APPROVED_REFUND_ALIPAY_SELLER_ID:}

@@ -16,7 +16,8 @@ public final class ContractCatalog {
     public static final String PREVIOUS_TERMS_VERSION="subscription-terms-v4.1";
     public static final String PERSONAL_TERMS="subscription-terms-v4.1-p";
     public static final String V42_PERSONAL_TERMS="subscription-terms-v4.2-p";
-    public static final String TERMS_VERSION="subscription-terms-v4.3-p";
+    public static final String V43_PERSONAL_TERMS="subscription-terms-v4.3-p";
+    public static final String TERMS_VERSION="subscription-terms-v4.4-p";
     public static final int ANNUAL_BPS=8500;
     static final ZoneId ZONE=ZoneId.of("Asia/Shanghai");
     public enum Term {

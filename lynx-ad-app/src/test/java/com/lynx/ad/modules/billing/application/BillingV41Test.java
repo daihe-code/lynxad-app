@@ -127,9 +127,9 @@ class BillingV41Test {
         assertEquals(6000,WorkspacePricing.costPoints(new BigDecimal("24.0")));
     }
     @Test void rulesRequireExactApproval(){
-        assertNull(ApprovedCheckoutRulesTest.fixture(null,"a","b","c","").published().digest());
-        var digest=PurchaseOffers.digest(ContractCatalog.TERMS_VERSION+"\na\nb\nc");
-        assertEquals(digest,ApprovedCheckoutRulesTest.fixture(null,"a","b","c",digest).published().digest());
-        assertNull(ApprovedCheckoutRulesTest.fixture(null,"a","b","d",digest).published().digest());
+        assertNull(ApprovedCheckoutRulesTest.fixture(null,"a","b","").published().digest());
+        var digest=PurchaseOffers.digest(ContractCatalog.TERMS_VERSION+"\na\nb");
+        assertEquals(digest,ApprovedCheckoutRulesTest.fixture(null,"a","b",digest).published().digest());
+        assertNull(ApprovedCheckoutRulesTest.fixture(null,"a","d",digest).published().digest());
     }
 }

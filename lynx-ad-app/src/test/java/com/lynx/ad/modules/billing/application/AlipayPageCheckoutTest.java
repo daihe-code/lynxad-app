@@ -49,7 +49,7 @@ class AlipayPageCheckoutTest {
             null, alipay, null, properties, null, null);
     private final JdbcTemplate db = new JdbcTemplate(new DriverManagerDataSource(
             "jdbc:h2:mem:" + id + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1"));
-    private final String digest = PurchaseOffers.digest(ContractCatalog.TERMS_VERSION + "\nservice\nrefund\npoints");
+    private final String digest = PurchaseOffers.digest(ContractCatalog.TERMS_VERSION + "\nservice\nrefund");
     private final String agreement = ContractCatalog.TERMS_VERSION + ":" + digest;
 
     @BeforeEach
@@ -61,7 +61,7 @@ class AlipayPageCheckoutTest {
         ReflectionTestUtils.setField(service, "billingJdbc", db);
         ReflectionTestUtils.setField(service, "contracts", contracts);
         ReflectionTestUtils.setField(service, "pointOrders", points);
-        ReflectionTestUtils.setField(service, "checkoutRules", ApprovedCheckoutRulesTest.fixture(db,"service","refund","points",digest));
+        ReflectionTestUtils.setField(service, "checkoutRules", ApprovedCheckoutRulesTest.fixture(db,"service","refund",digest));
         db.execute("""
                 CREATE TABLE billing_checkout (order_id VARCHAR PRIMARY KEY, tenant_id VARCHAR, payment_id VARCHAR,
                     actor_user_id VARCHAR, agreement_version VARCHAR, amount_fen INT, mode VARCHAR, accepted_at TIMESTAMP,

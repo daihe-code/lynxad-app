@@ -21,6 +21,7 @@
           <div v-if="article" :key="article.title" style="max-height:58vh;overflow:auto">
             <LegalDocument v-if="article.body?.startsWith('# ')" :source="article.body" />
             <div v-else style="white-space:pre-wrap">{{ article.body }}</div>
+            <div v-if="article.legacyPoints" class="legacy-appendix">{{ article.legacyPoints }}</div>
           </div>
         </el-dialog>
       </section>
@@ -114,17 +115,17 @@
     </div>
     <p v-if="error" class="cashier-error" role="alert">{{ error }}</p>
     <template #footer>
-      <button type="button" class="btn-modal-ghost" :disabled="blockClose" @click="emit('close')">关闭</button>
+      <button type="button" class="btn-modal-ghost cashier-close" :disabled="blockClose" @click="emit('close')">关闭</button>
       <button v-if="canAgree && !agreed && !canceling && !order" type="button" class="btn-modal-primary jump-payment" @click="focusPayment">核对付款信息 ↓</button>
       <router-link v-if="phase==='paid' && order" class="btn-modal-primary cashier-link" :to="resultLink">查看原单</router-link>
       <button v-else-if="processing || cancelUncertain" type="button" class="btn-modal-primary" :disabled="busy" @click="checkPayment()">核对支付结果</button>
       <template v-else-if="phase!=='closed'">
-        <button v-if="pendingOrder && (!canceling || checked && !retired)" type="button" class="btn-modal-ghost" :disabled="busy" @click="toggleCancel">{{ canceling ? '返回付款' : '取消原订单' }}</button>
-
+        <button v-if="pendingOrder && canceling && checked && !retired" type="button" class="btn-modal-ghost" :disabled="busy" @click="toggleCancel">返回付款</button>
         <button v-if="canceling && order && checked" type="button" class="btn-modal-primary" :disabled="busy" @click="cancelOrder">确认取消</button>
         <button v-else-if="pendingOrder && (!checked || payment || phase==='confirming')"
           type="button" class="btn-modal-primary" :disabled="busy" @click="checkPayment()">核对支付结果</button>
         <button v-else-if="agreed && !expired && !payment && !canceling" type="button" class="btn-modal-primary" :disabled="busy" @click="prepare()">{{ covered ? '确认抵扣并生效' : '重试原单支付' }}</button>
+        <button v-if="pendingOrder && !canceling" type="button" class="btn-modal-ghost" :disabled="busy" @click="toggleCancel">取消原订单</button>
       </template>
     </template>
   </AccountModal>
@@ -178,8 +179,12 @@ const recoverOnClose=inject(recoverCancellation,undefined);
 const blockClose=computed(()=>busy.value && (!canceling.value || submittingCancel.value));
 let readVersion=0;
 const rules=ref<Rules>();
-const article=ref<{title:string;body?:string}>();
-const docs=computed(()=>[{title:'付费服务协议',body:rules.value?.service},{title:'订阅与退款规则',body:rules.value?.refund},{title:'积分使用规则',body:rules.value?.points}]);
+const article=ref<{title:string;body?:string;legacyPoints?:string}>();
+const docs=computed(()=>[
+  // Older orders still include a separate text in their signed version.
+  {title:'付费服务协议',body:rules.value?.service,legacyPoints:rules.value?.points},
+  {title:'订阅与退款规则',body:rules.value?.refund},
+]);
 const acceptVersion=computed(()=>rules.value?.digest?rules.value.version+':'+rules.value.digest:rules.value?.version==='cashier-v1'?'cashier-v1':'');
 // A newly created order is reported to the parent before its own checkout has finished.
 const previewOnly=computed(()=>props.previewOnly && !order.value);
@@ -512,6 +517,8 @@ onBeforeUnmount(()=>{
 .cashier-countdown.urgent { color:var(--av4-danger); background:color-mix(in srgb,var(--av4-danger) 9%,var(--av4-card)); }
 .cashier-error { margin:12px 20px; color:var(--av4-danger); }
 .cashier-link { display:inline-flex; align-items:center; justify-content:center; text-decoration:none; }
+.cashier-close { margin-inline-end:auto; }
+.legacy-appendix { white-space:pre-wrap; margin-top:24px; padding-top:20px; border-top:1px solid var(--el-border-color); }
 .jump-payment { display:none; }
 @media(min-width:901px) and (max-height:800px) {
   .cashier-payment { padding:10px 20px; }
