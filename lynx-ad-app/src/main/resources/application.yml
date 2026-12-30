@@ -8,6 +8,7 @@ spring:
     import:
       - optional:classpath:billing/subscription-terms-v4.1.yml
       - optional:classpath:billing/subscription-terms-personal.yml
+      - optional:classpath:billing/subscription-terms-v4.2-p.yml
       - optional:classpath:billing/subscription-terms-personal-legacy.yml
   servlet:
     multipart:
@@ -54,7 +55,8 @@ lynx:
     billing:
       # Reviewed version and three verbatim bodies. Missing or modified terms must block new checkout.
       legacy-personal-rules-digest: "558d2699383dcb01adf9d54552f7dee114bcbcb1a7bdcdc84745733c5f8f7132"
-      personal-rules-digest: "2bbff83251f23593aa3e574ae21e3f587da3bdbc50634b45f460df1edb8f5f27"
+      v42-personal-rules-digest: "2bbff83251f23593aa3e574ae21e3f587da3bdbc50634b45f460df1edb8f5f27"
+      personal-rules-digest: "7d8e85fcd50eade7b32fe283274b18863a4e55e7537dd974aca1d3f76d092a2c"
       v41-rules-digest: "3f2c8b753249ba74c53eac7d75a7a153822841124ba10f6b80605f643be974a7"
       approved-refund-wechat-mch-id: ${LYNXAD_APPROVED_REFUND_WECHAT_MCH_ID:}
       approved-refund-alipay-seller-id: ${LYNXAD_APPROVED_REFUND_ALIPAY_SELLER_ID:}

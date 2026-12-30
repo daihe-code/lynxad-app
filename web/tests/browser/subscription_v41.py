@@ -3,7 +3,7 @@ from playwright.sync_api import sync_playwright
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse, urlencode
-import sys, os, hashlib, json, subprocess, yaml
+import sys, os, hashlib, json, re, subprocess, yaml
 DIST = Path("dist").resolve()
 OUT = Path(sys.argv[1])
 OUT.mkdir(exist_ok=True,parents=True)
@@ -12,8 +12,9 @@ FAILED=[]
 resources=Path(__file__).resolve().parents[3]/'lynx-ad-app/src/main/resources'
 terms=yaml.safe_load((resources/'billing/subscription-terms-personal.yml').read_text(encoding='utf-8'))['lynx']['ad']['billing']
 digest=yaml.safe_load((resources/'application.yml').read_text(encoding='utf-8'))['lynx']['ad']['billing']['personal-rules-digest']
-rules=dict(version='subscription-terms-v4.2-p',digest=digest,service=terms['personal-service-terms'],refund=terms['personal-refund-terms'],points=terms['personal-point-terms'])
-assert not any(word in rules[k] for k in ("service","refund","points") for word in ("团队","成员","跨系列"))
+rules=dict(version='subscription-terms-v4.3-p',digest=digest,service=terms['personal-service-terms'],refund=terms['personal-refund-terms'],points=terms['personal-point-terms'])
+assert all('暂不提供团队协作' in rules[k] for k in ('service','refund'))
+assert not any(word in rules['points'] for word in ("团队","成员","跨系列"))
 assert hashlib.sha256('\n'.join(rules[k] for k in ('version','service','refund','points')).encode()).hexdigest()==digest
 EXPECTED={
     1:'个人服务',2:'包年一次支付',3:'选择入门版',4:'包年一次支付',5:'¥799.00',6:'¥1,599.00',7:'¥20,389.80',
@@ -43,7 +44,7 @@ def sku(code, name, standard, first, points, accounts):
     return dict(code=code, name=name, standardMonthFen=standard*100, monthFen=first*100,
                 yearFen=standard*1020 if code!='P0' else 0, monthlyPoints=points, accounts=accounts,
                 rank=int(code[1])+1, monitoring=True, spaces=1,
-                series='PERSONAL', version='subscription-v4.1', termsVersion='subscription-terms-v4.2-p')
+                series='PERSONAL', version='subscription-v4.1', termsVersion=rules['version'])
 
 plans=[sku('P0','个人体验版',99,99,7500,2),sku('P1','个人入门版',899,799,20000,5),
        sku('P2','个人专业版',1999,1599,96000,10),sku('P3','个人高阶版',5999,4999,408000,20)]
@@ -368,6 +369,16 @@ def assert_complete_qr(page):
           (panel.height<440 || amount.top>=panel.top);
     }"""), 'QR not fully visible in checkout'
 
+def check_document(article, source):
+    article.locator('h1').wait_for()
+    expected = re.sub(r'(?m)^(?:#{1,3} |[| :\-]+$)', '', source)
+    expected = expected.replace('**','').replace('|','').replace('<','').replace('>','')
+    visible = article.locator('h1,h2,h3,p,th,td').all_inner_texts()
+    assert ''.join(''.join(visible).split()) == ''.join(expected.split()), 'incomplete agreement'
+    assert article.locator('strong').count() == source.count('**') // 2, 'incorrect emphasis'
+    assert article.locator('a[href^="mailto:"]').count() == source.count('@'), 'missing email link'
+    assert article.evaluate('el => el.scrollWidth <= el.clientWidth + 1'), 'agreement overflow'
+
 def check_overview_points(page):
     overview='https://local.test/accounts?tab=workspace'
     page.goto(overview)
@@ -440,6 +451,10 @@ def run(browser,n,cancel_after_issue=False):
     if n in (79,80,81,82,83):product[n]='P2'
     def click(t):page.get_by_text(t,exact=True).first.click()
     try:
+        if n in (5,26):
+            for name in ('terms','privacy'):
+                page.goto('https://local.test/legal/'+name)
+                check_document(page.locator('.legal-document'), Path(f'src/pages/legal/{name}.md').read_text(encoding='utf-8'))
         params='?plan='+product[n] if n in (36,37,49) else '?source=test'
         if n in (87,88):
             check_overview_points(page)
@@ -711,12 +726,19 @@ def run(browser,n,cancel_after_issue=False):
             if n==18:click('管理开票资料')
             if n in (19,33):click('发票管理')
             if n==33:page.get_by_role('button',name='查看详情',exact=True).last.click()
-        if n in (5,10):
+        if n in (5,10,26):
             for key,title in [('service','付费服务协议'),('refund','订阅与退款规则'),('points','积分使用规则')]:
                 click('《'+title+'》')
                 dialog=page.get_by_role('dialog',name=title,exact=True)
                 dialog.wait_for()
-                if rules[key] not in dialog.text_content():errors.append('incorrect terms: '+key)
+                if key == 'points':
+                    assert rules[key] in dialog.text_content(), 'incorrect point terms'
+                else:
+                    check_document(dialog.locator('.legal-document'), rules[key])
+                    if key == 'refund':
+                        assert dialog.locator('tbody tr').count() == 4
+                    else:
+                        assert dialog.locator('a[href^="https:"]').get_attribute('href') == 'https://qianchuan.jinritemai.com/'
                 dialog.locator('.el-dialog__headerbtn').click()
                 dialog.wait_for(state='hidden')
             if page.locator('.cashier-agreement input').is_checked():errors.append('implicit consent')

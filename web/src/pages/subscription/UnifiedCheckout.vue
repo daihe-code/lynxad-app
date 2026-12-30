@@ -17,8 +17,11 @@
         </template>
         <p v-if="order" class="cashier-order-id">{{ existingId ? '原订单号：' : '订单编号 ' }}{{ order.orderId }}</p>
         <p v-if="rules && !acceptVersion && phase==='waiting'" class="cashier-error">新版付费协议尚未发布，暂不可付款。</p>
-        <el-dialog :model-value="!!article" :title="article?.title" append-to-body width="min(640px,94vw)" @close="article=undefined">
-          <div style="white-space:pre-wrap;max-height:58vh;overflow:auto">{{ article?.body }}</div>
+        <el-dialog :model-value="!!article" :title="article?.title" append-to-body width="min(760px,94vw)" @close="article=undefined">
+          <div v-if="article" :key="article.title" style="max-height:58vh;overflow:auto">
+            <LegalDocument v-if="article.body?.startsWith('# ')" :source="article.body" />
+            <div v-else style="white-space:pre-wrap">{{ article.body }}</div>
+          </div>
         </el-dialog>
       </section>
       <section ref="paymentArea" class="cashier-payment" aria-label="付款方式" tabindex="-1">
@@ -137,6 +140,7 @@ import { cancellationReadDelay, recoverCancellation } from '@/features/billing/u
 import { getContractOrder, type ContractQuote } from '@/features/billing/contractApi';
 import { checkoutRules,type Rules,prepareCheckout, type CheckoutPurchase } from '@/features/billing/checkoutApi';
 import AccountModal from '@/pages/accounts/AccountModal.vue';
+import LegalDocument from '@/pages/legal/LegalDocument.vue';
 import CheckoutPlan from './CheckoutPlan.vue';
 
 const props=defineProps<{ purchase?:CheckoutPurchase; usable?:boolean; existingId?:string; existingTitle?:string; cancelOnly?:boolean; previewOnly?:boolean; pendingRetired?:boolean; pendingCancellation?:boolean }>();

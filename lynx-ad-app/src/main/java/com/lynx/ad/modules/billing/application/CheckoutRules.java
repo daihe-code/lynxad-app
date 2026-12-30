@@ -15,6 +15,7 @@ public class CheckoutRules {
     private record Snapshot(String value, String version){}
     private final JdbcTemplate db;
     private final Published published;
+    private final Published v42Personal;
     private final Published previous;
     private final Published personal;
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -23,6 +24,7 @@ public class CheckoutRules {
     public CheckoutRules(JdbcTemplate db, Environment config){
         this.db=db;
         published=load(config, ContractCatalog.TERMS_VERSION, "personal-", "personal-rules-digest");
+        v42Personal=load(config, ContractCatalog.V42_PERSONAL_TERMS, "v42-personal-", "v42-personal-rules-digest");
         previous=load(config, ContractCatalog.PREVIOUS_TERMS_VERSION, "", "v41-rules-digest");
         personal=load(config, ContractCatalog.PERSONAL_TERMS, "legacy-personal-", "legacy-personal-rules-digest");
     }
@@ -51,6 +53,7 @@ public class CheckoutRules {
     private Published applicable(Snapshot snapshot){
         if(snapshot==null)return new Published(PaymentCommandService.CASHIER_AGREEMENT,null,null,null,null);
         if(published.version.equals(snapshot.version))return published;
+        if(v42Personal.version.equals(snapshot.version))return v42Personal;
         if(personal.version.equals(snapshot.version))return personal;
         if(previous.version.equals(snapshot.version))return previous;
         throw new BizException(409,"订单协议版本无法确认，请联系客服");
