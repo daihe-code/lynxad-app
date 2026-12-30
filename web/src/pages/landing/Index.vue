@@ -295,7 +295,7 @@
           <p>无需承诺，试试就知道值不值</p>
         </div>
 
-        <div class="reason-grid grid sm:grid-cols-2 lg:grid-cols-4">
+        <div class="reason-grid grid lg:grid-cols-3">
           <article class="bg-deep-card">
             <span class="icon-tile reason-assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-ad-specialist"/></svg></span>
             <h3>{{ BRAND_TAGLINE }}</h3>
@@ -310,11 +310,6 @@
             <span class="icon-tile reason-security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3.5 5v6q0 7 8.5 11 8.5-4 8.5-11V5Z"/><path d="m8.5 12 2.5 2.5 5-5"/></svg></span>
             <h3>安全合规</h3>
             <p>通过官方接口授权接入，按授权范围使用账户数据，投放前检查素材风险，关键操作有记录、可查看。</p>
-          </article>
-          <article class="bg-deep-card">
-            <span class="icon-tile reason-refund"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h4"/></svg></span>
-            <h3>不满意随时退</h3>
-            <p>服务不合适，可申请退订退款，适用套餐、退款范围与计算方式清晰展示，让你选择前明白，使用后放心。</p>
           </article>
         </div>
       </div>

@@ -2011,12 +2011,11 @@ main .image-clock { width: 26px; height: 26px; }
 .demo-alert { bottom: -28px; right: 17px; padding-block: 10px; gap: 10px; }
 
 .why-choose h2 + p, .reason-grid p { color: #e3e6fc; }
-.reason-grid h3 { color: white; min-height: 2.8em; }
+.reason-grid h3 { color: white; }
 .reason-grid .icon-tile { background: #ffffff17; }
 .reason-assistant { color: #d1c5ff; }
 .reason-creative { color: #ffbed0; }
 .reason-security { color: #86ebd0; }
-.reason-refund { color: #ffdaa0; }
 .faq-list { max-width: 960px; margin-top: var(--grid-top); }
 .faq-list summary > span:first-child { font-weight: 600; }
 
@@ -2048,8 +2047,7 @@ main .image-clock { width: 26px; height: 26px; }
   .hero-layout, .dashboard-layout { grid-template-columns: minmax(0, 1fr); gap: 52px; }
   .hero-layout { padding-block: 52px 44px; }
   .hero-features { max-width: 580px; margin-inline: auto; }
-  .audience-grid, .dashboard-layout { max-width: 600px; margin-inline: auto; }
-  .reason-grid h3 { min-height: 0; }
+  .audience-grid, .reason-grid, .dashboard-layout { max-width: 600px; margin-inline: auto; }
   .hero-examples figcaption { font-size: 12px; }
   .footer-main { flex-wrap: wrap; }
 }

@@ -38,6 +38,7 @@ def home(browser, logged_in):
     page.goto("https://local.test/")
     expect(page.locator(".hero-start")).to_contain_text("进入工作台" if logged_in else "开始使用")
     expect(page.locator(".hero-examples img")).to_have_count(4)
+    expect(page.locator(".reason-grid h3")).to_have_text(["你的AI广告投放团队", "创意素材“不限量”", "安全合规"])
     page.wait_for_function("""() => [...document.querySelectorAll('.hero-examples img')]
                             .every(img => img.naturalWidth > 0)""")
     return page
@@ -68,10 +69,11 @@ def check_layout(page, width, height, content_width=None, hero_bottom=None):
     assert layout["overflow"] == 0, layout
     assert layout["captionGap"] >= 2, layout
     assert layout["titleLines"] == 2, layout
+    assert layout["columns"][-1] == (3 if width >= 1024 else 1), layout
     if content_width:
         assert all(abs(w - content_width) <= 1 for w in layout["widths"]), layout
         assert abs(layout["hero"] - hero_bottom) <= 2, layout
-        assert layout["columns"] == [4, 3, 3, 4], layout
+        assert layout["columns"][:3] == [4, 3, 3], layout
 
 
 with sync_playwright() as pw:
