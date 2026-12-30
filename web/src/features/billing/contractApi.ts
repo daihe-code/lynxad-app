@@ -12,6 +12,10 @@ export interface ContractQuote {
   id: string; sku: ContractSku; term: ContractTerm; action: 'START'|'UPGRADE'|'NEXT'|'SWITCH';
   conversion?: {
     unusedMonths:number; creditFen:number; priceFen:number; extraMonths:number; remainderFen:number; monthlyFen:number;
+    points?: {
+      firstMonthEndMs: number; remainderPoints: number;
+      balances: { expiresAtMs: number; points: number }[];
+    } | null;
     renewal?: { orderId: string; version: number; months: number; creditFen: number } | null;
   };
   amountFen: number; bonusPoints: number; startsAt?: string; endsAt?: string; expiresAt: string;
@@ -36,7 +40,9 @@ export const getContracts = () => apiGet<ContractState>(root);
 export const quoteContract = (planCode: string,term: ContractTerm,signal?: AbortSignal,retention?: RetentionChoice) =>
   apiPost<ContractQuote>(root + '/quotes',{planCode,term,retention},{...quiet,signal});
 export const checkoutContract = (quote: ContractQuote) =>
-  apiPost<OrderView>(root + '/quotes/'+encodeURIComponent(quote.id)+'/checkout',{termsVersion:quote.sku.termsVersion},quiet);
+  apiPost<OrderView>(root + '/quotes/'+encodeURIComponent(quote.id)+'/checkout',{
+    termsVersion:quote.sku.termsVersion, confirmedPointsExpiryMs:quote.conversion?.points?.firstMonthEndMs,
+  },quiet);
 export const getContractOrder = (id: string,signal?: AbortSignal) =>
   apiGet<ContractQuote | null>(root+'/orders/'+encodeURIComponent(id),{...quiet,signal});
 export const refreshContracts = () => apiPost<ContractState>(root+'/refresh',{},quiet);

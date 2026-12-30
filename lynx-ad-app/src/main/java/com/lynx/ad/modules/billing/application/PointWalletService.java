@@ -190,6 +190,17 @@ public class PointWalletService {
     public void creditServiceMonth(String tenant,String event,BigDecimal value,Instant expires,Instant asOf) {
         credit(tenant,event,value,null,PointBatchBook.Source.SUBSCRIPTION,Objects.requireNonNull(expires),asOf);
     }
+    List<ContractCatalog.CarryBalance> carryBalances(String tenant,Instant at) {
+        return batches.carryBalances(tenant,at);
+    }
+
+    @Transactional(propagation=Propagation.MANDATORY)
+    public void switchPoints(String tenant,String order,Instant at,Instant until,long tailPoints) {
+        var locked=lock(tenant);
+        expireLocked(tenant,locked,at);
+        batches.carry(tenant,order,at,until);
+        if(tailPoints>0)creditServiceMonth(tenant,"contract-tail:"+order,BigDecimal.valueOf(tailPoints),until,at);
+    }
     private Wallet credit(String tenant,String event,BigDecimal value,String actor,PointBatchBook.Source source,Instant expires,Instant asOf) {
         key(event,160);value=amount(value,false);
         var locked=lock(tenant);

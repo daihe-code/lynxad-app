@@ -2,6 +2,7 @@ export const pointKinds = {
   RECHARGE: '积分充值',
   SETTLE: '积分消耗',
   GRANT: '套餐赠送',
+  SWITCH_TAIL: '套餐变更余款换分',
   ADMIN_CREDIT: '后台增加',
   ADMIN_DEBIT: '后台扣减',
   CASH_HOLD: '退款锁定',

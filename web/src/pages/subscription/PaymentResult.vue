@@ -79,7 +79,11 @@ const cancellationLabels: Record<ScheduledCancellation['status'],string> = {
 const contractMessage=computed(()=>{
   if (afterSales.value?.cases.length) return '';
   switch(contract.value?.status){
-    case 'FULFILLED':return contract.value.action==='SWITCH'?'新套餐已开通，原有积分按原有效期继续使用。':'';
+    case 'FULFILLED':
+      if(contract.value.action!=='SWITCH')return '';
+      return contract.value.conversion?.points
+        ? '新套餐已开通。迁移的套餐积分、余款转换积分和新发首月积分均在首个服务月结束时到期，增购积分有效期不变。'
+        : '新套餐已开通，原有积分按原有效期继续使用。';
     case 'PAYMENT_RECORDED':return '款项已确认，权益正在开通，请勿重复付款。';
     case 'REVIEW_REQUIRED':return '款项已确认，原订单待核对，请勿重复付款。';
     case 'BLOCKED_CAPACITY':return '现有资源超过目标方案容量，调整后再开通。';

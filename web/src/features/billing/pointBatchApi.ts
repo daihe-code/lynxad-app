@@ -1,6 +1,6 @@
 import { apiGet } from '@/api/http';
 
-export type PointBatchSource='SUBSCRIPTION' | 'RECHARGE' | 'LEGACY';
+export type PointBatchSource='SUBSCRIPTION' | 'RECHARGE' | 'LEGACY' | 'SWITCH_TAIL' | 'CARRY';
 export interface PointBatch {
   id: string; source: PointBatchSource; issued: string; available: string; held: string; expiresAt?: string | null; expired: boolean;
 }

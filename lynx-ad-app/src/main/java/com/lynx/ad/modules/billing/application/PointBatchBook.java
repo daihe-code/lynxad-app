@@ -20,6 +20,35 @@ final class PointBatchBook {
 
     PointBatchBook(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
+    // Converted money has its own fixed first-month expiry, even on a subsequent switch.
+    private static final String CARRYABLE = """
+            WHERE tenant_id=? AND source_type='SUBSCRIPTION' AND available>0 AND expires_at>?
+              AND source_key NOT LIKE 'contract-tail:%'
+            """;
+
+    List<ContractCatalog.CarryBalance> carryBalances(String tenant,Instant at) {
+        return jdbc.query("SELECT expires_at,SUM(available) FROM point_batch "+CARRYABLE+
+                        " GROUP BY expires_at ORDER BY expires_at",
+                (r,i)->new ContractCatalog.CarryBalance(r.getTimestamp(1).getTime(),r.getBigDecimal(2)),
+                tenant,Timestamp.from(at));
+    }
+
+    /** Move available points, never credit them to the wallet a second time. */
+    void carry(String tenant,String order,Instant at,Instant until) {
+        var held=jdbc.query("SELECT id,available FROM point_batch "+CARRYABLE+"""
+                AND EXISTS (SELECT 1 FROM point_batch_allocation a JOIN point_reservation r ON r.id=a.reservation_id
+                    WHERE a.batch_id=point_batch.id AND a.held>0 AND r.tenant_id=? AND r.status='HELD')
+                ORDER BY id FOR UPDATE
+                """,(r,i)->new Batch(r.getString(1),r.getBigDecimal(2)),tenant,Timestamp.from(at),tenant);
+        for(var lot:held) {
+            // Leave in-flight allocations on their original batch, including its return deadline.
+            jdbc.update("UPDATE point_batch SET available=0 WHERE tenant_id=? AND id=?",tenant,lot.id);
+            issue(tenant,"contract-month:"+order+":carry:"+lot.id,Source.SUBSCRIPTION,lot.available,until,at,ZERO);
+        }
+        jdbc.update("UPDATE point_batch SET expires_at=? "+CARRYABLE+" AND expires_at<>?",
+                Timestamp.from(until),tenant,Timestamp.from(at),Timestamp.from(until));
+    }
+
     BigDecimal expire(String tenant, Instant now) {
         var due = jdbc.query("""
                 SELECT id,available FROM point_batch

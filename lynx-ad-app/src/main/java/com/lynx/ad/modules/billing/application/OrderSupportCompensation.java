@@ -196,7 +196,7 @@ class OrderSupportCompensation {
     private static boolean originalBatch(Split split,String order) {
         return "RECHARGE".equals(split.type)&&("recharge:"+order).equals(split.source)
                 ||"SUBSCRIPTION".equals(split.type)&&(("contract-upgrade:"+order).equals(split.source)
-                ||split.source.startsWith("contract-month:"+order+":"));
+                ||("contract-tail:"+order).equals(split.source)||split.source.startsWith("contract-month:"+order+":"));
     }
 
     void requireVerifiedPurchase(String tenant,String order){verifiedPurchase(tenant,order);}

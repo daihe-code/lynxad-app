@@ -33,7 +33,7 @@ public class PlanContractController {
     }
     @PostMapping("/quotes/{id}/checkout") public ApiResponse<?> checkout(@PathVariable String id,@RequestBody Confirmation body){
         var member=access.require(MemberRole.OWNER);
-        return ApiResponse.ok(contracts.checkout(TenantContext.requireTenantId(),id,body.termsVersion(),member.userId()));
+        return ApiResponse.ok(contracts.checkout(TenantContext.requireTenantId(),id,body.termsVersion(),member.userId(),body.confirmedPointsExpiryMs()));
     }
     @GetMapping("/orders/{id}") public ApiResponse<PlanContractService.Quote> order(@PathVariable String id) {
         access.require(MemberRole.OWNER);
@@ -67,5 +67,5 @@ public class PlanContractController {
         return ApiResponse.ok(contracts.state(tenant,true,member.userId()));
     }
     public record Choice(String planCode,ContractCatalog.Term term,String newTeamName,ContractRetention.Choice retention) {}
-    public record Confirmation(String termsVersion) {}
+    public record Confirmation(String termsVersion,Long confirmedPointsExpiryMs) {}
 }

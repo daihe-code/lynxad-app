@@ -168,12 +168,14 @@ def fixture(p, req, scene, mode):
             mode['price']=1839080
             return dict(id='offer',sku=target,term=q['term'],action='SWITCH',amountFen=1839080,bonusPoints=0,
                         conversion=dict(creditFen=199900,unusedMonths=1,extraMonths=0,remainderFen=0,monthlyFen=169915,priceFen=2038980,
+                                        points=dict(firstMonthEndMs=1897779600000,remainderPoints=0,balances=[dict(points=8000,expiresAtMs=1896138000000)]),
                                         renewal=dict(orderId='renewal',version=1,months=1,creditFen=199900)),
                         expiresAt=END,status='QUOTE')
         if scene==89:
             mode['price']=0
             return dict(id='offer',sku=target,term=q['term'],action='SWITCH',amountFen=0,bonusPoints=0,
-                        conversion=dict(creditFen=1869065,unusedMonths=11,extraMonths=19,remainderFen=71065,monthlyFen=89900,priceFen=89900),
+                        conversion=dict(creditFen=1869065,unusedMonths=11,extraMonths=19,remainderFen=71065,monthlyFen=89900,priceFen=89900,
+                                        points=dict(firstMonthEndMs=1897779600000,remainderPoints=56852,balances=[dict(points=123.25,expiresAtMs=1901000000000)])),
                         expiresAt=END,status='QUOTE')
         if scene in (22,59,60,72,76):
             price=target['yearFen' if q['term']=='YEAR' else 'standardMonthFen']
@@ -449,6 +451,7 @@ def run(browser,n,cancel_after_issue=False):
                 r.fulfill(json={'code':1610,'message':'渠道尚未确认取消结果，请稍后核对原订单'})
                 return
             if p.endswith('/contracts/quotes'):mode['quote']=r.request.post_data_json
+            if p.endswith('/checkout'):mode['checkout']=r.request.post_data_json
             result=fixture(p,r.request,n,mode)
             r.fulfill(json={'code':0,'data':result})
         elif (DIST/p.lstrip('/')).is_file():
@@ -514,7 +517,8 @@ def run(browser,n,cancel_after_issue=False):
             page.locator('.subscription-selectors').get_by_text('包年',exact=True).click()
             click('选择专业版')
             facts=page.locator('.cashier-facts').inner_text()
-            assert all(t in facts for t in ('续费折抵','¥1,999.00','合计折抵','原有积分有效期不变'))
+            assert all(t in facts for t in ('续费折抵','¥1,999.00','合计折抵','8,000 积分','2030-02-01','2030-02-20','首月另发'))
+            assert '原有积分有效期不变' not in facts and not page.locator('.points-confirm').count()
             assert '不再单独生效' in page.locator('.cashier-notice').inner_text()
             assert page.locator('.cashier-amount').inner_text()=='¥18,390.80'
             assert not any(p.endswith(('/checkout','/prepare')) for p in calls)
@@ -526,12 +530,17 @@ def run(browser,n,cancel_after_issue=False):
             for i in range(5):page.locator('.retention-picker label').nth(i).click()
             assert items.nth(5).is_disabled()
             click('核对保留名单并报价')
-            page.locator('.cashier-agreement input').check()
-            assert '19 个整月' in page.locator('.cashier-facts').inner_text()
+            facts=page.locator('.cashier-facts').inner_text()
+            assert all(t in facts for t in ('19 个整月','¥710.65','56,852 积分','123.25 积分','预计新到期时间'))
+            assert '有效期将缩短' in page.locator('.points-confirm').inner_text()
+            assert page.locator('.terms-confirm input').is_disabled()
+            page.locator('.points-confirm input').check()
+            page.locator('.terms-confirm input').check()
             assert mode['quote']['retention']['accounts']==['0','1','2','3','4']
             assert not any(p.endswith(('/checkout','/prepare')) for p in calls)
             click('确认抵扣并生效')
             page.get_by_text('抵扣成功').wait_for()
+            assert mode['checkout']['confirmedPointsExpiryMs']==1897779600000
             assert sum(p.endswith('/prepare') for p in calls)==1
             assert page.locator('.cashier-code').count()==0
         if n==59:

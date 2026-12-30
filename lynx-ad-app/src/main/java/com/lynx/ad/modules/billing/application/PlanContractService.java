@@ -125,6 +125,8 @@ public class PlanContractService {
                     int started=fullMonths(active.start,active.anchor,now)+1;
                     expires=earlier(expires,earlier(active.end,monthBoundary(active.start,active.anchor,started)));
                     conversion=conversion(active,sku,term,now,renewal);
+                    conversion=conversion.withPoints(new SwitchPoints(monthBoundary(now,anchor(now),1).toEpochMilli(),
+                            wallet.carryBalances(tenant.value(),now),conversion.convertedPoints()));
                     amount=conversion.due();
                 } else {
                     action=Action.NEXT;
@@ -162,6 +164,9 @@ public class PlanContractService {
         return checkout(tenant,id,acceptedTerms,null);
     }
     public OrderView checkout(TenantId tenant,String id,String acceptedTerms,String actor) {
+        return checkout(tenant,id,acceptedTerms,actor,null);
+    }
+    public OrderView checkout(TenantId tenant,String id,String acceptedTerms,String actor,Long confirmedPointsExpiryMs) {
         return tx.execute(s->{
             if(!workspace.lockForDispatch(tenant.value()))throw new BizException(403,"工作空间不可用");
             QuoteRow row=quoteRow(tenant.value(),id);
@@ -174,6 +179,10 @@ public class PlanContractService {
                 throw new BizException(409,"套餐版本已更新，请重新报价");
             offers.verify(tenant.value(),id,actor);
             if(!q.sku.termsVersion().equals(acceptedTerms))throw new BizException(400,"请先同意本次报价的订阅协议");
+            var change=q.conversion==null?null:q.conversion.points();
+            if(change!=null && (change.shortensExpiry()||change.remainderPoints()>0)
+                    && !Long.valueOf(change.firstMonthEndMs()).equals(confirmedPointsExpiryMs))
+                throw new BizException(409,"请先确认本次积分有效期及余款换分方案");
             var now=now();
             requireValidCheckout(row,tenant,now);
             requireNoPaidChangePending(tenant,q.conversion==null?null:q.conversion.renewal());
@@ -381,9 +390,12 @@ public class PlanContractService {
                 """,(r,i)->r.getString(1),tenant.value(),q.id).stream().findFirst().orElseThrow());
         if(q.action==Action.SWITCH) {
             var active=source(tenant,paid).contract;
+            var change=q.conversion.points();
+            var firstEnd=monthBoundary(asOf,anchor(asOf),1);
             if(active==null||!"ACTIVE".equals(active.status)||!asOf.isBefore(active.end)
                     ||active.granted>fullMonths(active.start,active.anchor,paid)+1
-                    ||!validSwitch(row,active,paid)) {
+                    ||!validSwitch(row,active,paid)
+                    ||change!=null && !confirmedDeadlines(tenant.value(),change,asOf,firstEnd)) {
                 setStatus(q.id,"REVIEW_REQUIRED");return;
             }
             // Settle earned batches through the paid instant. Never claw them back or
@@ -401,6 +413,8 @@ public class PlanContractService {
             // replaced if the new one cannot be opened.
             activate(contract(q.id),tenant,asOf);
             if(!"ACTIVE".equals(contract(q.id).status))throw new BizException(409,"新套餐未开通，请核对原订单");
+            // After the old month's catch-up and before fulfill() issues the new first month.
+            if(change!=null)wallet.switchPoints(tenant.value(),q.id,asOf,firstEnd,change.remainderPoints());
             return;
         }
         if(q.action==Action.UPGRADE) {
@@ -518,6 +532,9 @@ public class PlanContractService {
             Instant now=now();
             var active=contractAt(row.tenant,now);
             if(active==null||!validSwitch(row,active,now))throw new BizException(409,"原套餐或保留账户已变化，请重新报价");
+            var change=row.view.conversion.points();
+            if(change!=null&&!change.balances().equals(wallet.carryBalances(row.tenant,now)))
+                throw new BizException(409,"可迁移积分已变化，请重新报价并确认");
             return;
         }
         if(row.retentionJson==null)requireCapacity(row.tenant,row.view.sku);
@@ -567,10 +584,20 @@ public class PlanContractService {
     }
     private boolean validSwitch(QuoteRow row,Contract active,Instant at) {
         Quote q=row.view;
-        if(!conversion(active,q.sku,q.term,at,renewalCredit(active,at)).equals(q.conversion)
+        var expected=conversion(active,q.sku,q.term,at,renewalCredit(active,at));
+        var change=q.conversion.points();
+        if(!expected.withPoints(change).equals(q.conversion)
+                ||change!=null&&change.remainderPoints()!=expected.convertedPoints()
                 ||q.amountFen!=q.conversion.due())return false;
         if(row.retentionJson==null)return fits(row.tenant,q.sku)&&active.sku.rank()<=q.sku.rank();
         return retention.canApply(row.tenant,q.sku,row.retentionJson);
+    }
+
+    // Spending after QR issuance must not recreate points or silently shorten an unquoted balance.
+    private boolean confirmedDeadlines(String tenant,SwitchPoints change,Instant at,Instant until) {
+        return wallet.carryBalances(tenant,at).stream().filter(b->b.expiresAtMs()>until.toEpochMilli())
+                .allMatch(b->change.balances().stream().anyMatch(quoted->quoted.expiresAtMs()==b.expiresAtMs()
+                        && quoted.expiresAtMs()>change.firstMonthEndMs() && quoted.points().compareTo(b.points())>=0));
     }
 
     // Called under the same workspace + order lock and agreement check as cash payments.

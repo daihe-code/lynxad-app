@@ -302,8 +302,8 @@ public class SupportRedoQueue {
                   AND EXISTS(SELECT 1 FROM point_batch_allocation a JOIN point_batch b ON b.id=a.batch_id AND b.tenant_id=p.tenant_id
                       WHERE a.reservation_id=p.id AND (a.held>0 OR a.charged>0) AND
                         ((b.source_type='RECHARGE' AND b.source_key=?) OR
-                         (b.source_type='SUBSCRIPTION' AND (b.source_key=? OR b.source_key LIKE ?))))
-                """,Integer.class,order,tenant,task,parts[1],"recharge:"+order,"contract-upgrade:"+order,"contract-month:"+order+":%")!=1)
+                         (b.source_type='SUBSCRIPTION' AND (b.source_key IN (?,?) OR b.source_key LIKE ?))))
+                """,Integer.class,order,tenant,task,parts[1],"recharge:"+order,"contract-upgrade:"+order,"contract-tail:"+order,"contract-month:"+order+":%")!=1)
             throw new BizException(409,"无法核实原生成任务使用了该订单的积分权益，暂不能补做");
         var quote=charges.quote(tenant,task);
         if(quote==null||quote.scope()==null||!tenant.equals(quote.scope().tenantId()))throw changed();

@@ -30,12 +30,24 @@ public final class ContractCatalog {
                       long monthlyPoints,int accounts,int spaces,boolean monitoring,String version,String termsVersion) {}
     public record Upgrade(int amountFen,long bonusPoints) {}
     public record RenewalCredit(String orderId, long version, int months, int creditFen) {}
+    public record CarryBalance(long expiresAtMs, BigDecimal points) {}
+    public record SwitchPoints(long firstMonthEndMs, List<CarryBalance> balances, long remainderPoints) {
+        public boolean shortensExpiry() {
+            return balances.stream().anyMatch(b -> b.expiresAtMs > firstMonthEndMs);
+        }
+    }
     public record Conversion(int unusedMonths, int creditFen, int priceFen, int extraMonths,
-                             int remainderFen, int monthlyFen, RenewalCredit renewal) {
+                             int remainderFen, int monthlyFen, RenewalCredit renewal, SwitchPoints points) {
         int due() { return Math.max(0, priceFen-creditFen); }
+        Conversion withPoints(SwitchPoints change) {
+            return new Conversion(unusedMonths,creditFen,priceFen,extraMonths,remainderFen,monthlyFen,renewal,change);
+        }
+        long convertedPoints() { return Math.ceilDiv(80L * remainderFen, 100L); }
         Instant end(Instant start, Term term) {
             int day=anchor(start), n=term.months+extraMonths;
             var full=monthBoundary(start,day,n);
+            // Only historical quotes without a point settlement promised a fractional service month.
+            if(points!=null)return full;
             long monthMillis=Duration.between(full,monthBoundary(start,day,n+1)).toMillis();
             // Keep the millisecond representation from cutting a whole point off
             // a fractional month's grant when the credit ratio is exact.
@@ -64,7 +76,7 @@ public final class ContractCatalog {
         int unit=term==Term.YEAR?annualUnit(target):target.monthFen;
         int price=term==Term.YEAR?target.yearFen:target.monthFen;
         int excess=Math.max(0,credit-price);
-        return new Conversion(unused,credit,price,excess/unit,excess%unit,unit,renewal);
+        return new Conversion(unused,credit,price,excess/unit,excess%unit,unit,renewal,null);
     }
     private static final List<Sku> SKUS=List.of(
             sku(PlanCode.P0,"PERSONAL",1,9900,9900,7500,2,1,true),

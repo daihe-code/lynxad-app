@@ -28,7 +28,7 @@ public class PointLedgerService {
         this.json = json;
     }
 
-    public enum Kind { RECHARGE, GRANT, CREDIT, RESERVE, SETTLE, RELEASE, REFUND, EXPIRE, ADMIN_CREDIT, ADMIN_DEBIT, CASH_HOLD, CASH_REFUND, OTHER }
+    public enum Kind { RECHARGE, GRANT, SWITCH_TAIL, CREDIT, RESERVE, SETTLE, RELEASE, REFUND, EXPIRE, ADMIN_CREDIT, ADMIN_DEBIT, CASH_HOLD, CASH_REFUND, OTHER }
 
     public record Account(String userId, String name, String phoneSuffix, String role) {}
 
@@ -55,6 +55,7 @@ public class PointLedgerService {
                         COALESCE(l.binding_id, r.binding_id) AS binding_id,
                         CASE
                             WHEN l.event_type = 'CREDIT' AND l.event_key LIKE 'recharge:%' THEN 'RECHARGE'
+                            WHEN l.event_type = 'CREDIT' AND l.event_key LIKE 'contract-tail:%' THEN 'SWITCH_TAIL'
                             WHEN l.event_type = 'CREDIT' AND (l.event_key LIKE 'subscription:%'
                                 OR l.event_key LIKE 'contract-month:%' OR l.event_key LIKE 'contract-upgrade:%') THEN 'GRANT'
                             WHEN l.event_type IN ('CREDIT','RESERVE','SETTLE','RELEASE','REFUND','EXPIRE','ADMIN_CREDIT','ADMIN_DEBIT','CASH_HOLD','CASH_REFUND')
@@ -97,7 +98,7 @@ public class PointLedgerService {
             var reserved = row.getBigDecimal("reserved_amount");
             BigDecimal available = row.getBigDecimal("available_change");
             if(available==null) available = switch (type) {
-                case RECHARGE, GRANT, CREDIT, RELEASE, REFUND, ADMIN_CREDIT -> amount;
+                case RECHARGE, GRANT, SWITCH_TAIL, CREDIT, RELEASE, REFUND, ADMIN_CREDIT -> amount;
                 case ADMIN_DEBIT, RESERVE, EXPIRE, CASH_HOLD -> amount.negate();
                 case CASH_REFUND -> BigDecimal.ZERO;
                 case SETTLE -> reserved == null ? null : reserved.subtract(amount);
@@ -105,7 +106,7 @@ public class PointLedgerService {
             };
             String actor = row.getString("actor_id");
             String reference = switch(type) {
-                case RECHARGE, CASH_HOLD, CASH_REFUND -> row.getString("event_key").split(":",2)[1];
+                case RECHARGE, SWITCH_TAIL, CASH_HOLD, CASH_REFUND -> row.getString("event_key").split(":",2)[1];
                 default -> row.getString("task_key");
             };
             return new Entry(row.getString("id"), type, amount.toPlainString(), available == null ? null : available.toPlainString(),

@@ -105,8 +105,12 @@
         <div v-if="showPayment && phase==='waiting' && !qr && !frameUrl" class="cashier-expiry">
           <small v-if="!expired && expiryLabel">有效至 {{ expiryLabel }}（北京时间）</small>
         </div>
-        <label v-if="showPayment && (canAgree || agreed)" class="cashier-agreement">
-          <input type="checkbox" :checked="agreed" :disabled="busy || agreed || !canAgree" @change="agree" />
+        <label v-if="showPayment && (canAgree || agreed) && pointConfirmation" class="cashier-agreement points-confirm">
+          <input type="checkbox" v-model="pointsConfirmed" :disabled="busy || agreed || !canAgree" />
+          <span>{{ pointConfirmation }}</span>
+        </label>
+        <label v-if="showPayment && (canAgree || agreed)" class="cashier-agreement terms-confirm">
+          <input type="checkbox" :checked="agreed" :disabled="busy || agreed || !canAgree || !pointsReady" @change="agree" />
           <span v-if="rules?.digest">我已阅读并同意<button v-for="doc in docs" :key="doc.title" type="button" class="link-act" @click.prevent="article=doc">《{{ doc.title }}》</button>，确认本次{{ recharge ? '金额、积分有效期及使用条件' : '套餐、金额及生效时间' }}。</span>
           <span v-else>我已核对金额及权益，并同意<a href="/legal/terms" target="_blank" rel="noopener noreferrer">《付费服务协议》</a>。</span>
         </label>
@@ -198,6 +202,17 @@ const issuedChannel=ref<string>();
 const channel=computed(()=>issuedChannel.value ?? rules.value?.channel);
 const scan=computed(()=>channel.value==='ALIPAY');
 const covered=computed(()=>quote.value?.action==='SWITCH' && quote.value.amountFen===0);
+const pointsConfirmed=ref(false);
+const pointConfirmation=computed(()=>{
+  const change=quote.value?.conversion?.points;
+  if(!change)return '';
+  const shorten=change.balances.some(b=>b.expiresAtMs>change.firstMonthEndMs);
+  const tail=change.remainderPoints>0;
+  if(!shorten&&!tail)return '';
+  return '我确认'+[shorten?'部分原积分的有效期将缩短':'',tail?'不足整月的余款转为 '+change.remainderPoints.toLocaleString('zh-CN')+' 积分':''].filter(Boolean).join('，')+'，在新套餐首个服务月结束时到期。';
+});
+const pointsReady=computed(()=>!pointConfirmation.value||pointsConfirmed.value);
+watch(()=>quote.value?.id,()=>{pointsConfirmed.value=false;});
 const canAgree=computed(()=>!retired.value && !previewOnly.value && (covered.value || scan.value || channel.value==='MOCK')
   && !!acceptVersion.value && !!workspace.value && phase.value==='waiting'
   && (order.value ? checked.value : !props.existingId && !!props.purchase));
@@ -354,9 +369,9 @@ async function checkPayment(showError=true, savedOnly=false) {
     }
   } finally { if(version===readVersion){busy.value=false;schedulePoll();} }
 }
-function agree() { if(!agreed.value&&canAgree.value){agreed.value=true;if(!covered.value)void prepare();} }
+function agree() { if(!agreed.value&&canAgree.value&&pointsReady.value){agreed.value=true;if(!covered.value)void prepare();} }
 async function prepare() {
-  if(retired.value||previewOnly.value||!agreed.value||busy.value||canceling.value||!active())return;
+  if(retired.value||previewOnly.value||!agreed.value||!pointsReady.value||busy.value||canceling.value||!active())return;
   ++readVersion;
   busy.value=true;error.value='';
   try {
@@ -499,6 +514,8 @@ onBeforeUnmount(()=>{
 .cashier-outcome .cashier-icon { background:var(--av4-ok-bg); color:var(--av4-ok); border-radius:50%; }
 .cashier-agreement { text-align:left; line-height:1.85; color:var(--dialog-muted); font-size:10px; display:flex; align-items:flex-start; gap:8px; margin-top:18px; }
 .cashier-agreement input { margin-top:4px; accent-color:var(--av4-brand); flex:none; width:14px; height:14px; }
+.points-confirm { color:var(--dialog-value); background:var(--av4-selected); border-radius:8px; padding:10px; font-size:12px; font-weight:600; }
+.points-confirm + .terms-confirm { margin-top:9px; }
 .cashier-agreement .link-act { display:inline; font-size:inherit; line-height:inherit; padding:0; }
 .cashier a:not(.btn-modal-primary) { color:var(--av4-brand); }
 .cashier-trust { margin-top:12px; }

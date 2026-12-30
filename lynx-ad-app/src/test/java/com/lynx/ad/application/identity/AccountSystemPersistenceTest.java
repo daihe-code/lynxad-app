@@ -130,6 +130,57 @@ public class AccountSystemPersistenceTest {
         assertEquals(new BigDecimal("40.0000"),f.points.balance("a").available());
     }
 
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void switchingMovesOnlyUnexpiredServiceBalancesAndNeverReissuesOrExtendsTailMoney(String mode) throws Exception {
+        var f=fixture(mode);
+        var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        var old=at.plus(Duration.ofDays(5));
+        var first=at.plus(Duration.ofDays(30));
+        var later=at.plus(Duration.ofDays(40));
+        f.tx.executeWithoutResult(s->{
+            f.points.credit("a","historical",BigDecimal.ONE);
+            f.points.creditServiceMonth("b","contract-month:else:1",BigDecimal.TEN,old,at);
+            f.points.creditServiceMonth("a","contract-month:spent:1",BigDecimal.TEN,at.plusMillis(1000),at);
+            f.points.creditServiceMonth("a","contract-month:trial:1",new BigDecimal("123.2500"),old,at);
+            f.points.creditRecharge("a","recharge:topup",BigDecimal.TEN,null,at.plus(Duration.ofDays(36)));
+            f.points.switchPoints("a","first",at.plusMillis(1000),first,748);
+            f.points.switchPoints("a","second",at.plusSeconds(2),later,0);
+        });
+        assertEquals(new BigDecimal("882.2500"),f.points.balance("a").available());
+        assertEquals(1,f.jdbc.queryForObject("SELECT COUNT(*) FROM point_ledger WHERE event_key='contract-tail:first'",Integer.class));
+        assertEquals(Timestamp.from(old),f.jdbc.queryForObject("SELECT expires_at FROM point_batch WHERE tenant_id='b'",Timestamp.class));
+        assertEquals(Timestamp.from(later),f.jdbc.queryForObject("SELECT expires_at FROM point_batch WHERE source_key='contract-month:trial:1'",Timestamp.class));
+        assertEquals(Timestamp.from(at.plus(Duration.ofDays(36))),f.jdbc.queryForObject("SELECT expires_at FROM point_batch WHERE source_key='recharge:topup'",Timestamp.class));
+        var batches=new PointBatchQuery(f.jdbc,new com.fasterxml.jackson.databind.ObjectMapper()).wallet("a").batches();
+        assertTrue(batches.stream().anyMatch(b->b.source()==PointBatchQuery.Source.SWITCH_TAIL&&b.expiresAt().equals(first)&&b.available().equals("748")));
+        f.tx.executeWithoutResult(s->f.points.expire("a",first));
+        assertEquals(new BigDecimal("134.2500"),f.points.balance("a").available());
+        f.tx.executeWithoutResult(s->f.points.expire("a",later));
+        assertEquals(new BigDecimal("1.0000"),f.points.balance("a").available());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void switchDoesNotMoveAnInflightHoldOrChangeItsOriginalExpiry(String mode) throws Exception {
+        var f=fixture(mode);
+        var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        var old=at.plus(Duration.ofDays(2));
+        var until=at.plus(Duration.ofDays(31));
+        f.tx.executeWithoutResult(s->{
+            f.points.creditServiceMonth("a","contract-month:old:1",BigDecimal.TEN,old,at);
+            f.points.reserve("a","held",null,"a",new BigDecimal("3"));
+            f.points.switchPoints("a","switch",at,until,0);
+        });
+        assertEquals(Timestamp.from(old),f.jdbc.queryForObject("SELECT expires_at FROM point_batch WHERE source_key='contract-month:old:1'",Timestamp.class));
+        assertEquals(new BigDecimal("3.0000"),f.points.balance("a").frozen());
+        assertEquals(new BigDecimal("7.0000"),f.points.balance("a").available());
+        var batches=new PointBatchQuery(f.jdbc,new com.fasterxml.jackson.databind.ObjectMapper()).wallet("a").batches();
+        assertTrue(batches.stream().anyMatch(b->b.source()==PointBatchQuery.Source.CARRY&&b.expiresAt().equals(until)&&b.available().equals("7")));
+        f.tx.executeWithoutResult(s->{f.points.release("a","held");f.points.expire("a",old);});
+        assertEquals(new BigDecimal("7.0000"),f.points.balance("a").available());
+        f.tx.executeWithoutResult(s->f.points.expire("a",until));
+        assertEquals(0,f.points.balance("a").available().signum());
+    }
+
     private void lifecycleTables(Fixture f) {
         f.jdbc.execute("CREATE TABLE oauth_grant(id VARCHAR(36),tenant_id VARCHAR(36),platform VARCHAR(24),status VARCHAR(24),created_at TIMESTAMP)");
         f.jdbc.execute("CREATE TABLE delivery_publish_attempt(tenant_id VARCHAR(36),request_key VARCHAR(36),status VARCHAR(24))");

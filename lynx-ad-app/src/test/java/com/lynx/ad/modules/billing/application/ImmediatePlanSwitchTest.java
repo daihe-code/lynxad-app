@@ -35,6 +35,11 @@ class ImmediatePlanSwitchTest {
     JdbcTemplate db;
     PlanContractService service;
 
+    void verifyWalletUnchanged() {
+        verify(wallet,never()).creditServiceMonth(any(),any(),any(),any(),any());
+        verify(wallet,never()).switchPoints(any(),any(),any(),any(),anyLong());
+    }
+
     void setup(String mode) {
         var migration="db/"+("MySQL".equals(mode)?"migration-mysql":"migration")+"/";
         var ds=new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";MODE="+mode+";DB_CLOSE_DELAY=-1");
@@ -92,7 +97,8 @@ class ImmediatePlanSwitchTest {
         return service.quoteForOwner(tenant,"owner",code,term,choice);
     }
     BillingOrder checkout(PlanContractService.Quote q){
-        service.checkout(tenant,q.id(),TERMS_VERSION,"owner");
+        service.checkout(tenant,q.id(),TERMS_VERSION,"owner",q.conversion()==null||q.conversion().points()==null
+                ?null:q.conversion().points().firstMonthEndMs());
         var o=orders.get(q.id());
         service.verifyPaymentOrder(o);
         return o;
@@ -145,7 +151,9 @@ class ImmediatePlanSwitchTest {
         existing("P2",Term.YEAR);
         var q=quote("P1",Term.MONTH,keep);
         assertEquals(0,q.amountFen());
-        assertEquals(new Conversion(11,1869065,89900,19,71065,89900,null),q.conversion());
+        assertEquals(new Conversion(11,1869065,89900,19,71065,89900,null,q.conversion().points()),q.conversion());
+        assertEquals(56852,q.conversion().points().remainderPoints());
+        assertThrows(BizException.class,()->service.checkout(tenant,q.id(),TERMS_VERSION,"owner"));
         var o=checkout(q);
         service.settleCredit(o,"owner",new CheckoutRules.Evidence(TERMS_VERSION,"rules","quote"));
         assertEquals("FULFILLED",service.orderStatus(tenant,q.id()).status());
@@ -156,16 +164,16 @@ class ImmediatePlanSwitchTest {
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM billing_payment_receipt",Integer.class));
         service.fulfill(tenant,o.paidAt());
         verify(wallet).creditServiceMonth(eq("t"),eq("contract-month:"+o.id()+":1"),eq(BigDecimal.valueOf(20000)),any(),any());
-        verifyNoMoreInteractions(wallet);
+        verify(wallet).switchPoints("t",o.id(),o.paidAt(),monthBoundary(o.paidAt(),anchor(o.paidAt()),1),56852);
         var next=quote("P2",Term.MONTH,null);
         assertEquals(19,next.conversion().unusedMonths());
         assertEquals(19*89900,next.conversion().creditFen());
         var start=o.paidAt();
         var last=monthBoundary(start,anchor(start),20);
         service.fulfill(tenant,last);
-        verify(wallet,times(21)).creditServiceMonth(any(),any(),any(),any(),any());
-        verify(wallet).creditServiceMonth(eq("t"),eq("contract-month:"+o.id()+":21"),
-                eq(BigDecimal.valueOf(20000L*71065/89900)),eq(q.conversion().end(start,Term.MONTH)),eq(last));
+        assertEquals(last,q.conversion().end(start,Term.MONTH));
+        verify(wallet,times(20)).creditServiceMonth(any(),any(),any(),any(),any());
+        verify(wallet,never()).creditServiceMonth(any(),eq("contract-month:"+o.id()+":21"),any(),any(),any());
     }
 
     @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
@@ -184,7 +192,7 @@ class ImmediatePlanSwitchTest {
         var order=checkout(q);
         assertEquals(q.amountFen(),order.payableFen());
         assertEquals("SCHEDULED",service.orderStatus(tenant,id).status());
-        verifyNoInteractions(wallet);
+        verifyWalletUnchanged();
         var paid=recordCash(order);
         service.fulfill(tenant,paid);
         service.fulfill(tenant,paid);
@@ -195,7 +203,7 @@ class ImmediatePlanSwitchTest {
         assertEquals(0,db.queryForObject("SELECT months_granted FROM billing_contract WHERE id=?",Integer.class,id));
         verify(wallet).creditServiceMonth("t","contract-month:"+q.id()+":1",BigDecimal.valueOf(96000),
                 monthBoundary(paid,anchor(paid),1),paid);
-        verifyNoMoreInteractions(wallet);
+        verify(wallet).switchPoints("t",q.id(),paid,monthBoundary(paid,anchor(paid),1),0);
         assertNull(quote("P2",Term.MONTH,null).conversion().renewal());
     }
 
@@ -236,7 +244,7 @@ class ImmediatePlanSwitchTest {
         db.update("UPDATE billing_order SET status='CLOSED' WHERE id=?",order.id());
         assertEquals(id,quote("P2",Term.YEAR,null).conversion().renewal().orderId());
         assertEquals("SCHEDULED",service.orderStatus(tenant,id).status());
-        verifyNoInteractions(wallet);
+        verifyWalletUnchanged();
     }
 
     @Test void failedFirstGrantRollsBackBothContractsAndRetryConsumesRenewalOnce() throws Exception {
@@ -268,7 +276,7 @@ class ImmediatePlanSwitchTest {
         db.update("UPDATE billing_payment_receipt SET amount_fen=199900,refund_id='refund'");
         assertThrows(BizException.class,()->quote("P2",Term.YEAR,null));
         assertEquals("SCHEDULED",service.orderStatus(tenant,id).status());
-        verifyNoInteractions(wallet);
+        verifyWalletUnchanged();
     }
 
     @Test void changedRenewalBlocksPaymentAndLateReceiptsDoNotDisplaceEitherContract() throws Exception {
@@ -283,7 +291,7 @@ class ImmediatePlanSwitchTest {
         assertEquals("REVIEW_REQUIRED",service.orderStatus(tenant,order.id()).status());
         assertEquals("SCHEDULED",service.orderStatus(tenant,id).status());
         assertEquals("old",service.state(tenant,false).current().id());
-        verifyNoInteractions(wallet);
+        verifyWalletUnchanged();
     }
 
     @Test void annualToAnnualAndMonthEndArePricedByServiceMonth() throws Exception {
@@ -312,7 +320,83 @@ class ImmediatePlanSwitchTest {
         db.update("INSERT INTO ad_account_binding VALUES('c','t','t','ACTIVE',1,null)");
         assertThrows(BizException.class,()->checkout(q));
         assertEquals(3,db.queryForObject("SELECT COUNT(*) FROM ad_account_binding WHERE status='ACTIVE'",Integer.class));
-        verifyNoInteractions(wallet);
+        verifyWalletUnchanged();
+    }
+
+    @ParameterizedTest @ValueSource(strings={"MySQL","PostgreSQL"})
+    void creditSwitchMovesRealBatchesOnceAndExpiresAllThreeAtTheFirstBoundary(String mode) throws Exception {
+        setup(mode);
+        existing("P2",Term.YEAR);
+        db.execute("CREATE TABLE point_wallet(tenant_id VARCHAR(36) PRIMARY KEY,available NUMERIC(20,4),debt INT,frozen INT,consumed INT,version INT)");
+        db.execute("CREATE TABLE point_reservation(id VARCHAR(36) PRIMARY KEY,tenant_id VARCHAR(36),status VARCHAR(16))");
+        db.execute("CREATE TABLE point_ledger(id VARCHAR(36),tenant_id VARCHAR(36),event_key VARCHAR(160),event_type VARCHAR(16),amount NUMERIC(20,4),actor_user_id VARCHAR(36),UNIQUE(tenant_id,event_key))");
+        db.execute("CREATE TABLE workspace_point_order(order_id VARCHAR(36))");
+        var migration="db/"+("MySQL".equals(mode)?"migration-mysql":"migration")+"/";
+        new ResourceDatabasePopulator(new ClassPathResource(migration+"V72__point_batches.sql")).execute(db.getDataSource());
+        db.update("INSERT INTO point_wallet VALUES('t',0,0,0,0,1)");
+        var real=new PointWalletService(db,mock(WorkspaceFoundation.class),mock(PointActivityNotice.class),mock(org.springframework.context.ApplicationEventPublisher.class));
+        ReflectionTestUtils.setField(service,"wallet",real);
+        var oldEnd=Instant.now().plusSeconds(86400).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        real.creditServiceMonth("t","contract-month:old:1",new BigDecimal("8000.2500"),oldEnd,Instant.now());
+        var q=quote("P1",Term.MONTH,keep);
+        assertEquals(List.of(new CarryBalance(oldEnd.toEpochMilli(),new BigDecimal("8000.2500"))),q.conversion().points().balances());
+        var order=checkout(q);
+        service.settleCredit(order,"owner",new CheckoutRules.Evidence(TERMS_VERSION,"rules","quote"));
+        var end=monthBoundary(order.paidAt(),anchor(order.paidAt()),1);
+        service.fulfill(tenant,oldEnd);
+        assertEquals(new BigDecimal("84852.2500"),real.balance("t").available());
+        assertEquals(3,db.queryForObject("SELECT COUNT(*) FROM point_batch WHERE expires_at=?",Integer.class,Timestamp.from(end)));
+        assertEquals(3,db.queryForObject("SELECT COUNT(*) FROM point_ledger WHERE event_type='CREDIT'",Integer.class));
+        service.fulfill(tenant,end);
+        assertEquals(new BigDecimal("20000.0000"),real.balance("t").available());
+    }
+
+    @Test void termsExampleConverts935FenNowForAnnualAndMonthlyAndRoundsUpOneFen() {
+        var at=Instant.parse("2026-01-31T01:00:00Z");
+        var target=atPrice(require("P1"),require("P1").standardMonthFen());
+        for(var term:List.of(Term.MONTH,Term.YEAR)) {
+            var c=convert(require("P2"),Term.YEAR,9,target,term,null);
+            assertEquals(1529235,c.creditFen());
+            assertEquals(935,c.remainderFen());
+            assertEquals(748,c.convertedPoints());
+            var priced=c.withPoints(new SwitchPoints(monthBoundary(at,31,1).toEpochMilli(),List.of(),748));
+            assertEquals(monthBoundary(at,31,term==Term.MONTH?17:20),priced.end(at,term));
+        }
+        assertEquals(1,convert(require("P2"),Term.MONTH,0,target,Term.MONTH,
+                new RenewalCredit("renewal",1,1,89901)).convertedPoints());
+    }
+
+    @Test void historicalQuoteKeepsFractionalMonthAndDoesNotAlsoReceivePoints() throws Exception {
+        setup("PostgreSQL");
+        existing("P2",Term.YEAR);
+        var q=quote("P1",Term.MONTH,keep);
+        var snapshot=json.valueToTree(q.conversion());
+        ((com.fasterxml.jackson.databind.node.ObjectNode)snapshot).remove("points");
+        db.update("UPDATE billing_plan_switch SET conversion_json=? WHERE quote_id=?",snapshot.toString(),q.id());
+        var order=checkout(q);
+        service.settleCredit(order,"owner",new CheckoutRules.Evidence(TERMS_VERSION,"rules","quote"));
+        var end=service.state(tenant,true).current().endsAt();
+        var last=monthBoundary(order.paidAt(),anchor(order.paidAt()),20);
+        assertTrue(end.isAfter(last));
+        service.fulfill(tenant,last);
+        verify(wallet,never()).switchPoints(any(),any(),any(),any(),anyLong());
+        verify(wallet).creditServiceMonth(eq("t"),eq("contract-month:"+order.id()+":21"),
+                eq(BigDecimal.valueOf(20000L*71065/89900)),eq(end),eq(last));
+    }
+
+    @Test void shortenedExpiryNeedsConsentAndChangedBalanceRequiresRequote() throws Exception {
+        setup("PostgreSQL");
+        existing("P1",Term.MONTH);
+        var balance=new CarryBalance(Instant.now().plusSeconds(60*86400).toEpochMilli(),new BigDecimal("123.2500"));
+        when(wallet.carryBalances(eq("t"),any())).thenReturn(List.of(balance));
+        var q=quote("P2",Term.YEAR,null);
+        assertTrue(q.conversion().points().shortensExpiry());
+        assertThrows(BizException.class,()->service.checkout(tenant,q.id(),TERMS_VERSION,"owner"));
+        assertThrows(BizException.class,()->service.checkout(tenant,q.id(),TERMS_VERSION,"owner",123L));
+        when(wallet.carryBalances(eq("t"),any())).thenReturn(List.of());
+        assertThrows(BizException.class,()->checkout(q));
+        assertTrue(orders.isEmpty());
+        verifyWalletUnchanged();
     }
 
     @Test void trialToFormalGrantsFullMonthOnceAndRenewsOnlySameTerm() throws Exception {
@@ -326,7 +410,7 @@ class ImmediatePlanSwitchTest {
         service.fulfill(tenant,at);
         service.fulfill(tenant,at);
         verify(wallet).creditServiceMonth("t","contract-month:"+q.id()+":1",BigDecimal.valueOf(20000),monthBoundary(at,anchor(at),1),at);
-        verifyNoMoreInteractions(wallet);
+        verify(wallet).switchPoints("t",q.id(),at,monthBoundary(at,anchor(at),1),0);
         assertEquals("NEXT",quote("P1",Term.MONTH,null).action().name());
         var annual=quote("P1",Term.YEAR,null);
         assertEquals("SWITCH",annual.action().name());
