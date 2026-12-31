@@ -75,12 +75,39 @@ test('方案独立计时，按编辑后的分镜重新报价，越界或未填�
   shots[0].seconds = 30;
   shots[1].seconds = 15;
   await api.quote();
-  for (const invalid of [16, 0, 2.5, '']) {
+  for (const invalid of [15.01, 0, -1, NaN, Infinity, '']) {
     shots[1].seconds = invalid;
     assert.equal(api.validScript.value, false);
     await api.quote();
   }
   assert.deepEqual(quoted, [17, 19, 45]);
+});
+
+test('小数秒分镜如实提交，标题、画面和口播不套用字数限制', async () => {
+  const api = mount({
+    async detail() { return ready(); },
+    async quote(id, index, selected) {
+      assert.equal(selected.shots[1].seconds, 1.5);
+      assert.equal(selected.title, '鞋');
+      return { points: 100, approval: 'offer', expires: future(), seconds: 15 };
+    },
+  });
+  await api.open('studio');
+  const draft = api.draft.value;
+  draft.title = '鞋';
+  draft.shots = [2, 1.5, 2, 2, 2, 3, 2].map((seconds, i) => ({
+    seconds, visual: i ? '鞋' : '全身穿搭'.repeat(100), voice: '细节展示'.repeat(30),
+  }));
+  assert.equal(api.total.value, 14.5);
+  await api.quote();
+  assert.equal(api.estimate.value.seconds, 15);
+  draft.title = '通勤'.repeat(120);
+  assert.equal(api.validScript.value, true);
+  assert.equal(api.estimate.value, undefined);
+  draft.shots[1].seconds = 0.25;
+  assert.equal(api.total.value, 13.25);
+  draft.shots[0].visual = ' ';
+  assert.equal(api.validScript.value, false);
 });
 
 test('模板列表按商品查询，中英分镜可切换，分页和请求失败均清空选择', async () => {
@@ -165,7 +192,8 @@ test('刷新恢复编辑，但只能复用未修改且有效的服务端报价',
   assert.equal(second.draft.value.shots[0].visual, '走到落地镜前');
   assert.equal(second.estimate.value, undefined);
   second.draft.value.shots[0].seconds = 7.5;
-  assert.equal(second.validScript.value, false);
+  assert.equal(second.validScript.value, true);
+  assert.equal(second.total.value, 15.5);
   data.estimate.expires = 1;
   const expired = mount(studio);
   await expired.open('studio');

@@ -36,7 +36,7 @@ export interface DraftTarget {
   planId: string; planName: string; revision: number; productId: string;
   videoAssetId: string; coverAssetId: string; title: string; alreadyAdded: boolean;
 }
-export interface Estimate { points: number; expires: number; approval: string }
+export interface Estimate { points: number; expires: number; approval: string; seconds: number }
 const job = (id: string) => base + '/' + encodeURIComponent(id);
 export const studio = {
   templates: (params: { binding: string; aweme: string; productId: string; query: string; vertical: string;

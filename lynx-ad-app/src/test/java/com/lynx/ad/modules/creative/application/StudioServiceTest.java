@@ -79,6 +79,27 @@ class StudioServiceTest {
                 "p","clipcat","","story-only",true)));
     }
 
+    @Test void fractionalShotsKeepTheirTimingAndDoNotUseDeliveryTitleLimits() throws Exception {
+        enable();
+        var revised = new Script("鞋",List.of(new Shot(1.5,"鞋","展示鞋跟落地的细节".repeat(20)),
+                new Shot(12.25,"全身展示".repeat(80),""),new Shot(0.75,"近景","")));
+        var estimate = service.quote(ME,ID,new Selection(0,revised));
+        assertEquals(15,estimate.seconds());
+        assertEquals(MediaCost.video("happywan",720,BigDecimal.ZERO,BigDecimal.valueOf(15)),estimate.points());
+        var captor = ArgumentCaptor.forClass(Order.class);
+        verify(orders).quote(captor.capture());
+        var payload = json.readTree(captor.getValue().payload());
+        assertEquals(15,payload.path("seconds").asInt());
+        assertEquals(1.5,payload.at("/script/shots/0/seconds").asDouble());
+        assertEquals(0.75,payload.at("/script/shots/2/seconds").asDouble());
+        assertEquals(14,StudioService.validate(new Script("通勤".repeat(110),List.of(
+                new Shot(0.1,"走",""),new Shot(0.2,"停",""),new Shot(13.7,"转","")))));
+        assertEquals(2,StudioService.validate(new Script("鞋",List.of(new Shot(.3,"走",""),new Shot(.4,"停","")))));
+        for(double invalid : new double[]{0,-1,Double.NaN,Double.POSITIVE_INFINITY,44.01})
+            assertThrows(BizException.class,()->StudioService.validate(new Script("鞋",List.of(
+                    new Shot(invalid,"走",""),new Shot(1,"停","")))));
+    }
+
     @Test void quoteUsesEditedShotsInsteadOfLegacyPreset() throws Exception {
         enable();
         var revised = new Script(script.title(),List.of(script.shots().get(0),new Shot(11,"侧面跟拍落地","看看鞋跟")));
@@ -112,6 +133,7 @@ class StudioServiceTest {
         when(orders.find(eq("shop"),eq("actor"),eq(ID),anyBoolean())).thenReturn(Optional.of(o));
         var restored=service.detail(ME,ID);
         assertEquals(estimate.approval(),restored.at("/estimate/approval").asText());
+        assertEquals(15,restored.at("/estimate/seconds").asInt());
         assertEquals(script.title(),restored.at("/selection/script/title").asText());
         assertFalse(restored.has("evidence"));
         assertFalse(restored.has("operator"));

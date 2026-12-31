@@ -29,18 +29,17 @@ const task = ref<Job>(), draft = ref<Script>(), choice = ref(0), estimate = ref<
 const busy = ref(false), error = ref(''), showHistory = ref(false);
 const cover = ref(0);
 const target = ref<DraftTarget | null>(), expired = ref(false);
-const validSeconds = (v: number) => Number.isInteger(v) && v >= 1 && v <= 30;
+const validSeconds = (v: number) => Number.isFinite(v) && v > 0;
 function scriptSeconds(script: Script) {
-  return script.shots.every(s => validSeconds(s.seconds))
-    ? script.shots.reduce((n, shot) => n + shot.seconds, 0) : undefined;
+  if (!script.shots.every(s => validSeconds(s.seconds))) return;
+  const sum = script.shots.reduce((n, shot) => n + shot.seconds, 0);
+  // Avoid binary floating-point noise in the displayed timeline. The server quotes the render.
+  return Number(sum.toPrecision(15));
 }
 const total = computed(() => draft.value && scriptSeconds(draft.value));
-const validDuration = computed(() => total.value != null && total.value >= 2 && total.value <= 45);
-const voiceLimit = (v: number) => validSeconds(v) ? Math.min(100, v * 5) : 0;
-const validScript = computed(() => draft.value && draft.value.title.trim().length >= 10
-  && draft.value.title.length <= 50 && validDuration.value
-  && draft.value.shots.every(s => s.visual.trim().length >= 3
-    && s.visual.length <= 280 && s.voice.length <= voiceLimit(s.seconds)));
+const validDuration = computed(() => total.value != null && total.value > 0 && total.value <= 45);
+const validScript = computed(() => !!draft.value?.title.trim() && validDuration.value
+  && draft.value.shots.every(s => !!s.visual.trim()));
 const possible = computed(() => selected.value && rights.value && (mode.value !== 'custom' || instruction.value.trim())
   && (mode.value !== 'inspired' || caseId.value) && (mode.value !== 'clipcat' || templateId.value));
 const running = computed(() => ['planning','drafting','queued','submitting','polling','checking','settling','rechecking'].includes(task.value?.phase || ''));
@@ -335,27 +334,26 @@ onUnmounted(() => { alive = false; stop(); });
                 <p>{{ idea.reason }}</p>
               </button>
             </div>
-            <label>投放标题 · 10–50 字
-              <input v-model="draft.title" maxlength="50" :disabled="busy" />
-              <small v-if="draft.title.trim().length < 10" class="invalid">标题至少需要 10 个字</small>
+            <label>创意标题
+              <input v-model="draft.title" :disabled="busy" />
+              <small v-if="!draft.title.trim()" class="invalid">请填写标题</small>
             </label>
             <div v-for="(shot, i) in draft.shots" :key="i" class="shot">
-              <label>镜 {{ i+1 }} · 秒<input v-model.number="shot.seconds" type="number" min="1" max="30" :disabled="busy" />
-                <small v-if="!validSeconds(shot.seconds)" class="invalid">请输入 1–30 的整数</small>
+              <label>镜 {{ i+1 }} · 秒<input v-model.number="shot.seconds" type="number" step="any" inputmode="decimal" :disabled="busy" />
+                <small v-if="!validSeconds(shot.seconds)" class="invalid">请输入大于 0 的秒数</small>
               </label>
-              <label>画面与动作<textarea v-model="shot.visual" maxlength="280" rows="3" :disabled="busy" />
-                <small v-if="shot.visual.trim().length < 3" class="invalid">请用至少 3 个字描述画面</small>
+              <label>画面与动作<textarea v-model="shot.visual" rows="3" :disabled="busy" />
+                <small v-if="!shot.visual.trim()" class="invalid">请填写画面描述</small>
               </label>
-              <label>口播 · {{ shot.voice.length }} / {{ voiceLimit(shot.seconds) }}
-                <textarea v-model="shot.voice" maxlength="100" rows="3" placeholder="留空即无口播" :disabled="busy" />
-                <small v-if="shot.voice.length > voiceLimit(shot.seconds)" class="invalid">请缩短口播或增加镜头时长</small>
+              <label>口播
+                <textarea v-model="shot.voice" rows="3" placeholder="留空即无口播" :disabled="busy" />
               </label>
             </div>
-            <p v-if="estimate" class="hint">1 条 · {{ total }} 秒 · 720p，预计最多 {{ estimate.points }} 积分，按实际成片计量。请在 {{ new Date((estimate.expires - 10) * 1000).toLocaleTimeString() }} 前确认。</p>
+            <p v-if="estimate" class="hint">成片 {{ estimate.seconds }} 秒 · 720p，预计最多 {{ estimate.points }} 积分，按实际成片计量。请在 {{ new Date((estimate.expires - 10) * 1000).toLocaleTimeString() }} 前确认。</p>
             <p v-else-if="expired" class="hint">报价已过期，分镜已保留，请重新核对积分。</p>
             <footer>
               <small v-if="total == null" class="invalid">请检查每镜时长</small>
-              <small v-else-if="!validDuration" class="invalid">分镜共 {{ total }} 秒，请调整至 2–45 秒</small>
+              <small v-else-if="!validDuration" class="invalid">分镜共 {{ total }} 秒，当前视频模型单条最长支持 45 秒</small>
               <small v-else>分镜共 {{ total }} 秒 · 切换方案将重置编辑</small>
               <button :disabled="busy || !validScript" @click="run(quote)">核对积分</button>
               <button v-if="estimate" class="primary" :disabled="busy" @click="run(submit)">确认生成 1 条视频</button>

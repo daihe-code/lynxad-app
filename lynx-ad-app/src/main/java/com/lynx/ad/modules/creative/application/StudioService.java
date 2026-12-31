@@ -9,10 +9,10 @@ import com.lynx.ad.modules.billing.application.MediaCost;
 import com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient;
 import com.lynx.ad.modules.creative.infrastructure.persistence.StudioOrders;
 import com.lynx.ad.modules.creative.infrastructure.persistence.StudioOrders.Order;
-import com.lynx.ad.modules.delivery.domain.service.DeliveryInputPolicy;
 import com.lynx.ad.modules.delivery.infrastructure.adapter.CreationQianchuanGateway;
 import com.lynx.ad.modules.identity.application.AccountBindingRegistry;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -46,12 +46,12 @@ public class StudioService {
 
     public record Start(String requestId,String binding,String aweme,String productId,String mode,String instruction,
                         String caseId,boolean rights) {}
-    public record Shot(int seconds,String visual,String voice) {}
+    public record Shot(double seconds,String visual,String voice) {}
     public record TemplateSearch(String binding,String aweme,String productId,String query,String vertical,
                                  String style,int page) {}
     public record Script(String title,List<Shot> shots) {}
     public record Selection(int choice,Script script) {}
-    public record Estimate(String approval,int points,long expires) {}
+    public record Estimate(String approval,int points,long expires,int seconds) {}
     public record Accept(String approval,int points,boolean accepted) {}
     public record Scope(String tenant,String actor) {
         String query(){return "?store_id="+CreationEngineClient.query(tenant)+"&actor="+CreationEngineClient.query(actor);}
@@ -171,7 +171,8 @@ public class StudioService {
                 var payload=read(order.payload());
                 job.putObject("selection").put("choice",payload.path("choice").asInt()).set("script",payload.path("script"));
                 long expires=payload.path("expires").asLong();
-                if(expires>now()+10)job.set("estimate",json.valueToTree(new Estimate(order.approval(),order.points(),expires)));
+                if(expires>now()+10)job.set("estimate",json.valueToTree(
+                        new Estimate(order.approval(),order.points(),expires,payload.path("seconds").asInt())));
             }
             if(order.video()!=null)job.put("saved",true);
             if("succeeded".equals(order.phase())) {
@@ -188,18 +189,17 @@ public class StudioService {
         return job;
     }
     static int validate(Script script) {
-        if(script==null||script.title()==null||script.title().strip().length()<10||script.title().length()>50||
+        if(script==null||script.title()==null||script.title().isBlank()||
            script.shots()==null||script.shots().size()<2||script.shots().size()>8)throw error("请检查标题及分镜");
-        DeliveryInputPolicy.titles(List.of(script.title()),true);
-        int total=0;
+        BigDecimal total=BigDecimal.ZERO;
         for(var shot:script.shots()) {
-            if(shot==null||shot.seconds()<1||shot.seconds()>30||shot.visual()==null||shot.visual().strip().length()<3||
-                    shot.visual().length()>280||shot.voice()==null||shot.voice().length()>Math.min(100,5*shot.seconds()))
-                throw error("请检查画面描述和每镜口播长度");
-            total+=shot.seconds();
+            if(shot==null||!Double.isFinite(shot.seconds())||shot.seconds()<=0||
+                    shot.visual()==null||shot.visual().isBlank())throw error("请检查分镜时长和画面描述");
+            total=total.add(BigDecimal.valueOf(shot.seconds()));
         }
-        if(total<2||total>45)throw error("分镜总时长须为 2–45 秒");
-        return total;
+        // Only the video adapter takes whole seconds. Never round individual shots.
+        if(total.compareTo(BigDecimal.valueOf(45))>0)throw error("当前视频模型单条最长支持 45 秒");
+        return Math.max(2,total.setScale(0,RoundingMode.CEILING).intValueExact());
     }
     public Estimate quote(Scope s,String id,Selection selection) {
         admit(s);
@@ -220,7 +220,7 @@ public class StudioService {
         var order=new Order(id,s.tenant(),s.actor(),binding,job.path("productId").asText(),token,payload.toString(),
                 points,"quoted",selection.script().title().strip(),null,null);
         tx.executeWithoutResult(status->orders.quote(order));
-        return new Estimate(token,points,expires);
+        return new Estimate(token,points,expires,seconds);
     }
 
     private Order owned(Scope s,String id,boolean lock) {
