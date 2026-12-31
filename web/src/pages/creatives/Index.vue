@@ -19,6 +19,7 @@
               <div class="lsearch"><AssetIcon class="lsearch__ic h-[16px] w-[16px]" name="search" /><input v-model="q" class="lsearch__input" type="search" placeholder="搜索素材名称 / ID" aria-label="搜索素材名称或 ID" @input="searchChanged" @keydown.enter="resetAndReload" /></div>
               <div class="ac-chips" role="group" aria-label="按使用状态筛选"><button v-for="chip in statuses" :key="chip.key" class="ac-chip" type="button" :aria-pressed="status === chip.key" :aria-busy="loading && status === chip.key" @click="pickStatus(chip.key)">{{ chip.label }}<span class="ac-chip__n"><AssetIcon v-if="loading && status === chip.key" name="refresh" class="asset-control-spinner" /><template v-else>{{ data.statusCounts[chip.count] ?? '—' }}</template></span></button></div>
               <div class="ac-bar__r asset-create-actions">
+                <button v-if="studioEnabled && type === 'VIDEO'" class="btn-create" type="button" @click="studioOpen = true">AI 创意工作台</button>
                 <button v-if="type === 'VIDEO'" class="btn-create" type="button" @click="remakeOpen = true">爆款复刻</button>
                 <button class="btn-create" type="button" @click="openModal('upload')"><AssetIcon name="upload" />上传素材</button>
               </div>
@@ -53,6 +54,7 @@
     <AssetSubscriptionDialog v-model="uploadOffer" feature="upload" :renewal="user.subscriptionExpired" />
     <AssetModal v-if="modal" :kind="modal" :item="current" :library-type="type" :account-id="accountId || undefined" @close="closeModal" @switch="modal = $event" @changed="reload('refresh')" />
     <AssetDeleteDialog v-if="deleteItems.length" :items="deleteItems" :busy="deleting" :error="deleteError" @close="closeDelete" @confirm="confirmDelete" />
+    <StudioDialog v-if="studioOpen" :key="accountId" @close="studioOpen = false" @saved="refreshAfterLibraryChange" />
     <VideoRemakeDialog v-if="remakeOpen && user.paidAccess" :key="remakeTask" :initial-task="remakeTask" @close="closeRemake" @saved="refreshAfterLibraryChange" />
     <RemakePreviewDialog v-else-if="remakeOpen" @close="closeRemake" />
   </div>
@@ -73,6 +75,8 @@ import AssetModal from "./AssetModal.vue";
 import AssetSubscriptionDialog from './AssetSubscriptionDialog.vue';
 import AssetDeleteDialog from './AssetDeleteDialog.vue';
 import VideoRemakeDialog from './VideoRemakeDialog.vue';
+import { defineAsyncComponent } from 'vue';
+import { studio } from '@/features/creative/studioApi';
 import RemakePreviewDialog from './RemakePreviewDialog.vue';
 import { uploadRows, reviewPending } from '@/features/creative/assetUploads';
 
@@ -94,6 +98,12 @@ const range = ref<[string, string] | null>(null), draftRange = ref<[string, stri
 const { accountId } = storeToRefs(useAdvertisingAccountsStore());
 const calendarOpen = ref(false), dateError = ref("");
 const remakeOpen = ref(false);
+const StudioDialog = defineAsyncComponent(() => import('./StudioDialog.vue'));
+const studioOpen = ref(false), studioEnabled = ref(false);
+onMounted(async () => {
+  try { studioEnabled.value = (await studio.capability()).enabled; }
+  catch { studioEnabled.value = false; }
+});
 const uploadOffer = ref(false);
 const route = useRoute(), router = useRouter();
 const remakeTask = computed(() => {

@@ -55,6 +55,19 @@ class CreationMaterialSelectionTest {
         verify(store,never()).mutate(anyString(),anyString(),any(),any());
         verify(assets,never()).ensureTarget(any(),anyString(),anyString());verifyNoInteractions(importer);
     }
+    @Test void studioPreservesItsOwnTitleAndCoverWithoutLegacyRegeneration() {
+        var studio = mock(StudioMaterials.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"studioMaterials",studio);
+        when(studio.resolve("tenant","account","p","studio"))
+            .thenReturn(new StudioMaterials.Metadata("工作台已确认的通勤穿搭标题","cover-studio"));
+        service.add(tenant,"plan",select(7,"studio"));
+        var material=state.materials.getFirst();
+        assertEquals("cover-studio",material.coverAssetId);
+        assertEquals(List.of("工作台已确认的通勤穿搭标题"),material.titles);
+        assertNull(material.engineJobId);
+        assertNull(material.engineMaterialId);
+    }
+
     @Test void addAndReplayOnlyCreatesOneRowAndStaleDifferentSelectionStillConflicts() {
         state.materials.add(video("first","v1",true));
         var request=select(7,"v2");service.add(tenant,"plan",request);service.add(tenant,"plan",request);

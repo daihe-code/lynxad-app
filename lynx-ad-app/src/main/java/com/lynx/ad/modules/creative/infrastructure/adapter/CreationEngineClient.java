@@ -113,7 +113,7 @@ public class CreationEngineClient {
         try {
             var req=HttpRequest.newBuilder(URI.create(base()+path)).timeout(timeout).header("Accept","application/json").header("X-LynxAd-Caller","lynxad-app");
             if(apiKey!=null&&!apiKey.isBlank())req.header("X-API-Key",apiKey);
-            if(payload!=null&&(path.equals("/api/v1/capabilities/generation/jobs/plan-first")||path.equals(RECONCILE)||path.endsWith("/render-budget"))) {
+            if(path.startsWith("/api/v1/studio/") || payload!=null&&(path.equals("/api/v1/capabilities/generation/jobs/plan-first")||path.equals(RECONCILE)||path.endsWith("/render-budget"))) {
                 var key=planFirstGenerationKey.strip();
                 if(key.length()<32)throw new BizException(8001,"规划计费服务未配置");
                 req.header("X-LynxAd-Render-Authorization",key);

@@ -165,6 +165,8 @@ public class CreationWorkflowService {
     private final CreationEngineClient engine;
     private final ObjectMapper json;
     private final CreationAssetImporter importer;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lynx.ad.modules.creative.application.StudioMaterials studioMaterials;
     private final AssetUploadService assets;
     private final CarouselService carousels;
     private final CreationPayloadBuilder payloads;
@@ -902,7 +904,11 @@ public class CreationWorkflowService {
         var selections=new CreationMaterialSelections(assets,tenant);
         if(selections.contains(initial,m))return initial;
         if(initial.revision!=request.revision)throw new BizException(1404,"草稿已更新，请刷新后重试");
-        m.titles=CreationManualSelectionPolicy.titles(initial,request.productId,request.type,request.titles).stream().filter(Objects::nonNull).map(DeliveryInputPolicy::text).filter(x->!x.isEmpty()).distinct().toList();
+        var studio = studioMaterials != null && "VIDEO".equals(m.type) && m.videoAssetId != null
+                ? studioMaterials.resolve(tenant.value(), initial.accountId, m.productId, m.videoAssetId) : null;
+        if (studio != null) m.coverAssetId = studio.cover();
+        var supplied = studio == null ? request.titles : List.of(studio.title());
+        m.titles=CreationManualSelectionPolicy.titles(initial,request.productId,request.type,supplied).stream().filter(Objects::nonNull).map(DeliveryInputPolicy::text).filter(x->!x.isEmpty()).distinct().toList();
         DeliveryInputPolicy.titles(m.titles,true);
         m.title=m.titles.getFirst();
         List<String> targetAssets=new ArrayList<>();

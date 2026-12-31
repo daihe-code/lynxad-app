@@ -1,0 +1,125 @@
+package com.lynx.ad.modules.creative.application;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.lynx.ad.common.exception.BizException;
+import com.lynx.ad.modules.billing.application.GenerationCharges;
+import com.lynx.ad.modules.billing.application.MediaCost;
+import com.lynx.ad.modules.creative.application.StudioService.*;
+import com.lynx.ad.modules.creative.infrastructure.adapter.CreationEngineClient;
+import com.lynx.ad.modules.creative.infrastructure.persistence.StudioOrders;
+import com.lynx.ad.modules.creative.infrastructure.persistence.StudioOrders.Order;
+import com.lynx.ad.modules.delivery.domain.model.CreationState.Product;
+import com.lynx.ad.modules.delivery.infrastructure.adapter.CreationQianchuanGateway;
+import com.lynx.ad.modules.identity.application.AccountBindingRegistry;
+import java.math.BigDecimal;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+class StudioServiceTest {
+    private final ObjectMapper json = new ObjectMapper();
+    private final GenerationCharges charges = mock(GenerationCharges.class);
+    private final StudioOrders orders = mock(StudioOrders.class);
+    private final CreationEngineClient engine = mock(CreationEngineClient.class);
+    private final CreationQianchuanGateway catalog = mock(CreationQianchuanGateway.class);
+    private final StudioService service = new StudioService(engine, catalog, mock(AccountBindingRegistry.class),
+            charges, orders, mock(CreationAssetImporter.class), mock(AssetUploadService.class),
+            new TransactionTemplate(mock(PlatformTransactionManager.class)), json);
+    private static final String ID = "std_" + "a".repeat(32);
+    private static final Scope ME = new Scope("shop", "actor");
+    private final Script script = new Script("这双尖头鞋搭配通勤装的效果", List.of(
+            new Shot(8,"整体展示鞋子穿搭",""), new Shot(7,"侧面跟拍落地","看看鞋跟")));
+    private final ObjectNode job = json.createObjectNode().put("id", ID).put("model", "happywan")
+            .put("binding","account").put("seconds",15).put("productId","p").put("aweme","handle")
+            .put("phase","ready").put("approval","approved");
+
+    private void enable() {
+        ReflectionTestUtils.setField(service, "enabled", true);
+        ReflectionTestUtils.setField(service, "tenants", "shop");
+        job.putArray("ideas").addObject();
+        when(engine.get(anyString())).thenAnswer(c -> job.deepCopy());
+    }
+
+    @Test void gatedAndCheckedBeforeQuoting() {
+        assertFalse(service.available("shop"));
+        assertThrows(BizException.class, () -> service.history(ME,"account"));
+        verifyNoInteractions(engine);
+        enable();
+        assertFalse(service.available("other"));
+        assertThrows(BizException.class, () -> StudioService.validate(script, 22));
+        assertThrows(BizException.class, () -> service.quote(ME, ID, new Selection(1,script)));
+        assertThrows(BizException.class, () -> service.detail(ME, "../generation"));
+        verifyNoInteractions(charges);
+    }
+
+    @Test void approvalIsBoundToProductAndReplaysDoNotDispatch() {
+        enable();
+        var product = new Product("p","p","通勤鞋",null,null,"https://example.com/a.jpg","鞋",null,List.of(),List.of());
+        when(catalog.selected(any(),any(),any(),any())).thenReturn(List.of(product));
+        when(engine.post(eq("/api/v1/studio/jobs"),any())).thenAnswer(c -> {
+            ObjectNode request = c.getArgument(1);
+            job.put("evidence",request.path("evidence").asText());
+            return job;
+        });
+        service.start(ME,new Start(ID.substring(4),"account","handle","p","original","","",15,true));
+        Estimate estimate = service.quote(ME, ID, new Selection(0,script));
+        var captor = ArgumentCaptor.forClass(Order.class);
+        verify(orders).quote(captor.capture());
+        var o = captor.getValue();
+        var accept = new Accept(estimate.approval(),estimate.points(),true);
+        var units = Map.of(MediaCost.HAPPY,o.points());
+        when(orders.find(eq("shop"),eq("actor"),eq(ID),anyBoolean())).thenReturn(Optional.of(o));
+        when(charges.quote("shop",o.charge())).thenReturn(new GenerationCharges.Quote(null,units,Map.of(MediaCost.HAPPY,BigDecimal.ONE)));
+        assertThrows(BizException.class, () -> service.confirm(ME,ID,new Accept("stale",o.points(),true)));
+        var evidence = job.path("evidence").asText();
+        job.put("evidence","changed");
+        assertThrows(BizException.class, () -> service.confirm(ME,ID,accept));
+        job.put("evidence",evidence);
+        service.confirm(ME,ID,accept);
+        verify(orders).change(o,"pending");
+        when(orders.find("shop","actor",ID,false)).thenReturn(Optional.of(
+                new Order(ID,"shop","actor","account","p",o.approval(),o.payload(),o.points(),"pending",o.title(),null,null)));
+        service.confirm(ME,ID,accept);
+        verify(charges,times(1)).beginDelivery("shop",o.charge(),"account","actor",units);
+        verify(engine,never()).post(endsWith("/confirm"),any());
+    }
+
+    @Test void onlyTheVerifiedReceiptIsSettled() {
+        enable();
+        job.put("phase","succeeded").put("receipt","task").putObject("meter")
+                .put("model","happywan").put("task_id","task").put("resolution",720)
+                .put("input_seconds","0").put("output_seconds","15");
+        int expected = MediaCost.video("happywan",720,BigDecimal.ZERO,BigDecimal.valueOf(15));
+        var o = new Order(ID,"shop","actor","account","p","approved","{\"model\":\"happywan\"}",expected,"running","标题",null,null);
+        when(charges.quote("shop",o.charge())).thenReturn(new GenerationCharges.Quote(null,Map.of(),Map.of()));
+        when(orders.change(o,"succeeded")).thenReturn(true,false);
+        when(charges.receipt("shop",o.charge())).thenReturn(new GenerationCharges.Receipt(BigDecimal.valueOf(expected),null,null));
+        service.advance(o);
+        service.advance(o);
+        verify(charges,times(1)).finishMeasured("shop",o.charge(),
+                new GenerationCharges.MeasuredUsage(Map.of(MediaCost.HAPPY,expected),List.of()));
+    }
+
+    @Test void missingMeterDoesNotChargeOrReleaseTheAsset() {
+        enable();
+        job.put("phase","succeeded").put("receipt","task").putObject("delivery").put("video_url","private");
+        var o = new Order(ID,"shop","actor","account","p","approved","{\"model\":\"happywan\"}",9000,"running","标题",null,null);
+        when(charges.quote("shop",o.charge())).thenReturn(new GenerationCharges.Quote(null,Map.of(),Map.of()));
+        service.advance(o);
+        verify(orders).change(o,"unverified");
+        verify(charges,never()).finishMeasured(any(),any(),any());
+        when(orders.find("shop","actor",ID,false)).thenReturn(Optional.of(o));
+        var detail = service.detail(ME,ID);
+        assertEquals("settling",detail.path("phase").asText());
+        assertFalse(detail.has("delivery"));
+        assertFalse(detail.has("receipt"));
+        assertThrows(BizException.class, () -> service.save(ME,ID,0));
+    }
+}
