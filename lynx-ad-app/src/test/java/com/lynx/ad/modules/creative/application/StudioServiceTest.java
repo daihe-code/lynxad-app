@@ -53,7 +53,10 @@ class StudioServiceTest {
         verifyNoInteractions(engine);
         enable();
         assertFalse(service.available("other"));
-        assertThrows(BizException.class, () -> StudioService.validate(script, 22));
+        assertEquals(15,StudioService.validate(script));
+        var longScript = new Script(script.title(), List.of(
+                new Shot(30,"全身穿搭",""),new Shot(16,"侧面展示","")));
+        assertThrows(BizException.class, () -> service.quote(ME,ID,new Selection(0,longScript)));
         assertThrows(BizException.class, () -> service.quote(ME, ID, new Selection(1,script)));
         assertThrows(BizException.class, () -> service.detail(ME, "../generation"));
         verifyNoInteractions(charges);
@@ -73,7 +76,19 @@ class StudioServiceTest {
                 .put("name","通勤鞋").put("category","女鞋").put("query","通勤")
                 .put("vertical","").put("style","").put("page",1));
         assertThrows(BizException.class, () -> service.start(ME,new Start(ID.substring(4),"account","handle",
-                "p","clipcat","","story-only",15,true)));
+                "p","clipcat","","story-only",true)));
+    }
+
+    @Test void quoteUsesEditedShotsInsteadOfLegacyPreset() throws Exception {
+        enable();
+        var revised = new Script(script.title(),List.of(script.shots().get(0),new Shot(11,"侧面跟拍落地","看看鞋跟")));
+        var estimate = service.quote(ME,ID,new Selection(0,revised));
+        assertEquals(MediaCost.video("happywan",720,BigDecimal.ZERO,BigDecimal.valueOf(19)),estimate.points());
+        var captor = ArgumentCaptor.forClass(Order.class);
+        verify(orders).quote(captor.capture());
+        var payload = json.readTree(captor.getValue().payload());
+        assertEquals(19,payload.path("seconds").asInt());
+        verify(engine).post(endsWith("/validate"),argThat(body -> captor.getValue().payload().equals(body.toString())));
     }
 
     @Test void approvalIsBoundToProductAndReplaysDoNotDispatch() {
@@ -82,10 +97,12 @@ class StudioServiceTest {
         when(catalog.selected(any(),any(),any(),any())).thenReturn(List.of(product));
         when(engine.post(eq("/api/v1/studio/jobs"),any())).thenAnswer(c -> {
             ObjectNode request = c.getArgument(1);
+            assertFalse(request.has("seconds"));
+            job.putNull("seconds");
             job.put("evidence",request.path("evidence").asText());
             return job;
         });
-        service.start(ME,new Start(ID.substring(4),"account","handle","p","original","","",15,true));
+        service.start(ME,new Start(ID.substring(4),"account","handle","p","original","","",true));
         Estimate estimate = service.quote(ME, ID, new Selection(0,script));
         var captor = ArgumentCaptor.forClass(Order.class);
         verify(orders).quote(captor.capture());

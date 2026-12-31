@@ -9,7 +9,7 @@ import { parse } from 'vue/compiler-sfc';
 const component = readFileSync(new URL('../src/pages/creatives/StudioDialog.vue', import.meta.url), 'utf8');
 const setup = parse(component).descriptor.scriptSetup.content;
 const logic = setup.slice(setup.indexOf('const binding ='), setup.indexOf('watch([ready, binding'));
-const js = ts.transpile(logic + '\n({open, choose, draft, quote, submit, estimate, task, cover, save, run, findDraft, addToDraft, target, recheck, expired, validScript, mode, templateId, changeMode, selectProduct, rights, start})',
+const js = ts.transpile(logic + '\n({open, choose, draft, quote, submit, estimate, task, cover, save, run, findDraft, addToDraft, target, recheck, expired, validScript, total, mode, templateId, changeMode, selectProduct, rights, start})',
   { target: ts.ScriptTarget.ES2022 });
 
 function mount(studio, creationAdd, storage = new Map()) {
@@ -48,7 +48,39 @@ test('Clipcat 模板绑定当前商品，切换模式或商品不复用旧选择
   api.rights.value = true;
   await api.start();
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), [{ binding: 'a', aweme: 'd', productId: 'p2',
-    mode: 'clipcat', instruction: '', caseId: 'cc:new', seconds: 15, rights: true, requestId: '0'.repeat(32) }]);
+    mode: 'clipcat', instruction: '', caseId: 'cc:new', rights: true, requestId: '0'.repeat(32) }]);
+});
+
+test('方案独立计时，按编辑后的分镜重新报价，越界或未填完整时不可报价', async () => {
+  const quoted = [];
+  const other = structuredClone(script);
+  other.shots[0].seconds = 9;
+  const api = mount({
+    async detail() { return { ...ready(), seconds: null, ideas: [script, other] }; },
+    async quote(id, index, selected) {
+      quoted.push(selected.shots.reduce((sum, s) => sum + s.seconds, 0));
+      return { points: 100, approval: String(index), expires: future() };
+    },
+  });
+  await api.open('studio');
+  assert.equal(api.total.value, 15);
+  api.choose(1);
+  assert.equal(api.total.value, 17);
+  await api.quote();
+  const shots = api.draft.value.shots;
+  shots[1].seconds = 10;
+  assert.equal(api.total.value, 19);
+  assert.equal(api.estimate.value, undefined);
+  await api.quote();
+  shots[0].seconds = 30;
+  shots[1].seconds = 15;
+  await api.quote();
+  for (const invalid of [16, 0, 2.5, '']) {
+    shots[1].seconds = invalid;
+    assert.equal(api.validScript.value, false);
+    await api.quote();
+  }
+  assert.deepEqual(quoted, [17, 19, 45]);
 });
 
 test('模板列表按商品查询，中英分镜可切换，分页和请求失败均清空选择', async () => {

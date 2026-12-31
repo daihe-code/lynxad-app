@@ -45,7 +45,7 @@ public class StudioService {
     }
 
     public record Start(String requestId,String binding,String aweme,String productId,String mode,String instruction,
-                        String caseId,int seconds,boolean rights) {}
+                        String caseId,boolean rights) {}
     public record Shot(int seconds,String visual,String voice) {}
     public record TemplateSearch(String binding,String aweme,String productId,String query,String vertical,
                                  String style,int page) {}
@@ -141,7 +141,6 @@ public class StudioService {
         admit(s);
         if(!request.rights())throw error("请先确认素材授权");
         if(request.requestId()==null||!request.requestId().matches("[a-f0-9]{32}") ||
-                !Set.of(15,22,30).contains(request.seconds()) ||
                 !Set.of("original","inspired","custom","clipcat").contains(Objects.toString(request.mode(),"")) ||
                 ("clipcat".equals(request.mode()) != Objects.toString(request.caseId(),"").startsWith("cc:")))
             throw error("请核对创作参数");
@@ -150,7 +149,7 @@ public class StudioService {
         var body=json.createObjectNode().put("store_id",s.tenant()).put("actor",s.actor()).put("account_id",request.binding())
                 .put("aweme",request.aweme()).put("request_id",request.requestId()).put("mode",request.mode())
                 .put("instruction",Objects.toString(request.instruction(),"")).put("case_id",Objects.toString(request.caseId(),""))
-                .put("rights",true).put("seconds",request.seconds()).put("evidence",evidence(product));
+                .put("rights",true).put("evidence",evidence(product));
         body.set("product",product);
         var result=engine.post(ROOT,body);
         return json.createObjectNode().put("id",result.path("id").asText());
@@ -188,7 +187,7 @@ public class StudioService {
         job.remove(List.of("receipt","meter","approval","evidence"));
         return job;
     }
-    static void validate(Script script,int seconds) {
+    static int validate(Script script) {
         if(script==null||script.title()==null||script.title().strip().length()<10||script.title().length()>50||
            script.shots()==null||script.shots().size()<2||script.shots().size()>8)throw error("请检查标题及分镜");
         DeliveryInputPolicy.titles(List.of(script.title()),true);
@@ -199,14 +198,14 @@ public class StudioService {
                 throw error("请检查画面描述和每镜口播长度");
             total+=shot.seconds();
         }
-        if(total!=seconds)throw error("分镜总时长与视频不一致");
+        if(total<2||total>45)throw error("分镜总时长须为 2–45 秒");
+        return total;
     }
     public Estimate quote(Scope s,String id,Selection selection) {
         admit(s);
         var job=remote(s,id);
         if(!"ready".equals(job.path("phase").asText())||!job.path("ideas").has(selection.choice()))throw error("请选择待生成的创意");
-        int seconds=job.path("seconds").asInt();
-        validate(selection.script(),seconds);
+        int seconds=validate(selection.script());
         String model=job.path("model").asText(), binding=job.path("binding").asText();
         charges.requirePlanningAccess(s.tenant(),binding,s.actor());
         int points=MediaCost.video(model,720,BigDecimal.ZERO,BigDecimal.valueOf(seconds));

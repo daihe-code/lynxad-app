@@ -18,11 +18,11 @@ export interface TemplateList {
 }
 export interface Brief {
   binding: string; aweme: string; productId: string; requestId: string; mode: StudioMode;
-  caseId: string; instruction: string; seconds: number; rights: boolean;
+  caseId: string; instruction: string; rights: boolean;
 }
 export interface Reference { id: string; category: string; beats: { hook: string; product_role: string; ending: string } }
 export interface Script { title: string; shots: { visual: string; seconds: number; voice: string }[] }
-export interface Summary { id: string; name: string; phase: string; seconds: number; mode: StudioMode; created: number }
+export interface Summary { id: string; name: string; phase: string; seconds: number | null; mode: StudioMode; created: number }
 export interface Job extends Summary {
   template?: TemplateInfo;
   binding: string; aweme: string; productId: string;

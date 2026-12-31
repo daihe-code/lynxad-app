@@ -24,17 +24,22 @@ const phases: Record<string, string> = {
 const history = ref<Summary[]>([]), products = ref<CreationProduct[]>([]), examples = ref<Reference[]>([]);
 const selected = ref<CreationProduct>(), mode = ref<StudioMode>('clipcat'), instruction = ref(''), caseId = ref('');
 const templateId = ref('');
-const seconds = ref(15), rights = ref(false), query = ref(''), page = ref(1), pages = ref(1);
+const rights = ref(false), query = ref(''), page = ref(1), pages = ref(1);
 const task = ref<Job>(), draft = ref<Script>(), choice = ref(0), estimate = ref<Estimate>();
 const busy = ref(false), error = ref(''), showHistory = ref(false);
 const cover = ref(0);
 const target = ref<DraftTarget | null>(), expired = ref(false);
-const total = computed(() => draft.value?.shots.reduce((n, shot) => n + Number(shot.seconds), 0));
 const validSeconds = (v: number) => Number.isInteger(v) && v >= 1 && v <= 30;
+function scriptSeconds(script: Script) {
+  return script.shots.every(s => validSeconds(s.seconds))
+    ? script.shots.reduce((n, shot) => n + shot.seconds, 0) : undefined;
+}
+const total = computed(() => draft.value && scriptSeconds(draft.value));
+const validDuration = computed(() => total.value != null && total.value >= 2 && total.value <= 45);
 const voiceLimit = (v: number) => validSeconds(v) ? Math.min(100, v * 5) : 0;
 const validScript = computed(() => draft.value && draft.value.title.trim().length >= 10
-  && draft.value.title.length <= 50 && total.value === task.value?.seconds
-  && draft.value.shots.every(s => validSeconds(s.seconds) && s.visual.trim().length >= 3
+  && draft.value.title.length <= 50 && validDuration.value
+  && draft.value.shots.every(s => s.visual.trim().length >= 3
     && s.visual.length <= 280 && s.voice.length <= voiceLimit(s.seconds)));
 const possible = computed(() => selected.value && rights.value && (mode.value !== 'custom' || instruction.value.trim())
   && (mode.value !== 'inspired' || caseId.value) && (mode.value !== 'clipcat' || templateId.value));
@@ -144,7 +149,7 @@ async function start() {
   const brief = { binding: binding.value, aweme: aweme.value, productId: selected.value.qcProductId,
     mode: mode.value, instruction: instruction.value.trim(),
     caseId: mode.value === 'clipcat' ? templateId.value : mode.value === 'inspired' ? caseId.value : '',
-    seconds: seconds.value, rights: rights.value };
+    rights: rights.value };
   const key = JSON.stringify(brief);
   if (priorBrief !== key) {
     priorRequest = crypto.randomUUID().replace(/-/g, '');
@@ -265,7 +270,7 @@ onUnmounted(() => { alive = false; stop(); });
         <template v-if="showHistory">
           <p v-if="!history.length" class="demo">这个账户还没有创作记录。</p>
           <button v-for="item in history" :key="item.id" class="item" :disabled="busy" @click="run(() => open(item.id))">
-            <div class="grow"><b>{{ item.name }}</b><p>{{ modes[item.mode] }} · {{ item.seconds }} 秒 · {{ new Date(item.created * 1000).toLocaleString() }}</p></div>
+            <div class="grow"><b>{{ item.name }}</b><p>{{ modes[item.mode] }}<template v-if="item.seconds"> · {{ item.seconds }} 秒</template> · {{ new Date(item.created * 1000).toLocaleString() }}</p></div>
             <strong>{{ phases[item.phase] }}　→</strong>
           </button>
         </template>
@@ -311,24 +316,23 @@ onUnmounted(() => { alive = false; stop(); });
             <label>创意说明{{ mode === 'custom' ? '（必填）' : '（选填）' }}
               <textarea v-model="instruction" maxlength="400" rows="4" :disabled="busy" placeholder="例如：面向上班族，开场展示完整通勤穿搭，再跟拍鞋跟落地的细节。" />
             </label>
-            <nav>视频时长
-              <button v-for="n in [15,22,30]" :key="n" :disabled="busy" :aria-pressed="seconds === n" @click="seconds = n">{{ n }} 秒</button>
-            </nav>
             <label><input v-model="rights" type="checkbox" :disabled="busy" /> 我有权使用所选商品、图片及创意资料</label>
-            <footer><small>先看方案，确认后才生成视频</small>
+            <footer><small>时长由分镜自动计算，确认后才生成视频</small>
               <button class="primary" :disabled="busy || !possible" @click="run(start)">策划创意 →</button>
             </footer>
           </article>
         </div>
         <article v-else>
           <h3>{{ task.name }}</h3>
-          <p>{{ modes[task.mode] }} · {{ task.seconds }} 秒　<strong role="status">{{ phases[task.phase] }}</strong></p>
+          <p>{{ modes[task.mode] }}<template v-if="!draft && task.seconds"> · {{ task.seconds }} 秒</template>　<strong role="status">{{ phases[task.phase] }}</strong></p>
           <ClipcatSource v-if="task.template" :source="task.template" />
           <template v-if="draft">
             <p v-if="task.facts?.length" class="hint">商品特征：{{ task.facts.join(' · ') }}</p>
             <div class="grid">
               <button v-for="(idea, i) in task.ideas" :key="i" :aria-pressed="choice === i" :disabled="busy" @click="i !== choice && choose(i)">
-                <b>0{{ i+1 }}　{{ idea.angle }}</b><p>{{ idea.reason }}</p>
+                <b>0{{ i+1 }}　{{ idea.angle }}</b>
+                <small v-if="choice !== i || total != null"> · {{ choice === i ? total : scriptSeconds(idea) }} 秒</small>
+                <p>{{ idea.reason }}</p>
               </button>
             </div>
             <label>投放标题 · 10–50 字
@@ -347,10 +351,12 @@ onUnmounted(() => { alive = false; stop(); });
                 <small v-if="shot.voice.length > voiceLimit(shot.seconds)" class="invalid">请缩短口播或增加镜头时长</small>
               </label>
             </div>
-            <p v-if="estimate" class="hint">1 条 · {{ task.seconds }} 秒 · 720p，预计最多 {{ estimate.points }} 积分，按实际成片计量。请在 {{ new Date((estimate.expires - 10) * 1000).toLocaleTimeString() }} 前确认。</p>
+            <p v-if="estimate" class="hint">1 条 · {{ total }} 秒 · 720p，预计最多 {{ estimate.points }} 积分，按实际成片计量。请在 {{ new Date((estimate.expires - 10) * 1000).toLocaleTimeString() }} 前确认。</p>
             <p v-else-if="expired" class="hint">报价已过期，分镜已保留，请重新核对积分。</p>
             <footer>
-              <small>分镜共 {{ total }} / {{ task.seconds }} 秒 · 切换方案将重置编辑</small>
+              <small v-if="total == null" class="invalid">请检查每镜时长</small>
+              <small v-else-if="!validDuration" class="invalid">分镜共 {{ total }} 秒，请调整至 2–45 秒</small>
+              <small v-else>分镜共 {{ total }} 秒 · 切换方案将重置编辑</small>
               <button :disabled="busy || !validScript" @click="run(quote)">核对积分</button>
               <button v-if="estimate" class="primary" :disabled="busy" @click="run(submit)">确认生成 1 条视频</button>
             </footer>
