@@ -34,6 +34,11 @@ public class StudioController {
         return ApiResponse.ok(service.references(scope(), binding));
     }
 
+    @PostMapping("/templates")
+    public ApiResponse<JsonNode> templates(@RequestBody TemplateSearch search) {
+        return ApiResponse.ok(service.templates(scope(), search));
+    }
+
     @GetMapping
     public ApiResponse<JsonNode> history(@RequestParam String binding) {
         return ApiResponse.ok(service.history(scope(), binding));

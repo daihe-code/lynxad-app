@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { useUserStore } from '@/stores/user';
+import ClipcatPicker from './ClipcatPicker.vue';
+import ClipcatSource from './ClipcatSource.vue';
 import { useAdvertisingAccountsStore } from '@/stores/advertisingAccounts';
 import { creationAdd, creationProducts, type CreationProduct } from '@/features/delivery/creationApi';
 import { studio, type StudioMode, type Script, type Job, type Reference, type Summary, type Estimate, type DraftTarget } from '@/features/creative/studioApi';
@@ -11,7 +13,7 @@ const binding = computed(() => accounts.selectedAccount?.status === 'ACTIVE' && 
   ? accounts.selectedAccount.accountId : '');
 const aweme = computed(() => accounts.selectedAwemeId || '');
 const ready = computed(() => user.paidAccess && !!binding.value && !!aweme.value);
-const modes = { original: '商品直创', inspired: '借鉴爆款结构', custom: '自定义创意' };
+const modes = { clipcat: 'Clipcat 模板', original: '商品直创', inspired: '借鉴爆款结构', custom: '自定义创意' };
 const phases: Record<string, string> = {
   planning: '等待策划', drafting: '正在分析商品与设计分镜', ready: '待确认分镜',
   queued: '等待生成', submitting: '正在提交', polling: '正在生成视频', checking: '正在验收画面、声音和封面',
@@ -20,7 +22,8 @@ const phases: Record<string, string> = {
   rechecking: '正在核对原任务',
 };
 const history = ref<Summary[]>([]), products = ref<CreationProduct[]>([]), examples = ref<Reference[]>([]);
-const selected = ref<CreationProduct>(), mode = ref<StudioMode>('original'), instruction = ref(''), caseId = ref('');
+const selected = ref<CreationProduct>(), mode = ref<StudioMode>('clipcat'), instruction = ref(''), caseId = ref('');
+const templateId = ref('');
 const seconds = ref(15), rights = ref(false), query = ref(''), page = ref(1), pages = ref(1);
 const task = ref<Job>(), draft = ref<Script>(), choice = ref(0), estimate = ref<Estimate>();
 const busy = ref(false), error = ref(''), showHistory = ref(false);
@@ -34,7 +37,7 @@ const validScript = computed(() => draft.value && draft.value.title.trim().lengt
   && draft.value.shots.every(s => validSeconds(s.seconds) && s.visual.trim().length >= 3
     && s.visual.length <= 280 && s.voice.length <= voiceLimit(s.seconds)));
 const possible = computed(() => selected.value && rights.value && (mode.value !== 'custom' || instruction.value.trim())
-  && (mode.value !== 'inspired' || caseId.value));
+  && (mode.value !== 'inspired' || caseId.value) && (mode.value !== 'clipcat' || templateId.value));
 const running = computed(() => ['planning','drafting','queued','submitting','polling','checking','settling','rechecking'].includes(task.value?.phase || ''));
 let timer: ReturnType<typeof setTimeout> | undefined, alive = true;
 let priorBrief = '', priorRequest = '';
@@ -109,6 +112,7 @@ function restore(job: Job) {
 }
 function stop() { clearTimeout(timer); clearTimeout(quoteTimer); }
 function fresh() {
+  templateId.value = '';
   stop();
   task.value = undefined;
   draft.value = undefined;
@@ -138,7 +142,8 @@ async function open(id: string) {
 async function start() {
   if (!possible.value || !selected.value) return;
   const brief = { binding: binding.value, aweme: aweme.value, productId: selected.value.qcProductId,
-    mode: mode.value, instruction: instruction.value.trim(), caseId: mode.value === 'inspired' ? caseId.value : '',
+    mode: mode.value, instruction: instruction.value.trim(),
+    caseId: mode.value === 'clipcat' ? templateId.value : mode.value === 'inspired' ? caseId.value : '',
     seconds: seconds.value, rights: rights.value };
   const key = JSON.stringify(brief);
   if (priorBrief !== key) {
@@ -205,7 +210,13 @@ async function addToDraft() {
     throw e;
   }
 }
+function selectProduct(p: CreationProduct) {
+  if (p.qcProductId !== selected.value?.qcProductId) templateId.value = '';
+  selected.value = p;
+  rights.value = false;
+}
 function changeMode(value: StudioMode) {
+  if (mode.value !== value) templateId.value = '';
   mode.value = value;
   if (value === 'inspired') void run(async () => {
     examples.value = (await studio.references(binding.value)).items;
@@ -267,7 +278,7 @@ onUnmounted(() => { alive = false; stop(); });
             </form>
             <p v-if="!products.length && !busy">暂无匹配的可选商品，试试其他关键词。</p>
             <button v-for="p in products" :key="p.qcProductId" class="item" :disabled="busy || !(p.imageUrl || p.imageUrls?.length)"
-              :aria-pressed="selected?.qcProductId === p.qcProductId" @click="selected = p; rights = false">
+              :aria-pressed="selected?.qcProductId === p.qcProductId" @click="selectProduct(p)">
               <img v-if="p.imageUrl || p.imageUrls?.length" :src="p.imageUrl || p.imageUrls?.[0]" alt="" />
               <div class="grow"><b>{{ p.name }}</b><small>ID {{ p.qcProductId }}</small></div>
             </button>
@@ -283,6 +294,11 @@ onUnmounted(() => { alive = false; stop(); });
             <nav>
               <button v-for="(name, key) in modes" :key="key" :disabled="busy" :aria-pressed="mode === key" @click="changeMode(key)">{{ name }}</button>
             </nav>
+            <template v-if="mode === 'clipcat'">
+              <ClipcatPicker v-if="selected" :key="selected.qcProductId" v-model="templateId"
+                :binding="binding" :aweme="aweme" :product-id="selected.qcProductId" :disabled="busy" />
+              <p v-else>选择商品后，推荐 Clipcat 带货案例。可查看原视频和中英文分镜，再改编为自己的商品创意。</p>
+            </template>
             <template v-if="mode === 'inspired'">
               <p>只借鉴叙事结构，不复制画面或原台词。</p>
               <select v-if="examples.length" v-model="caseId" aria-label="参考案例">
@@ -307,6 +323,7 @@ onUnmounted(() => { alive = false; stop(); });
         <article v-else>
           <h3>{{ task.name }}</h3>
           <p>{{ modes[task.mode] }} · {{ task.seconds }} 秒　<strong role="status">{{ phases[task.phase] }}</strong></p>
+          <ClipcatSource v-if="task.template" :source="task.template" />
           <template v-if="draft">
             <p v-if="task.facts?.length" class="hint">商品特征：{{ task.facts.join(' · ') }}</p>
             <div class="grid">

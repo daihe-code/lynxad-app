@@ -47,6 +47,8 @@ public class StudioService {
     public record Start(String requestId,String binding,String aweme,String productId,String mode,String instruction,
                         String caseId,int seconds,boolean rights) {}
     public record Shot(int seconds,String visual,String voice) {}
+    public record TemplateSearch(String binding,String aweme,String productId,String query,String vertical,
+                                 String style,int page) {}
     public record Script(String title,List<Shot> shots) {}
     public record Selection(int choice,Script script) {}
     public record Estimate(String approval,int points,long expires) {}
@@ -75,6 +77,20 @@ public class StudioService {
         admit(s);
         charges.validatePlanningScope(s.tenant(),binding,s.actor());
         return engine.get("/api/v1/studio/references?store_id="+CreationEngineClient.query(s.tenant()));
+    }
+
+    public JsonNode templates(Scope s,TemplateSearch search) {
+        admit(s);
+        if(search.page()<1 || search.page()>1000 || Objects.toString(search.query(),"").length()>60 ||
+                Objects.toString(search.vertical(),"").length()>50 || Objects.toString(search.style(),"").length()>40)
+            throw error("请核对模板筛选条件");
+        charges.validatePlanningScope(s.tenant(),search.binding(),s.actor());
+        var item=product(s,search.binding(),search.aweme(),search.productId());
+        var body=json.createObjectNode().put("name",item.path("name").asText())
+                .put("category",item.path("category").asText()).put("query",Objects.toString(search.query(),""))
+                .put("vertical",Objects.toString(search.vertical(),"")).put("style",Objects.toString(search.style(),""))
+                .put("page",search.page());
+        return engine.post("/api/v1/studio/templates",body);
     }
     public JsonNode history(Scope s,String binding) {
         admit(s);
@@ -125,7 +141,9 @@ public class StudioService {
         admit(s);
         if(!request.rights())throw error("请先确认素材授权");
         if(request.requestId()==null||!request.requestId().matches("[a-f0-9]{32}") ||
-                !Set.of(15,22,30).contains(request.seconds()) || !Set.of("original","inspired","custom").contains(Objects.toString(request.mode(),"")))
+                !Set.of(15,22,30).contains(request.seconds()) ||
+                !Set.of("original","inspired","custom","clipcat").contains(Objects.toString(request.mode(),"")) ||
+                ("clipcat".equals(request.mode()) != Objects.toString(request.caseId(),"").startsWith("cc:")))
             throw error("请核对创作参数");
         charges.requirePlanningAccess(s.tenant(),request.binding(),s.actor());
         var product=product(s,request.binding(),request.aweme(),request.productId());

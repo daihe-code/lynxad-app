@@ -9,18 +9,74 @@ import { parse } from 'vue/compiler-sfc';
 const component = readFileSync(new URL('../src/pages/creatives/StudioDialog.vue', import.meta.url), 'utf8');
 const setup = parse(component).descriptor.scriptSetup.content;
 const logic = setup.slice(setup.indexOf('const binding ='), setup.indexOf('watch([ready, binding'));
-const js = ts.transpile(logic + '\n({open, choose, draft, quote, submit, estimate, task, cover, save, run, findDraft, addToDraft, target, recheck, expired, validScript})',
+const js = ts.transpile(logic + '\n({open, choose, draft, quote, submit, estimate, task, cover, save, run, findDraft, addToDraft, target, recheck, expired, validScript, mode, templateId, changeMode, selectProduct, rights, start})',
   { target: ts.ScriptTarget.ES2022 });
 
 function mount(studio, creationAdd, storage = new Map()) {
   const sessionStorage = { setItem: (k,v) => storage.set(k,v), getItem: k => storage.get(k), removeItem: k => storage.delete(k) };
   return runInNewContext(js, { computed, ref, watch, studio, creationAdd, sessionStorage,
-    clearTimeout, setTimeout: () => 1, emit() {}, user: { me: { tenantId: 'shop', userId: 'actor' } }, accounts: {} });
+    clearTimeout, setTimeout: () => 1, emit() {}, user: { me: { tenantId: 'shop', userId: 'actor' } },
+    crypto: { randomUUID: () => '0'.repeat(32) },
+    accounts: { selectedAccount: { status: 'ACTIVE', accountId: 'a' }, selectedAwemeId: 'd' } });
 }
 const script = { title: '看这双通勤细跟鞋的上脚效果', shots: [
   { seconds: 7, visual: '全身穿搭', voice: '' }, { seconds: 8, visual: '跟拍鞋跟', voice: '' }] };
 const ready = () => ({ id: 'studio', binding: 'account', phase: 'ready', seconds: 15, ideas: [script, script] });
 const future = () => Math.floor(Date.now() / 1000) + 600;
+
+test('Clipcat 模板绑定当前商品，切换模式或商品不复用旧选择，提交仅携带案例编号', async () => {
+  const calls = [];
+  const api = mount({
+    async start(body) { calls.push(body); return { id: 'job' }; },
+    async detail(id) { return { id, phase: 'planning' }; },
+  });
+  assert.equal(api.mode.value, 'clipcat');
+  api.selectProduct({ qcProductId: 'p1' });
+  api.rights.value = true;
+  await api.start();
+  api.templateId.value = 'cc:old';
+  api.changeMode('original');
+  api.changeMode('clipcat');
+  assert.equal(api.templateId.value, '');
+  api.templateId.value = 'cc:old';
+  api.selectProduct({ qcProductId: 'p2' });
+  assert.equal(api.templateId.value, '');
+  assert.equal(api.rights.value, false);
+  api.templateId.value = 'cc:new';
+  await api.start();
+  assert.equal(calls.length, 0);
+  api.rights.value = true;
+  await api.start();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [{ binding: 'a', aweme: 'd', productId: 'p2',
+    mode: 'clipcat', instruction: '', caseId: 'cc:new', seconds: 15, rights: true, requestId: '0'.repeat(32) }]);
+});
+
+test('模板列表按商品查询，中英分镜可切换，分页和请求失败均清空选择', async () => {
+  const picker = readFileSync(new URL('../src/pages/creatives/ClipcatPicker.vue', import.meta.url), 'utf8');
+  const content = parse(picker).descriptor.scriptSetup.content;
+  const code = ts.transpile(content.slice(content.indexOf('const catalog ='), content.indexOf('onMounted(()'))
+    + '\n({ load, query, script, language, error, pages })', { target: ts.ScriptTarget.ES2022 });
+  const choice = ref(''), calls = [];
+  const api = runInNewContext(code, { computed, ref, choice, props: { binding: 'a', aweme: 'd', productId: 'p' },
+    studio: { async templates(body) {
+      calls.push(body);
+      if (body.page === 2) throw new Error('不可用');
+      return { total: 7, items: [{ id: 'cc:a', zh: { style: '穿搭' }, en: { style: 'OOTD' } }] };
+    } } });
+  api.query.value = '  女鞋 ';
+  await api.load();
+  assert.equal(calls[0].query, '女鞋');
+  assert.equal(calls[0].productId, 'p');
+  assert.equal(api.pages.value, 2);
+  choice.value = 'cc:a';
+  assert.equal(api.script.value.style, '穿搭');
+  api.language.value = 'en';
+  assert.equal(api.script.value.style, 'OOTD');
+  await api.load(2);
+  assert.equal(choice.value, '');
+  assert.equal(api.script.value, undefined);
+  assert.ok(api.error.value);
+});
 
 test('工作台预览、编辑与切换方案均不自动提交，确认只使用当前报价', async () => {
   let submitted = 0;

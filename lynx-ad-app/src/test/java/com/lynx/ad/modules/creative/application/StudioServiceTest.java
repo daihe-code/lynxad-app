@@ -59,6 +59,23 @@ class StudioServiceTest {
         verifyNoInteractions(charges);
     }
 
+    @Test void clipcatSearchChecksScopeAndUsesOnlyCatalogMetadata() {
+        var query=new TemplateSearch("account","handle","p","通勤","","",1);
+        assertThrows(BizException.class, () -> service.templates(ME,query));
+        enable();
+        assertThrows(BizException.class, () -> service.templates(ME,query));
+        verifyNoInteractions(engine);
+        var product = new Product("p","p","通勤鞋",null,null,"https://example.com/a.jpg","女鞋",null,List.of(),List.of());
+        when(catalog.selected(any(),any(),any(),any())).thenReturn(List.of(product));
+        service.templates(ME,query);
+        verify(charges,times(2)).validatePlanningScope("shop","account","actor");
+        verify(engine).post("/api/v1/studio/templates",json.createObjectNode()
+                .put("name","通勤鞋").put("category","女鞋").put("query","通勤")
+                .put("vertical","").put("style","").put("page",1));
+        assertThrows(BizException.class, () -> service.start(ME,new Start(ID.substring(4),"account","handle",
+                "p","clipcat","","story-only",15,true)));
+    }
+
     @Test void approvalIsBoundToProductAndReplaysDoNotDispatch() {
         enable();
         var product = new Product("p","p","通勤鞋",null,null,"https://example.com/a.jpg","鞋",null,List.of(),List.of());
