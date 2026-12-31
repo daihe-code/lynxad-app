@@ -17,6 +17,12 @@ public class DraftProductStore {
 
     public record Usage(String productId,String planId,String planName) {}
 
+    public Optional<Usage> forProduct(String tenant,String account,String product) {
+        var matches=usages(tenant,account,List.of(product),null,false).stream().distinct().toList();
+        if(matches.size()>1)throw new BizException(1404,"存在多个匹配草稿，请从计划内选用视频");
+        return matches.stream().findFirst();
+    }
+
     public void assertAvailable(String tenant,String account,Collection<String> productIds,String currentPlan) {
         if(!TransactionSynchronizationManager.isActualTransactionActive())
             throw new IllegalStateException("Draft product checks require the selection transaction");

@@ -9,19 +9,24 @@ import { parse } from 'vue/compiler-sfc';
 const component = readFileSync(new URL('../src/pages/creatives/StudioDialog.vue', import.meta.url), 'utf8');
 const setup = parse(component).descriptor.scriptSetup.content;
 const logic = setup.slice(setup.indexOf('const binding ='), setup.indexOf('watch([ready, binding'));
-const js = ts.transpile(logic + '\n({open, choose, draft, quote, submit, estimate, task, cover, save, run})',
+const js = ts.transpile(logic + '\n({open, choose, draft, quote, submit, estimate, task, cover, save, run, findDraft, addToDraft, target, recheck, expired, validScript})',
   { target: ts.ScriptTarget.ES2022 });
 
-function mount(studio) {
-  return runInNewContext(js, { computed, ref, watch, studio, clearTimeout, emit() {}, user: {}, accounts: {} });
+function mount(studio, creationAdd, storage = new Map()) {
+  const sessionStorage = { setItem: (k,v) => storage.set(k,v), getItem: k => storage.get(k), removeItem: k => storage.delete(k) };
+  return runInNewContext(js, { computed, ref, watch, studio, creationAdd, sessionStorage,
+    clearTimeout, setTimeout: () => 1, emit() {}, user: { me: { tenantId: 'shop', userId: 'actor' } }, accounts: {} });
 }
+const script = { title: '看这双通勤细跟鞋的上脚效果', shots: [
+  { seconds: 7, visual: '全身穿搭', voice: '' }, { seconds: 8, visual: '跟拍鞋跟', voice: '' }] };
+const ready = () => ({ id: 'studio', binding: 'account', phase: 'ready', seconds: 15, ideas: [script, script] });
+const future = () => Math.floor(Date.now() / 1000) + 600;
 
 test('工作台预览、编辑与切换方案均不自动提交，确认只使用当前报价', async () => {
   let submitted = 0;
   const api = mount({
-    async detail() { return { id: 'studio', phase: 'ready', ideas: ['原创', '第二版'].map(title =>
-      ({ title, shots: [{ seconds: 15, visual: '全身', voice: '' }] })) }; },
-    async quote(id, index) { return { points: 100, approval: String(index) }; },
+    async detail() { return ready(); },
+    async quote(id, index) { return { points: 100, approval: String(index), expires: future() }; },
     async confirm(id, estimate) {
       assert.equal(id,'studio');
       assert.equal(estimate.approval,'1');
@@ -55,4 +60,82 @@ test('保存只传任务和选中的封面编号，刷新后保留锁定选择',
   assert.equal(api.task.value.saved, true);
   await api.open('movie');
   assert.equal(api.cover.value, 2);
+});
+
+test('刷新恢复编辑，但只能复用未修改且有效的服务端报价', async () => {
+  const storage = new Map();
+  const data = { ...ready(), selection: { choice: 1, script }, estimate: { points: 10, approval: 'secret', expires: future() } };
+  const studio = { async detail() { return data; } };
+  const first = mount(studio, undefined, storage);
+  await first.open('studio');
+  assert.equal(first.estimate.value.approval, 'secret');
+  first.draft.value.shots[0].visual = '走到落地镜前';
+  assert.equal(first.estimate.value, undefined);
+  assert.equal([...storage.values()].some(v => v.includes('secret')), false);
+  const second = mount(studio, undefined, storage);
+  await second.open('studio');
+  assert.equal(second.draft.value.shots[0].visual, '走到落地镜前');
+  assert.equal(second.estimate.value, undefined);
+  second.draft.value.shots[0].seconds = 7.5;
+  assert.equal(second.validScript.value, false);
+  data.estimate.expires = 1;
+  const expired = mount(studio);
+  await expired.open('studio');
+  assert.equal(expired.expired.value, true);
+  assert.equal(expired.estimate.value, undefined);
+  await expired.submit();
+});
+
+test('预览草稿不写入，显式确认沿用版本、商品、标题和封面，重复操作只加入一次', async () => {
+  const film = { id: 'studio', phase: 'succeeded', saved: true, productId: 'p' };
+  const target = { planId: 'draft', revision: 7, productId: 'p', title: script.title,
+    videoAssetId: 'film', coverAssetId: 'poster', alreadyAdded: false };
+  const calls = [];
+  const api = mount({ async detail() { return film; }, async draft() { return { target }; } },
+    async (item, selection) => { calls.push([item.planId, item.revision, selection]); });
+  await api.open('studio');
+  await api.findDraft();
+  assert.equal(calls.length, 0);
+  await api.run(api.addToDraft);
+  await api.run(api.addToDraft);
+  assert.equal(api.target.value.alreadyAdded, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [['draft', 7, {
+    productId: 'p', type: 'VIDEO', addedVia: 'LIBRARY', videoAssetId: 'film', coverAssetId: 'poster', titles: [script.title],
+  }]]);
+});
+
+test('无草稿、版本冲突均保留已保存视频，不自动覆盖草稿', async () => {
+  let target = null, writes = 0;
+  const api = mount({
+    async detail() { return { id: 'studio', phase: 'succeeded', saved: true, productId: 'p' }; },
+    async draft() { return { target }; },
+  }, async () => { writes++; throw new Error('草稿已更新'); });
+  await api.open('studio');
+  await api.findDraft();
+  assert.equal(api.target.value, null);
+  await api.addToDraft();
+  assert.equal(writes, 0);
+  target = { productId: 'p', planId: 'draft', revision: 7 };
+  await api.findDraft();
+  await api.run(api.addToDraft);
+  assert.equal(api.target.value, undefined);
+  await api.addToDraft();
+  assert.equal(writes, 1);
+  assert.equal(api.task.value.saved, true);
+});
+
+test('仅可核对有原回执且未耗尽核对次数的任务', async () => {
+  let checks = 0, allowed = false;
+  const api = mount({
+    async detail() { return { id: 'studio', phase: 'uncertain', canRecheck: allowed }; },
+    async recheck(id) { assert.equal(id, 'studio'); checks++; allowed = false; },
+  });
+  await api.open('studio');
+  await api.recheck();
+  assert.equal(checks, 0);
+  allowed = true;
+  await api.open('studio');
+  await api.recheck();
+  await api.recheck();
+  assert.equal(checks, 1);
 });

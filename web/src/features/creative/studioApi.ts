@@ -11,9 +11,16 @@ export interface Reference { id: string; category: string; beats: { hook: string
 export interface Script { title: string; shots: { visual: string; seconds: number; voice: string }[] }
 export interface Summary { id: string; name: string; phase: string; seconds: number; mode: StudioMode; created: number }
 export interface Job extends Summary {
+  binding: string; aweme: string; productId: string;
+  selection?: { choice: number; script: Script }; estimate?: Estimate;
   facts?: string[]; ideas?: (Script & { angle: string; reason: string })[]; script?: Script;
-  delivery?: { video_url: string; covers: string[] }; coverIndex?: number | null;
+  delivery?: { video_url: string; covers: string[]; audit?: { visible_fraction: number; longest_absence: number } };
+  coverIndex?: number | null; canRecheck?: boolean; billedSeconds?: number;
   saved?: boolean; settled?: number; ceiling?: number;
+}
+export interface DraftTarget {
+  planId: string; planName: string; revision: number; productId: string;
+  videoAssetId: string; coverAssetId: string; title: string; alreadyAdded: boolean;
 }
 export interface Estimate { points: number; expires: number; approval: string }
 const job = (id: string) => base + '/' + encodeURIComponent(id);
@@ -27,5 +34,7 @@ export const studio = {
   confirm: (id: string, { points, approval }: Estimate) =>
     apiPost(job(id) + '/confirm', { points, approval, accepted: true }, quiet),
   cancel: (id: string) => apiPost(job(id) + '/cancel', {}, quiet),
+  recheck: (id: string) => apiPost(job(id) + '/recheck', {}, quiet),
+  draft: (id: string) => apiGet<{ target?: DraftTarget | null }>(job(id) + '/draft', quiet),
   save: (id: string, cover: number) => apiPost(job(id) + '/save', {}, { ...quiet, timeout: 90000, params: { cover } }),
 };

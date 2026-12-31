@@ -10,6 +10,7 @@ import com.lynx.ad.modules.creative.application.*;
 import com.lynx.ad.modules.delivery.api.dto.CreationView;
 import com.lynx.ad.modules.delivery.domain.model.CreationState;
 import com.lynx.ad.modules.delivery.infrastructure.persistence.CreationStore;
+import com.lynx.ad.modules.delivery.infrastructure.persistence.DraftProductStore;
 import java.util.*;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,7 +38,7 @@ class CreationMaterialSelectionTest {
                 mock(BillingTrialService.class),mock(PlatformTransactionManager.class));
     }
     private AssetUploadService.Detail asset(String id,String mode,String md5) {
-        return new AssetUploadService.Detail(id,id.startsWith("cover")?"IMAGE":"VIDEO",id,10,"STORED",mode,false,md5,
+        return new AssetUploadService.Detail(id,id.startsWith("cover")?"IMAGE":"VIDEO",id,10,"STORED",mode,id.endsWith("studio"),md5,
                 720,1280,null,"",null,"2026-10-31",List.of(),null);
     }
     private CreationState.Material video(String id,String file,boolean generated) {
@@ -59,13 +60,52 @@ class CreationMaterialSelectionTest {
         var studio = mock(StudioMaterials.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"studioMaterials",studio);
         when(studio.resolve("tenant","account","p","studio"))
-            .thenReturn(new StudioMaterials.Metadata("工作台已确认的通勤穿搭标题","cover-studio"));
+            .thenReturn(new StudioMaterials.Metadata("工作台已确认的通勤穿搭标题","cover-studio","aweme"));
+        state.awemeId="aweme";
         service.add(tenant,"plan",select(7,"studio"));
+        service.add(tenant,"plan",select(7,"studio"));
+        assertEquals(1,state.materials.size());
         var material=state.materials.getFirst();
+        assertEquals("LIBRARY",material.addedVia);
         assertEquals("cover-studio",material.coverAssetId);
         assertEquals(List.of("工作台已确认的通勤穿搭标题"),material.titles);
         assertNull(material.engineJobId);
         assertNull(material.engineMaterialId);
+    }
+
+    @Test void studioDraftPreviewIsScopedReadOnlyAndDetectsReplay() {
+        var drafts=mock(DraftProductStore.class);
+        service.draftProducts(drafts);
+        var film=new StudioService.SavedFilm("account","aweme","p","studio","cover","标题");
+        state.awemeId="aweme";
+        assertNull(service.studioDraft(tenant,"user",film).target());
+        when(drafts.forProduct("tenant","account","p")).thenReturn(Optional.of(new DraftProductStore.Usage("p","plan","我的草稿")));
+        assertNull(service.studioDraft(tenant,"other",film).target());
+        var target=service.studioDraft(tenant,"user",film).target();
+        assertEquals(7,target.revision());
+        assertEquals("我的草稿",target.planName());
+        assertFalse(target.alreadyAdded());
+        state.materials.add(video("one","studio",false));
+        assertTrue(service.studioDraft(tenant,"user",film).target().alreadyAdded());
+        state.awemeId="other";
+        assertNull(service.studioDraft(tenant,"user",film).target());
+        verify(store,never()).mutate(anyString(),anyString(),any(),any());
+        verifyNoInteractions(importer);
+    }
+
+    @Test void studioBlocksWrongHandleAndPublishedEditBeforeImport() {
+        var studio=mock(StudioMaterials.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"studioMaterials",studio);
+        when(studio.resolve("tenant","account","p","studio"))
+            .thenReturn(new StudioMaterials.Metadata("工作台已确认的通勤穿搭标题","cover-studio","aweme"));
+        state.awemeId="wrong";
+        assertThrows(BizException.class,()->service.add(tenant,"plan",select(7,"studio")));
+        state.awemeId="aweme";state.publishedEdit=new CreationState.PublishedEdit();state.publishedEdit.status="DRAFT";
+        assertThrows(BizException.class,()->service.add(tenant,"plan",select(7,"studio")));
+        state.publishedEdit=null;
+        when(assets.detail(tenant,"studio")).thenReturn(asset("ordinary","oss",null));
+        assertThrows(BizException.class,()->service.add(tenant,"plan",select(7,"studio")));
+        verifyNoInteractions(importer);
     }
 
     @Test void addAndReplayOnlyCreatesOneRowAndStaleDifferentSelectionStillConflicts() {

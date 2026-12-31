@@ -2,8 +2,8 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { useUserStore } from '@/stores/user';
 import { useAdvertisingAccountsStore } from '@/stores/advertisingAccounts';
-import { creationProducts, type CreationProduct } from '@/features/delivery/creationApi';
-import { studio, type StudioMode, type Script, type Job, type Reference, type Summary, type Estimate } from '@/features/creative/studioApi';
+import { creationAdd, creationProducts, type CreationProduct } from '@/features/delivery/creationApi';
+import { studio, type StudioMode, type Script, type Job, type Reference, type Summary, type Estimate, type DraftTarget } from '@/features/creative/studioApi';
 
 const emit = defineEmits<{ close: []; saved: [] }>();
 const user = useUserStore(), accounts = useAdvertisingAccountsStore();
@@ -17,6 +17,7 @@ const phases: Record<string, string> = {
   queued: '等待生成', submitting: '正在提交', polling: '正在生成视频', checking: '正在验收画面、声音和封面',
   settling: '正在核对积分', succeeded: '创作完成', cancelled: '已取消', review: '成片未通过验收',
   failed: '任务未完成', uncertain: '生成回执待核实', unverified: '积分用量待核实',
+  rechecking: '正在核对原任务',
 };
 const history = ref<Summary[]>([]), products = ref<CreationProduct[]>([]), examples = ref<Reference[]>([]);
 const selected = ref<CreationProduct>(), mode = ref<StudioMode>('original'), instruction = ref(''), caseId = ref('');
@@ -24,10 +25,17 @@ const seconds = ref(15), rights = ref(false), query = ref(''), page = ref(1), pa
 const task = ref<Job>(), draft = ref<Script>(), choice = ref(0), estimate = ref<Estimate>();
 const busy = ref(false), error = ref(''), showHistory = ref(false);
 const cover = ref(0);
-const total = computed(() => draft.value?.shots.reduce((n, shot) => n + shot.seconds, 0));
+const target = ref<DraftTarget | null>(), expired = ref(false);
+const total = computed(() => draft.value?.shots.reduce((n, shot) => n + Number(shot.seconds), 0));
+const validSeconds = (v: number) => Number.isInteger(v) && v >= 1 && v <= 30;
+const voiceLimit = (v: number) => validSeconds(v) ? Math.min(100, v * 5) : 0;
+const validScript = computed(() => draft.value && draft.value.title.trim().length >= 10
+  && draft.value.title.length <= 50 && total.value === task.value?.seconds
+  && draft.value.shots.every(s => validSeconds(s.seconds) && s.visual.trim().length >= 3
+    && s.visual.length <= 280 && s.voice.length <= voiceLimit(s.seconds)));
 const possible = computed(() => selected.value && rights.value && (mode.value !== 'custom' || instruction.value.trim())
   && (mode.value !== 'inspired' || caseId.value));
-const running = computed(() => ['planning','drafting','queued','submitting','polling','checking','settling'].includes(task.value?.phase || ''));
+const running = computed(() => ['planning','drafting','queued','submitting','polling','checking','settling','rechecking'].includes(task.value?.phase || ''));
 let timer: ReturnType<typeof setTimeout> | undefined, alive = true;
 let priorBrief = '', priorRequest = '';
 async function run(fn: () => Promise<void>) {
@@ -52,8 +60,54 @@ function choose(i: number) {
   choice.value = i;
   draft.value = { title: idea.title, shots: idea.shots.map(s => ({ ...s })) };
 }
-watch(draft, () => { estimate.value = undefined; }, { deep: true, flush: 'sync' });
-function stop() { clearTimeout(timer); }
+let quoteTimer: ReturnType<typeof setTimeout> | undefined;
+function setEstimate(value?: Estimate) {
+  clearTimeout(quoteTimer);
+  const remaining = value ? value.expires * 1000 - Date.now() - 10000 : 0;
+  expired.value = !!value && remaining <= 0;
+  estimate.value = remaining > 0 ? value : undefined;
+  if (estimate.value) quoteTimer = setTimeout(() => setEstimate(value), remaining);
+}
+// Keep unfinished edits in this tab only. Never cache an approval, receipt or signed URL.
+function editKey(job: Job) {
+  return 'studio-edit:' + JSON.stringify([user.me?.tenantId, user.me?.userId, job.binding, job.id]);
+}
+function forget(job: Job) {
+  try { sessionStorage.removeItem(editKey(job)); } catch { /* storage disabled */ }
+}
+let restoring = false;
+watch(draft, () => {
+  setEstimate();
+  const job = task.value;
+  if (restoring || !draft.value || job?.phase !== 'ready') return;
+  try {
+    sessionStorage.setItem(editKey(job), JSON.stringify({ choice: choice.value, script: draft.value, base: job.selection }));
+  } catch { /* Quoted scripts are also stored by the server. */ }
+}, { deep: true, flush: 'sync' });
+function restore(job: Job) {
+  restoring = true;
+  try {
+    draft.value = undefined;
+    if (job.phase !== 'ready') { forget(job); return; }
+    try {
+      const edit = JSON.parse(sessionStorage.getItem(editKey(job)) || 'null');
+      if (edit && JSON.stringify(edit.base) === JSON.stringify(job.selection) && job.ideas?.[edit.choice]
+        && typeof edit.script?.title === 'string' && Array.isArray(edit.script.shots)
+        && edit.script.shots.length === job.ideas[edit.choice].shots.length
+        && edit.script.shots.every((s: Script['shots'][number]) => typeof s.visual === 'string' && typeof s.voice === 'string')) {
+        choice.value = edit.choice;
+        draft.value = edit.script;
+        return;
+      }
+    } catch { /* Fall back to the last server selection. */ }
+    if (job.selection) {
+      choice.value = job.selection.choice;
+      draft.value = { title: job.selection.script.title, shots: job.selection.script.shots.map(s => ({ ...s })) };
+      setEstimate(job.estimate);
+    } else choose(0);
+  } finally { restoring = false; }
+}
+function stop() { clearTimeout(timer); clearTimeout(quoteTimer); }
 function fresh() {
   stop();
   task.value = undefined;
@@ -74,10 +128,11 @@ async function open(id: string) {
   const data = await studio.detail(id);
   if (!alive) return;
   task.value = data;
+  target.value = undefined;
+  setEstimate();
   cover.value = data.coverIndex ?? 0;
   showHistory.value = false;
-  if (data.phase === 'ready') choose(0);
-  else draft.value = undefined;
+  restore(data);
   if (running.value) timer = setTimeout(() => void run(() => open(id)), 5000);
 }
 async function start() {
@@ -95,14 +150,22 @@ async function start() {
   priorBrief = '';
 }
 async function quote() {
-  if (!task.value || !draft.value) return;
-  estimate.value = await studio.quote(task.value.id, choice.value, draft.value);
+  if (!task.value || !draft.value || !validScript.value) return;
+  setEstimate();
+  const job = task.value;
+  const selection = { choice: choice.value, script: { title: draft.value.title, shots: draft.value.shots.map(s => ({ ...s })) } };
+  const result = await studio.quote(job.id, selection.choice, selection.script);
+  if (!alive || job !== task.value) return;
+  job.selection = selection;
+  forget(job);
+  setEstimate(result);
 }
 async function submit() {
   const id = task.value?.id;
   if (!id || !estimate.value) return;
+  if (estimate.value.expires * 1000 <= Date.now() + 10000) { setEstimate(estimate.value); return; }
   await studio.confirm(id, estimate.value);
-  estimate.value = undefined;
+  setEstimate();
   await open(id);
 }
 async function cancel() {
@@ -111,10 +174,36 @@ async function cancel() {
   await open(task.value.id);
 }
 async function save() {
-  if (!task.value) return;
+  if (!task.value || task.value.phase !== 'succeeded' || task.value.saved) return;
   await studio.save(task.value.id, cover.value);
   task.value.saved = true;
   emit('saved');
+}
+async function recheck() {
+  const job = task.value;
+  if (job?.phase !== 'uncertain' || !job.canRecheck) return;
+  await studio.recheck(job.id);
+  await open(job.id);
+}
+async function findDraft() {
+  const job = task.value;
+  if (job?.phase !== 'succeeded' || !job.saved) return;
+  target.value = undefined;
+  const result = await studio.draft(job.id);
+  if (job === task.value) target.value = result.target ?? null;
+}
+async function addToDraft() {
+  const item = target.value;
+  if (!task.value?.saved || !item || item.alreadyAdded || task.value.productId !== item.productId) return;
+  try {
+    await creationAdd(item, { productId: item.productId, type: 'VIDEO', addedVia: 'LIBRARY',
+      videoAssetId: item.videoAssetId, coverAssetId: item.coverAssetId, titles: [item.title] });
+    item.alreadyAdded = true;
+  } catch (e) {
+    // Only a fresh lookup can distinguish a revision conflict from a lost success response.
+    target.value = undefined;
+    throw e;
+  }
 }
 function changeMode(value: StudioMode) {
   mode.value = value;
@@ -227,18 +316,25 @@ onUnmounted(() => { alive = false; stop(); });
             </div>
             <label>投放标题 · 10–50 字
               <input v-model="draft.title" maxlength="50" :disabled="busy" />
+              <small v-if="draft.title.trim().length < 10" class="invalid">标题至少需要 10 个字</small>
             </label>
             <div v-for="(shot, i) in draft.shots" :key="i" class="shot">
-              <label>镜 {{ i+1 }} · 秒<input v-model.number="shot.seconds" type="number" min="1" max="30" :disabled="busy" /></label>
-              <label>画面与动作<textarea v-model="shot.visual" maxlength="280" rows="3" :disabled="busy" /></label>
-              <label>口播 · {{ shot.voice.length }} / {{ Math.min(100, shot.seconds * 5) }}
+              <label>镜 {{ i+1 }} · 秒<input v-model.number="shot.seconds" type="number" min="1" max="30" :disabled="busy" />
+                <small v-if="!validSeconds(shot.seconds)" class="invalid">请输入 1–30 的整数</small>
+              </label>
+              <label>画面与动作<textarea v-model="shot.visual" maxlength="280" rows="3" :disabled="busy" />
+                <small v-if="shot.visual.trim().length < 3" class="invalid">请用至少 3 个字描述画面</small>
+              </label>
+              <label>口播 · {{ shot.voice.length }} / {{ voiceLimit(shot.seconds) }}
                 <textarea v-model="shot.voice" maxlength="100" rows="3" placeholder="留空即无口播" :disabled="busy" />
+                <small v-if="shot.voice.length > voiceLimit(shot.seconds)" class="invalid">请缩短口播或增加镜头时长</small>
               </label>
             </div>
-            <p v-if="estimate" class="hint">预计最多 {{ estimate.points }} 积分，按实际成片计量。请核对分镜与商品信息，报价至 {{ new Date(estimate.expires * 1000).toLocaleTimeString() }} 有效。</p>
+            <p v-if="estimate" class="hint">1 条 · {{ task.seconds }} 秒 · 720p，预计最多 {{ estimate.points }} 积分，按实际成片计量。请在 {{ new Date((estimate.expires - 10) * 1000).toLocaleTimeString() }} 前确认。</p>
+            <p v-else-if="expired" class="hint">报价已过期，分镜已保留，请重新核对积分。</p>
             <footer>
               <small>分镜共 {{ total }} / {{ task.seconds }} 秒 · 切换方案将重置编辑</small>
-              <button :disabled="busy || total !== task.seconds" @click="run(quote)">核对积分</button>
+              <button :disabled="busy || !validScript" @click="run(quote)">核对积分</button>
               <button v-if="estimate" class="primary" :disabled="busy" @click="run(submit)">确认生成 1 条视频</button>
             </footer>
           </template>
@@ -246,7 +342,8 @@ onUnmounted(() => { alive = false; stop(); });
             <video :src="task.delivery.video_url" :poster="task.delivery.covers[cover]" controls controlslist="nodownload" @contextmenu.prevent />
             <div>
               <h2>{{ task.script?.title }}</h2>
-              <p v-if="task.settled != null">实际消耗 {{ task.settled }} 积分</p>
+              <p v-if="task.settled != null" class="hint">预估上限 {{ task.ceiling }} 积分 · 计量 {{ task.billedSeconds }} 秒 · <strong>实际消耗 {{ task.settled }} 积分</strong></p>
+              <p v-if="task.delivery.audit">模型验收：商品有效出镜约 {{ Math.round(task.delivery.audit.visible_fraction * 100) }}%，最长离画 {{ task.delivery.audit.longest_absence }} 秒。</p>
               <h3>{{ task.saved || task.coverIndex != null ? '已选封面' : '选择视频封面' }}</h3>
               <nav>
                 <button v-for="(url, i) in task.delivery.covers" :key="url" class="cover" :aria-pressed="cover === i"
@@ -254,12 +351,34 @@ onUnmounted(() => { alive = false; stop(); });
                   <img :src="url" :alt="'封面 ' + (i + 1)" @contextmenu.prevent />
                 </button>
               </nav>
-              <p>保存后，在对应商品的投放草稿中从视频库选择，带入本次标题和封面。不会自动发布。</p>
-              <button class="primary" :disabled="busy || task.saved" @click="run(save)">{{ task.saved ? '已保存到视频库' : '保存到视频库' }}</button>
+              <template v-if="!task.saved">
+                <p>保存后可将视频、标题和封面一起加入该商品的投放草稿。</p>
+                <button class="primary" :disabled="busy" @click="run(save)">保存到视频库</button>
+              </template>
+              <div v-else class="hint">
+                <strong>已保存到视频库</strong>
+                <template v-if="target">
+                  <p>{{ target.alreadyAdded ? '已加入' : '匹配到' }}草稿「{{ target.planName || target.planId }}」。不会自动发布。</p>
+                  <router-link v-if="target.alreadyAdded" class="primary" @click="emit('close')"
+                    :to="{ path: '/campaigns/' + target.planId + '/edit', query: { step: '3' } }">查看草稿 →</router-link>
+                  <nav v-else>
+                    <button :disabled="busy" @click="target = undefined">暂不加入</button>
+                    <button class="primary" :disabled="busy" @click="run(addToDraft)">确认加入</button>
+                  </nav>
+                </template>
+                <template v-else>
+                  <p v-if="target === null">暂无匹配草稿。请用创作时的广告账户、抖音号和商品创建草稿，再从视频库选用。</p>
+                  <footer><button class="primary" :disabled="busy" @click="run(findDraft)">{{ target === null ? '重新查找草稿' : '加入投放草稿' }}</button></footer>
+                </template>
+              </div>
             </div>
           </div>
           <div v-else class="demo">
             <p v-if="running">任务正在后台处理。可以关闭窗口，稍后从创作记录继续查看。</p>
+            <template v-else-if="task.phase === 'uncertain' && task.canRecheck">
+              <p>暂时未取回成片，可再核对一次原任务。不会重新生成或重复预占积分。</p>
+              <button class="primary" :disabled="busy" @click="run(recheck)">核对原任务</button>
+            </template>
             <p v-else-if="['uncertain','unverified'].includes(task.phase)">请保留任务编号并联系支持核实，不要重复提交。</p>
             <p v-else-if="task.phase === 'review'">未通过验收，不能保存到视频库。</p>
             <p v-else-if="task.phase === 'failed'">请检查商品图片与创作资料。如需帮助，请提供任务编号。</p>
@@ -318,7 +437,7 @@ button:hover:not(:disabled), button[aria-pressed=true], .current { border-color:
 .grid p, .item p { font-weight: 400; margin: 4px 0 0; }
 .hint, [role=alert] { padding: 10px 14px; border-radius: 8px; background: var(--tint); overflow-wrap: anywhere; }
 strong, .demo > b { color: var(--accent); }
-[role=alert] { color: var(--el-color-danger); }
+[role=alert], .invalid { color: var(--el-color-danger); }
 @media (max-width: 760px) {
   .columns, .shot, .result { grid-template-columns: 1fr; gap: 6px; }
   .studio, article { padding: 10px; }

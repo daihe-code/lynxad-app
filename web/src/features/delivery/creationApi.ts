@@ -170,7 +170,7 @@ export const creationAddition = (s: CreationState, body: CreationAdditionBody) =
 export const creationMaterialContext = (s: CreationState, id: string) => apiPost<CreationState>(`${root}/${s.planId}/materials/${id}/context`);
 export type VisibilitySetting = Pick<CreationState,'planId'|'revision'|'packageVersion'|'confirmedVersion'|'hideInAweme'>;
 export const creationVisibility = (s: CreationState, hideInAweme: boolean) => apiPut<VisibilitySetting>(`${root}/${s.planId}/visibility/setting`, { revision: s.revision, hideInAweme }, {headers:{'X-Quiet-Request':'true'}});
-export const creationAdd = (s: CreationState, body: { productId: string; type: string; videoAssetId?: string; coverAssetId?: string; imageAssetIds?: string[]; carouselId?: string; titles?: string[]; addedVia?: 'LIBRARY' | 'UPLOAD' }) => apiPost<CreationState>(`${root}/${s.planId}/materials`, { revision: s.revision, ...body }, slow);
+export const creationAdd = (s: Pick<CreationState, 'planId' | 'revision'>, body: { productId: string; type: string; videoAssetId?: string; coverAssetId?: string; imageAssetIds?: string[]; carouselId?: string; titles?: string[]; addedVia?: 'LIBRARY' | 'UPLOAD' }) => apiPost<CreationState>(`${root}/${s.planId}/materials`, { revision: s.revision, ...body }, slow);
 export const creationFeedback = (s: CreationState, id: string, action: string, body: { reasons: string[]; description: string }) => action === 'delete'
   ? apiDelete<CreationState>(`${root}/${s.planId}/materials/${id}`, { data: { revision: s.revision, ...body } })
   : apiPost<CreationState>(`${root}/${s.planId}/materials/${id}/regenerate`, { revision: s.revision, ...body }, { ...slow, ...quiet });

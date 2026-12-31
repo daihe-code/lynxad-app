@@ -892,6 +892,40 @@ public class CreationWorkflowService {
     }
     private static String additionTarget(String type){return switch(type){case "VIDEO"->"video";case "IMAGE"->"product_card";case "CAROUSEL"->"image_text";default->throw new BizException(1503,"不支持的素材类型");};}
     private static CreationState.GenerationAddition additionRecord(CreationState s,String id){return s.generationAdditions.stream().filter(r->r.id.equals(id)).findFirst().orElseThrow(()->new BizException(1503,"新增素材任务不存在"));}
+    public record DraftTarget(String planId,String planName,int revision,String productId,String videoAssetId,
+                              String coverAssetId,String title,boolean alreadyAdded) {}
+    public record DraftOption(DraftTarget target) {}
+
+    public DraftOption studioDraft(TenantId tenant,String actor,StudioService.SavedFilm film) {
+        var usage=draftProducts.forProduct(tenant.value(),film.binding(),film.product());
+        if(usage.isEmpty())return new DraftOption(null);
+        String id=usage.get().planId();
+        if(!id.equals(sharedId(tenant,id,false)))return new DraftOption(null);
+        var state=store.get(tenant.value(),id);
+        if(!actor.equals(state.userId)||!film.binding().equals(state.accountId)||!film.aweme().equals(state.awemeId)
+                || !ids(state).contains(film.product()))return new DraftOption(null);
+        studioEditable(state,film.aweme());
+        var video=new CreationState.Material();
+        video.type="VIDEO";video.videoAssetId=film.video();video.productId=film.product();
+        boolean present=new CreationMaterialSelections(assets,tenant).contains(state,video);
+        return new DraftOption(new DraftTarget(id,usage.get().planName(),state.revision,film.product(),film.video(),
+                film.cover(),film.title(),present));
+    }
+
+    private static void studioEditable(CreationState s,String aweme) {
+        editable(s);
+        if(s.qcPlanId!=null||s.publishedEdit!=null||s.materialEditPending()||aweme!=null&&!aweme.equals(s.awemeId))
+            throw new BizException(1503,"工作台成片只能加入同一抖音号下可编辑的未发布草稿");
+    }
+
+    private void checkStudioSync(TenantId tenant,String asset,String account) {
+        var detail=assets.detail(tenant,asset);
+        if(!detail.isAigc())throw new BizException(1503,"工作台素材来源异常，请先核对视频和封面");
+        if(!"STORED".equals(detail.storageStatus())||detail.syncs().stream().anyMatch(row->
+                account.equals(row.accountId())&&("FAILED".equals(row.status())||"REJECTED".equals(row.reviewStatus()))))
+            throw new BizException(1503,"工作台素材同步或审核异常，请先在素材中心处理");
+    }
+
     public CreationState add(TenantId tenant,String requestedId,MaterialSelection request) {
         String id=sharedId(tenant,requestedId,true);
         writable(tenant,WriteAction.SAVE_PLAN);var initial=store.get(tenant.value(),id);appendable(initial);
@@ -906,7 +940,13 @@ public class CreationWorkflowService {
         if(initial.revision!=request.revision)throw new BizException(1404,"草稿已更新，请刷新后重试");
         var studio = studioMaterials != null && "VIDEO".equals(m.type) && m.videoAssetId != null
                 ? studioMaterials.resolve(tenant.value(), initial.accountId, m.productId, m.videoAssetId) : null;
-        if (studio != null) m.coverAssetId = studio.cover();
+        if (studio != null) {
+            studioEditable(initial,studio.aweme());
+            checkStudioSync(tenant,m.videoAssetId,initial.accountId);
+            checkStudioSync(tenant,studio.cover(),initial.accountId);
+            m.coverAssetId=studio.cover();
+            m.addedVia="LIBRARY";
+        }
         var supplied = studio == null ? request.titles : List.of(studio.title());
         m.titles=CreationManualSelectionPolicy.titles(initial,request.productId,request.type,supplied).stream().filter(Objects::nonNull).map(DeliveryInputPolicy::text).filter(x->!x.isEmpty()).distinct().toList();
         DeliveryInputPolicy.titles(m.titles,true);
@@ -928,6 +968,11 @@ public class CreationWorkflowService {
             // Check again under the row lock, including retries whose response was lost.
             if(selections.contains(s,m))return;
             if(s.revision!=request.revision)throw new BizException(1404,"草稿已更新，请刷新后重试");
+            if(studio!=null) {
+                studioEditable(s,studio.aweme());
+                if(!initial.accountId.equals(s.accountId)||!ids(s).contains(m.productId))
+                    throw new BizException(1404,"草稿账户或商品已变化，请重新选择");
+            }
             if(s.activeMaterials().size()>=100)throw new BizException(1503,"每个计划最多使用 100 个素材");s.materials.add(m);s.mediaChanged();});
     }
     public CreationState remove(TenantId tenant,String requestedId,String material,Feedback feedback) {

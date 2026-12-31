@@ -3,6 +3,8 @@ package com.lynx.ad.modules.creative.api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lynx.ad.common.api.ApiResponse;
 import com.lynx.ad.common.security.TenantContext;
+import com.lynx.ad.common.security.RequiresActiveTrial;
+import com.lynx.ad.modules.delivery.application.CreationWorkflowService;
 import com.lynx.ad.modules.creative.application.StudioService;
 import com.lynx.ad.modules.creative.application.StudioService.*;
 import java.util.Map;
@@ -12,7 +14,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1/creative/studio")
 public class StudioController {
     private final StudioService service;
-    public StudioController(StudioService service) { this.service = service; }
+    private final CreationWorkflowService workflow;
+    public StudioController(StudioService service, CreationWorkflowService workflow) {
+        this.service = service;
+        this.workflow = workflow;
+    }
 
     private Scope scope() {
         return new Scope(TenantContext.requireTenantId().value(), TenantContext.userId().value());
@@ -54,10 +60,23 @@ public class StudioController {
         return ApiResponse.ok(Map.of("accepted", true));
     }
 
+    @PostMapping("/{id}/recheck")
+    public ApiResponse<?> recheck(@PathVariable String id) {
+        service.recheck(scope(), id);
+        return ApiResponse.ok(Map.of("accepted", true));
+    }
+
     @PostMapping("/{id}/cancel")
     public ApiResponse<?> cancel(@PathVariable String id) {
         service.cancel(scope(), id);
         return ApiResponse.ok(Map.of("cancelled", true));
+    }
+
+    @RequiresActiveTrial
+    @GetMapping("/{id}/draft")
+    public ApiResponse<?> draft(@PathVariable String id) {
+        var s = scope();
+        return ApiResponse.ok(workflow.studioDraft(TenantContext.requireTenantId(), s.actor(), service.savedFilm(s, id)));
     }
 
     @PostMapping("/{id}/save")

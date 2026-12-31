@@ -76,6 +76,11 @@ class StudioServiceTest {
         var accept = new Accept(estimate.approval(),estimate.points(),true);
         var units = Map.of(MediaCost.HAPPY,o.points());
         when(orders.find(eq("shop"),eq("actor"),eq(ID),anyBoolean())).thenReturn(Optional.of(o));
+        var restored=service.detail(ME,ID);
+        assertEquals(estimate.approval(),restored.at("/estimate/approval").asText());
+        assertEquals(script.title(),restored.at("/selection/script/title").asText());
+        assertFalse(restored.has("evidence"));
+        assertFalse(restored.has("operator"));
         when(charges.quote("shop",o.charge())).thenReturn(new GenerationCharges.Quote(null,units,Map.of(MediaCost.HAPPY,BigDecimal.ONE)));
         assertThrows(BizException.class, () -> service.confirm(ME,ID,new Accept("stale",o.points(),true)));
         var evidence = job.path("evidence").asText();
@@ -97,14 +102,75 @@ class StudioServiceTest {
                 .put("model","happywan").put("task_id","task").put("resolution",720)
                 .put("input_seconds","0").put("output_seconds","15");
         int expected = MediaCost.video("happywan",720,BigDecimal.ZERO,BigDecimal.valueOf(15));
-        var o = new Order(ID,"shop","actor","account","p","approved","{\"model\":\"happywan\"}",expected,"running","标题",null,null);
-        when(charges.quote("shop",o.charge())).thenReturn(new GenerationCharges.Quote(null,Map.of(),Map.of()));
+        var o = new Order(ID,"shop","actor","account","p","approved","{\"model\":\"happywan\",\"seconds\":15}",expected,"running","标题",null,null);
+        when(charges.quote("shop",o.charge())).thenReturn(new GenerationCharges.Quote(null,
+                Map.of(MediaCost.HAPPY,expected),Map.of(MediaCost.HAPPY,BigDecimal.ONE)));
         when(orders.change(o,"succeeded")).thenReturn(true,false);
         when(charges.receipt("shop",o.charge())).thenReturn(new GenerationCharges.Receipt(BigDecimal.valueOf(expected),null,null));
         service.advance(o);
         service.advance(o);
         verify(charges,times(1)).finishMeasured("shop",o.charge(),
                 new GenerationCharges.MeasuredUsage(Map.of(MediaCost.HAPPY,expected),List.of()));
+    }
+
+    @Test void conflictingMeterOrMissingHoldNeverSettles() {
+        enable();
+        var meter=job.put("phase","succeeded").put("receipt","task").putObject("meter")
+                .put("model","happywan").put("task_id","task").put("resolution",720)
+                .put("input_seconds","0").put("output_seconds","15");
+        int expected=MediaCost.video("happywan",720,BigDecimal.ZERO,BigDecimal.valueOf(15));
+        var o=new Order(ID,"shop","actor","account","p","approved","{\"model\":\"happywan\",\"seconds\":15}",expected,"running","标题",null,null);
+        service.advance(o);
+        when(charges.quote("shop",o.charge())).thenReturn(new GenerationCharges.Quote(null,
+                Map.of(MediaCost.HAPPY,expected),Map.of(MediaCost.HAPPY,BigDecimal.ONE)));
+        meter.put("output_seconds","1");
+        service.advance(o);
+        meter.put("output_seconds","15").put("task_id","other");
+        service.advance(o);
+        verify(orders,times(3)).change(o,"unverified");
+        verify(charges,never()).finishMeasured(any(),any(),any());
+    }
+
+    @Test void recheckUsesExistingHoldAndNeverConfirmsAgain() {
+        enable();
+        var o=new Order(ID,"shop","actor","account","p","approved","{}",90,"uncertain","标题",null,null);
+        when(orders.find("shop","actor",ID,false)).thenReturn(Optional.of(o));
+        job.put("phase","uncertain");
+        assertThrows(BizException.class,()->service.recheck(ME,ID));
+        job.put("canRecheck",true);
+        service.recheck(ME,ID);
+        verify(charges).validate("shop",o.charge());
+        verify(orders).change(o,"rechecking");
+        var retry=new Order(ID,"shop","actor","account","p","approved","{}",90,"rechecking","标题",null,null);
+        service.advance(retry);
+        job.put("phase","polling").put("canRecheck",false);
+        service.advance(retry);
+        verify(engine,times(1)).post(endsWith("/recheck"),eq(Map.of("store_id","shop","actor","actor",
+                "account_id","account","approval","approved","operator",Map.of("user_id","actor"))));
+        verify(engine,never()).post(endsWith("/confirm"),any());
+        verify(charges,never()).beginDelivery(any(),any(),any(),any(),any());
+    }
+
+    @Test void historyNeverReportsSettlingOrUnverifiedAsAvailable() {
+        enable();
+        var list=json.createObjectNode();
+        list.putArray("items").add(job.put("phase","succeeded"));
+        when(engine.get(anyString())).thenReturn(list);
+        when(orders.phases("shop","actor","account",List.of(ID))).thenReturn(Map.of(ID,"unverified"));
+        assertEquals("unverified",service.history(ME,"account").at("/items/0/phase").asText());
+    }
+
+    @Test void onlyOwnedCompletedFilmsCanBeSelectedForDraft() {
+        enable();
+        assertThrows(BizException.class,()->service.savedFilm(ME,ID));
+        var o=new Order(ID,"shop","actor","account","p","approved","{\"aweme\":\"handle\"}",90,"succeeded","标题","video","cover");
+        when(orders.find("shop","actor",ID,false)).thenReturn(Optional.of(o));
+        assertEquals(new SavedFilm("account","handle","p","video","cover","标题"),service.savedFilm(ME,ID));
+        when(orders.byVideo("shop","video")).thenReturn(Optional.of(o));
+        var studio=new StudioMaterials(orders,json);
+        assertEquals("handle",studio.resolve("shop","account","p","video").aweme());
+        assertThrows(BizException.class,()->studio.resolve("shop","account","other","video"));
+        verifyNoInteractions(engine);
     }
 
     @Test void missingMeterDoesNotChargeOrReleaseTheAsset() {

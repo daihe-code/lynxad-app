@@ -79,7 +79,20 @@ public class StudioService {
     public JsonNode history(Scope s,String binding) {
         admit(s);
         bindings.validate(bindings.executionScope(s.tenant(),binding,s.actor()));
-        return engine.get(ROOT+s.query()+"&binding="+CreationEngineClient.query(binding));
+        var result=engine.get(ROOT+s.query()+"&binding="+CreationEngineClient.query(binding));
+        var items=result.path("items");
+        var phases=orders.phases(s.tenant(),s.actor(),binding,items.findValuesAsText("id"));
+        for(var item:items)if(item instanceof ObjectNode row)
+            displayPhase(row,phases.get(row.path("id").asText()));
+        return result;
+    }
+    private static void displayPhase(ObjectNode job,String order) {
+        String phase=job.path("phase").asText();
+        if("unverified".equals(order))job.put("phase","unverified");
+        else if("rechecking".equals(order))job.put("phase","rechecking");
+        else if("pending".equals(order)&&"ready".equals(phase))job.put("phase","queued");
+        else if("succeeded".equals(phase)&&!"succeeded".equals(order))job.put("phase","settling");
+        else if("uncertain".equals(phase)&&"running".equals(order))job.put("phase","settling");
     }
     private static boolean image(String url) {
         try {
@@ -134,15 +147,22 @@ public class StudioService {
         var job=remote(s,id);
         bindings.validate(bindings.executionScope(s.tenant(),job.path("binding").asText(),s.actor()));
         var order=orders.find(s.tenant(),s.actor(),id,false).orElse(null);
+        displayPhase(job,order==null?null:order.phase());
+        if(order==null||!"uncertain".equals(order.phase()))job.remove("canRecheck");
         if(order!=null) {
-            if("pending".equals(order.phase()) && "ready".equals(job.path("phase").asText()))job.put("phase","queued");
-            if("succeeded".equals(job.path("phase").asText()) && !"succeeded".equals(order.phase()))
-                job.put("phase","settling");
+            if("quoted".equals(order.phase())&&"ready".equals(job.path("phase").asText())) {
+                var payload=read(order.payload());
+                job.putObject("selection").put("choice",payload.path("choice").asInt()).set("script",payload.path("script"));
+                long expires=payload.path("expires").asLong();
+                if(expires>now()+10)job.set("estimate",json.valueToTree(new Estimate(order.approval(),order.points(),expires)));
+            }
             if(order.video()!=null)job.put("saved",true);
-            if("unverified".equals(order.phase()))job.put("phase","unverified");
             if("succeeded".equals(order.phase())) {
                 var receipt=charges.receipt(s.tenant(),order.charge());
-                if(receipt!=null)job.put("settled",receipt.points());
+                if(receipt!=null) {
+                    job.put("settled",receipt.points());
+                    job.put("billedSeconds",job.path("meter").path("output_seconds").asDouble());
+                }
             }
             job.put("ceiling",order.points());
         }
@@ -176,7 +196,7 @@ public class StudioService {
         long expires=now()+600;
         var payload=json.createObjectNode().put("store_id",s.tenant()).put("actor",s.actor()).put("account_id",binding)
                 .put("evidence",job.path("evidence").asText()).put("approval",token).put("choice",selection.choice())
-                .put("model",model).put("seconds",seconds).put("expires",expires);
+                .put("model",model).put("seconds",seconds).put("expires",expires).put("aweme",job.path("aweme").asText());
         payload.putObject("operator").put("user_id",s.actor());
         payload.set("script",json.valueToTree(selection.script()));
         engine.post(path(id)+"/validate",payload);
@@ -215,6 +235,18 @@ public class StudioService {
         });
     }
 
+    public void recheck(Scope s,String id) {
+        admit(s);
+        var o=owned(s,id,false);
+        if("rechecking".equals(o.phase()))return;
+        if(!"uncertain".equals(o.phase()))throw error("当前任务无需重新核对");
+        var job=remote(s,id);
+        if(!job.path("canRecheck").asBoolean() || !o.approval().equals(job.path("approval").asText())
+                || !o.binding().equals(job.path("binding").asText()))throw error("原任务无法自动核对");
+        charges.validate(o.tenant(),o.charge());
+        orders.change(o,"rechecking");
+    }
+
     public void cancel(Scope s,String id) {
         admit(s);
         var job=remote(s,id);
@@ -251,16 +283,24 @@ public class StudioService {
         }
         if(!"cancelled".equals(phase) && (!order.approval().equals(job.path("approval").asText())
                 || !order.binding().equals(job.path("binding").asText())))throw error("任务回执不匹配");
-        if(Set.of("failed","review","cancelled").contains(phase)) {
+        if("rechecking".equals(order.phase()) && "uncertain".equals(phase) && job.path("canRecheck").asBoolean()) {
+            engine.post(path(order.job())+"/recheck",Map.of("store_id",order.tenant(),"actor",order.actor(),
+                    "account_id",order.binding(),"approval",order.approval(),"operator",Map.of("user_id",order.actor())));
+            orders.change(order,"running");
+        } else if(Set.of("failed","review","cancelled").contains(phase)) {
             tx.executeWithoutResult(status->{
                 if(orders.change(order,phase))charges.finish(order.tenant(),order.charge(),Map.of());
             });
         } else if("succeeded".equals(phase)) {
             var held=charges.quote(order.tenant(),order.charge());
             var meter=job.path("meter");
-            var measured=MediaCost.measured(json.createArrayNode().add(meter),payload.path("model").asText(),
+            var measured=held==null?null:MediaCost.measured(json.createArrayNode().add(meter),payload.path("model").asText(),
                     720,1,false,held.rateVersion());
             if(measured==null || !meter.path("task_id").asText().equals(job.path("receipt").asText())
+                    || !held.requested().equals(Map.of(MediaCost.HAPPY,order.points()))
+                    || held.total().compareTo(BigDecimal.valueOf(order.points()))!=0
+                    || payload.path("seconds").asInt()!=job.path("seconds").asInt()
+                    || Math.abs(meter.path("output_seconds").asDouble()-payload.path("seconds").asInt())>0.3
                     || measured>order.points() || measured<=0) {
                 orders.change(order,"unverified");
                 return;
@@ -275,6 +315,19 @@ public class StudioService {
             });
         } else if("uncertain".equals(phase))orders.change(order,"uncertain");
         else orders.change(order,"running");
+    }
+
+    public record SavedFilm(String binding,String aweme,String product,String video,String cover,String title) {}
+
+    public SavedFilm savedFilm(Scope s,String id) {
+        admit(s);
+        var o=owned(s,id,false);
+        if(!"succeeded".equals(o.phase())||o.video()==null||o.cover()==null)throw error("请先保存成片");
+        bindings.validatePaid(bindings.executionScope(s.tenant(),o.binding(),s.actor()));
+        String aweme=read(o.payload()).path("aweme").asText("");
+        if(aweme.isBlank())aweme=remote(s,id).path("aweme").asText("");
+        if(aweme.isBlank())throw error("未能核对创作时的抖音号");
+        return new SavedFilm(o.binding(),aweme,o.product(),o.video(),o.cover(),o.title());
     }
 
     public String save(Scope s,String id,int coverIndex) {

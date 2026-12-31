@@ -56,6 +56,8 @@ class DraftProductStoreTest {
     @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
     void accountAndTenantIsolationDoNotLeakOtherDraftNames(String mode)throws Exception {
         database(mode);draft("other","tenant","other-account","aweme","123");draft("private","foreign","foreign-account","aweme","456");
+        assertTrue(store.forProduct("tenant","account","123").isEmpty());
+        assertTrue(store.forProduct("tenant","foreign-account","456").isEmpty());
         assertDoesNotThrow(()->check("account",List.of("123","456"),null));
         var visible=store.decorate("tenant","account",null,List.of(product("123"),product("456")));
         assertTrue(visible.stream().allMatch(p->p.draft()==null));
@@ -65,6 +67,7 @@ class DraftProductStoreTest {
     void decorationKeepsPaginationAndAvailabilityButIdentifiesExistingDraft(String mode)throws Exception {
         database(mode);draft("existing","tenant","account","aweme","123");
         var products=store.decorate("tenant","account",null,List.of(product("123"),product("456")));
+        assertEquals("existing",store.forProduct("tenant","account","123").orElseThrow().planId());
         assertEquals(2,products.size());assertEquals("existing",products.getFirst().draft().planId());
         assertEquals("草稿-existing",products.getFirst().draft().planName());assertTrue(products.getFirst().unavailableReasons().isEmpty());
         assertNull(products.getLast().draft());assertNull(store.decorate("tenant","account","existing",List.of(product("123"))).getFirst().draft());
@@ -81,6 +84,7 @@ class DraftProductStoreTest {
     @ParameterizedTest @ValueSource(strings={"PostgreSQL","MySQL"})
     void legacyDuplicatesRemainVisibleAndAreNotSilentlyDeleted(String mode)throws Exception {
         database(mode);draft("a","tenant","account","aweme","123");draft("b","tenant","account","aweme","123");
+        assertThrows(BizException.class,()->store.forProduct("tenant","account","123"));
         assertThrows(BizException.class,()->check("account",List.of("123"),"a"));
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM ad_plan",Integer.class));
         assertEquals("b",store.decorate("tenant","account","a",List.of(product("123"))).getFirst().draft().planId());
