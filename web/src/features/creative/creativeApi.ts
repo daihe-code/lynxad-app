@@ -73,6 +73,7 @@ export function getMaterialStatistics(params: { id: string; accountId?: string; 
 }
 
 export interface LibraryResponse {
+  allowVideoPreviewDownload?: boolean;
   usagePending?: boolean;
   qianchuanBound: boolean;
   tabCounts: { video: number; image: number; carousel: number; audio: number; text: number };

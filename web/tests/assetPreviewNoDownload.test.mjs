@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import { compile } from 'vue';
 import { parse } from 'vue/compiler-sfc';
 
 function* vueFiles(path) {
@@ -28,13 +29,27 @@ const attr = (node, name) => node.props.find(prop => prop.type === 6 && prop.nam
 const blocksSaveMenu = node => node.props.some(prop => prop.name === 'on'
   && prop.arg?.content === 'contextmenu' && prop.modifiers.some(modifier => modifier.content === 'prevent'));
 
-test('素材中心、投放和上传中的原生播放器均隐藏下载但不限制倍速或画中画', () => {
+test('仅素材中心视频预览可按权限显示下载，其他播放器始终隐藏下载且不限制倍速或画中画', () => {
+  const preview = new URL('creatives/AssetModal.vue', pages);
   for (const dir of ['creatives/', 'campaigns/create/']) {
     let checked = 0;
     for (const file of vueFiles(new URL(dir, pages))) {
       for (const node of mediaElements(file, ['video', 'audio'])) {
         const where = file.pathname + ':' + node.loc.start.line;
-        assert.equal(attr(node, 'controlslist')?.value?.content, 'nodownload', where);
+        if (file.href === preview.href && node.tag === 'video') {
+          const render = compile(node.loc.source.replace('v-else-if', 'v-if'));
+          for (const allowed of [undefined, false, 'true', true]) {
+            const video = render({
+              item: { id: 'video', type: 'VIDEO' }, previewUrls: { playUrl: '/video.mp4' },
+              assetUrl: url => url, readDimensions() {}, previewFailed() {},
+              allowVideoPreviewDownload: allowed,
+            }, []);
+            assert.equal(video.type, 'video');
+            assert.equal(video.props.controlslist, allowed === true ? undefined : 'nodownload', where);
+          }
+        } else {
+          assert.equal(attr(node, 'controlslist')?.value?.content, 'nodownload', where);
+        }
         assert.equal(attr(node, 'disablepictureinpicture'), undefined, where);
         assert.ok(blocksSaveMenu(node), where);
         checked++;

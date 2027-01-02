@@ -50,6 +50,9 @@ management:
 # 业务库只由 lynx.ad.db.vendor 决定，取值 mysql 或 postgresql，缺省 mysql。
 # 开发、试用、正式共用这棵树。本机 dev 用字面量覆盖两枝连接。
 lynx:
+  creative:
+    # One personal workspace/login pair: SHA-256 of UTF-8 "tenantId:userId". Blank disables the menu.
+    preview-download-principal-sha256: "10a7d93a188bbb0f82bf74800f3ae36c6e6af4092c033720266acd4f878279c9"
   delivery:
   ad:
     billing:

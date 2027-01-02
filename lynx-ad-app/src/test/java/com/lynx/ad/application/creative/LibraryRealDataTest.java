@@ -4,6 +4,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.lynx.ad.common.domain.Ids.*;
+import com.lynx.ad.common.security.MemberRole;
+import com.lynx.ad.common.security.SysRole;
+import com.lynx.ad.common.security.TenantContext;
+import com.lynx.ad.common.security.TenantPrincipal;
 import com.lynx.ad.modules.catalog.application.ProductQueryService;
 import com.lynx.ad.modules.creative.application.LibraryQueryService;
 import com.lynx.ad.modules.creative.domain.model.*;
@@ -15,10 +19,39 @@ import com.lynx.ad.modules.identity.application.OauthQueryService;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class LibraryRealDataTest {
     private final TenantId tenant = new TenantId("real-library");
     private final Instant created = Instant.parse("2026-10-07T00:00:00Z");
+
+    @Test
+    void videoPreviewDownloadIsLimitedToOneLoginInOneWorkspaceAndNotThePicker() {
+        var library = service(mock(CreativeTaskRepository.class));
+        var user = new UserId("allowed-user");
+        try {
+            TenantContext.set(new TenantPrincipal(user, Optional.of(tenant), Optional.of(MemberRole.OWNER), SysRole.USER));
+            assertFalse(query(library, "VIDEO").allowVideoPreviewDownload());
+            // SHA-256("real-library:allowed-user")
+            ReflectionTestUtils.setField(library, "previewDownloadPrincipal",
+                    "26ebc55c79ef79af70154d09e3e5fa825cef278508c7f7cd14bb50ca61ac47f8");
+            assertTrue(query(library, "VIDEO").allowVideoPreviewDownload());
+            assertFalse(query(library, "AUDIO").allowVideoPreviewDownload());
+            assertFalse(library.query(tenant, "VIDEO", "QIANCHUAN", null, null, "ALL", null, 1, 8, true)
+                    .allowVideoPreviewDownload());
+
+            TenantContext.set(new TenantPrincipal(new UserId("other"), Optional.of(tenant), Optional.of(MemberRole.OWNER), SysRole.USER));
+            assertFalse(query(library, "VIDEO").allowVideoPreviewDownload());
+            var other = new TenantId("other-workspace");
+            TenantContext.set(new TenantPrincipal(user, Optional.of(other), Optional.of(MemberRole.OWNER), SysRole.USER));
+            assertFalse(library.query(other, "VIDEO", "QIANCHUAN", null, null, "ALL", null, 1, 8)
+                    .allowVideoPreviewDownload());
+            assertFalse(query(library, "VIDEO").allowVideoPreviewDownload());
+        } finally {
+            TenantContext.clear();
+        }
+        assertFalse(query(library, "VIDEO").allowVideoPreviewDownload());
+    }
 
     @Test
     void mockGenerationDoesNotHideOlderRealMaterialOrCountAsLibraryContent() {

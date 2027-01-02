@@ -52,7 +52,9 @@
     </div>
     <AppFooter />
     <AssetSubscriptionDialog v-model="uploadOffer" feature="upload" :renewal="user.subscriptionExpired" />
-    <AssetModal v-if="modal" :kind="modal" :item="current" :library-type="type" :account-id="accountId || undefined" @close="closeModal" @switch="modal = $event" @changed="reload('refresh')" />
+    <AssetModal v-if="modal" :kind="modal" :item="current" :library-type="type" :account-id="accountId || undefined"
+      :allow-video-preview-download="data.allowVideoPreviewDownload === true && !!user.token && user.token === cacheOwner"
+      @close="closeModal" @switch="modal = $event" @changed="reload('refresh')" />
     <AssetDeleteDialog v-if="deleteItems.length" :items="deleteItems" :busy="deleting" :error="deleteError" @close="closeDelete" @confirm="confirmDelete" />
     <StudioDialog v-if="studioOpen" :key="accountId" @close="studioOpen = false" @saved="refreshAfterLibraryChange" />
     <VideoRemakeDialog v-if="remakeOpen && user.paidAccess" :key="remakeTask" :initial-task="remakeTask" @close="closeRemake" @saved="refreshAfterLibraryChange" />
@@ -64,6 +66,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { storeToRefs } from 'pinia';
 import { useUserStore } from '@/stores/user';
+import { sessionIdentity } from '@/api/session';
 import { useRoute, useRouter } from 'vue-router';
 import { useAdvertisingAccountsStore } from '@/stores/advertisingAccounts';
 import { ElMessage } from "element-plus";
@@ -136,7 +139,7 @@ const emptyState = computed(() => {
   return { icon: 'search', title: '没有匹配的素材', detail: '试着换个关键词或放宽筛选条件。' };
 });
 const queryCache = new Map<string, { data: LibraryResponse; at: number }>();
-let cacheOwner = localStorage.getItem('lynx.token');
+let cacheOwner = sessionIdentity();
 const totalPages = computed(() => Math.max(1, Math.ceil(data.value.pageInfo.total / 8)));
 const visiblePages = computed(() => {
   const result: (number | string)[] = []; let last = 0;
@@ -164,8 +167,9 @@ async function reload(mode: 'query' | 'refresh' | 'background' = 'refresh') {
   const background = mode === 'background';
   if (background && (remakeOpen.value || activeQuery || loading.value || deleting.value || document.hidden)) return;
   clearTimeout(searchTimer); activeQuery?.abort(); const id = ++requestId;
-  const owner = localStorage.getItem('lynx.token');
+  const owner = sessionIdentity();
   if (mode === 'refresh' || owner !== cacheOwner) queryCache.clear();
+  if (owner !== cacheOwner) data.value = { ...data.value, allowVideoPreviewDownload: false };
   cacheOwner = owner;
   const params = { ...queryParams.value }, key = queryKey.value, cached = queryCache.get(key);
   if (mode === 'query' && cached && Date.now() - cached.at < 15000) {
@@ -176,7 +180,7 @@ async function reload(mode: 'query' | 'refresh' | 'background' = 'refresh') {
   if (!background) failMsg.value = '';
   try {
     const result = await listLibraryFull(params, { signal: controller.signal, headers: { 'X-Quiet-Request': 'true' } });
-    if (id !== requestId || (background && remakeOpen.value)) return;
+    if (id !== requestId || owner !== sessionIdentity() || (background && remakeOpen.value)) return;
     queryCache.delete(key); queryCache.set(key, { data: result, at: Date.now() });
     if (queryCache.size > 12) queryCache.delete(queryCache.keys().next().value!);
     data.value = result; displayKey.value = key; failMsg.value = '';

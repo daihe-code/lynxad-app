@@ -24,7 +24,7 @@
             <audio v-else-if="item.type === 'AUDIO' && item.playUrl" :src="assetUrl(item.playUrl)"
               controls controlslist="nodownload" preload="metadata" @contextmenu.prevent @error="mediaError = true" />
             <video v-else-if="item.type === 'VIDEO' && previewUrls?.playUrl" :key="item.id" :src="assetUrl(previewUrls.playUrl)"
-              :poster="assetUrl(previewUrls.posterUrl)" controls controlslist="nodownload" playsinline preload="metadata"
+              :poster="assetUrl(previewUrls.posterUrl)" controls :controlslist="allowVideoPreviewDownload === true ? undefined : 'nodownload'" playsinline preload="metadata"
               @contextmenu.prevent @loadedmetadata="readDimensions" @error="previewFailed" />
             <img v-else-if="previewUrls?.playUrl || previewUrls?.posterUrl" :src="assetUrl(previewUrls.playUrl || previewUrls.posterUrl)"
               :alt="item.filename" @contextmenu.prevent @load="readDimensions" @error="previewFailed" />
@@ -55,7 +55,7 @@ import CarouselPreview from './CarouselPreview.vue';
 import { getUploadedAsset, type UploadedAsset } from "@/features/creative/creativeApi";
 import { assetPreview, resolveAssetPreview } from '@/features/creative/assetPreviews';
 import { assetUrl, duration, fileSize, assetStatus, assetRatio, assetDimensions } from "./assetFormat";
-const props = withDefaults(defineProps<{ kind: "upload" | "detail" | "preview"; item: LibraryItemVo | null; libraryType?: LibraryItemVo['type']; accountId?: string }>(), { libraryType: 'VIDEO' });
+const props = withDefaults(defineProps<{ kind: "upload" | "detail" | "preview"; item: LibraryItemVo | null; libraryType?: LibraryItemVo['type']; accountId?: string; allowVideoPreviewDownload?: boolean }>(), { libraryType: 'VIDEO' });
 const emit = defineEmits<{ close: []; switch: [kind: "detail" | "preview"]; changed: [] }>();
 const uploadCloseBlocked = ref(false);
 const closeBlocked = computed(() => props.kind === 'upload' && uploadCloseBlocked.value);

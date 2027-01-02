@@ -11,8 +11,9 @@ public record LibraryResponse(
         String platformWarning,
         Integer relatedCount,
         String productScope,
-        boolean usagePending) {
-    public LibraryResponse(boolean bound,TabCounts tabs,StatusCounts statuses,PageInfo page,List<LibraryItemVo> items,String warning,Integer relatedCount,String productScope) { this(bound,tabs,statuses,page,items,warning,relatedCount,productScope,false); }
+        boolean usagePending,
+        boolean allowVideoPreviewDownload) {
+    public LibraryResponse(boolean bound,TabCounts tabs,StatusCounts statuses,PageInfo page,List<LibraryItemVo> items,String warning,Integer relatedCount,String productScope) { this(bound,tabs,statuses,page,items,warning,relatedCount,productScope,false,false); }
     public LibraryResponse(boolean bound,TabCounts tabs,StatusCounts statuses,PageInfo page,List<LibraryItemVo> items,String warning) { this(bound,tabs,statuses,page,items,warning,null,null); }
     public LibraryResponse(boolean bound,TabCounts tabs,StatusCounts statuses,PageInfo page,List<LibraryItemVo> items) { this(bound,tabs,statuses,page,items,null); }
 

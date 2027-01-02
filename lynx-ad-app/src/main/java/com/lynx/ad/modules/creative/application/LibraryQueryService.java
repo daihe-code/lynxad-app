@@ -2,6 +2,7 @@ package com.lynx.ad.modules.creative.application;
 
 import com.lynx.ad.common.domain.Ids.TenantId;
 import com.lynx.ad.common.exception.BizException;
+import com.lynx.ad.common.security.TenantContext;
 import com.lynx.ad.modules.catalog.application.ProductQueryService;
 import com.lynx.ad.modules.creative.api.dto.LibraryItemVo;
 import com.lynx.ad.modules.creative.api.dto.LibraryResponse;
@@ -15,22 +16,29 @@ import com.lynx.ad.modules.creative.domain.port.MaterialLibraryPort;
 import com.lynx.ad.modules.creative.domain.port.StoragePort;
 import com.lynx.ad.modules.delivery.application.PlanCreativeBindingQuery;
 import com.lynx.ad.modules.identity.application.OauthQueryService;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
 public class LibraryQueryService {
 
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+    @Value("${lynx.creative.preview-download-principal-sha256:}")
+    private String previewDownloadPrincipal = "";
     private CarouselService carousels;
     private com.lynx.ad.modules.delivery.infrastructure.persistence.PlanMaterialUsageStore usageStore;
     @org.springframework.beans.factory.annotation.Autowired
@@ -185,7 +193,22 @@ public class LibraryQueryService {
         List<LibraryItemVo> pageItems = filtered.subList(fromIdx, toIdx).stream().map(i -> toVo(tenantId, i)).toList();
         return new LibraryResponse(
                 bound, tabs, statuses, new LibraryResponse.PageInfo(pg, size, filtered.size()), pageItems, platformWarning,relatedCount,scope,
-                searched.stream().anyMatch(item -> !item.usageKnown));
+                searched.stream().anyMatch(item -> !item.usageKnown),
+                !selectable && "VIDEO".equals(type) && allowVideoPreviewDownload(tenantId));
+    }
+
+    private boolean allowVideoPreviewDownload(TenantId tenantId) {
+        if (previewDownloadPrincipal.isBlank()) return false;
+        var principal = TenantContext.current()
+                .filter(user -> user.tenantId().filter(tenantId::equals).isPresent());
+        if (principal.isEmpty()) return false;
+        String identity = tenantId.value() + ":" + principal.get().userId().value();
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(identity.getBytes(StandardCharsets.UTF_8));
+            return previewDownloadPrincipal.equals(HexFormat.of().formatHex(digest));
+        } catch (NoSuchAlgorithmException e) {
+            return false;
+        }
     }
 
     /** Resolve only local, approved videos still visible in this workspace's picker. */
